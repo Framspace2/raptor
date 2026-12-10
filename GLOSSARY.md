@@ -24,6 +24,30 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «allarme» nei testi dell'interfaccia.
 - Ambiguità risolta: dal browser le Sveglie si creano e si modificano, ma non suonano.
 
+## In arrivo
+- Definizione: il posto dei Task senza un progetto scelto, come l'Inbox di Todoist; sostituisce «Senza progetto».
+- Confine: è un progetto (deciso in T6, #44), non un filtro; la forma nei dati la decide E1 (#81).
+- Evita: «Senza progetto», «Inbox», «Posta in arrivo» nei testi dell'interfaccia.
+- Ambiguità risolta: finché E1 non è consegnato, nei dati resta `project_id` vuoto.
+
+## Naviga
+- Definizione: scheda della barra in basso dell'app Android che raccoglie Cerca, In arrivo, Filtri ed etichette, Report, i progetti, Modelli e Guida, con l'ingranaggio delle Impostazioni.
+- Confine: esiste solo nell'app sotto i 1280px (T5, #43); sul PC la stessa funzione la fanno la barra laterale e l'intestazione.
+- Evita: «Menu», «Altro», «Sfoglia» come nome della scheda.
+- Ambiguità risolta: decisa in T6 (#44), come «Naviga» di Todoist.
+
+## Aggiunta rapida
+- Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; resta aperto dopo l'invio.
+- Confine: esiste solo nell'app sotto i 1280px (deciso in T8, #46, sulle superfici di T5, #43); non è il pannello «Nuovo task» con tutti i campi, che si apre da «Tutti i dettagli», né la barra di scrittura veloce (`#composer`), oggi nascosta ovunque, che il foglio riusa nel codice.
+- Evita: «Quick Add», «Inserimento veloce» nei testi dell'interfaccia.
+- Ambiguità risolta: decisa in T8 (#46), come l'Aggiunta rapida di Todoist; Evento, Sveglia e Scrivi in blocco stanno nel suo menu [+].
+
+## Foglio del task
+- Definizione: il foglio che si apre toccando un Task nell'app Android per vederlo e modificarlo: parte a metà schermo, si tira su a tutto schermo e giù per chiudere; in alto il progetto e ⋯, poi la spunta col titolo, una riga per ogni attributo impostato, chip per quelli vuoti, sottotask e commenti. Si salva chiudendo.
+- Confine: esiste solo nell'app sotto i 1280px (deciso in T9, #47, sulle superfici di T5, #43); non è l'Aggiunta rapida (per creare) né il pannello con tutti i campi e Salva, che resta sul PC e fuori dall'app.
+- Evita: «dettaglio» e «pannello» come nome di questo foglio nei testi dell'interfaccia.
+- Ambiguità risolta: chiuderlo in qualsiasi modo (swipe, Indietro, tocco fuori) salva le modifiche, come in Todoist; Rimanda ed Elimina stanno nel menu ⋯.
+
 ## <term>
 - Definizione:
 - Confine: (è X, non Y)
