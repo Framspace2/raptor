@@ -6,7 +6,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const Parse = require('./public/js/parse.js');
-const { nextAfterDone, childrenAfterDone } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone, computeRemindAt, today } = require('./public/js/model.js');
 
 module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
   const r = express.Router();
@@ -24,7 +24,12 @@ module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
   const find = (req) => (db.canAccessTask(req.user.id, req.params.id) ? visible(req.user.id).tasks.find((t) => t.id === req.params.id) : null);
 
   // Scrive una riga (nuova o con i campi cambiati) con i controlli di sempre.
-  function write(req, row) {
+  // L'ora del promemoria la calcola chi scrive (come l'app): se cambiano data,
+  // ora o promemoria si ricalcola, altrimenti il server non avviserebbe mai.
+  const REMIND_KEYS = ['due_date', 'due_time', 'remind', 'remind_offset'];
+  function write(req, row, cur = null) {
+    if (!cur && row.remind && row.remind !== 'none' && !row.due_date) row.due_date = today();
+    if (!cur || REMIND_KEYS.some((k) => (row[k] ?? null) !== (cur[k] ?? null))) { row.remind_at = computeRemindAt(row); row.reminded_at = null; }
     const notices = [];
     const ok = db.applyChanges(req.user.id, { tasks: [row] }, [], notices) > 0;
     const by = req.user.display_name || req.user.username;
@@ -89,7 +94,7 @@ module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
     if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
     const pid = req.body?.parent_id;
     if (pid && pid !== cur.parent_id && db.taskCycle(cur.id, String(pid))) return res.status(400).json({ error: 'Un task non può stare dentro un suo sottotask' });
-    write(req, { ...cur, ...pick(req.body), id: cur.id, updated_at: Math.max(Date.now(), cur.updated_at + 1) });
+    write(req, { ...cur, ...pick(req.body), id: cur.id, updated_at: Math.max(Date.now(), cur.updated_at + 1) }, cur);
     res.json({ task: task(find(req)) });
   });
   r.post('/tasks/:id/done', (req, res) => {
@@ -97,16 +102,16 @@ module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
     if (!cur) return res.status(404).json({ error: 'Task non trovato' });
     if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
     const at = Math.max(Date.now(), cur.updated_at + 1);
-    write(req, { ...cur, ...nextAfterDone(cur), id: cur.id, updated_at: at });
+    write(req, { ...cur, ...nextAfterDone(cur), id: cur.id, updated_at: at }, cur);
     const kids = visible(req.user.id).tasks.filter((t) => t.parent_id === cur.id);
-    for (const c of childrenAfterDone(cur, kids)) { const k = kids.find((x) => x.id === c.id); if (k) write(req, { ...k, ...c, updated_at: Math.max(at, k.updated_at + 1) }); }
+    for (const c of childrenAfterDone(cur, kids)) { const k = kids.find((x) => x.id === c.id); if (k) write(req, { ...k, ...c, updated_at: Math.max(at, k.updated_at + 1) }, k); }
     res.json({ task: task(find(req)) });
   });
   r.delete('/tasks/:id', (req, res) => {
     const cur = find(req);
     if (!cur) return res.status(404).json({ error: 'Task non trovato' });
     if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
-    write(req, { ...cur, deleted: 1, updated_at: Math.max(Date.now(), cur.updated_at + 1) });
+    write(req, { ...cur, deleted: 1, updated_at: Math.max(Date.now(), cur.updated_at + 1) }, cur);
     res.json({ ok: true });
   });
   r.get('/tasks/:id/comments', (req, res) => {

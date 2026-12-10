@@ -240,7 +240,7 @@
     const late = isLate(t);
     const p = S.project(t.project_id);
     const parts = [];
-    if (t.priority && t.status !== 'done') parts.push(`<span class="sr">Priorità ${esc(M.PRIORITY_LABEL[t.priority].toLowerCase())}</span>`);
+    if (t.priority && t.status !== 'done') parts.push(`<span class="prio p${t.priority}"><i class="flag p${t.priority}"></i>${esc(M.PRIORITY_LABEL[t.priority])}<span class="sr"> priorità</span></span>`);
     const bl = blockedBy(t);
     if (bl.length) parts.push(`<span class="blk" title="Aspetta: ${esc(bl.map((b) => b.title).join(', '))}">${ic('lock')}<span class="bt">Dopo ${esc(bl[0].title || 'Senza titolo')}</span>${bl.length > 1 ? ' +' + (bl.length - 1) : ''}</span>`);
     if (date && t.due_date) parts.push(`<span class="${late ? 'late' : ''}">${esc(relDate(t.due_date))}${t.due_time ? ' ' + esc(t.due_time) : ''}</span>`);
@@ -936,6 +936,16 @@
     if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
   }
+  // Sul PC largo persone e «Corsie» stanno in una barra in testa alla board
+  // (in alto a sinistra la vista, a destra chi c'è); sul telefono restano
+  // nell'intestazione.
+  function boardBarHtml() {
+    const p = currentProject();
+    if (!(p.people?.length > 1)) return '';
+    const n = p.people.length;
+    return `<div class="boardBar">${ui.projView === 'kanban' ? `<button class="barBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie per persona</button>` : ''}
+      <button class="barBtn barPeople" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${n} persone"><span class="avs">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${n > 4 ? `<span class="av more">+${n - 4}</span>` : ''}</span>${n} persone</button></div>`;
+  }
   const residentHtml = () => `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
   function progressHtml(d) {
     const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
@@ -971,7 +981,7 @@
       : ui.tab === 'prossimi' ? renderProssimi()
       : ui.tab === 'sveglie' ? renderSveglie()
       : ui.tab === 'progetti' ? renderProgetti()
-      : ui.tab === 'progetto' ? renderProgetto()
+      : ui.tab === 'progetto' ? boardBarHtml() + renderProgetto()
       : renderOggi()) + syncHtml();
     main.scrollTop = scroll;
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
@@ -1947,12 +1957,13 @@
     if (editing || !P) return;
     const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me(), labels: allLabels() });
     parsed = r.tokens.length ? r : null;
+    const kind = otherKind($('#fTitle').value);
     const box = $('#fParsed');
-    box.hidden = !parsed;
-    box.innerHTML = parsed
+    box.hidden = !parsed && !kind;
+    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind === 'alarm' ? 'alarm' : 'cal')}${kind === 'alarm' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + (parsed
       ? r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
-        `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`
-      : '';
+        (kind ? '' : `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`)
+      : '') + (kind && otherTitle($('#fTitle').value) ? `<p class="ptitle">${kind === 'alarm' ? 'Nome' : 'Titolo'}: <b>${esc(otherTitle($('#fTitle').value))}</b></p>` : '');
     const set = (k, el, v) => { if (!byHand.has(k)) el.value = v; };
     set('date', $('#fDate'), r.due_date || base.date);
     set('time', $('#fTime'), r.due_time || base.time);
@@ -1971,12 +1982,24 @@
     saveLabel();
   }
   $('#fTitle').addEventListener('input', liveParse);
+  // Incollare più righe nel titolo di un task nuovo: si apre Scrivi in blocco.
+  $('#fTitle').addEventListener('paste', (e) => {
+    if (editing) return;
+    const text = e.clipboardData?.getData('text') || '';
+    if (text.split(/\r?\n/).filter((l) => l.trim()).length < 2) return;
+    e.preventDefault();
+    const before = $('#fTitle').value.trim();
+    sheet.close();
+    openBulk({ text: (before ? before + '\n' : '') + text });
+  });
   // Il pulsante dice dove finisce il task: «Aggiungi a domani».
   function saveLabel() {
     const b = $('#fSave');
     b.disabled = !editing && !!parsed && !parsed.title;
     if (editing) { b.textContent = 'Salva'; b.classList.remove('primary'); return; }
     b.classList.add('primary');
+    const kind = otherKind($('#fTitle').value);
+    if (kind) { b.disabled = false; b.textContent = kind === 'alarm' ? 'Crea la sveglia' : "Crea l'evento"; return; }
     const d = $('#fDate').value;
     b.textContent = !d ? (fRemind !== 'none' ? 'Aggiungi a oggi' : 'Aggiungi senza data') : 'Aggiungi a ' + relDate(d).toLowerCase();
   }
@@ -2158,6 +2181,15 @@
   }
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    // «sveglia alle 7 giorni feriali», «evento venerdì dalle 10 alle 12 audit»:
+    // dal pannello del nuovo task come dalla vecchia barra veloce.
+    if (!editing && otherKind($('#fTitle').value)) {
+      const text = $('#fTitle').value.trim();
+      if (/^\s*sveglia\b/i.test(text) && !P.parse(text.replace(/^\s*sveglia\b[\s:,-]*/i, ''), { projects: [], ignore: [] }).due_time) { toast('Scrivi anche l\'ora: «sveglia alle 7»'); return $('#fTitle').focus(); }
+      sheet.close();
+      quickOther(text);
+      return;
+    }
     const fields = formFields();
     if (!fields) return $('#fTitle').focus();
     let saved = S.saveTask(fields);
@@ -4053,7 +4085,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   function openTips() {
     localStorage.setItem('raptor.tips', '2');
-    const list = S.isApp ? TIPS.filter((x) => x.demo !== 'cmd') : TIPS;
+    // Con il solo mouse gli swipe non ci sono: niente consigli sugli swipe,
+    // e la selezione multipla si fa con Ctrl+clic.
+    const touch = S.isApp || navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
+    const list = S.isApp ? TIPS.filter((x) => x.demo !== 'cmd') : touch ? TIPS : TIPS.filter((x) => x.demo !== 'r' && x.demo !== 'l')
+      .map((x) => (x.demo === 'hold' ? { ...x, title: 'Ctrl+clic', text: 'Selezioni più task e li chiudi o sposti insieme. Trascinando un task lo porti su un giorno o in un\'altra colonna del Kanban.' } : x));
     let i = 0;
     const draw = () => {
       const t = list[i], last = i === list.length - 1;
@@ -4406,6 +4442,18 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!side.open) side.showModal();
   }
 
+  // Un task nuovo che inizia con «sveglia», «evento» o «appuntamento» diventa quello.
+  function otherKind(text) {
+    if (editing) return null;
+    const m = /^\s*(sveglia|evento|appuntamento)\b/i.exec(text || '');
+    return m ? (m[1].toLowerCase() === 'sveglia' ? 'alarm' : 'event') : null;
+  }
+  // Il titolo che avrà la sveglia o l'evento (senza «sveglia»/«evento» e senza «dalle 10 alle 12»).
+  function otherTitle(text) {
+    const rest = String(text || '').replace(/^\s*(sveglia|evento|appuntamento)\b[\s:,-]*/i, '')
+      .replace(/\b(?:dalle|dall['’])\s*\d{1,2}(?:[:.]\d{2})?\s*(?:alle|all['’]|a|-)\s*\d{1,2}(?:[:.]\d{2})?/i, ' ');
+    return (P.parse(rest, { projects: [], ignore: [] }).title || '').trim();
+  }
   // Dalla barra veloce: «sveglia alle 7 giorni feriali», «evento venerdì
   // dalle 10 alle 12 riunione». Restituisce true se l'ha gestita.
   function quickOther(text) {

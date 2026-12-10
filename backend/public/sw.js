@@ -1,7 +1,7 @@
 // Service worker di Raptor: notifiche push dei promemoria e copia
 // dell'interfaccia per aprire l'app anche senza rete.
-const CACHE = 'raptor-v41';
-const SHELL = ['/', '/index.html', '/css/tokens.css', '/css/app.css', '/js/model.js', '/js/board.js', '/js/templates.js', '/js/plan.js', '/js/store.js', '/js/parse.js', '/js/activity.js', '/js/bulk.js', '/js/importer.js', '/js/app.js', '/manifest.json', '/icons/icon.svg',
+const CACHE = 'raptor-v42';
+const SHELL = ['/', '/index.html', '/css/tokens.css', '/css/app.css', '/js/model.js', '/js/board.js', '/js/templates.js', '/js/plan.js', '/js/store.js', '/js/parse.js', '/js/activity.js', '/js/bulk.js', '/js/importer.js', '/js/app.js', '/manifest.json', '/icons/icon.svg', '/icons/mark.svg', '/icons/icon-192.png', '/fonts/SpaceGrotesk%5Bwght%5D.woff2', '/login.html', '/guida.html',
   '/img/raptor/raptor-corre-scuro.gif', '/img/raptor/raptor-corre-chiaro.gif', '/img/raptor/raptor-frena-scuro.gif', '/img/raptor/raptor-frena-chiaro.gif', '/img/raptor/raptor-ruggisce-scuro.gif', '/img/raptor/raptor-ruggisce-chiaro.gif', '/img/raptor/raptor-aspetta-scuro.gif', '/img/raptor/raptor-aspetta-chiaro.gif', '/img/raptor/raptor-dorme-scuro.gif', '/img/raptor/raptor-dorme-chiaro.gif'];
 
 self.addEventListener('install', (e) => {
@@ -18,7 +18,9 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(fetch(e.request).then((res) => {
     if (res.ok && !res.redirected) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
     return res;
-  }).catch(() => caches.match(e.request).then((r) => r || caches.match('/index.html'))));
+  // Senza rete: la copia; la pagina dell'app solo per le navigazioni (a un
+  // font o a un'immagine mancanti non si risponde con l'HTML).
+  }).catch(() => caches.match(e.request).then((r) => r || (e.request.mode === 'navigate' ? caches.match('/index.html') : Response.error()))));
 });
 
 self.addEventListener('push', (e) => {

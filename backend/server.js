@@ -103,7 +103,9 @@ app.use(session({
 }));
 
 const loginLimiterRef = () => loginLimiter;
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
+// Contano solo i tentativi falliti: dietro un proxy o un NAT tutti gli
+// accessi riusciti dell'ufficio arrivano dallo stesso indirizzo.
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true, message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
 const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 600, keyGenerator: (req) => (req.session?.userId ? `u:${req.session.userId}` : req.ip) });
 app.use(['/api/login', '/api/setup', '/api/devices/login', '/api/invite'], loginLimiter);
 app.use('/api/', apiLimiter);
