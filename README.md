@@ -147,11 +147,15 @@ Al primo promemoria l'app chiede il permesso per le notifiche; da Impostazioni s
 
 ## 🛠️ Sviluppo
 
+Serve solo Docker: il server gira nella stessa immagine della produzione, con il codice di `backend/` montato dentro.
+
 ```bash
-cd backend && npm install
-DB_PATH=./data/dev.db SESSION_SECRET=dev-dev-dev-dev-dev npm start   # http://localhost:3000
-npm test
+docker compose -f compose.dev.yml up --build -V      # http://localhost:3000 e https://localhost:3443; -V rinnova node_modules dopo cambi di dipendenze
+docker compose -f compose.dev.yml exec raptor npm test
+docker compose -f compose.dev.yml exec raptor openssl x509 -noout -fingerprint -sha256 -in /app/certs/server.crt   # impronta da accettare nell'app
 ```
+
+Salvando un file il server riparte da solo. In VS Code, F5 con «Attach (compose.dev.yml)» collega il debugger (porta 9229). Dall'emulatore Android il server è `https://10.0.2.2:3443`. DB e certificato di sviluppo stanno in `backend/data/` e `certs-dev/` (creati dal container, di root).
 
 - `backend/` server Node (Express + SQLite), API e scheduler dei promemoria push
 - `backend/public/` interfaccia web, la stessa copiata nell'app Android
