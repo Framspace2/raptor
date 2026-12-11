@@ -23,6 +23,14 @@
   // sotto SCATTO, perché un tocco un po' mosso non chiuda il foglio.
   const VELOCE = 0.5;
   const SCATTO = 24;
+  // Dito fermo da più di PAUSA ms prima del rilascio: la velocità dell'ultimo
+  // movimento è vecchia e non vale come scatto.
+  const PAUSA = 100;
+
+  // Velocità da usare al rilascio, a ms dall'ultimo movimento del dito.
+  function velocita(vy, ms) {
+    return ms > PAUSA ? 0 : vy;
+  }
 
   // stato: 'meta' | 'tutto' (com'è il foglio all'inizio del gesto)
   // origine: 'maniglia' | 'contenuto'
@@ -48,5 +56,5 @@
     return 'meta';
   }
 
-  return { esito, PRESA, SOGLIA, VELOCE, SCATTO };
+  return { esito, velocita, PRESA, SOGLIA, VELOCE, SCATTO, PAUSA };
 });

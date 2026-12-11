@@ -3,7 +3,7 @@
 // scorrimento del contenuto → nuovo stato, chiusura o scorrimento.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { esito, SOGLIA, SCATTO, VELOCE } = require('../public/js/gesto.js');
+const { esito, velocita, SOGLIA } = require('../public/js/gesto.js');
 
 const SU = -(SOGLIA + 20), GIU = SOGLIA + 20;
 const conMeta = (x) => esito({ meta: true, ...x });
@@ -53,23 +53,25 @@ test('trascinamento corto: il foglio torna com\'era', () => {
 });
 
 test('uno scatto veloce vale anche se corto, ma non sotto SCATTO né al contrario', () => {
-  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: SCATTO, vy: VELOCE }), 'chiudi');
-  assert.strictEqual(conMeta({ stato: 'meta', origine: 'maniglia', dy: -SCATTO, vy: -VELOCE }), 'tutto');
-  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: SCATTO - 1, vy: 2 }), 'tutto');
-  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: SCATTO, vy: VELOCE - 0.01 }), 'tutto');
-  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: SOGLIA - 1, vy: -1 }), 'tutto');
+  // Valori letterali ai bordi (SCATTO 24 px, VELOCE 0,5 px/ms), dal contenuto in cima.
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'contenuto', dy: 24, vy: 0.5, scrollTop: 0 }), 'chiudi');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'contenuto', dy: 23, vy: 0.5, scrollTop: 0 }), 'tutto');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'contenuto', dy: 24, vy: 0.49, scrollTop: 0 }), 'tutto');
+  assert.strictEqual(conMeta({ stato: 'meta', origine: 'maniglia', dy: -24, vy: -0.5 }), 'tutto');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: 79, vy: -1 }), 'tutto');
 });
 
-test('metà: su corto dal contenuto resta a metà', () => {
-  assert.strictEqual(conMeta({ stato: 'meta', origine: 'contenuto', dy: -(SOGLIA - 1) }), 'meta');
-});
-
-test('scatto veloce giù dal contenuto in cima chiude', () => {
-  assert.strictEqual(conMeta({ stato: 'meta', origine: 'contenuto', dy: SCATTO, vy: VELOCE, scrollTop: 0 }), 'chiudi');
-  assert.strictEqual(esito({ stato: 'tutto', origine: 'contenuto', dy: SCATTO, vy: VELOCE, scrollTop: 0 }), 'chiudi');
+test('metà: su di 100 px dalla maniglia porta a tutto schermo', () => {
+  assert.strictEqual(conMeta({ stato: 'meta', origine: 'maniglia', dy: -100 }), 'tutto');
 });
 
 test('valori fissi in px, indipendenti dalle costanti', () => {
-  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: 100, vy: 0 }), 'chiudi');
-  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: 30, vy: 0 }), 'tutto');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: 80, vy: 0 }), 'chiudi');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: 79, vy: 0 }), 'tutto');
+});
+
+test('velocità: dopo una pausa oltre PAUSA il dito è fermo', () => {
+  assert.strictEqual(velocita(0.8, 100), 0.8);
+  assert.strictEqual(velocita(0.8, 101), 0);
+  assert.strictEqual(velocita(-0.8, 150), 0);
 });

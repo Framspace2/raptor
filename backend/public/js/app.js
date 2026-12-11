@@ -2211,8 +2211,9 @@
   // metà schermo (arriva col Foglio del task, #97): tirati giù si chiudono.
   const G = window.RaptorGesto;
   // Foglio dal basso con la maniglia: stessa soglia del CSS (app.css,
-  // @media (min-width: 700px) → finestra centrata e .grab nascosta).
-  const foglioBasso = matchMedia('(max-width: 699px)');
+  // @media (min-width: 700px) → finestra centrata e .grab nascosta): la
+  // negazione esatta di quella regola, senza ripetere 699 a mano.
+  const foglioBasso = matchMedia('not all and (min-width: 700px)');
   for (const dlg of [sheet, side]) {
     let d = null;
     dlg.addEventListener('touchstart', (e) => {
@@ -2227,7 +2228,7 @@
       const t = e.touches[0];
       d = { x0: t.clientX, y0: t.clientY, y: t.clientY, ts: e.timeStamp, dy: 0, vy: 0, preso: false, scrollTop,
         origine: e.target.closest('.grab') ? 'maniglia' : 'contenuto',
-        campo: !e.target.closest('.grab') && !!e.target.closest('input, textarea, [contenteditable]') };
+        campo: !e.target.closest('.grab') && !!e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') };
     }, { passive: true });
     dlg.addEventListener('touchmove', (e) => {
       if (!d) return;
@@ -2252,8 +2253,7 @@
       const g = d;
       d = null;
       if (!g?.preso) return;
-      // Dito fermo da più di ~100 ms: la velocità dell'ultimo movimento è vecchia.
-      if (e.timeStamp - g.ts > 100) g.vy = 0;
+      g.vy = G.velocita(g.vy, e.timeStamp - g.ts);
       if (e.type === 'touchend' && G.esito({ stato: 'tutto', origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop }) === 'chiudi') dlg.close();
       dlg.style.transition = '';
       dlg.style.transform = '';
