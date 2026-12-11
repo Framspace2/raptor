@@ -2205,6 +2205,52 @@
   side.addEventListener('click', (e) => { if (e.target === side || e.target.closest('[data-side-close]')) side.close(); });
   const head = (title) => `<div class="grab"></div><div class="sheetHead"><h2 id="sideSheetTitle">${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
 
+  // Gesto dei fogli dal basso, solo nell'app sotto i 1280px (#91): il foglio
+  // segue il dito e al rilascio decide RaptorGesto. Chiudere col gesto è
+  // close(), come la X, Indietro e il tocco fuori. Nessun foglio ha ancora la
+  // metà schermo (arriva col Foglio del task, #97): tirati giù si chiudono.
+  const G = window.RaptorGesto;
+  for (const dlg of [sheet, side]) {
+    let d = null;
+    dlg.addEventListener('touchstart', (e) => {
+      d = null;
+      if (!S.isApp || desk() || e.touches.length !== 1) return;
+      // Il contenuto è in cima se lo sono il foglio e ogni parte che scorre sotto il dito.
+      let scrollTop = 0;
+      for (let el = e.target; el; el = el === dlg ? null : el.parentElement) scrollTop += el.scrollTop;
+      const t = e.touches[0];
+      d = { x0: t.clientX, y0: t.clientY, y: t.clientY, ts: e.timeStamp, dy: 0, vy: 0, preso: false, scrollTop,
+        origine: e.target.closest('.grab') ? 'maniglia' : 'contenuto' };
+    }, { passive: true });
+    dlg.addEventListener('touchmove', (e) => {
+      if (!d) return;
+      const t = e.touches[0];
+      const dx = t.clientX - d.x0, dy = t.clientY - d.y0;
+      if (!d.preso) {
+        if (Math.abs(dx) < G.PRESA && Math.abs(dy) < G.PRESA) return;
+        // In orizzontale (file di chip) o se il gesto è del contenuto, il foglio non si muove.
+        if (Math.abs(dx) > Math.abs(dy) || G.esito({ stato: 'tutto', origine: d.origine, dy, scrollTop: d.scrollTop }) === 'scorri') { d = null; return; }
+        d.preso = true;
+        dlg.style.transition = 'none';
+      }
+      e.preventDefault();
+      if (e.timeStamp > d.ts) d.vy = (t.clientY - d.y) / (e.timeStamp - d.ts);
+      d.y = t.clientY; d.ts = e.timeStamp; d.dy = dy;
+      dlg.style.transform = `translateY(${Math.max(0, dy)}px)`;
+    }, { passive: false });
+    // Al rilascio l'esito; un gesto interrotto dal sistema riporta il foglio com'era.
+    const end = (e) => {
+      const g = d;
+      d = null;
+      if (!g?.preso) return;
+      if (e.type === 'touchend' && G.esito({ stato: 'tutto', origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop }) === 'chiudi') dlg.close();
+      dlg.style.transition = '';
+      dlg.style.transform = '';
+    };
+    dlg.addEventListener('touchend', end);
+    dlg.addEventListener('touchcancel', end);
+  }
+
   const SWATCHES = ['#2f6f9f', '#5b8c5a', '#b15a3c', '#6b4f9c', '#d98c00', '#c0392b', '#0f766e', '#6b7280'];
   function openProjects() {
     const body = $('#sideBody');
