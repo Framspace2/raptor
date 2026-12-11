@@ -3,7 +3,7 @@
 // scorrimento del contenuto → nuovo stato, chiusura o scorrimento.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { esito, velocita, SOGLIA } = require('../public/js/gesto.js');
+const { esito, velocita, tiraGiu, SOGLIA } = require('../public/js/gesto.js');
 
 const SU = -(SOGLIA + 20), GIU = SOGLIA + 20;
 const conMeta = (x) => esito({ meta: true, ...x });
@@ -74,4 +74,24 @@ test('velocità: dopo una pausa oltre PAUSA il dito è fermo', () => {
   assert.strictEqual(velocita(0.8, 100), 0.8);
   assert.strictEqual(velocita(0.8, 101), 0);
   assert.strictEqual(velocita(-0.8, 150), 0);
+});
+
+// Tira giù per sincronizzare (#93): valori letterali, soglia 70 px, presa 8 px.
+test('tira giù dalla cima: sincronizza da 70 px, sotto tira', () => {
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 0, dy: 70 }), 'sincronizza');
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 10, dy: 200 }), 'sincronizza');
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 0, dy: 69 }), 'tira');
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 0, dy: 8 }), 'tira');
+});
+
+test('tira giù: prima di 8 px il dito non ha scelto', () => {
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 0, dy: 7 }), 'presto');
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: -7, dy: 7 }), 'presto');
+});
+
+test('tira giù: contenuto scorso, verso l\'alto o in orizzontale non è un tira giù', () => {
+  assert.strictEqual(tiraGiu({ scrollTop: 1, dx: 0, dy: 120 }), 'no');
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 0, dy: -120 }), 'no');
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 40, dy: 30 }), 'no');
+  assert.strictEqual(tiraGiu({ scrollTop: 0, dx: -90, dy: 80 }), 'no');
 });

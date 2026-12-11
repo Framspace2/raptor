@@ -1092,3 +1092,20 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .clear{ padding: 16px; }
   html.app .top{ padding-bottom: 12px; }
 }
+
+/* Intestazione delle liste e tira giù nell'app (#93, T6 #44): a destra del
+   titolo Vista e ⋯; l'indicatore della sincronizzazione scende dall'alto
+   della lista mentre la si tira e gira finché la sincronizzazione finisce. */
+@media (max-width: 1279px){
+  html.app .hActs{ display: flex; align-items: flex-end; gap: 8px; flex: none; }
+  html.app .top .hActs .seg.mini{ margin: 0; }
+  html.app .hRow.acapo{ flex-wrap: wrap; row-gap: 8px; }
+  html.app .hRow.acapo h1{ flex: none; }
+  html.app .hRow.acapo .hActs{ margin-left: auto; }
+  html.app .pull{ position: fixed; left: calc(50% - 20px); z-index: 30; width: 40px; height: 40px; margin-top: -44px; border-radius: 50%; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
+  html.app .pull[hidden]{ display: none; }
+  html.app .pull.pronto, html.app .pull.gira{ color: var(--accent); }
+  html.app .pull.gira svg.i{ animation: pullGira .8s linear infinite; }
+}
+@keyframes pullGira{ to{ transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce){ html.app .pull.gira svg.i{ animation-duration: 2.4s; } }

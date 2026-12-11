@@ -56,5 +56,20 @@
     return 'meta';
   }
 
-  return { esito, velocita, PRESA, SOGLIA, VELOCE, SCATTO, PAUSA };
+  // Tira giù per sincronizzare (#93, T6 #44): una lista o Naviga trascinata
+  // verso il basso di almeno TIRA px, partendo col contenuto in cima.
+  const TIRA = 70;
+  // scrollTop: scorrimento del contenuto all'inizio del gesto
+  // dx, dy: spostamento dall'inizio, dy positivo verso il basso
+  // Esito: 'presto' (il dito non ha ancora scelto una direzione), 'no' (il
+  // gesto non è un tira giù: scorrimento, swipe orizzontale, verso l'alto),
+  // 'tira' (sotto la soglia), 'sincronizza' (oltre la soglia).
+  function tiraGiu({ scrollTop = 0, dx = 0, dy = 0 }) {
+    if (scrollTop > 0) return 'no';
+    if (Math.abs(dx) < PRESA && Math.abs(dy) < PRESA) return 'presto';
+    if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) return 'no';
+    return dy >= TIRA ? 'sincronizza' : 'tira';
+  }
+
+  return { esito, velocita, tiraGiu, PRESA, SOGLIA, VELOCE, SCATTO, PAUSA, TIRA };
 });

@@ -47,6 +47,7 @@
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
     more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+    view: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
     bolt: '<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H13z"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -980,16 +981,23 @@
   });
 
   // ── Intestazione ────────────────────────────────────────────
+  // Nell'app (#93, T6 #44) a destra del titolo: Vista (nel progetto) e ⋯,
+  // che aprono un foglio dal basso (data-act viewMenu e listMenu).
+  const PROJ_VIEWS = [['list', 'Elenco'], ['kanban', 'Kanban'], ['gantt', 'Gantt']];
+  const viewBtn = () => `<button class="iconBtn" data-act="viewMenu" aria-label="Vista: ${PROJ_VIEWS.find(([v]) => v === ui.projView)?.[1] || 'Elenco'}">${ic('view')}</button>`;
+  const moreBtn = () => `<button class="iconBtn" data-act="listMenu" aria-label="Altre azioni">${ic('more')}</button>`;
   function headHtml() {
     const seg = (act, items, cur) => `<div class="seg mini" role="group" aria-label="Vista">${items.map(([v, l]) => `<button data-${act}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
     if (ui.tab === 'progetto') {
       const p = currentProject();
       const mom = p.parent_id && S.project(p.parent_id);
       const kids = S.projects().filter((x) => x.parent_id === p.id);
+      const people = p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : '';
+      const swim = ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : '';
       return `${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
-        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : ''}</div>
+        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${appNav() ? `<div class="hActs">${people}${viewBtn()}${moreBtn()}</div>` : people}</div>
         ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
-        <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : ''}</div>`;
+        ${appNav() ? (swim ? `<div class="hRow2">${swim}</div>` : '') : `<div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${swim}</div>`}`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
     let right = '';
@@ -998,7 +1006,9 @@
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     const d = ui.tab === 'oggi' && !desk() ? today() : null;
     if (d && d.late.length + d.todayAll.length) right = residentHtml();
-    let h = `<div class="hRow"><h1>${heading}</h1>${right}</div>`;
+    if (appNav() && (ui.tab === 'oggi' || ui.tab === 'prossimi')) right = `<div class="hActs">${right}${moreBtn()}</div>`;
+    // In Prossimi titolo, Settimana/Mese e ⋯ non stanno su una riga: Settimana/Mese e ⋯ vanno a capo.
+    let h = `<div class="hRow${appNav() && ui.tab === 'prossimi' ? ' acapo' : ''}"><h1>${heading}</h1>${right}</div>`;
     if (d) h += progressHtml(d);
     if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
@@ -1032,8 +1042,10 @@
   // Durante uno swipe o un trascinamento non si ridisegna (una sincronizzazione
   // in arrivo toglierebbe la riga dal dito): lo si fa appena finito.
   let renderLater = false;
+  // Lista tirata giù per sincronizzare (#93): neanche allora si ridisegna.
+  const tira = { on: false };
   function render() {
-    if ((sw.row && sw.on) || drag.active || gd.on) { renderLater = true; return; }
+    if ((sw.row && sw.on) || drag.active || gd.on || tira.on) { renderLater = true; return; }
     renderLater = false;
     kidIndex = null;
     evCache = new Map();
@@ -1089,6 +1101,7 @@
     return 'Notification' in window && Notification.permission === 'default';
   }
 
+  function setProjView(v) { ui.projView = v; save('raptor.projView', v); render(); }
   function go(tab, extra = {}) {
     sel.clear();
     Object.assign(ui, { tab, showDone: false }, extra);
@@ -1133,7 +1146,7 @@
     if (t.dataset.day) { ui.sel = ui.sel === t.dataset.day ? null : t.dataset.day; const d = M.parseYmd(t.dataset.day); if (ui.cal === 'month') ui.month = { y: d.getFullYear(), m: d.getMonth() }; return render(); }
     if (t.dataset.goday) { const d = M.parseYmd(t.dataset.goday); return go('prossimi', { sel: t.dataset.goday, month: { y: d.getFullYear(), m: d.getMonth() } }); }
     if (t.dataset.cal) { ui.cal = t.dataset.cal; save('raptor.cal', ui.cal); if (ui.cal === 'week' && ui.sel && (ui.sel <= M.today() || ui.sel > M.addDays(M.today(), 7))) ui.sel = null; return render(); }
-    if (t.dataset.projview) { ui.projView = t.dataset.projview; save('raptor.projView', ui.projView); return render(); }
+    if (t.dataset.projview) return setProjView(t.dataset.projview);
     if (t.dataset.newCol) {
       const c = B.cols(S.project(ui.project)).find((x) => x.id === t.dataset.newCol);
       const lane = Number(t.dataset.newLane);
@@ -1159,6 +1172,8 @@
     if (a === 'tips') openTips();
     if (a === 'projects') openProjects();
     if (a === 'cmd') openCmd();
+    if (a === 'listMenu') pickSheet('Altre azioni', [{ label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore }]);
+    if (a === 'viewMenu') pickSheet('Vista', PROJ_VIEWS.map(([v, l]) => ({ label: l, sub: ui.projView === v ? 'In uso' : '', run: () => setProjView(v) })));
     if (a === 'settings') openSettings();
     if (a === 'search') $('#btnSearch').click();
     if (a === 'conflicts') openConflicts();
@@ -2368,6 +2383,71 @@
     };
     dlg.addEventListener('touchend', end);
     dlg.addEventListener('touchcancel', end);
+  }
+
+  // Tira giù per sincronizzare, solo nell'app sotto i 1280px (#93, T6 #44):
+  // una lista o Naviga, col contenuto in cima, tirata giù oltre la soglia di
+  // RaptorGesto.tiraGiu avvia S.sync(), come «Sincronizza ora». Lo swipe delle
+  // righe, la pressione lunga e il Gantt hanno la precedenza. Senza server il
+  // gesto si segue senza indicatore e, oltre la soglia, al rilascio compare
+  // l'avviso «Nessun server collegato» con l'azione che apre le Impostazioni.
+  const pull = document.createElement('div');
+  pull.className = 'pull';
+  pull.hidden = true;
+  pull.innerHTML = `${ic('repeat')}<span class="sr" role="status"></span>`;
+  document.body.appendChild(pull);
+  {
+    const mainEl = $('#main');
+    let p = null, syncing = false;
+    const hide = () => { pull.hidden = true; pull.className = 'pull'; pull.style.transform = pull.style.opacity = ''; };
+    mainEl.addEventListener('touchstart', (e) => {
+      p = null;
+      // Un gesto rimasto senza rilascio non blocca il disegno della lista.
+      if (tira.on) { tira.on = false; hide(); if (renderLater) render(); }
+      if (!appNav() || syncing || e.touches.length !== 1) return;
+      // In cima se lo sono la lista e ogni parte che scorre sotto il dito.
+      let scrollTop = 0;
+      for (let el = e.target; el; el = el === mainEl ? null : el.parentElement) scrollTop += el.scrollTop;
+      const t = e.touches[0];
+      p = { x0: t.clientX, y0: t.clientY, scrollTop, preso: false, esito: 'presto' };
+    }, { passive: true });
+    mainEl.addEventListener('touchmove', (e) => {
+      if (!p) return;
+      if (drag.active || (sw.row && sw.on) || gd.on) { p = null; tira.on = false; return hide(); }
+      const t = e.touches[0];
+      const dy = t.clientY - p.y0;
+      p.esito = G.tiraGiu({ scrollTop: p.scrollTop, dx: t.clientX - p.x0, dy });
+      if (!p.preso) {
+        if (p.esito === 'presto') return;
+        if (p.esito === 'no') { p = null; return; }
+        p.preso = tira.on = true;
+        if (S.hasServer()) {
+          pull.style.top = mainEl.getBoundingClientRect().top + 'px';
+          pull.hidden = false;
+        }
+      }
+      if (!S.hasServer()) return;
+      const k = Math.max(0, Math.min(dy, G.TIRA)) / G.TIRA;
+      pull.classList.toggle('pronto', p.esito === 'sincronizza');
+      pull.style.opacity = p.esito === 'no' ? '0' : '';
+      pull.style.transform = `translateY(${k * 56}px) rotate(${k * 270}deg)`;
+    }, { passive: true });
+    const end = async (e) => {
+      const g = p;
+      p = null;
+      if (!g?.preso) return;
+      tira.on = false;
+      if (renderLater) render();
+      if (e.type !== 'touchend' || g.esito !== 'sincronizza') return hide();
+      if (!S.hasServer()) return toast('Nessun server collegato', 'Impostazioni', openSettings);
+      syncing = true;
+      pull.className = 'pull gira';
+      pull.style.transform = 'translateY(56px)';
+      $('.sr', pull).textContent = 'Sincronizzo…';
+      try { await S.sync(); } finally { syncing = false; $('.sr', pull).textContent = ''; hide(); }
+    };
+    mainEl.addEventListener('touchend', end);
+    mainEl.addEventListener('touchcancel', end);
   }
 
   const SWATCHES = ['#2f6f9f', '#5b8c5a', '#b15a3c', '#6b4f9c', '#d98c00', '#c0392b', '#0f766e', '#6b7280'];
@@ -3735,6 +3815,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // una volta o si modificano quelli esistenti come testo (vedi bulk.js).
   const BK = window.RaptorBulk;
   const visibleTasks = () => [...new Set($$('#main [data-open]').map((el) => el.dataset.open))].map((id) => S.task(id)).filter((t) => t && !t.deleted);
+  // «Modifica come testo» e «Seleziona più task»: dalla Barra comandi e dal ⋯ delle liste dell'app (#93).
+  function editAsText() { openBulk({ tasks: visibleTasks() }); }
+  function selectMore() { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); }
   const withChildren = (list) => { const out = [...list]; for (const t of list) for (const c of S.children(t.id)) if (!out.includes(c)) out.push(c); return out; };
   function openBulk(opts = {}) {
     const body = $('#sideBody');
@@ -4148,11 +4231,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Vai a Prossimi', hint: '2', icon: 'cal', run: () => go('prossimi') },
       appNav() ? { label: 'Vai a Naviga', hint: '3', icon: 'folder', run: () => go('naviga') } : { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
       ...S.projects().map((p) => ({ label: `Apri ${p.name}`, dot: p.color, run: () => go('progetto', { project: p.id }) })),
-      { label: 'Seleziona più task', icon: 'subs', run: () => { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); } },
+      { label: 'Seleziona più task', icon: 'subs', run: selectMore },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
       { label: 'La tua settimana', hint: 'S', icon: 'chart', run: openStats },
       { label: 'Scrivi in blocco: più task, uno per riga', icon: 'notes', run: () => openBulk() },
-      { label: 'Modifica come testo i task di questa vista', hint: 'T', icon: 'notes', run: () => openBulk({ tasks: visibleTasks() }) },
+      { label: 'Modifica come testo i task di questa vista', hint: 'T', icon: 'notes', run: editAsText },
       { label: 'Registro attività', icon: 'clock', run: () => openActivity() },
       ...(shared() || appNav() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
       { label: 'Impostazioni', icon: 'cog', run: openSettings },
