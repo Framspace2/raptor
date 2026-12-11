@@ -1041,3 +1041,50 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .navItem .n{ color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
   html.app .navItem:active{ background: var(--state-bg); }
 }
+
+/* Riga del task nell'app (#95, variante B di T7 #45): spunta quadrata col
+   colore della priorità; riga 2 su una linea con i dati a sinistra e il
+   progetto o il padre a destra; riga 3 con etichette grigie e assegnati. */
+@media (max-width: 1279px){
+  html.app .check.sq span{ border-color: var(--text-muted); }
+  html.app .check.sq[aria-pressed="true"] span{ background: var(--text-muted); }
+  html.app .check.sq.pr1 span{ border-color: #d64545; background: rgb(214 69 69 / .12); }
+  html.app .check.sq.pr2 span{ border-color: #d98c00; background: rgb(217 140 0 / .12); }
+  html.app .check.sq.pr3 span{ border-color: #2f6f9f; background: rgb(47 111 159 / .12); }
+  html.app .check.sq.pr1[aria-pressed="true"] span{ background: #d64545; }
+  html.app .check.sq.pr2[aria-pressed="true"] span{ background: #d98c00; }
+  html.app .check.sq.pr3[aria-pressed="true"] span{ background: #2f6f9f; }
+  /* Niente tagli: se sinistra e destra non stanno su una riga, la destra
+     scende su una riga sua allineata a destra; se la sola sinistra è più
+     larga della riga va a capo tra un pezzo e l'altro, mai dentro un pezzo.
+     Il nome del progetto o del padre più lungo della riga finisce coi puntini. */
+  html.app .meta.l2{ flex-wrap: wrap; gap: 2px 8px; }
+  html.app .meta.l2 .sx{ display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; white-space: nowrap; }
+  html.app .meta.l2 .sx > span{ display: inline-flex; align-items: center; gap: 3px; flex: none; }
+  html.app .meta.l2 .sx > .blk{ flex: 0 1 auto; }
+  html.app .meta.l2 .dx{ margin-left: auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.app .meta.l2 .dx .par{ display: inline; }
+  html.app .meta.l2 .dx .par svg.i{ vertical-align: -3px; margin-right: 3px; }
+  html.app .meta.l2 svg.i{ width: 14px; height: 14px; }
+  html.app .meta .dt.today{ color: var(--success); }
+  html.app .meta .dt.tomorrow{ color: var(--warn); }
+  html.app .meta .dt.late{ color: var(--danger); font-weight: 700; }
+  html.app .meta.l3{ font-size: 12px; }
+  html.app .meta.l3 .tlab::before{ display: none; }
+}
+
+/* Densità dell'app (#95, variante D di T13 #87): l'aspetto di oggi con
+   righe, sezioni e schede più strette. */
+@media (max-width: 1279px){
+  html.app .list{ gap: 14px; }
+  html.app .rows{ gap: 5px; }
+  html.app .row{ min-height: 52px; }
+  html.app .row .open{ padding: 8px 0; }
+  html.app .secTitle{ margin-bottom: 6px; }
+  html.app .pcard{ padding: 12px 12px 12px 18px; }
+  html.app .list:has(> .pcard){ gap: 6px; }
+  html.app .projAdd{ margin-top: 8px; }
+  html.app .hero .open{ padding: 10px 6px 10px 16px; }
+  html.app .clear{ padding: 16px; }
+  html.app .top{ padding-bottom: 12px; }
+}

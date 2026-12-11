@@ -22,9 +22,9 @@
   };
 
   const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
-  const MESI_B = MESI.map((m) => m.slice(0, 3));
+  const MESI_B = M.MESI_B;
   const GIORNI = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
-  const GIORNI_B = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+  const GIORNI_B = M.GIORNI_B;
   const STATUS = { todo: 'Da fare', doing: 'In corso', done: 'Fatto' };
   const NO_PROJECT = '#8a93a0';
 
@@ -106,17 +106,7 @@
 
   // ── Utilità sulle date ──────────────────────────────────────
   const pad = (n) => String(n).padStart(2, '0');
-  const nowHm = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
-  function relDate(s) {
-    const t = M.today();
-    if (s === t) return 'Oggi';
-    if (s === M.addDays(t, 1)) return 'Domani';
-    if (s === M.addDays(t, -1)) return 'Ieri';
-    const d = M.parseYmd(s);
-    const diff = Math.round((d - M.parseYmd(t)) / 86400000);
-    if (diff > 1 && diff < 7) return GIORNI_B[d.getDay()] + ' ' + d.getDate();
-    return `${d.getDate()} ${MESI_B[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''}`;
-  }
+  const relDate = (s) => M.relDate(s);
   const longDate = (s) => { const d = M.parseYmd(s); return `${GIORNI[d.getDay()]} ${d.getDate()} ${MESI[d.getMonth()]}`; };
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   function until(hm) {
@@ -159,8 +149,7 @@
     const L = 0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4);
     return 1.05 / (L + 0.05) >= (L + 0.05) / 0.0603 ? 'onDark' : 'onLight';
   };
-  // In ritardo: scaduto ieri o prima, oppure oggi con l'ora già passata.
-  const isLate = (t) => t.status !== 'done' && !!t.due_date && (t.due_date < M.today() || (t.due_date === M.today() && !!t.due_time && t.due_time < nowHm()));
+  const isLate = (t) => M.isLate(t);
   // Scadenza (entro quando): «late» se passata, «soon» se mancano 3 giorni o meno.
   function dlState(t) {
     if (!t.deadline || t.status === 'done') return '';
@@ -240,34 +229,54 @@
   }
 
   // ── Pezzi di markup ─────────────────────────────────────────
-  function metaHtml(t, { date = true, project = true, time = true } = {}) {
+  // riga: la riga del task nell'app sotto i 1280px (variante B di T7, #45):
+  // riga 2 con data, ricorrenza, sveglia, notifica, scadenza, sottotask, luogo
+  // (solo l'icona) e blocco a sinistra e il progetto o il padre a destra;
+  // riga 3 con etichette e assegnati. Niente priorità (la dice la spunta),
+  // note, tempo lavorato e nome del luogo.
+  function metaHtml(t, { date = true, project = true, time = true, riga = false } = {}) {
     const late = isLate(t);
+    const done = t.status === 'done';
     const p = S.project(t.project_id);
-    const parts = [];
-    if (t.priority && t.status !== 'done') parts.push(`<span class="prio p${t.priority}"><i class="flag p${t.priority}"></i>${esc(M.PRIORITY_LABEL[t.priority])}<span class="sr"> priorità</span></span>`);
     const bl = blockedBy(t);
-    if (bl.length) parts.push(`<span class="blk" title="Aspetta: ${esc(bl.map((b) => b.title).join(', '))}">${ic('lock')}<span class="bt">Dopo ${esc(bl[0].title || 'Senza titolo')}</span>${bl.length > 1 ? ' +' + (bl.length - 1) : ''}</span>`);
+    const blk = bl.length ? `<span class="blk" title="Aspetta: ${esc(bl.map((b) => b.title).join(', '))}">${ic('lock')}<span class="bt">Dopo ${esc(bl[0].title || 'Senza titolo')}</span>${bl.length > 1 ? ' +' + (bl.length - 1) : ''}</span>` : '';
+    const dl = dlState(t);
+    const par = project ? S.parent(t) : null;
+    let dove = par ? `<span class="par">${ic('sub')}${esc(par.title || 'Senza titolo')}</span>`
+      : project && p ? `<span><i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}</span>` : '';
+    const kids = kidsOf(t.id);
+    const fatti = kids.filter((k) => k.status === 'done').length;
+    const sub = kids.length ? `<span class="kids ${fatti === kids.length ? 'all' : ''}">${ic('subs')}${fatti}/${kids.length}<span class="sr"> sottotask fatti</span></span>` : '';
+    const rip = M.isRepeat(t.repeat) ? `<span title="${esc(M.repeatLabel(t.repeat))}">${ic('repeat')}<span class="sr">${esc(M.repeatLabel(t.repeat))}</span></span>` : '';
+    const al = !done && t.remind === 'alarm' ? `<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>` : '';
+    const nt = !done && t.remind === 'notify' ? `<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>` : '';
+    const posto = t.place && !done ? `${t.place.on === 'leave' ? 'Uscendo da' : 'Arrivando a'} ${t.place.name}` : '';
+    const labs = (t.labels || []).slice(0, 4).map((l) => `<span class="tlab" style="--lc:${esc(labelColor(l))}">${esc(l)}</span>`).join('');
+    const who = whoHtml(t);
+    if (riga) {
+      const d = M.dataRiga(t, { giorno: !date ? t.due_date : ui.tab === 'oggi' ? M.today() : null });
+      const quando = d ? `<span class="dt ${d.tono}">${ic(d.soloOra ? 'clock' : 'cal')}${esc(d.testo)}</span>` : '';
+      const scad = dl ? `<span class="dl ${dl}" title="Scadenza ${esc(longDate(t.deadline))}">${ic('flag')}${esc(relDate(t.deadline))}</span>` : '';
+      const luogo = posto ? `<span title="${esc(posto)}">${ic('pin')}<span class="sr">${esc(posto)}</span></span>` : '';
+      const sx = quando + rip + al + nt + scad + sub + luogo + blk;
+      // Senza progetto, a destra «In arrivo» come in Todoist; non dove il
+      // progetto è nascosto (project: false), come nella vista del progetto.
+      if (!dove && project && !p) dove = `<span><i class="pdot" style="background:${NO_PROJECT}"></i>${esc(noProjectName('Senza progetto'))}</span>`;
+      return (sx || dove ? `<span class="meta l2"><span class="sx">${sx}</span>${dove ? `<span class="dx">${dove}</span>` : ''}</span>` : '')
+        + (labs || who ? `<span class="meta l3">${labs}${who}</span>` : '');
+    }
+    const parts = [];
+    if (t.priority && !done) parts.push(`<span class="prio p${t.priority}"><i class="flag p${t.priority}"></i>${esc(M.PRIORITY_LABEL[t.priority])}<span class="sr"> priorità</span></span>`);
+    parts.push(blk);
     if (date && t.due_date) parts.push(`<span class="${late ? 'late' : ''}">${esc(relDate(t.due_date))}${t.due_time ? ' ' + esc(t.due_time) : ''}</span>`);
     else if (!date && time && t.due_time) parts.push(`<span class="tm ${late ? 'late' : ''}">${esc(t.due_time)}</span>`);
-    const dl = dlState(t);
     if (dl) parts.push(`<span class="dl ${dl}" title="Scadenza ${esc(longDate(t.deadline))}">${ic('flag')}entro ${esc(relDate(t.deadline).toLowerCase())}</span>`);
-    const par = project ? S.parent(t) : null;
-    if (par) parts.push(`<span class="par">${ic('sub')}${esc(par.title || 'Senza titolo')}</span>`);
-    else if (project && p) parts.push(`<span><i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}</span>`);
-    const kids = kidsOf(t.id);
-    if (kids.length) {
-      const d = kids.filter((k) => k.status === 'done').length;
-      parts.push(`<span class="kids ${d === kids.length ? 'all' : ''}">${ic('subs')}${d}/${kids.length}<span class="sr"> sottotask fatti</span></span>`);
-    }
-    if (M.isRepeat(t.repeat)) parts.push(`<span title="${esc(M.repeatLabel(t.repeat))}">${ic('repeat')}<span class="sr">${esc(M.repeatLabel(t.repeat))}</span></span>`);
-    if (t.place && t.status !== 'done') parts.push(`<span title="${t.place.on === 'leave' ? 'Uscendo da' : 'Arrivando a'} ${esc(t.place.name)}">${ic('pin')}${esc(t.place.name)}</span>`);
+    parts.push(dove, sub, rip);
+    if (posto) parts.push(`<span title="${esc(posto)}">${ic('pin')}${esc(t.place.name)}</span>`);
     if (t.time_spent >= 60) parts.push(`<span title="Tempo lavorato">${ic('timer')}${esc(spent(t.time_spent))}</span>`);
-    if (t.status !== 'done' && t.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
-    if (t.status !== 'done' && t.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
+    parts.push(al, nt);
     if (t.notes) parts.push(`<span title="Ha delle note">${ic('notes')}<span class="sr">Note</span></span>`);
-    for (const l of (t.labels || []).slice(0, 4)) parts.push(`<span class="tlab" style="--lc:${esc(labelColor(l))}">${esc(l)}</span>`);
-    const who = whoHtml(t);
-    if (who) parts.push(who);
+    parts.push(labs, who);
     return `<span class="meta">${parts.join('')}</span>`;
   }
   // Priorità: un bordo colorato a sinistra (rosso alta, ambra media, blu bassa).
@@ -281,11 +290,19 @@
     const l = k === 'today' ? 'Fai oggi' : 'Rimanda a domani';
     return `<button class="qk" data-quick="${k}:${t.id}" aria-label="${l}: ${esc(t.title)}" title="${l}">${ic(k === 'today' ? 'sun' : 'later')}</button>`;
   }
+  // Spunta del task. Nell'app sotto i 1280px è un quadrato col colore della
+  // priorità (rosso alta, ambra media, blu bassa, fondo tenue; grigio senza):
+  // classi «sq» e «prN», disegnate solo sotto html.app (T7, #45). Fuori
+  // dall'app resta col colore del progetto. La usa anche il Foglio del task (#97).
+  function spunta(t) {
+    const done = t.status === 'done';
+    return `<button class="check sq${t.priority ? ' pr' + t.priority : ''}" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}">${checkSvg}</button>`;
+  }
   function rowHtml(t, opts) {
     const done = t.status === 'done';
     return `<div class="row ${done ? 'done' : ''} ${prioCls(t)}" style="--c:${esc(color(t))}">
-      <button class="check" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}">${checkSvg}</button>
-      <button class="open" data-open="${t.id}" data-drag="${t.id}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, opts)}</button>${quickBtn(t, opts)}
+      ${spunta(t)}
+      <button class="open" data-open="${t.id}" data-drag="${t.id}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { ...opts, riga: appNav() })}</button>${quickBtn(t, opts)}
     </div>`;
   }
   const section = (label, items, opts = {}) => items.length ? `<section>
