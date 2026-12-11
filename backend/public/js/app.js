@@ -2473,7 +2473,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <div class="btns"><button type="button" class="btn" data-tback="1">Indietro</button><button class="btn primary" type="submit">Crea il progetto</button></div>
         </form>` : all().map((x) => `<div class="setRow tplRow"><button type="button" class="txt grow" data-tpick="${esc(x.key)}"><b><i class="pdot" style="background:${esc(x.data.color)}"></i>${esc(x.data.name)}</b><small>${esc(x.kind)} · ${x.data.tasks.length} task${x.data.description ? ' · ' + esc(x.data.description) : ''}</small></button>
           ${x.mine ? `<button class="iconBtn" data-tdel="${x.id}" aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
-        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: Impostazioni › Progetti, il pulsante con i due fogli accanto al progetto.' : ''}</p><button class="btn" data-back="1">Indietro</button>`}
+        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: Impostazioni › Progetti, il pulsante con i due fogli accanto al progetto.' : ''}</p><button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button>`}
       </div>`;
       $('#tplForm', body)?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -3847,7 +3847,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Carico di lavoro: per ogni persona dei progetti condivisi, i task aperti
   // assegnati (in ritardo, oggi, entro 7 giorni, più avanti o senza data).
   // Solo i task che vedo io; un progetto (con i sottoprogetti) per filtrare.
-  function openWorkload(pid = null, back = openSettings) {
+  function openWorkload(pid = null, back = appNav() ? null : openSettings) {
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null;
     let open = null;
@@ -4092,7 +4092,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (k === 'today') return bulk('per oggi', (t) => setDue(t, M.today()));
     if (k === 'tomorrow') return bulk('a domani', (t) => setDue(t, M.addDays(M.today(), 1)));
     if (k === 'date') return pickSheet('Data', dateOpts((d) => bulk(dateLabel(d), (t) => setDue(t, d))), (d) => bulk(dateLabel(d), (t) => setDue(t, d)));
-    if (k === 'project') return pickSheet('Sposta in', projOpts((p) => bulk(`in ${p.name}`, (t) => S.saveTask({ id: t.id, project_id: p.id }))));
+    if (k === 'project') return pickSheet('Sposta in', projOpts((p) => bulk(!p.id && appNav() ? 'spostati in In arrivo' : `in ${p.name}`, (t) => S.saveTask({ id: t.id, project_id: p.id }))));
     if (k === 'prio') return pickSheet('Priorità', prioOpts((n, l) => bulk(`priorità ${l.toLowerCase()}`, (t) => S.saveTask({ id: t.id, priority: n }))));
     if (k === 'delete') return bulk('eliminati', (t) => S.deleteTask(t.id));
     if (k === 'text') { const list = [...sel].map((id) => S.task(id)); clearSel(); return openBulk({ tasks: list }); }
