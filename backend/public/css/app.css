@@ -1000,7 +1000,8 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 /* Gesto dei fogli nell'app (#91): la maniglia si prende con un dito (zona di
    tocco più grande del disegno) e il foglio lasciato a metà torna al suo posto. */
 @media (max-width: 1279px){
-  html.app dialog.sheet{ transition: transform .2s ease; }
+  html.app dialog.sheet{ transition: transform .2s ease; overscroll-behavior-y: contain; }
   html.app dialog.sheet .grab{ position: relative; }
+  /* Zona di tocco: la maniglia è 40×5 px; 10 px sopra e 12 sotto (fino alla riga del titolo) e 60 px per lato la portano a circa 160×27 px, vicino al minimo di 48 px senza invadere il titolo. */
   html.app dialog.sheet .grab::before{ content: ''; position: absolute; inset: -10px -60px -12px; }
 }

@@ -2210,26 +2210,35 @@
   // close(), come la X, Indietro e il tocco fuori. Nessun foglio ha ancora la
   // metà schermo (arriva col Foglio del task, #97): tirati giù si chiudono.
   const G = window.RaptorGesto;
+  // Foglio dal basso con la maniglia: stessa soglia del CSS (app.css,
+  // @media (min-width: 700px) → finestra centrata e .grab nascosta).
+  const foglioBasso = matchMedia('(max-width: 699px)');
   for (const dlg of [sheet, side]) {
     let d = null;
     dlg.addEventListener('touchstart', (e) => {
       d = null;
-      if (!S.isApp || desk() || e.touches.length !== 1) return;
+      if (!S.isApp || desk() || !foglioBasso.matches || e.touches.length !== 1) return;
+      // Tocco sullo sfondo, fuori dal foglio: resta il tocco fuori.
+      const r = dlg.getBoundingClientRect(), p0 = e.touches[0];
+      if (e.target === dlg && (p0.clientX < r.left || p0.clientX > r.right || p0.clientY < r.top || p0.clientY > r.bottom)) return;
       // Il contenuto è in cima se lo sono il foglio e ogni parte che scorre sotto il dito.
       let scrollTop = 0;
       for (let el = e.target; el; el = el === dlg ? null : el.parentElement) scrollTop += el.scrollTop;
       const t = e.touches[0];
       d = { x0: t.clientX, y0: t.clientY, y: t.clientY, ts: e.timeStamp, dy: 0, vy: 0, preso: false, scrollTop,
-        origine: e.target.closest('.grab') ? 'maniglia' : 'contenuto' };
+        origine: e.target.closest('.grab') ? 'maniglia' : 'contenuto',
+        campo: !e.target.closest('.grab') && !!e.target.closest('input, textarea, [contenteditable]') };
     }, { passive: true });
     dlg.addEventListener('touchmove', (e) => {
       if (!d) return;
+      // Trascinamento a pressione lunga di un task in corso: il foglio resta al suo posto.
+      if (drag.active) { d = null; dlg.style.transition = ''; dlg.style.transform = ''; return; }
       const t = e.touches[0];
       const dx = t.clientX - d.x0, dy = t.clientY - d.y0;
       if (!d.preso) {
         if (Math.abs(dx) < G.PRESA && Math.abs(dy) < G.PRESA) return;
-        // In orizzontale (file di chip) o se il gesto è del contenuto, il foglio non si muove.
-        if (Math.abs(dx) > Math.abs(dy) || G.esito({ stato: 'tutto', origine: d.origine, dy, scrollTop: d.scrollTop }) === 'scorri') { d = null; return; }
+        // In orizzontale (file di chip), da un campo di testo o se il gesto è del contenuto, il foglio non si muove.
+        if (Math.abs(dx) > Math.abs(dy) || d.campo || G.esito({ stato: 'tutto', origine: d.origine, dy, scrollTop: d.scrollTop }) === 'scorri') { d = null; return; }
         d.preso = true;
         dlg.style.transition = 'none';
       }
@@ -2243,6 +2252,8 @@
       const g = d;
       d = null;
       if (!g?.preso) return;
+      // Dito fermo da più di ~100 ms: la velocità dell'ultimo movimento è vecchia.
+      if (e.timeStamp - g.ts > 100) g.vy = 0;
       if (e.type === 'touchend' && G.esito({ stato: 'tutto', origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop }) === 'chiudi') dlg.close();
       dlg.style.transition = '';
       dlg.style.transform = '';

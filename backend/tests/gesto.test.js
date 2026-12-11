@@ -59,3 +59,17 @@ test('uno scatto veloce vale anche se corto, ma non sotto SCATTO né al contrari
   assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: SCATTO, vy: VELOCE - 0.01 }), 'tutto');
   assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: SOGLIA - 1, vy: -1 }), 'tutto');
 });
+
+test('metà: su corto dal contenuto resta a metà', () => {
+  assert.strictEqual(conMeta({ stato: 'meta', origine: 'contenuto', dy: -(SOGLIA - 1) }), 'meta');
+});
+
+test('scatto veloce giù dal contenuto in cima chiude', () => {
+  assert.strictEqual(conMeta({ stato: 'meta', origine: 'contenuto', dy: SCATTO, vy: VELOCE, scrollTop: 0 }), 'chiudi');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'contenuto', dy: SCATTO, vy: VELOCE, scrollTop: 0 }), 'chiudi');
+});
+
+test('valori fissi in px, indipendenti dalle costanti', () => {
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: 100, vy: 0 }), 'chiudi');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'maniglia', dy: 30, vy: 0 }), 'tutto');
+});
