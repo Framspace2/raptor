@@ -20,12 +20,14 @@ Ogni schermata parte da una pagina appena caricata, fa un'azione e aspetta il su
 | `01-oggi` | scheda Oggi | titolo della vista «Oggi» |
 | `02-prossimi` | scheda Prossimi | titolo «Prossimi» |
 | `03-sveglie` | in Oggi, tocco su «Sveglia 07:00» (`data-act="alarms"`) | sotto 1280px titolo «Sveglie» (la scheda); da 1280px in su `#sideSheet` aperto col titolo «Sveglie» (da lì non c'è la scheda) |
-| `04-progetti` | scheda Progetti | titolo «Progetti» |
-| `05-progetto` | il progetto Casa | titolo «Casa» |
+| `04-progetti` | scheda Progetti; nella superficie `app` scheda Naviga | titolo «Progetti»; in `app` titolo «Naviga» |
+| `05-progetto` | il progetto Casa (in `app` da Naviga, «I miei progetti») | titolo «Casa» |
 | `06-aggiunta` | il + (`data-act="newTask"`) | `#taskSheet` aperto con `.isNew` |
 | `07-dettaglio` | tocco su «Rinnovare l'assicurazione auto» | `#taskSheet` aperto con `.isEdit` |
 | `08-ricerca` | lente, «bolletta» | nei risultati la bolletta e non il pane |
 | `09-impostazioni` | `data-act="settings"` | `#sideSheet` aperto col titolo «Impostazioni» |
+
+Nell'app sotto i 1280px Progetti non è più nella barra (#92): solo per la superficie `app` le schermate 04 e 05 passano da Naviga; le altre superfici fanno le stesse azioni di prima.
 
 Per Prossimi, dettaglio e Impostazioni lo script porta in fondo il contenitore che scorre e scatta una seconda schermata `-fondo`; se non c'è niente da scorrere lo scrive e non la scatta (con questi dati Prossimi sta tutto in una schermata).
 

@@ -54,6 +54,8 @@
     cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+    inbox: '<path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v5.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5V13z"/>',
+    tag: '<path d="M3 12V4.5A1.5 1.5 0 0 1 4.5 3H12l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
@@ -79,7 +81,7 @@
   const emptyHtml = (pose, title, text) => `<div class="empty">${rap(pose, 'emptyRap')}<b>${title}</b>${text}</div>`;
 
   // ── Stato dell'interfaccia ──────────────────────────────────
-  const TABS = ['oggi', 'prossimi', 'sveglie', 'progetti', 'progetto'];
+  const TABS = ['oggi', 'prossimi', 'sveglie', 'progetti', 'progetto', 'naviga'];
   const ui = {
     showNoDate: localStorage.getItem('raptor.noDate') === '1',
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
@@ -95,6 +97,7 @@
     q: '',
     showDone: false,
     mood: 'idle',       // Raptor nell'intestazione: idle | roar
+    filter: null,       // il filtro aperto da «Filtri ed etichette» (Naviga dell'app)
     user: null,
   };
   { const d = new Date(); ui.month = { y: d.getFullYear(), m: d.getMonth() }; }
@@ -400,7 +403,7 @@
   // ── Progetti ────────────────────────────────────────────────
   function projectList() {
     const list = projTree().map(({ p, depth, path }) => ({ id: p.id, name: p.name, color: p.color, depth, path }));
-    if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: 'Senza progetto', color: NO_PROJECT });
+    if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: noProject(), color: NO_PROJECT });
     return list;
   }
   function renderProgetti() {
@@ -420,7 +423,7 @@
       <p class="note">Il Kanban è dentro ogni progetto: è lì che serve, per il lavoro a fasi.</p></div>`;
   }
   function currentProject() {
-    if (ui.project === 'none') return { id: 'none', name: 'Senza progetto', color: NO_PROJECT };
+    if (ui.project === 'none') return { id: 'none', name: noProject(), color: NO_PROJECT };
     return S.project(ui.project);
   }
   function renderProgetto() {
@@ -752,6 +755,10 @@
   // un progetto.
   const deskMq = matchMedia('(min-width: 1280px)');
   const desk = () => deskMq.matches;
+  // Nell'app sotto i 1280px: barra Oggi · Prossimi · Sveglie · Naviga, e i
+  // task senza progetto si chiamano «In arrivo» (#92, T6 #44).
+  const appNav = () => S.isApp && !desk();
+  const noProject = () => (appNav() ? 'In arrivo' : 'Senza progetto');
   function renderRail() {
     const d = today(), t0 = M.today();
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
@@ -874,15 +881,42 @@
     return (t) => (wantDone === null || (t.status === 'done') === wantDone) && tests.every((f) => f(t)) &&
       words.every((w) => fold(t.title).includes(w) || fold(t.notes).includes(w));
   }
-  function renderSearch() {
-    const ok = searchFilter(ui.q);
+  function renderSearch(ok = searchFilter(ui.q), title = 'Risultati') {
     const hits = S.tasks().filter(ok)
       .sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b)).slice(0, 200);
-    return `<div class="list">${section('Risultati', hits) || emptyHtml('frena', 'Nessun task trovato', 'Prova con un\'altra parola o togli un filtro.')}</div>`;
+    return `<div class="list">${section(title, hits) || emptyHtml('frena', 'Nessun task trovato', 'Prova con un\'altra parola o togli un filtro.')}</div>`;
   }
 
   // Filtri rapidi e ricerche salvate (su questo dispositivo), sotto la lente.
   const QUICK = [['ritardo', 'In ritardo'], ['oggi', 'Oggi'], ['settimana', 'Settimana'], ['!1', 'Priorità alta'], ['senza data', 'Senza data'], ['incorso', 'In corso'], ['ricorrenti', 'Ricorrenti'], ['fatti', 'Fatti']];
+  // Naviga dell'app (#92): le voci, «Filtri ed etichette» e la lista di un
+  // filtro. Le liste riusano i filtri della ricerca; un'etichetta si confronta
+  // intera, anche con gli spazi.
+  const NAV_FILTERS = [...QUICK.filter(([k]) => k !== 'oggi'), ['miei', 'Assegnati a me']];
+  const navItem = (icon, label, attrs, n = '') => `<button class="navItem" ${attrs}>${icon}<span class="grow">${esc(label)}</span>${n !== '' ? `<span class="n">${n}</span>` : ''}</button>`;
+  function renderNaviga() {
+    const inbox = open().filter((t) => !S.project(t.project_id) && !isSub(t)).length;
+    const projs = projTree().map(({ p, depth }) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name,
+      `data-proj="${esc(p.id)}" style="--d:${depth}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
+    return `<div class="list navPage">
+      <div class="navGroup">${navItem(ic('search'), 'Cerca', 'data-act="search"')}${navItem(ic('inbox'), 'In arrivo', 'data-act="inbox"', inbox)}${navItem(ic('tag'), 'Filtri ed etichette', 'data-act="navFilters"')}</div>
+      <section><h2 class="secTitle"><i></i>Report</h2><div class="navGroup">${navItem(ic('chart'), 'La tua settimana', 'data-act="stats"')}${navItem(ic('clock'), 'Registro attività', 'data-act="activity"')}${navItem(ic('people'), 'Carico di lavoro', 'data-act="workloadAll"')}</div></section>
+      <section><h2 class="secTitle"><i></i>I miei progetti</h2><div class="navGroup">${projs || '<p class="hint">Nessun progetto</p>'}</div>
+        <div class="projAdd"><button class="addCol" data-act="projects">+ Nuovo progetto</button><button class="addCol" data-act="templates">${ic('copy')}Da un modello</button></div></section>
+      <div class="navGroup">${navItem(ic('copy'), 'Modelli', 'data-act="templates"')}${navItem(ic('notes'), 'Guida', 'data-act="guide"')}${navItem(ic('hand'), 'Gesti e scorciatoie', 'data-act="tips"')}</div></div>`;
+  }
+  function renderFiltri() {
+    const labels = allLabels().map((l) => navItem(`<i class="pdot" style="background:${esc(labelColor(l))};border-radius:50%"></i>`, l, `data-act="filtro" data-k="${esc('*' + l)}"`)).join('');
+    return `<div class="list navPage">
+      <section><h2 class="secTitle"><i></i>Filtri</h2><div class="navGroup">${NAV_FILTERS.map(([k, l]) => navItem(ic('flag'), l, `data-act="filtro" data-k="${esc(k)}"`)).join('')}</div></section>
+      <section><h2 class="secTitle"><i></i>Etichette</h2><div class="navGroup">${labels || '<p class="hint">Nessuna etichetta: si aggiungono nel task.</p>'}</div></section></div>`;
+  }
+  const filtroName = () => (ui.filter?.startsWith('*') ? ui.filter.slice(1) : NAV_FILTERS.find(([k]) => k === ui.filter)?.[1] || '');
+  function renderFiltro() {
+    const k = ui.filter || '';
+    const ok = k.startsWith('*') ? (t) => (t.labels || []).some((l) => fold(l) === fold(k.slice(1))) : searchFilter(k);
+    return renderSearch(ok, 'Task');
+  }
   const savedSearches = () => { try { return JSON.parse(localStorage.getItem('raptor.saved') || '[]'); } catch { return []; } };
   function paintFilters() {
     const q = ui.q.trim();
@@ -925,8 +959,9 @@
         ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
         <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : ''}</div>`;
     }
-    const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti' }[ui.tab];
+    const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
     let right = '';
+    if (ui.tab === 'naviga') right = `<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('gear')}</button>`;
     if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     const d = ui.tab === 'oggi' && !desk() ? today() : null;
@@ -952,7 +987,8 @@
     return `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
   }
   function kickHtml() {
-    if (ui.tab === 'progetto') return `<button class="back" data-act="back">${ic('left')}Progetti</button>`;
+    if (ui.tab === 'progetto' || ui.tab === 'filtri') return `<button class="back" data-act="back">${ic('left')}${appNav() ? 'Naviga' : 'Progetti'}</button>`;
+    if (ui.tab === 'filtro') return `<button class="back" data-act="back">${ic('left')}Filtri ed etichette</button>`;
     const txt = ui.tab === 'oggi' ? cap(longDate(M.today()))
       : ui.tab === 'prossimi' ? (ui.cal === 'month' && !desk() ? 'Il calendario' : 'I prossimi 7 giorni')
       : ui.tab === 'sveglie' ? alarmsKick()
@@ -972,6 +1008,9 @@
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
     // Sul PC le sveglie stanno nella colonna a sinistra: niente scheda.
     if (ui.tab === 'sveglie' && desk()) ui.tab = 'oggi';
+    // Naviga c'è solo nell'app sotto i 1280px: lì prende il posto di Progetti.
+    if (!appNav() && ['naviga', 'filtri', 'filtro'].includes(ui.tab)) ui.tab = 'progetti';
+    if (appNav() && ui.tab === 'progetti') ui.tab = 'naviga';
     if (sheet.open && editing) { paintSubs(); paintDeps(); }
     $('#kick').innerHTML = kickHtml();
     $('#headMain').innerHTML = ui.q ? '' : headHtml();
@@ -981,10 +1020,13 @@
       : ui.tab === 'prossimi' ? renderProssimi()
       : ui.tab === 'sveglie' ? renderSveglie()
       : ui.tab === 'progetti' ? renderProgetti()
+      : ui.tab === 'naviga' ? renderNaviga()
+      : ui.tab === 'filtri' ? renderFiltri()
+      : ui.tab === 'filtro' ? renderFiltro()
       : ui.tab === 'progetto' ? boardBarHtml() + renderProgetto()
       : renderOggi()) + syncHtml();
     main.scrollTop = scroll;
-    const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
+    const navTab = appNav() && ['progetto', 'filtri', 'filtro'].includes(ui.tab) ? 'naviga' : ui.tab === 'progetto' ? 'progetti' : ui.tab;
     for (const b of $$('.tabs button')) b.setAttribute('aria-current', b.dataset.tab === navTab ? 'page' : 'false');
     const d = today(), t0 = M.today();
     $('#nOggi').textContent = d.late.length + d.todayAll.length;
@@ -1018,7 +1060,7 @@
   function go(tab, extra = {}) {
     sel.clear();
     Object.assign(ui, { tab, showDone: false }, extra);
-    save('raptor.tab', tab);
+    save('raptor.tab', tab === 'filtri' || tab === 'filtro' ? 'naviga' : tab);
     if (ui.project) save('raptor.openProject', ui.project);
     $('#main').scrollTop = 0;
     render();
@@ -1075,7 +1117,14 @@
     if (a === 'gToday') gToToday();
     if (a === 'gDay' || a === 'gWeek') { ui.gZoom = a === 'gWeek' ? 'week' : 'day'; save('raptor.gZoom', ui.gZoom); render(); }
     if (a === 'gDone') { ui.gDone = !ui.gDone; render(); }
-    if (a === 'back') go('progetti');
+    if (a === 'back') go(ui.tab === 'filtro' ? 'filtri' : appNav() ? 'naviga' : 'progetti');
+    if (a === 'inbox') go('progetto', { project: 'none' });
+    if (a === 'navFilters') go('filtri');
+    if (a === 'filtro') go('filtro', { filter: t.dataset.k });
+    if (a === 'activity') openActivity();
+    if (a === 'workloadAll') openWorkload();
+    if (a === 'guide') openGuide();
+    if (a === 'tips') openTips();
     if (a === 'projects') openProjects();
     if (a === 'cmd') openCmd();
     if (a === 'settings') openSettings();
@@ -1705,7 +1754,7 @@
     const p = t && S.project(t.project_id);
     $('#taskSheetTitle').innerHTML = !t ? 'Nuovo task'
       : par ? `<button type="button" class="kicker parentLink" data-parent-open="${esc(par.id)}">${ic('left')}<span>${esc(par.title || 'Senza titolo')}</span></button>`
-      : `<span class="kicker"><i style="background:${esc(p ? p.color : NO_PROJECT)}"></i>${esc(p ? p.name : 'Senza progetto')}</span>`;
+      : `<span class="kicker"><i style="background:${esc(p ? p.color : NO_PROJECT)}"></i>${esc(p ? p.name : noProject())}</span>`;
     $('#fSubsBox').hidden = !t || !!par;
     $('#fSubNew').value = '';
     $('#fSubAdd').disabled = false;
@@ -2838,10 +2887,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     html += grp('Organizza');
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b><small>Gruppi di persone con cui condividere i progetti.</small></div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
-    if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>Scrivi in blocco</b><small>Tanti task in una volta, uno per riga, o quelli esistenti da modificare come testo.</small></div><button class="btn sm" data-s="bulk">Apri</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>Registro attività</b><small>Cosa è stato creato, modificato, completato o eliminato, e quando. Si scarica in CSV.</small></div><button class="btn sm" data-s="activity">Apri</button></div>`;
+    // Nell'app sotto i 1280px Report, Scrivi in blocco e Guida stanno in Naviga
+    // e nella Barra comandi (#92).
+    if (!appNav()) {
+      if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
+      html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
+      html += `<div class="setRow"><div class="txt"><b>Scrivi in blocco</b><small>Tanti task in una volta, uno per riga, o quelli esistenti da modificare come testo.</small></div><button class="btn sm" data-s="bulk">Apri</button></div>`;
+      html += `<div class="setRow"><div class="txt"><b>Registro attività</b><small>Cosa è stato creato, modificato, completato o eliminato, e quando. Si scarica in CSV.</small></div><button class="btn sm" data-s="activity">Apri</button></div>`;
+    }
     if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
     html += grp('Integrazioni');
     if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
@@ -2855,7 +2908,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     }
 
     html += grp('Sistema');
-    html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
+    if (!appNav()) html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
@@ -3823,7 +3876,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       </div>
       ${perProj.size ? `<div class="setList">${[...perProj].sort((a, b) => b[1] - a[1]).map(([id, n]) => {
         const p = S.project(id);
-        return `<div class="projStat"><i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span class="grow">${esc(p ? p.name : 'Senza progetto')}</span><b>${n}</b></div>`;
+        return `<div class="projStat"><i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span class="grow">${esc(p ? p.name : noProject())}</span><b>${n}</b></div>`;
       }).join('')}</div>` : ''}
       <p class="hint">Contano i task segnati come fatti; i ricorrenti ripartono e non restano tra i fatti.</p>
     </div>`;
@@ -4707,7 +4760,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (open) { open.close(); return true; }
       if (sel.size) { clearSel(); return true; }
       if ($('#searchBox').classList.contains('on')) { $('#btnSearch').click(); return true; }
-      if (ui.tab === 'progetto') { go('progetti'); return true; }
+      if (ui.tab === 'filtro') { go('filtri'); return true; }
+      if (ui.tab === 'progetto' || ui.tab === 'filtri') { go(appNav() ? 'naviga' : 'progetti'); return true; }
       if (ui.tab !== 'oggi') { go('oggi'); return true; }
       return false;
     };

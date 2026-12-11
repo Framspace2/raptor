@@ -42,14 +42,17 @@ const tab = (t) => `document.querySelector('.tabs [data-tab="${t}"]').click()`;
 const titolo = (t) => `document.querySelector('#headMain h1')?.textContent.trim() === ${JSON.stringify(t)}`;
 const foglio = (cls) => `document.querySelector('#taskSheet').open && document.querySelector('#taskSheet').classList.contains('${cls}')`;
 const laterale = (t) => `document.querySelector('#sideSheet').open && document.querySelector('#sideSheetTitle')?.textContent.trim() === ${JSON.stringify(t)}`;
+const progetti = (s) => (s.app && !s.desk ? 'naviga' : 'progetti');
 const SCHERMATE = [
   { nome: '01-oggi', azione: tab('oggi'), segnale: () => titolo('Oggi') },
   { nome: '02-prossimi', azione: tab('prossimi'), segnale: () => titolo('Prossimi'), scorri: '#main' },
   // Sveglie: il tocco su «Sveglia 07:00» in Oggi (data-act="alarms"). Sotto
   // 1280px apre la scheda Sveglie, da 1280px in su il pannello laterale.
   { nome: '03-sveglie', azione: `${tab('oggi')}; document.querySelector('#main [data-act="alarms"]').click()`, segnale: (s) => (s.desk ? laterale('Sveglie') : titolo('Sveglie')) },
-  { nome: '04-progetti', azione: tab('progetti'), segnale: () => titolo('Progetti') },
-  { nome: '05-progetto', azione: `${tab('progetti')}; document.querySelector('[data-proj="${IDS.casa}"]').click()`, segnale: () => titolo('Casa') },
+  // Nell'app sotto 1280px Progetti non è più nella barra (#92): i progetti
+  // stanno in Naviga, «I miei progetti».
+  { nome: '04-progetti', azione: (s) => tab(progetti(s)), segnale: (s) => titolo(progetti(s) === 'naviga' ? 'Naviga' : 'Progetti') },
+  { nome: '05-progetto', azione: (s) => `${tab(progetti(s))}; document.querySelector('[data-proj="${IDS.casa}"]').click()`, segnale: () => titolo('Casa') },
   { nome: '06-aggiunta', azione: `${tab('oggi')}; document.querySelector('[data-act="newTask"]').click()`, segnale: () => foglio('isNew') },
   { nome: '07-dettaglio', azione: `${tab('oggi')}; document.querySelector('#main [data-open="${IDS.assicurazione}"]').click()`, segnale: () => foglio('isEdit'), scorri: '#taskSheet' },
   { nome: '08-ricerca', azione: `${tab('oggi')}; document.querySelector('#btnSearch').click(); const q = document.querySelector('#q'); q.value = 'bolletta'; q.dispatchEvent(new Event('input', { bubbles: true }))`,
@@ -231,7 +234,7 @@ async function scatta(cartella) {
       };
       for (const x of SCHERMATE) {
         await apri();
-        await p.evaluate(x.azione);
+        await p.evaluate(typeof x.azione === 'function' ? x.azione(s) : x.azione);
         try {
           await p.waitForFunction(x.segnale(s), null, { timeout: 5000 });
         } catch {
