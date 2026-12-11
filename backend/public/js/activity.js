@@ -80,7 +80,8 @@
   const DOW = ['', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
   function value(f, v, ctx = {}) {
     v = norm(v);
-    if (v === null || v === undefined) return '—';
+    // Un progetto vuoto si legge come dice ctx.noProject (nell'app «In arrivo»).
+    if (v === null || v === undefined) return (f === 'project_id' && ctx.noProject?.()) || '—';
     if (/date$|^deadline$|^date$/.test(f) && /^\d{4}-\d{2}-\d{2}$/.test(v)) { const [y, m, d] = v.split('-').map(Number); return `${d} ${MESI[m - 1]} ${y}`; }
     if (f === 'status') return STATUS[v] || v;
     if (f === 'priority') return PRIO[v] || String(v);

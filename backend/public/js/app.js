@@ -60,7 +60,6 @@
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
     // L'ingranaggio delle Impostazioni, lo stesso di #btnSettings.
     cog: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     gantt: '<path d="M4 4v16h16"/><path d="M7 7h6M10 11h7M8 15h5"/>',
@@ -405,7 +404,7 @@
   // ── Progetti ────────────────────────────────────────────────
   function projectList() {
     const list = projTree().map(({ p, depth, path }) => ({ id: p.id, name: p.name, color: p.color, depth, path }));
-    if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: noProject(), color: NO_PROJECT });
+    if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: noProjectName('Senza progetto'), color: NO_PROJECT });
     return list;
   }
   function renderProgetti() {
@@ -425,7 +424,7 @@
       <p class="note">Il Kanban è dentro ogni progetto: è lì che serve, per il lavoro a fasi.</p></div>`;
   }
   function currentProject() {
-    if (ui.project === 'none') return { id: 'none', name: noProject(), color: NO_PROJECT };
+    if (ui.project === 'none') return { id: 'none', name: noProjectName('Senza progetto'), color: NO_PROJECT };
     return S.project(ui.project);
   }
   function renderProgetto() {
@@ -760,7 +759,12 @@
   // Nell'app sotto i 1280px: barra Oggi · Prossimi · Sveglie · Naviga, e i
   // task senza progetto si chiamano «In arrivo» (#92, T6 #44).
   const appNav = () => S.isApp && !desk();
-  const noProject = () => (appNav() ? 'In arrivo' : 'Senza progetto');
+  // Il nome dei task senza progetto: nell'app «In arrivo», fuori il testo
+  // che ogni punto usava già (Senza progetto, Nessun progetto, nessuno…).
+  const noProjectName = (fuori) => (appNav() ? 'In arrivo' : fuori);
+  // Avviso dopo aver spostato un task: «In ‹progetto›». Verso nessun progetto
+  // nell'app «Spostato in In arrivo» (non «In In arrivo»), fuori il testo di oggi.
+  const movedTo = (p, fuori) => (p ? `In ${p.name}` : appNav() ? 'Spostato in In arrivo' : fuori);
   // Da dove si torna indietro da un progetto o da una lista di Naviga.
   const parentTab = () => (ui.tab === 'filtro' ? 'filtri' : appNav() ? 'naviga' : 'progetti');
   function renderRail() {
@@ -1152,7 +1156,7 @@
     if (a === 'intro') playIntro();
     if (a === 'stats') openStats();
     if (a === 'workload') openWorkload(ui.project);
-    if (a === 'templates') openTemplates();
+    if (a === 'templates') openTemplates(appNav() ? null : openProjects);
     if (a === 'swim') { ui.swim = !ui.swim; localStorage.setItem('raptor.swim', ui.swim ? 'on' : 'off'); render(); }
     if (a === 'lateToToday') {
       const moved = today().late.filter((x) => x.due_date < M.today()).map((x) => ({ id: x.id, due_date: x.due_date }));
@@ -1397,7 +1401,7 @@
     if (kind === 'proj' && (v || null) !== (t.project_id || null)) {
       const prev = { id, project_id: t.project_id };
       S.saveTask({ id, project_id: v || null });
-      toast(S.project(v) ? `In ${S.project(v).name}` : appNav() ? 'Spostato in In arrivo' : 'In nessun progetto', 'Annulla', () => S.saveTask(prev));
+      toast(movedTo(S.project(v), 'In nessun progetto'), 'Annulla', () => S.saveTask(prev));
     }
   }
 
@@ -1761,7 +1765,7 @@
     const p = t && S.project(t.project_id);
     $('#taskSheetTitle').innerHTML = !t ? 'Nuovo task'
       : par ? `<button type="button" class="kicker parentLink" data-parent-open="${esc(par.id)}">${ic('left')}<span>${esc(par.title || 'Senza titolo')}</span></button>`
-      : `<span class="kicker"><i style="background:${esc(p ? p.color : NO_PROJECT)}"></i>${esc(p ? p.name : noProject())}</span>`;
+      : `<span class="kicker"><i style="background:${esc(p ? p.color : NO_PROJECT)}"></i>${esc(p ? p.name : noProjectName('Senza progetto'))}</span>`;
     $('#fSubsBox').hidden = !t || !!par;
     $('#fSubNew').value = '';
     $('#fSubAdd').disabled = false;
@@ -1777,7 +1781,7 @@
     $('#fDeadline').value = v.deadline || '';
     $('#fDepFind').value = '';
     $('#fDepRes').hidden = true;
-    $('#fProject').innerHTML = `<option value="">${appNav() ? 'In arrivo' : 'Nessun progetto'}</option>` + projTree().filter(({ p }) => !readOnly(p.id) || p.id === v.project_id)
+    $('#fProject').innerHTML = `<option value="">${noProjectName('Nessun progetto')}</option>` + projTree().filter(({ p }) => !readOnly(p.id) || p.id === v.project_id)
       .map(({ p, path }) => `<option value="${esc(p.id)}">${esc(path)}${p.role === 'read' ? ' (sola lettura)' : ''}</option>`).join('');
     $('#fProject').value = v.project_id || '';
     fWho = new Set(v.assignees || []);
@@ -2262,19 +2266,30 @@
     if (e.target.closest('[data-side-back]')) return sideBack();
     if ((e.target === side && !side.classList.contains('pagina')) || e.target.closest('[data-side-close]')) side.close();
   });
-  // Il ‹ si vede solo quando il pannello è una pagina (sotto, sideBack).
-  const head = (title) => `<div class="grab"></div><div class="sheetHead"><button type="button" class="iconBtn" data-side-back aria-label="Indietro">${ic('left')}</button><h2 id="sideSheetTitle">${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
   // Nell'app sotto i 1280px le Impostazioni e le loro sottopagine sono una
   // pagina a tutto schermo, non un foglio (#92): il pannello prende la classe
-  // «pagina» finché resta aperto. ‹ e Indietro di Android tornano di una
-  // pagina: dove c'è, come il pulsante Indietro della sottopagina; altrimenti
-  // alle Impostazioni, e dalle Impostazioni a Naviga.
-  side.addEventListener('close', () => side.classList.remove('pagina'));
+  // «pagina» se si è aperto dalle Impostazioni (sidePath) e la tiene finché
+  // resta aperto. Ogni pagina dichiara in head() dove si torna (sideParent):
+  // ‹, Indietro di Android e il suo pulsante Indietro chiamano sideBack(), che
+  // apre il genitore o, senza genitore, chiude il pannello.
+  let sideParent = null, sidePath = false, sideTitle = '';
+  const paintSide = () => side.classList.toggle('pagina', appNav() && sidePath);
+  deskMq.addEventListener('change', paintSide);
+  // Il ‹ si vede solo quando il pannello è una pagina; lì il titolo prende il
+  // fuoco quando la pagina cambia, così il cambio si annuncia (fuori dalla
+  // pagina niente tabindex: il fuoco iniziale del foglio resta com'era).
+  function head(title, back = null) {
+    const nuova = title !== sideTitle || back !== sideParent;
+    sideParent = back; sideTitle = title;
+    side.classList.remove('wide');
+    paintSide();
+    if (nuova && side.classList.contains('pagina')) setTimeout(() => $('#sideSheetTitle')?.focus());
+    return `<div class="grab"></div><div class="sheetHead"><button type="button" class="iconBtn" data-side-back aria-label="Indietro">${ic('left')}</button><h2 id="sideSheetTitle"${side.classList.contains('pagina') ? ' tabindex="-1"' : ''}>${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
+  }
+  side.addEventListener('close', () => { sideParent = null; sidePath = false; sideTitle = ''; paintSide(); });
   function sideBack() {
-    const b = $('#sideBody :is([data-tback], [data-back])');
-    if (b) b.click();
-    else if ($('#sideSheetTitle')?.textContent === 'Impostazioni') side.close();
-    else openSettings();
+    if (sideParent) sideParent();
+    else side.close();
   }
 
   // Gesto dei fogli dal basso, solo nell'app sotto i 1280px (#91): il foglio
@@ -2335,10 +2350,10 @@
   }
 
   const SWATCHES = ['#2f6f9f', '#5b8c5a', '#b15a3c', '#6b4f9c', '#d98c00', '#c0392b', '#0f766e', '#6b7280'];
-  function openProjects() {
+  function openProjects(back = null) {
     const body = $('#sideBody');
     const draw = () => {
-      body.innerHTML = head('Progetti') + `<div class="setList">
+      body.innerHTML = head('Progetti', back) + `<div class="setList">
         <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nome del nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
         <button class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>
         ${S.projects().length ? '<p class="hint">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
@@ -2372,14 +2387,14 @@
     };
     body.onclick = (e) => {
       const sh = e.target.closest('[data-pshare]');
-      if (sh) return openShare(sh.dataset.pshare);
-      if (e.target.closest('[data-ptpls]')) return openTemplates();
+      if (sh) return openShare(sh.dataset.pshare, () => openProjects(back));
+      if (e.target.closest('[data-ptpls]')) return openTemplates(() => openProjects(back));
       const tp = e.target.closest('[data-ptpl]');
       if (tp) return saveAsTemplate(tp.dataset.ptpl);
       const b = e.target.closest('[data-pdel]');
       if (!b) return;
       const p = S.project(b.dataset.pdel);
-      if (p && confirm(`Eliminare il progetto "${p.name}"? I suoi task restano, senza progetto.`)) { S.deleteProject(p.id); draw(); }
+      if (p && confirm(`Eliminare il progetto "${p.name}"? I suoi task ${appNav() ? 'finiscono in In arrivo' : 'restano, senza progetto'}.`)) { S.deleteProject(p.id); draw(); }
     };
     draw();
     if (!side.open) side.showModal();
@@ -2394,9 +2409,9 @@
     body.oninput = null; body.onchange = null;
     const when = (ms) => (ms ? relDate(M.ymd(new Date(ms))).toLowerCase() : 'mai');
     const draw = async (keys, token) => {
-      if (!keys) { try { keys = (await S.api('/api/keys')).keys; } catch (err) { body.innerHTML = head('Chiavi API') + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!keys) { try { keys = (await S.api('/api/keys')).keys; } catch (err) { body.innerHTML = head('Chiavi API', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
       const url = location.origin + '/api/v1';
-      body.innerHTML = head('Chiavi API') + `<div class="setList">
+      body.innerHTML = head('Chiavi API', openSettings) + `<div class="setList">
         ${token ? `<p class="hint">Chiave creata. Copiala ora: non si potrà rivedere.</p><div class="projRow"><input class="inp" readonly id="keyTok" value="${esc(token)}"><button type="button" class="btn sm" data-kcopy="1">Copia</button></div>` : ''}
         ${keys.map((k) => `<div class="setRow"><div class="txt"><b>${esc(k.name)}</b><small>${k.scope === 'write' ? 'Lettura e scrittura' : 'Sola lettura'} · usata ${esc(when(k.last_used))}${k.expires_at ? ' · scade ' + esc(when(k.expires_at)) : ''}</small></div><button class="btn sm danger" data-kdel="${k.id}">Revoca</button></div>`).join('') || '<p class="hint">Nessuna chiave.</p>'}
         <form class="setList" id="keyForm">
@@ -2423,12 +2438,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       }));
     };
     body.onclick = async (e) => {
-      if (e.target.closest('[data-back]')) return openSettings();
+      if (e.target.closest('[data-back]')) return sideBack();
       if (e.target.closest('[data-kcopy]')) { try { await navigator.clipboard.writeText($('#keyTok', body).value); toast('Chiave copiata'); } catch { $('#keyTok', body).select(); } return; }
       const d = e.target.closest('[data-kdel]');
       if (d && confirm('Revocare la chiave? Gli script che la usano smettono subito di funzionare.')) { try { await draw((await S.api(`/api/keys/${d.dataset.kdel}`, { method: 'DELETE' })).keys); } catch (err) { toast(err.message); } }
     };
-    body.innerHTML = head('Chiavi API') + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Chiavi API', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2437,7 +2452,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // visibili a tutti. Si sceglie nome, giorno di partenza e (facoltativo) dove
   // metterlo; le date dei task si spostano di conseguenza.
   const T = window.RaptorTemplates;
-  async function openTemplates() {
+  async function openTemplates(back = openProjects) {
     const body = $('#sideBody');
     body.oninput = null;
     let saved = [], pick = null, err = '';
@@ -2446,7 +2461,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       ...saved.map((t) => ({ key: 's:' + t.id, id: t.id, data: t.data, mine: t.mine, kind: t.mine ? (t.shared ? 'Tuo, visibile a tutti' : 'Tuo') : `Di ${t.by || 'un collega'}` }))];
     const draw = () => {
       const sel = all().find((x) => x.key === pick);
-      body.innerHTML = head('Nuovo da un modello') + `<div class="setList">
+      // Dal modello scelto si torna all'elenco dei modelli.
+      body.innerHTML = head('Nuovo da un modello', sel ? () => { pick = null; draw(); } : back) + `<div class="setList">
         ${err ? `<p class="hint warn">${esc(err)}</p>` : ''}
         ${sel ? `<form class="tplForm" id="tplForm">
           <div class="tplHead"><i class="pdot big" style="background:${esc(sel.data.color)}"></i><b>${esc(sel.data.name)}</b></div>
@@ -2473,8 +2489,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onchange = null;
     body.onclick = async (e) => {
-      if (e.target.closest('[data-back]')) return openProjects();
-      if (e.target.closest('[data-tback]')) { pick = null; return draw(); }
+      if (e.target.closest('[data-back], [data-tback]')) return sideBack();
       const pk = e.target.closest('[data-tpick]');
       if (pk) { pick = pk.dataset.tpick; return draw(); }
       const dl = e.target.closest('[data-tdel]');
@@ -2500,7 +2515,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // server, ognuno con sola lettura, lettura e scrittura o admin. Il
   // proprietario e gli admin gestiscono; gli altri possono solo lasciarlo.
   const HOOK_EV = { 'task.created': 'Task creato', 'task.updated': 'Task modificato', 'task.done': 'Task fatto', 'task.deleted': 'Task eliminato', 'comment.created': 'Nuovo commento' };
-  async function openShare(pid) {
+  async function openShare(pid, back = openProjects) {
     const body = $('#sideBody');
     const p = S.project(pid);
     if (!p) return;
@@ -2512,12 +2527,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         await S.sync();
         info = await S.api(`/api/projects/${enc}/members`);
         if (info.canManage) [users, teams, links, hooks] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams), S.api(`/api/projects/${enc}/links`).then((r) => r.links), S.api(`/api/projects/${enc}/webhooks`).then((r) => r.webhooks)]);
-      } catch (err) { body.innerHTML = head('Condividi') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      } catch (err) { body.innerHTML = head('Condividi', back) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       const inside = new Set([info.owner.id, ...info.members.map((m) => m.id)]);
       const tIn = new Set(info.teams.map((t) => t.id));
       const name = (u) => esc(u.display_name || u.username);
       const me = S.me() || ui.user?.id;
-      body.innerHTML = head(`Condividi «${esc(p.name)}»`) + `<div class="setList">
+      body.innerHTML = head(`Condividi «${esc(p.name)}»`, back) + `<div class="setList">
         <p class="hint">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto e lo rinomina.</p>
         <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
         ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[m.role])}</small></div>
@@ -2589,7 +2604,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       } catch (err) { toast(err.message); await draw(); }
     };
     body.onclick = async (e) => {
-      if (e.target.closest('[data-back]')) return openProjects();
+      if (e.target.closest('[data-back]')) return sideBack();
       if (e.target.closest('[data-copylink]')) { try { await navigator.clipboard.writeText($('#linkUrl', body).value); toast('Link copiato'); } catch { $('#linkUrl', body).select(); } return; }
       const hp = e.target.closest('[data-hping]'), ho = e.target.closest('[data-hon]'), hd = e.target.closest('[data-hdel]');
       try {
@@ -2607,11 +2622,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (self && !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
       try {
         const r = await S.api(`/api/projects/${enc}/members/${u.dataset.unshare}`, { method: 'DELETE' });
-        if (self || r.left) { await S.sync(); toast('Hai lasciato il progetto'); return openProjects(); }
+        if (self || r.left) { await S.sync(); toast('Hai lasciato il progetto'); return back(); }
         await draw();
       } catch (err) { toast(err.message); }
     };
-    body.innerHTML = head('Condividi') + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Condividi', back) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2623,9 +2638,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null;
     const draw = async (p) => {
-      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { body.innerHTML = head('Notifiche via email') + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { body.innerHTML = head('Notifiche via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
       const chk = (k, l, d) => `<label class="chkRow"><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''} ${p.email ? '' : 'disabled'}> <span><b>${l}</b><br><small>${d}</small></span></label>`;
-      body.innerHTML = head('Notifiche via email') + `<div class="setList">
+      body.innerHTML = head('Notifiche via email', openSettings) + `<div class="setList">
         ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
         ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn sm" data-mailoff="1">Togli</button></div>` : ''}
         ${p.pending ? `<p class="hint">Ti ho mandato un link di conferma a <b>${esc(p.pending)}</b> (vale 24 ore).</p>` : ''}
@@ -2651,10 +2666,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       try { await draw(await S.api('/api/me/notify', { method: 'PUT', body: { [k]: e.target.checked } })); } catch (err) { toast(err.message); }
     };
     body.onclick = async (e) => {
-      if (e.target.closest('[data-back]')) return openSettings();
+      if (e.target.closest('[data-back]')) return sideBack();
       if (e.target.closest('[data-mailoff]')) { try { await draw(await S.api('/api/me/email', { method: 'DELETE' })); } catch (err) { toast(err.message); } }
     };
-    body.innerHTML = head('Notifiche via email') + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Notifiche via email', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2665,7 +2680,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null; body.onclick = null;
     const u = ui.user;
-    body.innerHTML = head('Profilo') + `<form class="setList" id="profForm">
+    body.innerHTML = head('Profilo', openSettings) + `<form class="setList" id="profForm">
       <div class="grid2"><label class="field"><span>Nome</span><input class="inp" name="firstName" maxlength="100" autocomplete="given-name" value="${esc(u.firstName || '')}"></label>
       <label class="field"><span>Cognome</span><input class="inp" name="lastName" maxlength="100" autocomplete="family-name" value="${esc(u.lastName || '')}"></label></div>
       <label class="field"><span>Nome visualizzato</span><input class="inp" name="displayName" maxlength="100" autocomplete="nickname" value="${esc(u.displayName || '')}" placeholder="Vuoto: Nome Cognome"></label>
@@ -2691,8 +2706,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.oninput = null;
     const draw = async () => {
       let teams;
-      try { teams = (await S.api('/api/teams')).teams; } catch (err) { body.innerHTML = head('Team') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
-      body.innerHTML = head('Team') + `<div class="setList">
+      try { teams = (await S.api('/api/teams')).teams; } catch (err) { body.innerHTML = head('Team', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      body.innerHTML = head('Team', openSettings) + `<div class="setList">
         <p class="hint">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
         ${teams.map((t) => `<div class="setRow"><div class="txt"><b>${esc(t.name)}</b><small>${t.size} ${t.size === 1 ? 'persona' : 'persone'}${t.admin ? ' · sei admin' : t.member ? '' : ' · non ne fai parte'}${t.description ? ' · ' + esc(t.description) : ''}</small></div>
           <button class="btn sm" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
@@ -2704,11 +2719,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       }));
     };
     body.onclick = (e) => {
-      if (e.target.closest('[data-back]')) return openSettings();
+      if (e.target.closest('[data-back]')) return sideBack();
       const t = e.target.closest('[data-team]');
       if (t) openTeam(Number(t.dataset.team));
     };
-    body.innerHTML = head('Team') + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Team', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2721,12 +2736,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       try {
         info = await S.api(`/api/teams/${id}`);
         if (info.team.admin) users = (await S.api('/api/users')).users;
-      } catch (err) { body.innerHTML = head('Team') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      } catch (err) { body.innerHTML = head('Team', openTeams) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       const t = info.team, adm = t.admin;
       const inside = new Set(info.members.map((m) => m.id));
       const me = S.me() || ui.user?.id;
       const name = (u) => esc(u.display_name || u.username);
-      body.innerHTML = head(esc(t.name)) + `<div class="setList">
+      body.innerHTML = head(esc(t.name), openTeams) + `<div class="setList">
         ${adm ? `<form class="setList" id="teamEdit"><label class="field"><span>Nome</span><input class="inp" name="name" maxlength="80" required value="${esc(t.name)}"></label>
           <label class="field"><span>Descrizione</span><input class="inp" name="description" maxlength="500" value="${esc(t.description || '')}"></label>
           <button class="btn sm" type="submit">Salva</button></form>` : t.description ? `<p class="hint">${esc(t.description)}</p>` : ''}
@@ -2748,7 +2763,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       });
     };
     body.onclick = async (e) => {
-      if (e.target.closest('[data-back]')) return openTeams();
+      if (e.target.closest('[data-back]')) return sideBack();
       const ad = e.target.closest('[data-tadmin]'), out = e.target.closest('[data-tout]'), del = e.target.closest('[data-tdel]');
       try {
         if (ad) { await S.api(`/api/teams/${id}/members/${ad.dataset.tadmin}`, { method: 'PATCH', body: { admin: ad.dataset.on === '1' } }); await draw(); }
@@ -2765,7 +2780,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         }
       } catch (err) { toast(err.message); }
     };
-    body.innerHTML = head('Team') + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Team', openTeams) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2776,8 +2791,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null;
     const draw = async () => {
       let st;
-      try { st = await S.api('/api/mail'); } catch (err) { body.innerHTML = head('Task via email') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
-      body.innerHTML = head('Task via email') + `<div class="setList">
+      try { st = await S.api('/api/mail'); } catch (err) { body.innerHTML = head('Task via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      body.innerHTML = head('Task via email', openSettings) + `<div class="setList">
         ${st.enabled ? `<p class="hint">Scrivi o inoltra a <b>${esc(st.address)}</b> da uno degli indirizzi qui sotto. L'oggetto si legge come la barra: «domani alle 9 chiama Mario #lavoro !1». Il testo va nelle note, gli allegati restano sul task.</p>`
           : `<p class="hint warn">Non ancora attivo su questo server. ${ui.user?.isAdmin ? "Compila MAIL_IMAP_HOST, MAIL_IMAP_USER e MAIL_IMAP_PASS nel file .env (vedi .env.example) e riavvia." : "Chiedi all'amministratore di attivarlo."}</p>`}
         ${st.error ? `<p class="hint warn">Errore IMAP: ${esc(st.error)}</p>` : ''}
@@ -2849,6 +2864,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     await refreshPush();
     const theme = localStorage.getItem('raptor.theme') || 'auto';
     const grp = (t) => `<h3 class="setGroup">${t}</h3>`;
+    // Aperte a pannello chiuso iniziano il percorso delle Impostazioni (pagina
+    // nell'app); dentro un foglio già aperto restano un foglio.
+    if (!side.open) sidePath = true;
     let html = head('Impostazioni') + '<div class="setList">';
 
     html += grp('Account');
@@ -2937,7 +2955,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
     html += '</div>';
     body.innerHTML = html;
-    side.classList.toggle('pagina', appNav());
     if (!side.open) side.showModal();
 
     if (!S.isApp && ui.user) loadDevices();
@@ -2984,7 +3001,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#deviceOut', body).innerHTML = `<p class="hint">Indirizzo del server: <b>${esc(location.origin)}</b><br>Codice da incollare nell'app (si vede solo ora):</p><div class="token">${esc(r.token)}</div>`;
           loadDevices();
         }
-        if (s === 'projects') openProjects();
+        if (s === 'projects') openProjects(openSettings);
         if (s === 'stats') openStats();
         if (s === 'bulk') openBulk();
         if (s === 'activity') openActivity();
@@ -3132,7 +3149,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const draw = async () => {
       const [lu, inv] = await Promise.all([S.api('/api/admin/users'), S.api('/api/admin/invites')]);
       users = lu.users;
-      body.innerHTML = head('Utenti') + `<div class="setList">
+      body.innerHTML = head('Utenti', openSettings) + `<div class="setList">
         ${users.map((u) => `<div class="setRow"><div class="txt"><b>${esc(u.display_name || u.username)}${u.is_admin ? ' · admin' : ''}</b><small>${esc(u.username)}${u.first_name || u.last_name ? ' · ' + esc([u.first_name, u.last_name].filter(Boolean).join(' ')) : ''}${u.email ? ' · ' + esc(u.email) : ''} · ${u.source === 'oidc' ? 'SSO' : 'locale'}${u.is_active ? '' : ' · disattivato'}</small></div>
           <div class="btns"><button class="btn sm" data-uedit="${u.id}">Modifica</button>${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button><button class="btn sm danger" data-udel="${u.id}" data-name="${esc(u.display_name || u.username)}">Elimina</button>` : ''}</div></div>`).join('')}
         <form class="setList" id="newInvite"><b>Invita</b>
@@ -3393,7 +3410,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     assignees: 'assegnati', project_id: 'progetto', parent_id: 'task padre', repeat: 'ripetizione', remind: 'avviso', col: 'colonna', deps: 'dipendenze', place: 'luogo' };
   const ACT_DO = { created: 'ha creato il task', completed: 'l\'ha segnato fatto', reopened: 'l\'ha riaperto', deleted: 'l\'ha eliminato', restored: 'l\'ha ripristinato', commented: 'ha commentato' };
   function actValue(f, v) {
-    if (v == null) return 'nessuno';
+    if (v == null) return f === 'project_id' ? noProjectName('nessuno') : 'nessuno';
     if (f === 'status') return STATUS[v] || v;
     if (f === 'priority') return M.PRIORITY_LABEL[v] || 'nessuna';
     if (f === 'due_date' || f === 'deadline') return relDate(v).toLowerCase();
@@ -3578,7 +3595,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
     const api = S.hasServer();
-    body.innerHTML = head('Importa da Todoist') + `<div class="setList">
+    body.innerHTML = head('Importa da Todoist', openSettings) + `<div class="setList">
       <div class="setRow"><div class="txt"><b>Da file CSV</b><small>In Todoist apri un progetto › ⋯ › Esporta come modello › File CSV. Puoi scegliere più file: ognuno diventa un progetto.</small></div>
         <label class="btn sm primary fileBtn"><input type="file" id="impCsv" accept=".csv,text/csv" multiple hidden>Scegli file</label></div>
       ${api ? `<div class="setRow"><div class="txt"><b>Tutto, dall'account</b><small>Todoist › Impostazioni › Integrazioni › Sviluppatore › Token API. Il token serve solo ora e non viene salvato.</small></div></div><form class="setList" id="impApi">
@@ -3613,7 +3630,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // notifiche); senza, il telefono. Si scarica come CSV o testo.
   const A = window.RaptorActivity;
   const actCtx = {
-    project: (id) => S.project(id)?.name || (id ? 'progetto eliminato' : appNav() ? 'In arrivo' : 'nessuno'),
+    project: (id) => S.project(id)?.name || (id ? 'progetto eliminato' : noProjectName('nessuno')),
+    // Un progetto vuoto nel registro: nell'app «In arrivo», fuori «—» (activity.js).
+    noProject: () => noProjectName(null),
     task: (id) => S.task(id)?.title || 'task eliminato',
   };
   const ACT_KINDS = [['', 'Tutto'], ['tasks', 'Task'], ['projects', 'Progetti'], ['events', 'Eventi'], ['alarms', 'Sveglie']];
@@ -3625,11 +3644,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
-  function openActivity(kind = '') {
+  function openActivity(kind = '', back = null) {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     let list = [], done = false, busy = false;
-    body.innerHTML = head('Registro attività') + `<div class="setList">
+    body.innerHTML = head('Registro attività', back) + `<div class="setList">
       <p class="hint">Task, progetti, eventi e sveglie creati, modificati, completati o eliminati${S.hasServer() ? ', da tutti i dispositivi' : ' su questo telefono'}. Si tiene un anno.</p>
       <div class="seg" role="group" aria-label="Mostra" id="actSeg">${ACT_KINDS.map(([k, l]) => `<button type="button" data-act-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join('')}</div>
       <div class="btns"><button type="button" class="btn sm" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn sm" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
@@ -3666,7 +3685,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onclick = async (e) => {
       const k = e.target.closest('[data-act-kind]');
-      if (k) return openActivity(k.dataset.actKind);
+      if (k) return openActivity(k.dataset.actKind, back);
       const o = e.target.closest('[data-act-open]');
       if (o) { side.close(); return openTask(S.task(o.dataset.actOpen)); }
       if (e.target.closest('#actMore')) return more();
@@ -3702,8 +3721,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let editSet = withChildren((opts.tasks || []).filter((t) => t && !t.deleted));
     let plan = null, timer = null;
     const fmt = (list) => BK.format(list, { projects: S.projects(), children: (id) => S.children(id) });
-    const start = (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
-    side.classList.add('wide');
+    // opts.raw: il testo com'era, tornando dal Registro attività.
+    const start = opts.raw ?? (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
     body.innerHTML = head(editSet.length ? `Modifica ${editSet.length === 1 ? '1 task' : editSet.length + ' task'} come testo` : 'Scrivi in blocco') + `<div class="setList">
       <p class="hint">Un task per riga, come nella barra: «venerdì alle 10 chiama Mario #lavoro !1». Righe rientrate: sottotask. <b>[x]</b> fatto, <b>[~]</b> in corso.
       Nelle righe con <b>{id}</b> il titolo è a sinistra di «|», a destra data, ripetizione, promemoria, priorità e progetto: quello che togli si toglie dal task.</p>
@@ -3713,6 +3732,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <label class="bkDel" id="bkDelBox" hidden><input type="checkbox" id="bkDel"> <span id="bkDelTxt"></span></label>
       <div class="bkPrev" id="bkPrev" aria-live="polite"></div>
       <div class="btns"><button type="button" class="btn primary grow" id="bkApply" disabled>Applica</button></div></div>`;
+    side.classList.add('wide');
     const ta = $('#bkText', body);
     const summary = (f) => {
       const p = f.project_id ? S.project(f.project_id)?.name : f.project_name ? f.project_name + ' (nuovo)' : '';
@@ -3743,7 +3763,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = (e) => { if (e.target.id === 'bkDel') paint(); };
     body.onclick = (e) => {
       const b = e.target.closest('[data-bk]');
-      if (b?.dataset.bk === 'log') return openActivity();
+      if (b?.dataset.bk === 'log') return openActivity('', () => openBulk({ tasks: editSet, raw: ta.value }));
       if (b?.dataset.bk === 'view') {
         const add = withChildren(visibleTasks()).filter((t) => !editSet.includes(t));
         if (!add.length) return toast('Nessun altro task in questa vista');
@@ -3827,7 +3847,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Carico di lavoro: per ogni persona dei progetti condivisi, i task aperti
   // assegnati (in ritardo, oggi, entro 7 giorni, più avanti o senza data).
   // Solo i task che vedo io; un progetto (con i sottoprogetti) per filtrare.
-  function openWorkload(pid = null) {
+  function openWorkload(pid = null, back = openSettings) {
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null;
     let open = null;
@@ -3846,7 +3866,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const max = Math.max(1, ...rows.map((r) => r.mine.length));
       const seg = (r, k) => (r.n[k] ? `<i class="wl-${k}" style="flex:${r.n[k]}"></i>` : '');
       const fams = S.projects().filter((p) => p.people?.length > 1 && !(p.parent_id && S.project(p.parent_id)?.people?.length > 1));
-      body.innerHTML = head('Carico di lavoro') + `<div class="setList">
+      body.innerHTML = head('Carico di lavoro', back) + `<div class="setList">
         <label class="sr" for="wlProj">Progetto</label><select class="inp" id="wlProj"><option value="">Tutti i progetti condivisi</option>${fams.map((p) => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(projPath(p.id))}</option>`).join('')}</select>
         <div class="wlLegend"><span><i class="wl-late"></i>In ritardo</span><span><i class="wl-today"></i>Oggi</span><span><i class="wl-week"></i>7 giorni</span><span><i class="wl-later"></i>Più avanti</span></div>
         ${rows.map((r) => `<div class="wlRow"><button type="button" class="wlHead" data-wl="${r.p.id}" aria-expanded="${open === r.p.id}"><span class="av">${esc(initials(r.p.name))}</span><span class="wlName">${esc(r.p.name)}${r.p.id === S.me() ? ' (tu)' : ''}</span><b>${r.mine.length}</b></button>
@@ -3857,7 +3877,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onchange = (e) => { if (e.target.id === 'wlProj') { pid = e.target.value || null; open = null; draw(); } };
     body.onclick = (e) => {
-      if (e.target.closest('[data-back]')) return openSettings();
+      if (e.target.closest('[data-back]')) return sideBack();
       const h = e.target.closest('[data-wl]');
       if (h) { const id = Number(h.dataset.wl); open = open === id ? null : id; return draw(); }
       const o = e.target.closest('[data-wlopen]');
@@ -3900,7 +3920,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       </div>
       ${perProj.size ? `<div class="setList">${[...perProj].sort((a, b) => b[1] - a[1]).map(([id, n]) => {
         const p = S.project(id);
-        return `<div class="projStat"><i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span class="grow">${esc(p ? p.name : noProject())}</span><b>${n}</b></div>`;
+        return `<div class="projStat"><i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span class="grow">${esc(p ? p.name : noProjectName('Senza progetto'))}</span><b>${n}</b></div>`;
       }).join('')}</div>` : ''}
       <p class="hint">Contano i task segnati come fatti; i ricorrenti ripartono e non restano tra i fatti.</p>
     </div>`;
@@ -3918,10 +3938,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     return n ? `<button class="conflictBar" data-act="conflicts">${ic('alert')}<span>${n === 1 ? '1 modifica in conflitto' : `${n} modifiche in conflitto`}: cambiata qui e su un altro dispositivo</span><b>Rivedi</b></button>` : '';
   }
   function conflictVal(c, v) {
+    if (c.field === 'project_id') return S.project(v)?.name || noProjectName(v ? 'Nessun progetto' : '—');
     if (v === null || v === undefined || v === '') return '—';
     if (c.field === 'deleted') return v ? 'Cancellato' : 'Presente';
     if (c.field === 'status') return v === 'done' ? 'Fatto' : 'Da fare';
-    if (c.field === 'project_id') return S.project(v)?.name || 'Nessun progetto';
     if (c.field === 'parent_id') return S.task(v)?.title || '—';
     if (/_date$/.test(c.field)) return cap(longDate(v));
     if (c.field === 'deps') { try { const l = typeof v === 'string' ? JSON.parse(v) : v; return l.map((id) => S.task(id)?.title || '?').join(', ') || '—'; } catch { return '—'; } }
@@ -3984,7 +4004,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       a: showAlarms,
       '/': () => $('#btnSearch').click(),
       f: () => $('#btnSearch').click(),
-      1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => go('progetti', { sel: null }),
+      1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => (appNav() ? go('naviga') : go('progetti', { sel: null })),
       s: openStats, '?': openKeys,
       t: () => openBulk({ tasks: sel.size ? [...sel].map((id) => S.task(id)) : visibleTasks() }),
       g: () => { const d = new Date(); go('prossimi', { cal: 'month', sel: M.today(), month: { y: d.getFullYear(), m: d.getMonth() } }); },
@@ -4059,7 +4079,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const dateLabel = (d) => (d ? relDate(d).toLowerCase() : 'senza data');
   const dateOpts = (fn) => [[M.today(), 'Oggi'], [M.addDays(M.today(), 1), 'Domani'], [nextMonday(), 'Lunedì'], [M.addDays(M.today(), 7), 'Tra una settimana'], [null, 'Senza data']]
     .map(([d, l]) => ({ label: l, sub: d ? cap(longDate(d)) : 'Toglie la data', run: () => fn(d) }));
-  const projOpts = (fn) => [{ id: null, name: appNav() ? 'In arrivo' : 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].map((p) => ({ label: p.name, dot: p.color, run: () => fn(p) }));
+  const projOpts = (fn) => [{ id: null, name: noProjectName('Nessun progetto'), color: NO_PROJECT }, ...S.projects()].map((p) => ({ label: p.name, dot: p.color, run: () => fn(p) }));
   const prioOpts = (fn) => [[1, 'Alta'], [2, 'Media'], [3, 'Bassa'], [0, 'Nessuna']].map(([n, l]) => ({ label: l, dot: n ? M.PRIORITY_COLOR?.[n] : null, run: () => fn(n, l) }));
   const setDue = (t, d) => S.saveTask({ id: t.id, due_date: d, due_time: d ? t.due_time : null });
   $('#selBar').addEventListener('click', (e) => {
@@ -4114,7 +4134,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Modifica come testo i task di questa vista', hint: 'T', icon: 'notes', run: () => openBulk({ tasks: visibleTasks() }) },
       { label: 'Registro attività', icon: 'clock', run: () => openActivity() },
       ...(shared() || appNav() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
-      { label: 'Impostazioni', icon: 'gear', run: openSettings },
+      { label: 'Impostazioni', icon: 'cog', run: openSettings },
       { label: 'Tema scuro', icon: 'moon', run: () => setTheme('dark') },
       { label: 'Tema chiaro', icon: 'sun', run: () => setTheme('light') },
       { label: 'Tema automatico', icon: 'moon', run: () => setTheme('auto') },
@@ -4133,8 +4153,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Rimanda a lunedì', icon: 'later', run: () => setFields(t, { due_date: nextMonday() }, `Rimandato a lunedì: ${t.title}`) },
       { label: 'Togli la data', icon: 'cal', run: () => setFields(t, { due_date: null, due_time: null }, `Senza data: ${t.title}`) },
       pr(1, 'alta'), pr(2, 'media'), pr(3, 'bassa'), { ...pr(0, 'nessuna'), label: 'Nessuna priorità' },
-      ...[{ id: null, name: appNav() ? 'In arrivo' : 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
-        .map((p) => ({ label: `Sposta in ${p.name}`, dot: p.color, run: () => setFields(t, { project_id: p.id }, `${p.id || !appNav() ? 'In' : 'Spostato in'} ${p.name}: ${t.title}`) })),
+      ...[{ id: null, name: noProjectName('Nessun progetto'), color: NO_PROJECT }, ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
+        .map((p) => ({ label: `Sposta in ${p.name}`, dot: p.color, run: () => setFields(t, { project_id: p.id }, `${movedTo(p.id && p, 'In Nessun progetto')}: ${t.title}`) })),
       { label: 'Seleziona', icon: 'subs', run: () => pick(t.id, true) },
       { label: 'Elimina', icon: 'trash', danger: true, run: () => deleteWithUndo(t.id) },
     ].map((c) => ({ ...c, group: 'Azioni' }));
