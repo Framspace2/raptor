@@ -477,6 +477,9 @@ button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
 .composer{ padding: 0 6px 0 4px; gap: 4px; }
 .composer:focus-within{ border-color: var(--accent); box-shadow: var(--shadow-md), var(--focus-ring); }
 .qInput{ flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; font-size: 16px; padding: 0 10px; outline: none; }
+/* Il campo e il suo specchio (le parole capite colorate, solo nell'Aggiunta rapida dell'app, #96). */
+.qCampo{ position: relative; flex: 1; min-width: 0; height: 100%; display: flex; }
+.qSpecchio{ display: none; }
 .qInput::placeholder{ color: var(--text-muted); }
 .qBtn{ width: 38px; height: 42px; flex: none; border: 0; border-radius: 9px; background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; padding: 0; }
 @media (hover: hover){ .qBtn:hover{ background: var(--state-bg); color: var(--state-text); } }
@@ -1141,3 +1144,46 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 }
 @keyframes pullGira{ to{ transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce){ html.app .pull.gira svg.i{ animation-duration: 2.4s; } }
+
+/* Aggiunta rapida nell'app (#96, T8 #46): foglio basso sulla tastiera col
+   #composer della barra, parole capite in rosso nello specchio sotto il campo
+   (testo del campo trasparente), un solo pulsante (microfono, poi invio), chip
+   sotto, menu # e * sopra il campo, snackbar sopra il foglio. Il + trascinato
+   e il punto dove lo si lascia. */
+@media (max-width: 1279px){
+  html.app #qaSheet{ overflow: visible; }
+  html.app #qaSheet .sheetIn{ padding: 6px 12px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+  html.app #qaSheet .composer{ display: flex !important; height: 48px; max-width: none; padding: 0; gap: 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+  html.app #qaSheet .composer:focus-within{ box-shadow: none; }
+  html.app #qaSheet .qInput, html.app #qaSheet .qSpecchio{ font-family: inherit; font-size: 17px; letter-spacing: normal; padding: 0 4px; }
+  html.app #qaSheet .qInput{ position: relative; color: transparent; caret-color: var(--text); }
+  html.app #qaSheet .qInput:focus-visible{ box-shadow: none; }   /* il campo è tutto il foglio: niente anello */
+  html.app #qaSheet .qSpecchio{ display: block; position: absolute; inset: 0; line-height: 48px; white-space: pre; overflow: hidden; color: var(--text); pointer-events: none; }
+  html.app #qaSheet .qSpecchio mark{ background: rgb(214 69 69 / .12); color: #d64545; border-radius: 3px; }
+  html.app #qaSheet #qMore{ display: none; }
+  html.app #qaSheet.scritto #qMic, html.app #qaSheet:not(.scritto) #qMic:not([hidden]) ~ #qAdd{ display: none; }
+  html.app #qaSheet #qMic, html.app #qaSheet #qAdd{ width: 42px; height: 42px; border-radius: 50%; }
+  html.app #qaSheet #qMic{ background: var(--accent); color: var(--text-on-accent); }
+  html.app .qaChips{ display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  html.app .qaChip{ flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
+  html.app .qaChip svg.i{ width: 16px; height: 16px; }
+  html.app .qaChip .pdot{ width: 10px; height: 10px; border-radius: 3px; }
+  html.app .qaChip.on{ color: var(--text); }
+  html.app .qaChip.today{ color: var(--success); }
+  html.app .qaChip.tomorrow{ color: var(--warn); }
+  html.app .qaChip.late{ color: var(--danger); }
+  html.app .qaChip.pr1{ color: #d64545; border-color: #d64545; }
+  html.app .qaChip.pr2{ color: #d98c00; border-color: #d98c00; }
+  html.app .qaChip.pr3{ color: #2f6f9f; border-color: #2f6f9f; }
+  html.app .qaMenu{ display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; border: 1px solid var(--border-soft); border-radius: 10px; }
+  html.app .qaMenu button{ display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; }
+  html.app .qaMenu button:first-child{ border-top: 0; }
+  html.app .qaMenu .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  html.app .qaMenu svg.i{ width: 18px; height: 18px; color: var(--text-muted); }
+  html.app .qaChiedi{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; }
+  html.app .qaChiedi span{ flex: 1 1 100%; }
+  html.app #qaSheet .toast{ position: absolute; bottom: calc(100% + 12px); }
+  html.app .fab{ touch-action: none; }
+  html.app .fab.trascina{ z-index: 60; box-shadow: var(--shadow-lg); opacity: .92; }
+  html.app .piuSu{ outline: 2px solid var(--accent); outline-offset: 2px; }
+}

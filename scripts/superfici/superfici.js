@@ -53,7 +53,9 @@ const SCHERMATE = [
   // stanno in Naviga, «I miei progetti».
   { nome: '04-progetti', azione: (s) => tab(progetti(s)), segnale: (s) => titolo(progetti(s) === 'naviga' ? 'Naviga' : 'Progetti') },
   { nome: '05-progetto', azione: (s) => `${tab(progetti(s))}; document.querySelector('[data-proj="${IDS.casa}"]').click()`, segnale: () => titolo('Casa') },
-  { nome: '06-aggiunta', azione: `${tab('oggi')}; document.querySelector('[data-act="newTask"]').click()`, segnale: () => foglio('isNew') },
+  // Nell'app sotto 1280px il + apre l'Aggiunta rapida (#96), non il pannello.
+  { nome: '06-aggiunta', azione: `${tab('oggi')}; document.querySelector('[data-act="newTask"]').click()`,
+    segnale: (s) => (s.app && !s.desk ? `document.querySelector('#qaSheet').open && !!document.querySelector('#qaSheet #quick')` : foglio('isNew')) },
   { nome: '07-dettaglio', azione: `${tab('oggi')}; document.querySelector('#main [data-open="${IDS.assicurazione}"]').click()`, segnale: () => foglio('isEdit'), scorri: '#taskSheet' },
   { nome: '08-ricerca', azione: `${tab('oggi')}; document.querySelector('#btnSearch').click(); const q = document.querySelector('#q'); q.value = 'bolletta'; q.dispatchEvent(new Event('input', { bubbles: true }))`,
     segnale: () => `!!document.querySelector('#main [data-open="${ID(12)}"]') && !document.querySelector('#main [data-open="${ID(13)}"]')` },

@@ -233,7 +233,11 @@
     const testo = soloOra ? t.due_time || '' : relDate(t.due_date, oggi) + (t.due_time ? ' ' + t.due_time : '');
     return testo ? { testo, tono, soloOra } : null;
   }
+  // Il + dell'Aggiunta rapida lasciato su un task: il task nuovo diventa suo
+  // sottotask, ma un sottotask non ne riceve (un solo livello finché A2, #68,
+  // non decide i livelli). Restituisce l'id del padre o null.
+  const padreDelPiu = (t) => (t && !t.parent_id ? t.id : null);
 
-  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
+  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
 });

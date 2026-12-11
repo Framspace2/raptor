@@ -1082,7 +1082,7 @@
   // Lista tirata giù per sincronizzare (#93): neanche allora si ridisegna.
   const tira = { on: false };
   function render() {
-    if ((sw.row && sw.on) || drag.active || gd.on || tira.on) { renderLater = true; return; }
+    if ((sw.row && sw.on) || drag.active || gd.on || tira.on || piu.on) { renderLater = true; return; }
     renderLater = false;
     kidIndex = null;
     evCache = new Map();
@@ -1118,7 +1118,8 @@
     setN('nInArrivo', () => open().filter((t) => inProject(t, 'none') && !isSub(t)).length);
     setN('nSveglie', () => { const na = nextAlarmOverall(); return na ? na.a.time : '–'; });
     const p = ui.tab === 'progetto' ? currentProject() : null;
-    $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
+    // Nell'Aggiunta rapida un segnaposto breve, senza testo d'aiuto (#96).
+    $('#quick').placeholder = appNav() ? 'Nome del task' : p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
     // Il pallino «Impostazioni da controllare» sta sull'ingranaggio e sul pulsante Naviga.
     const att = needsAttention();
     for (const el of [$('#settingsDot'), $('#navDot')]) if (el) el.hidden = !att;
@@ -1272,6 +1273,7 @@
     const r = text.trim() ? qParse() : null;
     const kind = /^\s*(sveglia|evento|appuntamento)\b/i.exec(text);
     $('#qAdd').disabled = !!r && !r.title;
+    if (qa.open) paintQa(r);   // l'Aggiunta rapida aperta si ridisegna con la barra
     box.hidden = !r || (!r.tokens.length && !kind);
     if (box.hidden) { box.innerHTML = ''; return; }
     box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
@@ -1279,24 +1281,33 @@
   }
   function quickSave() {
     const text = $('#quick').value.trim();
-    if (!text) return openTask(null, composeDefaults());
+    if (!text) return qa.open ? $('#quick').focus() : openTask(null, composeDefaults());
     if (quickOther(text)) return;
     const r = qParse();
     if (!r.title) { paintQuick(); return $('#quick').focus(); }
-    const d = composeDefaults();
+    // Nell'Aggiunta rapida valgono anche le scelte dei chip e il padre del + trascinato.
+    const d = qa.open ? qaScelte : composeDefaults();
+    const par = d.parent_id ? S.task(d.parent_id) : null;
     let project_id = r.project_id || d.project_id || null;
     if (!r.project_id && r.project_name) project_id = createProjectPath(r);
     let due = r.due_date || d.due_date || null;
-    if (r.remind !== 'none' && !due) due = M.today();
+    const remind = r.remind !== 'none' ? r.remind : d.remind || 'none';
+    const remind_offset = r.remind !== 'none' ? r.remind_offset : d.remind_offset || 0;
+    if (remind !== 'none' && !due) due = M.today();
     // @nome vale solo per le persone del progetto del task.
-    const ps = people(project_id).map((x) => x.id);
+    const ps = people(par ? par.project_id : project_id).map((x) => x.id);
     const assignees = (r.assignees || []).filter((id) => ps.includes(id));
     if (r.assignees?.length > assignees.length) setTimeout(() => toast(project_id ? 'Si assegna solo a chi è nel progetto' : 'Per assegnare scegli un progetto condiviso (#progetto)'), 2600);
-    const saved = S.saveTask({ title: r.title, due_date: due, due_time: due ? r.due_time : null, project_id, status: d.status || 'todo',
-      repeat: r.repeat, priority: r.priority || 0, remind: r.remind, remind_offset: r.remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null, assignees });
+    const saved = S.saveTask({ title: r.title, due_date: due, due_time: due ? r.due_time : null, project_id, parent_id: par ? par.id : null, deadline: d.deadline || null, status: d.status || 'todo',
+      repeat: r.repeat, priority: r.priority || d.priority || 0, remind, remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null, assignees, labels: r.labels || [] });
+    // Dopo l'invio l'Aggiunta rapida resta aperta e vuota, con le scelte dell'apertura.
+    if (qa.open) qaScelte = { ...qaInizio };
     $('#quick').value = ''; qKeep = []; paintQuick();
-    toast(`Aggiunto${saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`, 'Apri', () => openTask(S.task(saved.id)));
+    const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`;
+    if (qa.open) { $('#quick').focus(); toast(msg, 'Mostra', () => qaMostra(saved.id)); }
+    else toast(msg, 'Apri', () => openTask(S.task(saved.id)));
     if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => openTask(S.task(saved.id))), 2600);
+    return saved;
   }
   $('#quick').addEventListener('input', paintQuick);
   // Incollare più righe nella barra: si apre Scrivi in blocco, una riga per task.
@@ -1308,7 +1319,7 @@
     $('#quick').value = ''; qKeep = []; paintQuick();
     openBulk({ text: (before ? before + '\n' : '') + text });
   });
-  $('#quick').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('#quick').value = ''; qKeep = []; paintQuick(); $('#quick').blur(); } });
+  $('#quick').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !qa.open) { $('#quick').value = ''; qKeep = []; paintQuick(); $('#quick').blur(); } });
   $('#composer').addEventListener('submit', (e) => { e.preventDefault(); quickSave(); });
   $('#qParsed').addEventListener('click', (e) => { const b = e.target.closest('[data-qkeep]'); if (b) { qKeep.push(b.dataset.qkeep); paintQuick(); $('#quick').focus(); } });
   // Dettagli: il pannello completo con quello che hai già scritto.
@@ -1317,6 +1328,237 @@
     openTask(null, composeDefaults());
     if (text.trim()) { $('#fTitle').value = text; keepText = [...qKeep]; liveParse(); $('#quick').value = ''; qKeep = []; paintQuick(); }
   });
+
+  // ── Aggiunta rapida (app sotto i 1280px, #96, T8 #46) ───────
+  // Il + apre #qaSheet sulla tastiera. Il #composer della barra entra nel
+  // foglio (parser, incolla più righe, dettatura, invio) e alla chiusura torna
+  // nella barra, vuoto. Le parole capite si colorano in uno specchio sotto il
+  // campo (#qSpecchio, il testo del campo è trasparente) con le posizioni dei
+  // token del parser. I chip mostrano quello che il parser ha capito o, se nel
+  // testo non c'è, la scelta fatta dal chip (qaScelte); scegliere da un chip
+  // toglie dal testo le parole di quel tipo, così vale una cosa sola.
+  // Fuori dall'app il + apre il pannello del task, come prima.
+  const qa = $('#qaSheet');
+  let qaScelte = {}, qaInizio = {};
+  const QA_PROMEMORIA = [['notify', 0, 'Notifica all\'ora'], ['notify', 15, 'Notifica 15 min prima'], ['notify', 60, 'Notifica 1 ora prima'], ['alarm', 0, 'Sveglia all\'ora'], ['none', 0, 'Nessuno']];
+  const qaPrima = (m) => (!m ? '' : m % 60 ? ` ${m} min prima` : ` ${m / 60} h prima`);
+  function apriAggiunta(def) {
+    qaInizio = { ...def };
+    qaScelte = { ...def };
+    $('#qaChiedi').hidden = true;
+    $('#qaCampo').append($('#composer'));
+    if (!qa.open) qa.showModal();
+    paintQuick();
+    $('#quick').focus();
+  }
+  function paintQa(r) {
+    const q = $('#quick'), text = q.value;
+    qa.classList.toggle('scritto', !!text.trim());
+    $('#qAdd').disabled = !r || !r.title;
+    let html = '', at = 0;
+    for (const t of r ? r.tokens : []) {
+      if (t.start < at) continue;
+      html += esc(text.slice(at, t.start)) + `<mark>${esc(text.slice(t.start, t.end))}</mark>`;
+      at = t.end;
+    }
+    $('#qSpecchio').innerHTML = html + esc(text.slice(at));
+    $('#qSpecchio').scrollLeft = q.scrollLeft;
+    paintQaChips(r);
+    paintQaMenu();
+  }
+  function paintQaChips(r) {
+    const s = qaScelte;
+    const par = s.parent_id ? S.task(s.parent_id) : null;
+    const rem = r && r.remind !== 'none' ? r : s.remind && s.remind !== 'none' ? s : null;
+    let due = r?.due_date || s.due_date || null;
+    if (rem && !due) due = M.today();
+    const dr = due ? M.dataRiga({ status: 'todo', due_date: due, due_time: r?.due_date ? r.due_time : null }) : null;
+    const remL = rem ? (rem.remind === 'alarm' ? 'Sveglia' : 'Notifica') + qaPrima(rem.remind_offset) : '';
+    const prio = r?.priority || s.priority || 0;
+    const p = r?.project_id ? S.project(r.project_id) : !r?.project_name && s.project_id ? S.project(s.project_id) : null;
+    const nuovo = !p && r?.project_name ? r.project_name : '';
+    $('#qaChips').innerHTML = `<button type="button" class="qaChip" id="qaPiu" data-qa="altro" aria-label="Altre azioni">${ic('plus')}</button>`
+      + (par ? `<span class="qaChip on">${ic('sub')}Sotto «${esc(par.title)}»</span>` : '')
+      + `<button type="button" class="qaChip${dr ? ' on ' + dr.tono : ''}" id="qaData" data-qa="data">${ic('cal')}${dr ? esc(dr.testo) : 'Data'}</button>`
+      + `<button type="button" class="qaChip${remL ? ' on' : ''}" id="qaPromemoria" data-qa="promemoria">${ic('bell')}${remL || 'Promemoria'}</button>`
+      + `<button type="button" class="qaChip${prio ? ' on pr' + prio : ''}" id="qaPriorita" data-qa="priorita"${prio ? ` aria-label="Priorità ${M.PRIORITY_LABEL[prio].toLowerCase()}"` : ''}>${ic('flag')}${prio ? 'P' + prio : 'Priorità'}</button>`
+      + (s.deadline ? `<button type="button" class="qaChip on" id="qaScadenza" data-qa="scadenza">${ic('clock')}Entro ${esc(relDate(s.deadline).toLowerCase())}</button>` : '')
+      + (par ? '' : `<button type="button" class="qaChip${p || nuovo ? ' on' : ''}" id="qaProgetto" data-qa="progetto">${p ? `<i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}` : `# ${esc(nuovo || 'In arrivo')}`}</button>`);
+  }
+  // # (progetti) o * (etichette) appena prima del cursore: il menu sopra il campo.
+  function qaParola() {
+    const q = $('#quick');
+    const prima = q.value.slice(0, q.selectionStart ?? q.value.length);
+    const m = /(?:^|\s)([#*])([^\s#*]*)$/.exec(prima);
+    return m ? { segno: m[1], cerca: m[2], da: prima.length - m[2].length - 1, a: prima.length } : null;
+  }
+  function paintQaMenu() {
+    const box = $('#qaMenu'), w = qaParola();
+    box.innerHTML = '';
+    box.hidden = !w;
+    if (!w) return;
+    const progetti = w.segno === '#';
+    const k = fold(w.cerca).replace(/\s+/g, '');
+    const nomi = progetti ? S.projects().map((p) => ({ nome: p.name, colore: p.color })) : allLabels().map((l) => ({ nome: l, colore: labelColor(l) }));
+    const trovati = nomi.filter((x) => fold(x.nome).replace(/\s+/g, '').includes(k))
+      .sort((a, b) => fold(b.nome).startsWith(k) - fold(a.nome).startsWith(k)).slice(0, 6);
+    box.setAttribute('aria-label', progetti ? 'Progetti' : 'Etichette');
+    box.innerHTML = trovati.map((x) => `<button type="button" data-qa-nome="${esc(x.nome)}"><i class="pdot" style="background:${esc(x.colore)}"></i>${esc(x.nome)}</button>`).join('')
+      + (w.cerca && !nomi.some((x) => fold(x.nome) === fold(w.cerca)) ? `<button type="button" data-qa-nome="${esc(w.cerca)}">${ic('plus')}Aggiungi ${progetti ? 'progetto' : 'etichetta'} «${esc(w.cerca)}»</button>` : '');
+    box.hidden = !box.innerHTML;
+  }
+  // Scelta dal menu: la parola diventa #Nome (o *nome) come la legge il parser,
+  // con _ al posto degli spazi.
+  function qaScegli(nome) {
+    const w = qaParola();
+    if (!w) return;
+    const q = $('#quick');
+    const ins = w.segno + nome.trim().replace(/\s+/g, '_').replace(w.segno === '#' ? /[^\p{L}\p{N}_\-.]/gu : /[^\p{L}\p{N}_\-]/gu, '') + ' ';
+    const dopo = q.value.slice(w.a).replace(/^\S*\s*/, '');
+    q.value = q.value.slice(0, w.da) + ins + dopo;
+    q.focus();
+    q.setSelectionRange(w.da + ins.length, w.da + ins.length);
+    paintQuick();
+  }
+  function qaTogli(kinds) {
+    const q = $('#quick');
+    if (!q.value.trim()) return;
+    let v = q.value;
+    for (const t of qParse().tokens.filter((x) => kinds.includes(x.kind)).sort((a, b) => b.start - a.start)) v = v.slice(0, t.start) + v.slice(t.end);
+    q.value = v.replace(/\s{2,}/g, ' ').replace(/^\s+/, '');
+  }
+  // Chiudere: prima il menu # aperto; con del testo scritto si chiede.
+  // Da Indietro (o Esc) con la domanda già aperta vale Continua.
+  function qaChiudi(indietro) {
+    if (!$('#qaMenu').hidden) { $('#qaMenu').hidden = true; return; }
+    if (!$('#qaChiedi').hidden) { if (indietro) { $('#qaChiedi').hidden = true; $('#quick').focus(); } return; }
+    if ($('#quick').value.trim()) { $('#qaChiedi').hidden = false; return; }
+    qa.close();
+  }
+  function qaMostra(id) {
+    if ($('#quick').value.trim()) return qaChiudi();
+    qa.close();
+    openTask(S.task(id));
+  }
+  // Descrizione, Tutti i dettagli, Allegato: il task si salva con tutte le
+  // scelte e si apre nel pannello completo (sul campo che serve).
+  function qaDettagli(campo) {
+    if (!$('#quick').value.trim()) {
+      if (campo === '#fFileIn') { toast('Scrivi prima il nome del task'); return $('#quick').focus(); }
+      const s = qaScelte;
+      qa.close();
+      openTask(null, { due_date: s.parent_id ? null : s.due_date ?? null, project_id: s.project_id ?? null });
+    } else {
+      const saved = quickSave();
+      if (!saved?.id) return;
+      $('.toast', qa)?.remove();
+      qa.close();
+      openTask(S.task(saved.id));
+    }
+    if (campo === '#fFileIn') $(campo).click();
+    else if (campo) $(campo).focus();
+  }
+  const qaScadenza = () => pickSheet('Scadenza', dateOpts((v) => { qaScelte.deadline = v; paintQuick(); $('#quick').focus(); }), (v) => { qaScelte.deadline = v; paintQuick(); $('#quick').focus(); });
+  qa.addEventListener('click', (e) => {
+    if (e.target === qa) return qaChiudi();   // tocco sul fondo scuro
+    const n = e.target.closest('[data-qa-nome]');
+    if (n) return qaScegli(n.dataset.qaNome);
+    const b = e.target.closest('[data-qa]');
+    if (!b) return;
+    const k = b.dataset.qa, s = qaScelte;
+    const torna = () => { paintQuick(); $('#quick').focus(); };
+    const data = (v) => { qaTogli(['date', 'time', 'part']); s.due_date = v; torna(); };
+    if (k === 'continua') { $('#qaChiedi').hidden = true; $('#quick').focus(); }
+    if (k === 'chiudi') qa.close();
+    if (k === 'data') pickSheet('Data', dateOpts(data), data);
+    if (k === 'promemoria') pickSheet('Promemoria', QA_PROMEMORIA.map(([rm, off, label]) => ({ label, run: () => { qaTogli(['remind', 'offset']); s.remind = rm; s.remind_offset = off; torna(); } })));
+    if (k === 'priorita') pickSheet('Priorità', prioOpts((v) => { qaTogli(['priority']); s.priority = v; torna(); }));
+    if (k === 'progetto') pickSheet('Progetto', projOpts((p) => { qaTogli(['project']); s.project_id = p.id; torna(); }));
+    if (k === 'scadenza') qaScadenza();
+    if (k === 'altro') {
+      const r = () => ($('#quick').value.trim() ? qParse() : {});
+      pickSheet('Altre azioni', [
+        { label: 'Descrizione', run: () => qaDettagli('#fNotes') },
+        { label: 'Scadenza', run: qaScadenza },
+        { label: 'Tutti i dettagli', run: () => qaDettagli() },
+        ...(S.hasServer() ? [{ label: 'Allegato', run: () => qaDettagli('#fFileIn') }] : []),
+        { label: 'Evento', run: () => { const x = r(); qa.close(); openEvent(null, { title: x.title || '', start_date: x.due_date || s.due_date || M.today(), start_time: x.due_time || null }); } },
+        { label: 'Sveglia', run: () => { const x = r(); qa.close(); openAlarm(null, { label: x.title || '', time: x.due_time || undefined }); } },
+        { label: 'Scrivi in blocco', run: () => { const t = $('#quick').value; qa.close(); openBulk(t.trim() ? { text: t } : {}); } },
+      ]);
+    }
+  });
+  // Esc da tastiera fisica: come Indietro.
+  qa.addEventListener('cancel', (e) => { e.preventDefault(); qaChiudi(true); });
+  // Il fuoco resta nel campo toccando l'invio: la tastiera non si chiude.
+  $('#qAdd').addEventListener('mousedown', (e) => { if (qa.open) e.preventDefault(); });
+  $('#quick').addEventListener('scroll', () => { $('#qSpecchio').scrollLeft = $('#quick').scrollLeft; });
+  // Il menu # segue il cursore anche quando si sposta senza scrivere.
+  $('#quick').addEventListener('keyup', () => { if (qa.open) { $('#qSpecchio').scrollLeft = $('#quick').scrollLeft; paintQaMenu(); } });
+  $('#quick').addEventListener('click', () => { if (qa.open) paintQaMenu(); });
+  qa.addEventListener('close', () => {
+    $('.dock').append($('#composer'));
+    $('#quick').value = ''; qKeep = []; paintQuick();
+    $('#qaMenu').hidden = true;
+    $('#qaChiedi').hidden = true;
+    qaScelte = {};
+    // Lo snackbar ancora acceso esce dal foglio, che non si vede più.
+    const t = $('.toast', qa);
+    if (t) document.body.append(t);
+  });
+  // Diventata larga (tablet ruotato, finestra): fuori dall'app l'Aggiunta rapida non c'è.
+  deskMq.addEventListener('change', () => { if (qa.open && !appNav()) qa.close(); });
+
+  // Pressione lunga sul + (solo nell'app sotto i 1280px, non in Sveglie): il +
+  // si trascina. Lasciato su un giorno della striscia di Prossimi il task nuovo
+  // prende quella data; su un task ne diventa sottotask (M.padreDelPiu: non su
+  // un sottotask); altrove è come un tocco. Il clic che segue il rilascio non
+  // riapre il foglio.
+  const fab = $('.fab');
+  const piu = { timer: null, on: false, x: 0, y: 0, su: null, ingoia: false };
+  function piuSotto(x, y) {
+    fab.style.visibility = 'hidden';
+    const el = document.elementFromPoint(x, y);
+    fab.style.visibility = '';
+    return el?.closest('#headMain [data-day], #main .row') || null;
+  }
+  fab.addEventListener('pointerdown', (e) => {
+    if (!appNav() || ui.tab === 'sveglie' || e.button > 0) return;
+    Object.assign(piu, { x: e.clientX, y: e.clientY, on: false, su: null });
+    fab.setPointerCapture(e.pointerId);
+    clearTimeout(piu.timer);
+    piu.timer = setTimeout(() => { piu.on = true; fab.classList.add('trascina'); buzz(15); }, 350);
+  });
+  fab.addEventListener('pointermove', (e) => {
+    if (!piu.on) { if (Math.hypot(e.clientX - piu.x, e.clientY - piu.y) > 10) clearTimeout(piu.timer); return; }
+    fab.style.transform = `translate(${(e.clientX - piu.x) / zoom()}px, ${(e.clientY - piu.y) / zoom()}px)`;
+    const t = piuSotto(e.clientX, e.clientY);
+    if (t !== piu.su) { piu.su?.classList.remove('piuSu'); t?.classList.add('piuSu'); piu.su = t; if (t) buzz(5); }
+    const main = $('#main'), m = main.getBoundingClientRect();
+    if (e.clientY > m.bottom - 50) main.scrollTop += 12;
+    else if (e.clientY > m.top && e.clientY < m.top + 40) main.scrollTop -= 12;
+  });
+  function piuFine(e) {
+    clearTimeout(piu.timer);
+    if (!piu.on) return;
+    const t = piu.su;
+    const def = composeDefaults();
+    if (t?.dataset.day) def.due_date = t.dataset.day;
+    else if (t) {
+      const id = M.padreDelPiu(S.task($('[data-open]', t)?.dataset.open));
+      if (id) { def.parent_id = id; delete def.due_date; }
+    }
+    t?.classList.remove('piuSu');
+    Object.assign(piu, { on: false, su: null, ingoia: true });
+    setTimeout(() => { piu.ingoia = false; }, 400);
+    fab.classList.remove('trascina');
+    fab.style.transform = '';
+    if (renderLater) render();
+    if (e.type === 'pointerup') apriAggiunta(def);
+  }
+  fab.addEventListener('pointerup', piuFine);
+  fab.addEventListener('pointercancel', piuFine);
+  fab.addEventListener('contextmenu', (e) => { if (appNav()) e.preventDefault(); });
   function closeSearch() {
     $('#searchBox').classList.remove('on');
     $('#btnSearch').setAttribute('aria-expanded', 'false');
@@ -2381,7 +2623,7 @@
   // @media (min-width: 700px) → finestra centrata e .grab nascosta): la
   // negazione esatta di quella regola, senza ripetere 699 a mano.
   const foglioBasso = matchMedia('not all and (min-width: 700px)');
-  for (const dlg of [sheet, side]) {
+  for (const dlg of [sheet, side, qa]) {
     let d = null;
     dlg.addEventListener('touchstart', (e) => {
       d = null;
@@ -2421,7 +2663,8 @@
       d = null;
       if (!g?.preso) return;
       g.vy = G.velocita(g.vy, e.timeStamp - g.ts);
-      if (e.type === 'touchend' && G.esito({ stato: 'tutto', origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop }) === 'chiudi') dlg.close();
+      // L'Aggiunta rapida con del testo chiede prima di chiudersi.
+      if (e.type === 'touchend' && G.esito({ stato: 'tutto', origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop }) === 'chiudi') { if (dlg === qa) qaChiudi(); else dlg.close(); }
       dlg.style.transition = '';
       dlg.style.transform = '';
     };
@@ -4523,7 +4766,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     el.setAttribute('role', 'status');
     el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
     if (action) el.querySelector('button').addEventListener('click', () => { el.remove(); fn(); });
-    document.body.appendChild(el);
+    // Con l'Aggiunta rapida aperta il resto della pagina è inerte: lo snackbar sta nel foglio.
+    (qa.open ? qa : document.body).appendChild(el);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.remove(), action ? 5000 : 2500);
   }
@@ -4715,8 +4959,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   // Il + (header sul PC, in basso a destra sul telefono): un task nuovo nella
   // vista in cui sei, o una sveglia nuova nella scheda Sveglie.
+  // Nell'app sotto i 1280px il + apre l'Aggiunta rapida (#96).
   function newItem() {
     if (ui.tab === 'sveglie' && !desk()) return openAlarm(null);
+    if (piu.ingoia) { piu.ingoia = false; return; }
+    if (appNav()) return apriAggiunta(composeDefaults());
     openTask(null, composeDefaults());
   }
   // Telefono: la scheda Sveglie. PC: il pannello laterale.
@@ -5053,6 +5300,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     window.raptorBack = () => {
       const open = [...document.querySelectorAll('dialog[open]')].pop();
       if (open === side && side.classList.contains('pagina')) { sideBack(); return true; }
+      if (open === qa) { qaChiudi(true); return true; }
       if (open) { open.close(); return true; }
       if (sel.size) { clearSel(); return true; }
       if ($('#searchBox').classList.contains('on')) { $('#btnSearch').click(); return true; }

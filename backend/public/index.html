@@ -66,7 +66,7 @@
     <div class="selBar" id="selBar" hidden role="toolbar" aria-label="Azioni sui task selezionati"></div>
     <form class="composer" id="composer" autocomplete="off">
       <label class="sr" for="quick">Nuovo task</label>
-      <input id="quick" class="qInput" placeholder="Scrivi un task: domani alle 9 chiama Mario" maxlength="500" enterkeyhint="send" autocomplete="off">
+      <span class="qCampo"><span class="qSpecchio" id="qSpecchio" aria-hidden="true"></span><input id="quick" class="qInput" placeholder="Scrivi un task: domani alle 9 chiama Mario" maxlength="500" enterkeyhint="send" autocomplete="off"></span>
       <button type="button" class="qBtn" id="qMic" aria-label="Detta il task" hidden><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button type="button" class="qBtn" id="qMore" aria-label="Apri con tutti i dettagli"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M4 12h16M4 17h7"/><circle cx="18" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button>
       <button type="submit" class="plus" id="qAdd" aria-label="Aggiungi"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -233,6 +233,20 @@
     </div>
     <p class="help" id="fHelp">Scrivi come parli: domani, venerdì alle 9, tra 2 ore, ogni lunedì, #progetto, @persona, *etichetta, avvisami. I pulsanti servono solo per cambiare quello che ho capito.</p>
   </form>
+</dialog>
+
+<!-- Aggiunta rapida, solo nell'app sotto i 1280px (#96, T8 #46): all'apertura
+     il #composer entra in #qaCampo e alla chiusura torna nella barra. Sta
+     prima di #sideSheet: Indietro chiude l'ultimo dialog aperto nel DOM, e i
+     menu dei chip si aprono in #sideSheet. -->
+<dialog class="sheet" id="qaSheet" aria-label="Aggiunta rapida">
+  <div class="sheetIn">
+    <div class="grab"></div>
+    <div class="qaMenu" id="qaMenu" hidden></div>
+    <div class="qaCampo" id="qaCampo"></div>
+    <div class="qaChips" id="qaChips"></div>
+    <div class="qaChiedi" id="qaChiedi" role="alert" hidden><span>Vuoi chiudere? Il testo scritto andrà perso</span><button type="button" class="btn sm" data-qa="continua">Continua</button><button type="button" class="btn sm danger" data-qa="chiudi">Chiudi</button></div>
+  </div>
 </dialog>
 
 <dialog class="sheet" id="sideSheet" aria-labelledby="sideSheetTitle">

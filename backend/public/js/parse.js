@@ -213,11 +213,14 @@
     }
     return { found: cur, missing: [] };
   }
+  // Solo lettere e cifre: «Casa (prova)» e «Casa_prova», «L'orto» e «Lorto» coincidono (è ciò che scrive il menu #).
+  const soloLettere = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, '');
   function findProject(name, projects) {
     const key = fold(name).replace(/[_\-.]+/g, ' ').trim();
     const norm = (p) => fold(p.name).trim();
     return projects.find((p) => norm(p) === key) ||
       projects.find((p) => norm(p).replace(/\s+/g, '') === key.replace(/\s+/g, '')) ||
+      projects.find((p) => soloLettere(p.name) === soloLettere(name)) ||
       (key.length >= 3 ? projects.find((p) => norm(p).startsWith(key)) : null) || null;
   }
 
@@ -309,7 +312,7 @@
       if (k === 'label') {
         const key = fold(f.v.label);
         if (labels.some((l) => fold(l.name) === key)) continue;
-        labels.push({ f, name: (opts.labels || []).find((x) => fold(x) === key) || f.v.label });
+        labels.push({ f, name: (opts.labels || []).find((x) => fold(x) === key || soloLettere(x) === soloLettere(f.v.label)) || f.v.label });
         taken.push(f);
         continue;
       }
