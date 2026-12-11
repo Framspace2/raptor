@@ -235,7 +235,6 @@
   // riga 3 con etichette e assegnati. Niente priorità (la dice la spunta),
   // note, tempo lavorato e nome del luogo.
   function metaHtml(t, { date = true, project = true, time = true, riga = false } = {}) {
-    const late = isLate(t);
     const done = t.status === 'done';
     const p = S.project(t.project_id);
     const bl = blockedBy(t);
@@ -256,7 +255,7 @@
     if (riga) {
       const d = M.dataRiga(t, { giorno: !date ? t.due_date : ui.tab === 'oggi' ? M.today() : null });
       const quando = d ? `<span class="dt ${d.tono}">${ic(d.soloOra ? 'clock' : 'cal')}${esc(d.testo)}</span>` : '';
-      const scad = dl ? `<span class="dl ${dl}" title="Scadenza ${esc(longDate(t.deadline))}">${ic('flag')}${esc(relDate(t.deadline))}</span>` : '';
+      const scad = dl ? `<span class="dl ${dl}" title="Scadenza ${esc(longDate(t.deadline))}">${ic('flag')}<span class="sr">Scadenza </span>${esc(relDate(t.deadline))}</span>` : '';
       const luogo = posto ? `<span title="${esc(posto)}">${ic('pin')}<span class="sr">${esc(posto)}</span></span>` : '';
       const sx = quando + rip + al + nt + scad + sub + luogo + blk;
       // Senza progetto, a destra «In arrivo» come in Todoist; non dove il
@@ -265,6 +264,7 @@
       return (sx || dove ? `<span class="meta l2"><span class="sx">${sx}</span>${dove ? `<span class="dx">${dove}</span>` : ''}</span>` : '')
         + (labs || who ? `<span class="meta l3">${labs}${who}</span>` : '');
     }
+    const late = isLate(t);
     const parts = [];
     if (t.priority && !done) parts.push(`<span class="prio p${t.priority}"><i class="flag p${t.priority}"></i>${esc(M.PRIORITY_LABEL[t.priority])}<span class="sr"> priorità</span></span>`);
     parts.push(blk);
@@ -279,8 +279,9 @@
     parts.push(labs, who);
     return `<span class="meta">${parts.join('')}</span>`;
   }
-  // Priorità: un bordo colorato a sinistra (rosso alta, ambra media, blu bassa).
-  // Bloccato: aspetta un task da cui dipende, ancora aperto.
+  // Classi della riga, della card e del Foglio: «prioN» per la priorità di un
+  // task aperto (oggi nessuna regola CSS la disegna) e «blocked» se aspetta un
+  // task da cui dipende, ancora aperto (titolo grigio, spunta tratteggiata).
   const blockedBy = (t) => (t.status === 'done' ? [] : PL.blockers(t, S.task));
   const prioCls = (t) => (t.priority && t.status !== 'done' ? 'prio' + t.priority : '') + (blockedBy(t).length ? ' blocked' : '');
   // Nella vista Oggi: un tocco per rimandare a domani (o per fare oggi un task senza data).
@@ -296,7 +297,10 @@
   // dall'app resta col colore del progetto. La usa anche il Foglio del task (#97).
   function spunta(t) {
     const done = t.status === 'done';
-    return `<button class="check sq${t.priority ? ' pr' + t.priority : ''}" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}">${checkSvg}</button>`;
+    // Nell'app la priorità è solo nel colore: la dice l'aria-label. Fuori
+    // dall'app la dice già il testo della meta.
+    const prio = t.priority && appNav() ? `, priorità ${M.PRIORITY_LABEL[t.priority].toLowerCase()}` : '';
+    return `<button class="check sq${t.priority ? ' pr' + t.priority : ''}" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}${prio}">${checkSvg}</button>`;
   }
   function rowHtml(t, opts) {
     const done = t.status === 'done';

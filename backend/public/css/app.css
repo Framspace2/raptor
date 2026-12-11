@@ -1057,12 +1057,16 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   /* Niente tagli: se sinistra e destra non stanno su una riga, la destra
      scende su una riga sua allineata a destra; se la sola sinistra è più
      larga della riga va a capo tra un pezzo e l'altro, mai dentro un pezzo.
-     Il nome del progetto o del padre più lungo della riga finisce coi puntini. */
+     Niente parole tagliate (verificato in Todoist, #95): il nome del progetto
+     o del padre e il «Dopo ‹titolo›» del blocco vanno a capo tra le parole,
+     il primo allineato a destra col pallino accanto alla prima riga; solo una
+     parola più lunga della riga si spezza. */
   html.app .meta.l2{ flex-wrap: wrap; gap: 2px 8px; }
   html.app .meta.l2 .sx{ display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; white-space: nowrap; }
   html.app .meta.l2 .sx > span{ display: inline-flex; align-items: center; gap: 3px; flex: none; }
-  html.app .meta.l2 .sx > .blk{ flex: 0 1 auto; }
-  html.app .meta.l2 .dx{ margin-left: auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.app .meta.l2 .sx > .blk{ flex: 0 1 auto; white-space: normal; }
+  html.app .meta.l2 .blk .bt{ max-width: none; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+  html.app .meta.l2 .dx{ margin-left: auto; min-width: 0; max-width: 100%; white-space: normal; text-align: right; overflow-wrap: anywhere; }
   html.app .meta.l2 .dx .par{ display: inline; }
   html.app .meta.l2 .dx .par svg.i{ vertical-align: -3px; margin-right: 3px; }
   html.app .meta.l2 svg.i{ width: 14px; height: 14px; }
