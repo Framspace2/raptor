@@ -14,7 +14,8 @@ button{ cursor: pointer; }
 svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ── Struttura ─────────────────────────────────────────── */
-.app{ height: 100%; display: flex; flex-direction: column; }
+/* div.app e non .app: html.app è la classe dell'app Android (#90). */
+div.app{ height: 100%; display: flex; flex-direction: column; }
 .top{ flex: none; position: relative; padding: calc(12px + env(safe-area-inset-top)) 20px 16px; background-color: var(--surface-raised);
   background-image: radial-gradient(120% 100% at 100% 0%, var(--accent-soft), transparent 60%); border-bottom: 1px solid var(--border-soft); }
 .top > *{ max-width: 760px; margin-left: auto; margin-right: auto; }
@@ -684,17 +685,17 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .rail, .calPane, .dsHeaderRail{ display: none; }
 @media (min-width: 1280px){
   :root{ --railW: clamp(200px, 15vw, 240px); --midW: clamp(430px, 33vw, 600px); --calW: calc(100vw - var(--railW) - var(--midW)); }
-  .app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "head head head" "rail top cal" "rail main cal" "rail dock cal"; }
+  div.app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "head head head" "rail top cal" "rail main cal" "rail dock cal"; }
   /* Kanban/Gantt a tutta larghezza: due colonne sole, così la card arriva
      allo stesso bordo destro dell'header (una terza colonna da 0 lasciava
      comunque lo spazio tra le colonne). */
-  body.wideBoard .app{ grid-template-columns: var(--railW) minmax(0, 1fr); grid-template-areas: "head head" "rail top" "rail main" "rail dock"; }
+  body.wideBoard div.app{ grid-template-columns: var(--railW) minmax(0, 1fr); grid-template-areas: "head head" "rail top" "rail main" "rail dock"; }
   body.wideBoard .top > *{ max-width: none; }
   body.wideBoard .calPane{ display: none; }
   /* Il titolo della pagina è nella barra: sopra l'elenco resta solo quello
      che serve (cerca, la settimana di Prossimi). Elenco e calendario sono
      card di AUROR sul fondo. */
-  .app{ column-gap: 10px; padding: 0 10px 0 0; }
+  div.app{ column-gap: 10px; padding: 0 10px 0 0; }
   .top{ grid-area: top; background: none; border: 0; padding: 0; }
   /* Vista nella barra in alto, persone e «Corsie» nella barra della board. */
   .top .topRow, .top h1, .top .peopleBtn, #headMain .hRow2{ display: none; }
