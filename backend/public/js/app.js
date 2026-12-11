@@ -64,6 +64,10 @@
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     gantt: '<path d="M4 4v16h16"/><path d="M7 7h6M10 11h7M8 15h5"/>',
+    // Naviga nella pagina della barra: tre righe.
+    browse: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    // Maniglia per riordinare: sei puntini.
+    grip: '<circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/>',
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
@@ -789,6 +793,39 @@
   const movedTo = (p, fuori) => (p ? `In ${p.name}` : appNav() ? 'Spostato in In arrivo' : fuori);
   // Da dove si torna indietro da un progetto o da una lista di Naviga.
   const parentTab = () => (ui.tab === 'filtro' ? 'filtri' : appNav() ? 'naviga' : 'progetti');
+  // Barra personalizzata nell'app (#94, T12 #80): pulsanti e posizione del +
+  // da raptor.navbar, sempre letti con RaptorBarra. Fuori dall'app resta la
+  // barra scritta in index.html.
+  const RB = window.RaptorBarra;
+  const TABS_WEB = $('.tabs').innerHTML;
+  let navbar = RB.barra(localStorage.getItem('raptor.navbar'));
+  let tabsKey = '';
+  const NAV_BTN = {
+    oggi: 'data-tab="oggi"', prossimi: 'data-tab="prossimi"', sveglie: 'data-tab="sveglie"', inarrivo: 'data-act="inbox"',
+    cerca: 'data-act="search"', filtri: 'data-tab="filtri" aria-label="Filtri ed etichette"', naviga: 'data-tab="naviga"',
+  };
+  const NAV_N = { oggi: 'nOggi', prossimi: 'nProssimi', sveglie: 'nSveglie', inarrivo: 'nInArrivo' };
+  function paintTabs() {
+    const key = appNav() ? JSON.stringify(navbar) : '';
+    if (key === tabsKey) return;
+    tabsKey = key;
+    const nav = $('.tabs'), fab = $('.fab');
+    if (!key) { nav.innerHTML = TABS_WEB; nav.style.removeProperty('--nb'); delete fab.dataset.piu; return; }
+    nav.innerHTML = navbar.pulsanti.map((p) => `<button ${NAV_BTN[p]} data-nav="${p}"><span class="bar"></span><span class="lbl">${p === 'filtri' ? 'Filtri' : RB.NOMI[p]}</span>${NAV_N[p] ? `<span class="n" id="${NAV_N[p]}"></span>` : ''}${p === 'naviga' ? '<span class="dot" id="navDot" hidden><span class="sr">, Impostazioni da controllare</span></span>' : ''}</button>`).join('');
+    nav.style.setProperty('--nb', navbar.pulsanti.length);
+    fab.dataset.piu = navbar.piu;
+  }
+  // Il pulsante acceso segue la scheda; nell'app In arrivo, Cerca e Filtri
+  // ed etichette si accendono se sono nella barra, altrimenti vale Naviga.
+  function paintNavCur() {
+    const has = (p) => navbar.pulsanti.includes(p);
+    const cur = !appNav() ? (ui.tab === 'progetto' ? 'progetti' : ui.tab)
+      : has('cerca') && $('#searchBox').classList.contains('on') ? 'cerca'
+      : has('inarrivo') && ui.tab === 'progetto' && ui.project === 'none' ? 'inarrivo'
+      : has('filtri') && ['filtri', 'filtro'].includes(ui.tab) ? 'filtri'
+      : ['progetto', 'filtri', 'filtro'].includes(ui.tab) ? 'naviga' : ui.tab;
+    for (const b of $$('.tabs button')) b.setAttribute('aria-current', (b.dataset.nav || b.dataset.tab) === cur ? 'page' : 'false');
+  }
   function renderRail() {
     const d = today(), t0 = M.today();
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
@@ -1070,17 +1107,21 @@
       : ui.tab === 'progetto' ? boardBarHtml() + renderProgetto()
       : renderOggi()) + syncHtml();
     main.scrollTop = scroll;
-    const navTab = appNav() && ['progetto', 'filtri', 'filtro'].includes(ui.tab) ? 'naviga' : ui.tab === 'progetto' ? 'progetti' : ui.tab;
-    for (const b of $$('.tabs button')) b.setAttribute('aria-current', b.dataset.tab === navTab ? 'page' : 'false');
+    paintTabs();
+    paintNavCur();
     const d = today(), t0 = M.today();
-    $('#nOggi').textContent = d.late.length + d.todayAll.length;
-    $('#nProssimi').textContent = open().filter((t) => t.due_date && t.due_date > t0).length;
-    $('#nProgetti').textContent = S.projects().length;
-    const na = nextAlarmOverall();
-    $('#nSveglie').textContent = na ? na.a.time : '–';
+    // Nell'app i numeri ci sono solo per i pulsanti nella barra.
+    const setN = (id, v) => { const el = $('#' + id); if (el) el.textContent = v(); };
+    setN('nOggi', () => d.late.length + d.todayAll.length);
+    setN('nProssimi', () => open().filter((t) => t.due_date && t.due_date > t0).length);
+    setN('nProgetti', () => S.projects().length);
+    setN('nInArrivo', () => open().filter((t) => inProject(t, 'none') && !isSub(t)).length);
+    setN('nSveglie', () => { const na = nextAlarmOverall(); return na ? na.a.time : '–'; });
     const p = ui.tab === 'progetto' ? currentProject() : null;
     $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
-    $('#settingsDot').hidden = $('#navDot').hidden = !needsAttention();
+    // Il pallino «Impostazioni da controllare» sta sull'ingranaggio e sul pulsante Naviga.
+    const att = needsAttention();
+    for (const el of [$('#settingsDot'), $('#navDot')]) if (el) el.hidden = !att;
     document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView !== 'list');
     if (desk()) { renderRail(); renderPane(); }
     paintGantt();
@@ -1141,6 +1182,8 @@
     if (t.dataset.quick) { const [k, id] = t.dataset.quick.split(':'); return quickDate(id, k); }
     if (t.dataset.toggle) return toggle(t.dataset.toggle);
     if (t.dataset.open) return openTask(S.task(t.dataset.open));
+    // Nell'app un pulsante della barra, tranne Cerca, chiude la ricerca anche senza testo.
+    if (appNav() && t.closest('.tabs') && t.dataset.act !== 'search' && $('#searchBox').classList.contains('on')) closeSearch();
     if (t.dataset.tab) { if (ui.q) closeSearch(); return go(t.dataset.tab, t.dataset.tab === 'prossimi' ? {} : { sel: null }); }
     if (t.dataset.proj) return go('progetto', { project: t.dataset.proj });
     if (t.dataset.day) { ui.sel = ui.sel === t.dataset.day ? null : t.dataset.day; const d = M.parseYmd(t.dataset.day); if (ui.cal === 'month') ui.month = { y: d.getFullYear(), m: d.getMonth() }; return render(); }
@@ -1283,6 +1326,7 @@
     if ($('#searchBox').classList.contains('on')) { closeSearch(); return render(); }
     $('#searchBox').classList.add('on');
     $('#btnSearch').setAttribute('aria-expanded', 'true');
+    paintNavCur();
     paintFilters();
     $('#q').focus();
   });
@@ -2959,6 +3003,107 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
 
   // ── Impostazioni ────────────────────────────────────────────
+  // Barra di navigazione dell'app (#94, T12 #80): pagina delle Impostazioni
+  // (sezione Aspetto) con la posizione del + e i pulsanti. Ogni modifica si
+  // salva subito in raptor.navbar, solo su questo dispositivo, e si rilegge con
+  // RaptorBarra: barra e pagina mostrano sempre la configurazione valida.
+  const NAV_IC = { oggi: 'sun', prossimi: 'cal', sveglie: 'alarm', inarrivo: 'inbox', cerca: 'search', filtri: 'tag', naviga: 'browse' };
+  const PIU_NOMI = { sinistra: 'Sinistra', centro: 'Centro', destra: 'Destra' };
+  function openNavbar() {
+    const body = $('#sideBody');
+    body.oninput = null;
+    // menu: pulsante col menu ⋯ aperto; adding: elenco di «Aggiungi» aperto;
+    // fuoco: selettore da rimettere a fuoco dopo il ridisegno.
+    let menu = null, adding = false, fuoco = null;
+    // Si salva sempre con Naviga in fondo, come la barra mostrata.
+    const salva = (b, f) => {
+      save('raptor.navbar', JSON.stringify({ pulsanti: [...b.pulsanti.filter((p) => p !== 'naviga'), 'naviga'], piu: b.piu }));
+      navbar = RB.barra(localStorage.getItem('raptor.navbar'));
+      menu = null; adding = false; fuoco = f;
+      render();
+      draw();
+    };
+    const sposta = (p, d) => {
+      const l = navbar.pulsanti.filter((x) => x !== 'naviga'), i = l.indexOf(p);
+      l.splice(i, 1); l.splice(i + d, 0, p);
+      salva({ ...navbar, pulsanti: l }, `[data-nbmenu="${p}"]`);
+    };
+    const draw = () => {
+      const scelti = navbar.pulsanti.filter((p) => p !== 'naviga');
+      const item = (p, i) => {
+        const nome = RB.NOMI[p];
+        const voci = p === menu ? [
+          i > 0 ? `<button type="button" class="btn sm" data-nbsu="${p}">Sposta su</button>` : '',
+          i < scelti.length - 1 ? `<button type="button" class="btn sm" data-nbgiu="${p}">Sposta giù</button>` : '',
+          RB.puoTogliere(navbar, p) ? `<button type="button" class="btn sm danger" data-nbvia="${p}">Togli</button>` : `<small class="hint">Servono almeno ${RB.MIN} pulsanti: non se ne possono togliere altri.</small>`,
+        ].join('') : '';
+        return `<div class="nbItem" data-nb="${p}">${p === 'naviga' ? '<span class="nbGrip"></span>' : `<span class="nbGrip" data-grip="${p}" aria-hidden="true">${ic('grip')}</span>`}${ic(NAV_IC[p])}<span class="grow">${esc(nome)}</span>${p === 'naviga' ? '' : `<button type="button" class="iconBtn" data-nbmenu="${p}" aria-expanded="${p === menu}" aria-label="Altre azioni per ${esc(nome)}">${ic('more')}</button>`}</div>${voci ? `<div class="nbMenu" role="group" aria-label="Azioni per ${esc(nome)}">${voci}</div>` : ''}`;
+      };
+      body.innerHTML = head('Barra di navigazione', openSettings) + `<div class="setList nbPage">
+        <h3 class="setGroup" id="nbPosT">Posizione del pulsante di aggiunta</h3>
+        <div class="nbPos" role="radiogroup" aria-labelledby="nbPosT">${RB.POSIZIONI.map((v) => `<label class="nbOpt"><span class="nbMini" data-piu="${v}" aria-hidden="true"><b>+</b></span><span class="nbRadio"><input type="radio" name="nbPiu" value="${v}"${navbar.piu === v ? ' checked' : ''}>${PIU_NOMI[v]}</span></label>`).join('')}</div>
+        <h3 class="setGroup">Pulsanti</h3>
+        <div class="navGroup nbList" id="nbList">${navbar.pulsanti.map(item).join('')}</div>
+        ${RB.puoAggiungere(navbar) ? `<button type="button" class="btn sm nbAdd" data-nbadd aria-expanded="${adding}">${ic('plus')}Aggiungi</button>
+          ${adding ? `<div class="navGroup" role="group" aria-label="Pulsanti da aggiungere">${RB.mancanti(navbar).map((p) => `<button type="button" class="navItem" data-nbput="${p}">${ic(NAV_IC[p])}<span class="grow">${esc(RB.NOMI[p])}</span></button>`).join('')}</div>` : ''}` : ''}
+      </div>`;
+      $('#nbList', body).addEventListener('pointerdown', trascina);
+      if (fuoco) { const el = $(fuoco, body); fuoco = null; if (el) setTimeout(() => el.focus()); }
+    };
+    // Riordino col dito sulla maniglia (pointer events, anche nella WebView):
+    // la riga segue il dito, le altre le fanno posto; al rilascio si salva.
+    // Naviga resta in fondo e non si trascina.
+    function trascina(e) {
+      const g = e.target.closest('[data-grip]');
+      if (!g || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault();
+      const righe = $$('#nbList .nbItem', body).filter((el) => el.dataset.nb !== 'naviga');
+      const riga = g.closest('.nbItem'), da = righe.indexOf(riga);
+      const box = righe.map((el) => el.getBoundingClientRect());
+      const h = box[da].height, y0 = e.clientY;
+      let a = da;
+      g.setPointerCapture(e.pointerId);
+      riga.classList.add('trascina');
+      const muovi = (ev) => {
+        const dy = Math.max(box[0].top - box[da].top, Math.min(box[box.length - 1].top - box[da].top, ev.clientY - y0));
+        // Il posto nuovo lo decide il dito: le righe con la metà sopra di lui.
+        a = box.filter((b, j) => j !== da && b.top + b.height / 2 < ev.clientY).length;
+        riga.style.transform = `translateY(${dy}px)`;
+        righe.forEach((el, j) => { if (j !== da) el.style.transform = da < j && j <= a ? `translateY(${-h}px)` : a <= j && j < da ? `translateY(${h}px)` : ''; });
+      };
+      const fine = (ev) => {
+        g.removeEventListener('pointermove', muovi);
+        g.removeEventListener('pointerup', fine);
+        g.removeEventListener('pointercancel', fine);
+        const p = riga.dataset.nb;
+        if (ev.type === 'pointerup' && a !== da) {
+          const l = righe.map((el) => el.dataset.nb);
+          l.splice(da, 1); l.splice(a, 0, p);
+          salva({ ...navbar, pulsanti: l }, `[data-nbmenu="${p}"]`);
+        } else draw();
+      };
+      g.addEventListener('pointermove', muovi);
+      g.addEventListener('pointerup', fine);
+      g.addEventListener('pointercancel', fine);
+    }
+    body.onchange = (e) => {
+      if (e.target.name === 'nbPiu') salva({ ...navbar, piu: e.target.value }, `input[name="nbPiu"][value="${e.target.value}"]`);
+    };
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-nbmenu],[data-nbsu],[data-nbgiu],[data-nbvia],[data-nbadd],[data-nbput]');
+      if (!b) return;
+      const d = b.dataset;
+      if (d.nbmenu) { menu = menu === d.nbmenu ? null : d.nbmenu; fuoco = `[data-nbmenu="${d.nbmenu}"]`; return draw(); }
+      if (d.nbsu) return sposta(d.nbsu, -1);
+      if (d.nbgiu) return sposta(d.nbgiu, 1);
+      if (d.nbvia) return salva({ ...navbar, pulsanti: navbar.pulsanti.filter((p) => p !== d.nbvia) }, '#nbList [data-nbmenu], [data-nbadd]');
+      if (d.nbadd !== undefined) { adding = !adding; fuoco = adding ? '[data-nbput]' : '[data-nbadd]'; return draw(); }
+      if (d.nbput) return salva({ ...navbar, pulsanti: [...navbar.pulsanti.filter((p) => p !== 'naviga'), d.nbput] }, `[data-nbmenu="${d.nbput}"]`);
+    };
+    draw();
+    if (!side.open) side.showModal();
+  }
+
   async function openSettings() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
@@ -3018,6 +3163,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Aspetto
     html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
       ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div></div>`;
+    if (appNav()) html += `<div class="setRow"><div class="txt"><b>Barra di navigazione</b><small>${navbar.pulsanti.map((p) => RB.NOMI[p]).join(' · ')}</small></div><button class="btn sm" data-s="navbar">Personalizza</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div><div class="seg" role="group" aria-label="Raptor all'apertura" id="introSeg">
       ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-intro-v="${v}" aria-pressed="${(localStorage.getItem('raptor.intro') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
     const zv = localStorage.getItem('raptor.zoom') || '1';
@@ -3102,6 +3248,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#deviceOut', body).innerHTML = `<p class="hint">Indirizzo del server: <b>${esc(location.origin)}</b><br>Codice da incollare nell'app (si vede solo ora):</p><div class="token">${esc(r.token)}</div>`;
           loadDevices();
         }
+        if (s === 'navbar') openNavbar();
         if (s === 'projects') openProjects(openSettings);
         if (s === 'stats') openStats();
         if (s === 'bulk') openBulk();

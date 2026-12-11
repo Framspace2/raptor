@@ -1042,6 +1042,38 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .navItem:active{ background: var(--state-bg); }
 }
 
+/* Barra personalizzabile nell'app (#94, T12 #80): da 3 a 5 pulsanti (--nb,
+   scritto da app.js) e il + che galleggia sopra la barra a sinistra, al
+   centro o a destra senza spostarne i pulsanti; pagina dell'impostazione. */
+@media (max-width: 1279px){
+  html.app .tabs{ grid-template-columns: repeat(var(--nb, 4), minmax(0, 100px)); }
+  html.app .fab[data-piu="sinistra"]{ right: auto; left: 16px; }
+  html.app .fab[data-piu="centro"]{ right: auto; left: calc(50% - 28px); }
+  html.app .nbPos{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  html.app .nbOpt{ display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 8px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-raised); }
+  html.app .nbOpt:has(input:checked){ border-color: var(--accent); }
+  html.app .nbMini{ position: relative; width: 100%; max-width: 96px; height: 60px; border-radius: 8px; background: var(--surface-sunken); overflow: hidden; }
+  html.app .nbMini::after{ content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 12px; background: var(--border-strong); }
+  html.app .nbMini b{ position: absolute; bottom: 17px; width: 16px; height: 16px; border-radius: 5px; background: var(--accent); color: var(--text-on-accent); font-size: 13px; line-height: 16px; text-align: center; }
+  html.app .nbMini[data-piu="sinistra"] b{ left: 8px; }
+  html.app .nbMini[data-piu="centro"] b{ left: calc(50% - 8px); }
+  html.app .nbMini[data-piu="destra"] b{ right: 8px; }
+  html.app .nbRadio{ display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+  html.app .nbRadio input{ width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+  html.app .nbItem{ display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 6px 0 0; border-top: 1px solid var(--border-soft); background: var(--surface-raised); transition: transform .15s ease; }
+  html.app .nbItem:first-child{ border-top: 0; }
+  html.app .nbItem > svg.i{ width: 20px; height: 20px; color: var(--text-muted); flex: none; }
+  html.app .nbItem .grow{ flex: 1; min-width: 0; font-size: 16px; }
+  html.app .nbItem .iconBtn{ border: 0; background: transparent; }
+  html.app .nbItem.trascina{ position: relative; z-index: 1; transition: none; box-shadow: var(--shadow-md); }
+  html.app .nbGrip{ width: 40px; height: 52px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--text-muted); touch-action: none; }
+  html.app .nbGrip svg.i{ width: 20px; height: 20px; fill: currentColor; stroke: none; }
+  html.app .nbMenu{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 12px 52px; background: var(--surface-raised); }
+  html.app .nbMenu .hint{ margin: 0; }
+  html.app .nbAdd{ align-self: flex-start; }
+}
+@media (prefers-reduced-motion: reduce){ html.app .nbItem{ transition: none; } }
+
 /* Riga del task nell'app (#95, variante B di T7 #45): spunta quadrata col
    colore della priorità; riga 2 su una linea con i dati a sinistra e il
    progetto o il padre a destra; riga 3 con etichette grigie e assegnati. */
