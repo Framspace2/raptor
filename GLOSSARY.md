@@ -36,6 +36,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «Menu», «Altro», «Sfoglia» come nome della scheda.
 - Ambiguità risolta: decisa in T6 (#44), come «Naviga» di Todoist.
 
+## Barra di navigazione
+- Definizione: la barra in basso dell'app Android con i pulsanti delle schede: da 3 a 5, scelti tra Oggi, Prossimi, Sveglie, In arrivo, Cerca e Filtri ed etichette, più Naviga sempre presente. Sopra la barra galleggia il + dell'Aggiunta rapida, a sinistra, al centro o a destra.
+- Confine: esiste solo nell'app sotto i 1280px (T5, #43); la scelta resta sul dispositivo (`raptor.navbar`) e non segue l'account. Non è la Barra comandi, né la barra di scrittura veloce (`#composer`), né la barra di avanzamento di Oggi.
+- Evita: «tab bar», «menu in basso» nei testi dell'interfaccia.
+- Ambiguità risolta: decisa in T12 (#80), come la «Barra di navigazione» di Todoist; di serie Oggi · Prossimi · Sveglie · Naviga (T6, #44) con il + a destra.
+
 ## Aggiunta rapida
 - Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; resta aperto dopo l'invio.
 - Confine: esiste solo nell'app sotto i 1280px (deciso in T8, #46, sulle superfici di T5, #43); non è il pannello «Nuovo task» con tutti i campi, che si apre da «Tutti i dettagli», né la barra di scrittura veloce (`#composer`), oggi nascosta ovunque, che il foglio riusa nel codice.
