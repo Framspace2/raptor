@@ -346,3 +346,16 @@ test('progetti: il nome esatto vince su uno ridotto a lettere e cifre', () => {
   const pr = [{ id: 'a', name: 'Casa (prova)' }, { id: 'b', name: 'Casa prova' }];
   assert.strictEqual(p('spesa #Casa_prova', { projects: pr }).project_id, 'b');
 });
+
+test('etichette: i doppioni si contano sul nome risolto', () => {
+  assert.deepStrictEqual(p('x *ab *a-b', { labels: ['ab'] }).labels, ['ab']);
+  assert.deepStrictEqual(p('x *Casa_prova *casa-prova', { labels: ['Casa (prova)'] }).labels, ['Casa (prova)']);
+});
+
+test('lettere e cifre: la corrispondenza vale solo se è unica', () => {
+  const pr = [{ id: 'a', name: 'Casa (prova)' }, { id: 'b', name: 'Casa-prova' }];
+  const r = p('spesa #Casaprova', { projects: pr, newProjects: true });
+  assert.strictEqual(r.project_id, null);
+  assert.deepStrictEqual(r.project_missing, ['Casaprova']);
+  assert.deepStrictEqual(p('x *ab', { labels: ['a-b', 'a.b'] }).labels, ['ab']);
+});

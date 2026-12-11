@@ -235,8 +235,11 @@
   }
   // Il + dell'Aggiunta rapida lasciato su un task: il task nuovo diventa suo
   // sottotask, ma un sottotask non ne riceve (un solo livello finché A2, #68,
-  // non decide i livelli). Restituisce l'id del padre o null.
-  const padreDelPiu = (t) => (t && !t.parent_id ? t.id : null);
+  // non decide i livelli). padre: il padre di t come lo vede l'app (S.parent,
+  // null se cancellato o assente), così un orfano vale come principale.
+  // Un task fatto può fare da padre, come nel pannello del task.
+  // Restituisce l'id del padre o null.
+  const padreDelPiu = (t, padre) => (t && !t.deleted && !padre ? t.id : null);
 
   return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };

@@ -1288,17 +1288,27 @@
     // Nell'Aggiunta rapida valgono anche le scelte dei chip e il padre del + trascinato.
     const d = qa.open ? qaScelte : composeDefaults();
     const par = d.parent_id ? S.task(d.parent_id) : null;
-    let project_id = r.project_id || d.project_id || null;
-    if (!r.project_id && r.project_name) project_id = createProjectPath(r);
-    let due = r.due_date || d.due_date || null;
+    // Il sottotask sta nel progetto del padre: un #Nuovo nel testo non crea progetti.
+    // Il progetto scelto dal menu # vale finché la sua parola resta nel testo.
+    const mp = qa.open ? qaMenuProgetto(r) : null;
+    let project_id;
+    if (par) project_id = par.project_id || null;
+    else if (mp?.id) project_id = mp.id;
+    else if (mp?.nuovo) project_id = createProjectPath({ project_name: mp.nuovo });
+    else {
+      project_id = r.project_id || d.project_id || null;
+      if (!r.project_id && r.project_name) project_id = createProjectPath(r);
+    }
+    const g = qa.open ? qaGiorno(r, d) : { due: r.due_date || d.due_date || null, ora: r.due_time };
+    let due = g.due;
     const remind = r.remind !== 'none' ? r.remind : d.remind || 'none';
     const remind_offset = r.remind !== 'none' ? r.remind_offset : d.remind_offset || 0;
     if (remind !== 'none' && !due) due = M.today();
     // @nome vale solo per le persone del progetto del task.
-    const ps = people(par ? par.project_id : project_id).map((x) => x.id);
+    const ps = people(project_id).map((x) => x.id);
     const assignees = (r.assignees || []).filter((id) => ps.includes(id));
     if (r.assignees?.length > assignees.length) setTimeout(() => toast(project_id ? 'Si assegna solo a chi è nel progetto' : 'Per assegnare scegli un progetto condiviso (#progetto)'), 2600);
-    const saved = S.saveTask({ title: r.title, due_date: due, due_time: due ? r.due_time : null, project_id, parent_id: par ? par.id : null, deadline: d.deadline || null, status: d.status || 'todo',
+    const saved = S.saveTask({ title: r.title, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: d.deadline || null, status: d.status || 'todo',
       repeat: r.repeat, priority: r.priority || d.priority || 0, remind, remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null, assignees, labels: r.labels || [] });
     // Dopo l'invio l'Aggiunta rapida resta aperta e vuota, con le scelte dell'apertura.
     if (qa.open) qaScelte = { ...qaInizio };
@@ -1306,7 +1316,8 @@
     const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`;
     if (qa.open) { $('#quick').focus(); toast(msg, 'Mostra', () => qaMostra(saved.id)); }
     else toast(msg, 'Apri', () => openTask(S.task(saved.id)));
-    if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => openTask(S.task(saved.id))), 2600);
+    // Con l'Aggiunta rapida ancora aperta, «Apri» la chiude prima, come «Mostra».
+    if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => (qa.open ? qaMostra(saved.id) : openTask(S.task(saved.id)))), 2600);
     return saved;
   }
   $('#quick').addEventListener('input', paintQuick);
@@ -1370,13 +1381,15 @@
     const s = qaScelte;
     const par = s.parent_id ? S.task(s.parent_id) : null;
     const rem = r && r.remind !== 'none' ? r : s.remind && s.remind !== 'none' ? s : null;
-    let due = r?.due_date || s.due_date || null;
+    const g = qaGiorno(r, s);
+    let due = g.due;
     if (rem && !due) due = M.today();
-    const dr = due ? M.dataRiga({ status: 'todo', due_date: due, due_time: r?.due_date ? r.due_time : null }) : null;
+    const dr = due ? M.dataRiga({ status: 'todo', due_date: due, due_time: g.due ? g.ora : null }) : null;
     const remL = rem ? (rem.remind === 'alarm' ? 'Sveglia' : 'Notifica') + qaPrima(rem.remind_offset) : '';
     const prio = r?.priority || s.priority || 0;
-    const p = r?.project_id ? S.project(r.project_id) : !r?.project_name && s.project_id ? S.project(s.project_id) : null;
-    const nuovo = !p && r?.project_name ? r.project_name : '';
+    const mp = qaMenuProgetto(r);
+    const p = mp ? (mp.id ? S.project(mp.id) : null) : r?.project_id ? S.project(r.project_id) : !r?.project_name && s.project_id ? S.project(s.project_id) : null;
+    const nuovo = mp ? mp.nuovo || '' : !p && r?.project_name ? r.project_name : '';
     $('#qaChips').innerHTML = `<button type="button" class="qaChip" id="qaPiu" data-qa="altro" aria-label="Altre azioni">${ic('plus')}</button>`
       + (par ? `<span class="qaChip on">${ic('sub')}Sotto «${esc(par.title)}»</span>` : '')
       + `<button type="button" class="qaChip${dr ? ' on ' + dr.tono : ''}" id="qaData" data-qa="data">${ic('cal')}${dr ? esc(dr.testo) : 'Data'}</button>`
@@ -1384,6 +1397,21 @@
       + `<button type="button" class="qaChip${prio ? ' on pr' + prio : ''}" id="qaPriorita" data-qa="priorita"${prio ? ` aria-label="Priorità ${M.PRIORITY_LABEL[prio].toLowerCase()}"` : ''}>${ic('flag')}${prio ? 'P' + prio : 'Priorità'}</button>`
       + (s.deadline ? `<button type="button" class="qaChip on" id="qaScadenza" data-qa="scadenza">${ic('clock')}Entro ${esc(relDate(s.deadline).toLowerCase())}</button>` : '')
       + (par ? '' : `<button type="button" class="qaChip${p || nuovo ? ' on' : ''}" id="qaProgetto" data-qa="progetto">${p ? `<i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}` : `# ${esc(nuovo || 'In arrivo')}`}</button>`);
+  }
+  // Giorno e ora: vince il testo. Il giorno scelto dal chip Data vale anche con
+  // un'ora scritta senza giorno («alle 9»), che il parser metterebbe a oggi o
+  // domani; s.due_time è l'ora di un giorno tolto dal chip («domani sera»).
+  function qaGiorno(r, s) {
+    const giorno = r?.tokens.some((t) => t.kind === 'date' || t.kind === 'repeat');
+    if (s.dataDalChip && !giorno) return { due: s.due_date || r?.due_date || null, ora: r?.due_time || s.due_time || null };
+    return { due: r?.due_date || s.due_date || null, ora: r?.due_date ? r.due_time : null };
+  }
+  // Progetto scelto dal menu # (esistente o da creare): vale finché la sua
+  // parola resta nel testo, così #Cas non finisce in «Casa (prova)» per prefisso
+  // e «Casa (prova)» non in «Casa prova».
+  function qaMenuProgetto(r) {
+    const m = qaScelte.progMenu;
+    return m && r?.tokens.some((t) => t.kind === 'project' && t.text === m.tok) ? m : null;
   }
   // # (progetti) o * (etichette) appena prima del cursore: il menu sopra il campo.
   function qaParola() {
@@ -1399,21 +1427,23 @@
     if (!w) return;
     const progetti = w.segno === '#';
     const k = fold(w.cerca).replace(/\s+/g, '');
-    const nomi = progetti ? S.projects().map((p) => ({ nome: p.name, colore: p.color })) : allLabels().map((l) => ({ nome: l, colore: labelColor(l) }));
+    const nomi = progetti ? S.projects().map((p) => ({ nome: p.name, colore: p.color, id: p.id })) : allLabels().map((l) => ({ nome: l, colore: labelColor(l) }));
     const trovati = nomi.filter((x) => fold(x.nome).replace(/\s+/g, '').includes(k))
       .sort((a, b) => fold(b.nome).startsWith(k) - fold(a.nome).startsWith(k)).slice(0, 6);
     box.setAttribute('aria-label', progetti ? 'Progetti' : 'Etichette');
-    box.innerHTML = trovati.map((x) => `<button type="button" data-qa-nome="${esc(x.nome)}"><i class="pdot" style="background:${esc(x.colore)}"></i>${esc(x.nome)}</button>`).join('')
-      + (w.cerca && !nomi.some((x) => fold(x.nome) === fold(w.cerca)) ? `<button type="button" data-qa-nome="${esc(w.cerca)}">${ic('plus')}Aggiungi ${progetti ? 'progetto' : 'etichetta'} «${esc(w.cerca)}»</button>` : '');
+    box.innerHTML = trovati.map((x) => `<button type="button" data-qa-nome="${esc(x.nome)}"${x.id ? ` data-qa-id="${esc(x.id)}"` : ''}><i class="pdot" style="background:${esc(x.colore)}"></i>${esc(x.nome)}</button>`).join('')
+      + (w.cerca && !nomi.some((x) => fold(x.nome) === fold(w.cerca)) ? `<button type="button" data-qa-nome="${esc(w.cerca)}" data-qa-nuovo>${ic('plus')}Aggiungi ${progetti ? 'progetto' : 'etichetta'} «${esc(w.cerca)}»</button>` : '');
     box.hidden = !box.innerHTML;
   }
   // Scelta dal menu: la parola diventa #Nome (o *nome) come la legge il parser,
-  // con _ al posto degli spazi.
-  function qaScegli(nome) {
+  // con _ al posto degli spazi. Per i progetti si ricorda anche quale (o che
+  // va creato): il parser da solo ritroverebbe per prefisso o per lettere.
+  function qaScegli(b) {
     const w = qaParola();
     if (!w) return;
-    const q = $('#quick');
+    const q = $('#quick'), nome = b.dataset.qaNome;
     const ins = w.segno + nome.trim().replace(/\s+/g, '_').replace(w.segno === '#' ? /[^\p{L}\p{N}_\-.]/gu : /[^\p{L}\p{N}_\-]/gu, '') + ' ';
+    if (w.segno === '#') qaScelte.progMenu = b.dataset.qaId ? { tok: ins.trim(), id: b.dataset.qaId } : { tok: ins.trim(), nuovo: nome.replace(/_+/g, ' ').trim() };
     const dopo = q.value.slice(w.a).replace(/^\S*\s*/, '');
     q.value = q.value.slice(0, w.da) + ins + dopo;
     q.focus();
@@ -1445,9 +1475,12 @@
   function qaDettagli(campo) {
     if (!$('#quick').value.trim()) {
       if (campo === '#fFileIn') { toast('Scrivi prima il nome del task'); return $('#quick').focus(); }
-      const s = qaScelte;
+      // Al pannello vanno le scelte dei chip che accetta; il padre no (il
+      // pannello crea solo task principali), ma il progetto è il suo.
+      const s = qaScelte, par = s.parent_id ? S.task(s.parent_id) : null;
       qa.close();
-      openTask(null, { due_date: s.parent_id ? null : s.due_date ?? null, project_id: s.project_id ?? null });
+      openTask(null, { due_date: par ? null : s.due_date ?? (s.remind && s.remind !== 'none' ? M.today() : null), project_id: par ? par.project_id : s.project_id ?? null,
+        priority: s.priority, remind: s.remind, remind_offset: s.remind_offset, deadline: s.deadline });
     } else {
       const saved = quickSave();
       if (!saved?.id) return;
@@ -1462,18 +1495,28 @@
   qa.addEventListener('click', (e) => {
     if (e.target === qa) return qaChiudi();   // tocco sul fondo scuro
     const n = e.target.closest('[data-qa-nome]');
-    if (n) return qaScegli(n.dataset.qaNome);
+    if (n) return qaScegli(n);
     const b = e.target.closest('[data-qa]');
     if (!b) return;
     const k = b.dataset.qa, s = qaScelte;
     const torna = () => { paintQuick(); $('#quick').focus(); };
-    const data = (v) => { qaTogli(['date', 'time', 'part']); s.due_date = v; torna(); };
+    // Un giorno dal chip toglie solo il giorno scritto e tiene l'ora («alle 9»),
+    // come Todoist; «domani sera» è un pezzo solo, e la sua ora resta nella scelta.
+    // «Senza data» toglie anche l'ora.
+    const data = (v) => {
+      if (v) {
+        const r = $('#quick').value.trim() ? qParse() : null;
+        if (r?.due_time && r.tokens.some((t) => t.kind === 'date') && !r.tokens.some((t) => t.kind === 'time' || t.kind === 'part')) s.due_time = r.due_time;
+        qaTogli(['date']);
+      } else { qaTogli(['date', 'time', 'part']); delete s.due_time; }
+      s.due_date = v; s.dataDalChip = true; torna();
+    };
     if (k === 'continua') { $('#qaChiedi').hidden = true; $('#quick').focus(); }
     if (k === 'chiudi') qa.close();
     if (k === 'data') pickSheet('Data', dateOpts(data), data);
     if (k === 'promemoria') pickSheet('Promemoria', QA_PROMEMORIA.map(([rm, off, label]) => ({ label, run: () => { qaTogli(['remind', 'offset']); s.remind = rm; s.remind_offset = off; torna(); } })));
     if (k === 'priorita') pickSheet('Priorità', prioOpts((v) => { qaTogli(['priority']); s.priority = v; torna(); }));
-    if (k === 'progetto') pickSheet('Progetto', projOpts((p) => { qaTogli(['project']); s.project_id = p.id; torna(); }));
+    if (k === 'progetto') pickSheet('Progetto', projOpts((p) => { qaTogli(['project']); delete s.progMenu; s.project_id = p.id; torna(); }));
     if (k === 'scadenza') qaScadenza();
     if (k === 'altro') {
       const r = () => ($('#quick').value.trim() ? qParse() : {});
@@ -1545,7 +1588,8 @@
     const def = composeDefaults();
     if (t?.dataset.day) def.due_date = t.dataset.day;
     else if (t) {
-      const id = M.padreDelPiu(S.task($('[data-open]', t)?.dataset.open));
+      const tk = S.task($('[data-open]', t)?.dataset.open);
+      const id = M.padreDelPiu(tk, S.parent(tk));
       if (id) { def.parent_id = id; delete def.due_date; }
     }
     t?.classList.remove('piuSu');
@@ -2080,7 +2124,8 @@
   function openTask(t, defaults = {}) {
     editing = t;
     newCol = t ? null : defaults.col || null;
-    const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none', remind: 'none', remind_offset: 0, assignees: defaults.assignees || [] };
+    const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none',
+      remind: defaults.remind || 'none', remind_offset: defaults.remind_offset || 0, priority: defaults.priority || 0, deadline: defaults.deadline || null, assignees: defaults.assignees || [] };
     const par = t && S.parent(t);
     sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew') + (par ? ' isSub' : '');
     for (const b of $$('[data-more]', sheet)) b.setAttribute('aria-expanded', 'false');

@@ -69,3 +69,14 @@ test('nei giorni del cambio d\'ora (Europe/Rome) domani e la settimana restano g
   assert.deepStrictEqual(riga({ due_date: '2026-10-30' }, { oggi: '2026-10-24' }), { testo: 'ven 30', tono: '', soloOra: false });
   assert.deepStrictEqual(riga({ due_date: '2026-10-31' }, { oggi: '2026-10-24' }), { testo: '31 ott', tono: '', soloOra: false });
 });
+
+// + dell'Aggiunta rapida lasciato su un task (#96): diventa padre solo un task
+// che nell'app non è un sottotask (S.parent: padre che esiste e non è cancellato).
+test('padreDelPiu: padre solo un task principale, anche orfano', () => {
+  const capo = { id: 'a' };
+  assert.strictEqual(M.padreDelPiu(capo, null), 'a');
+  assert.strictEqual(M.padreDelPiu({ id: 'b', parent_id: 'a' }, capo), null);
+  assert.strictEqual(M.padreDelPiu({ id: 'c', parent_id: 'sparito' }, null), 'c');
+  assert.strictEqual(M.padreDelPiu({ id: 'd', deleted: 1 }, null), null);
+  assert.strictEqual(M.padreDelPiu(null, null), null);
+});

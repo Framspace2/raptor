@@ -60,6 +60,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «tooltip» nei testi dell'interfaccia: sul touch non c'è il passaggio del mouse.
 - Ambiguità risolta: decisa in T11 (#49); la dichiarazione «Raptor non è creato, affiliato né supportato da Todoist» non è una Spiegazione e resta visibile.
 
+## Snackbar
+- Definizione: messaggio breve in basso che sparisce da solo dopo pochi secondi, con al massimo un'azione (Annulla, Apri, Mostra); nel codice è la funzione `toast()` con la classe `.toast`.
+- Confine: non è una notifica di sistema (quella di un promemoria), né un avviso che resta visibile, né una Spiegazione; con l'Aggiunta rapida aperta compare sopra il foglio.
+- Evita: «toast», «popup», «notifica» per questo messaggio in spec, issue e testi; `toast` resta solo come nome nel codice.
+- Ambiguità risolta: «snackbar» come in Material e in Todoist per Android (revisione di #96).
+
 ## <term>
 - Definizione:
 - Confine: (è X, non Y)
