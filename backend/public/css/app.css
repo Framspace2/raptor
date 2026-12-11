@@ -14,7 +14,8 @@ button{ cursor: pointer; }
 svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ── Struttura ─────────────────────────────────────────── */
-/* div.app e non .app: html.app è la classe dell'app Android (#90). */
+/* Il contenitore si scrive sempre div.app e l'app Android html.app, mai .app
+   da solo (#90, regole in T5 #43). */
 div.app{ height: 100%; display: flex; flex-direction: column; }
 .top{ flex: none; position: relative; padding: calc(12px + env(safe-area-inset-top)) 20px 16px; background-color: var(--surface-raised);
   background-image: radial-gradient(120% 100% at 100% 0%, var(--accent-soft), transparent 60%); border-bottom: 1px solid var(--border-soft); }

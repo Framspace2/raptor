@@ -3,53 +3,76 @@
 //   node superfici.js scatta <cartella>
 //   node superfici.js confronta <prima> <dopo>
 //
-// Serve backend/public con python3 -m http.server, apre Chrome di sistema e
+// Serve backend/public (o la cartella in PUBLIC) con python3 -m http.server,
+// apre Chrome di sistema e
 // crea da sé i dati di prova (mai task veri), con data e ora fisse: due serie
 // scattate dallo stesso codice devono risultare identiche. Vedi LEGGIMI.md.
 const { chromium } = require('playwright-core');
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const CHROME = process.env.CHROME || '/usr/bin/google-chrome';
 const PORTA = Number(process.env.PORTA || 8137);
-const PUBLIC = path.resolve(__dirname, '../../backend/public');
+// La cartella da servire: per la serie «prima» una copia estratta da git.
+const PUBLIC = path.resolve(process.env.PUBLIC || path.join(__dirname, '../../backend/public'));
 // Lunedì 14 dicembre 2026, ore 10, fuso di Roma: la data dei dati di prova.
 const ADESSO = new Date('2026-12-14T10:00:00+01:00');
 
-// Le quattro superfici: solo «app» ha il ponte nativo simulato.
+// Le superfici: «app» e «app-1280» hanno il ponte nativo simulato. desk vale
+// da 1280px in su, dove l'app usa il layout del PC (le sveglie nel pannello
+// laterale, non nella scheda).
 const SUPERFICI = [
-  { nome: 'pc-1280', viewport: { width: 1280, height: 800 }, mobile: false, app: false },
-  { nome: 'pc-800', viewport: { width: 800, height: 800 }, mobile: false, app: false },
-  { nome: 'telefono', viewport: { width: 412, height: 915 }, mobile: true, app: false },
-  { nome: 'app', viewport: { width: 412, height: 915 }, mobile: true, app: true },
+  { nome: 'pc-1280', viewport: { width: 1280, height: 800 }, mobile: false, app: false, desk: true },
+  { nome: 'pc-800', viewport: { width: 800, height: 800 }, mobile: false, app: false, desk: false },
+  { nome: 'telefono', viewport: { width: 412, height: 915 }, mobile: true, app: false, desk: false },
+  { nome: 'app', viewport: { width: 412, height: 915 }, mobile: true, app: true, desk: false },
+  { nome: 'app-1280', viewport: { width: 1280, height: 800 }, mobile: true, app: true, desk: true },
 ];
 
 const ID = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const IDS = { casa: ID(1), lavoro: ID(2), assicurazione: ID(11) };
 
-// Le nove schermate del criterio d'arrivo (spec #89, storia 1).
+// Le nove schermate del criterio d'arrivo (spec #89, storia 1). Per ognuna:
+// l'azione, il segnale che la schermata è pronta (espressione valutata nella
+// pagina) e, per fogli e liste lunghe, il contenitore da scorrere fino in
+// fondo per una seconda schermata «-fondo».
 const tab = (t) => `document.querySelector('.tabs [data-tab="${t}"]').click()`;
+const titolo = (t) => `document.querySelector('#headMain h1')?.textContent.trim() === ${JSON.stringify(t)}`;
+const foglio = (cls) => `document.querySelector('#taskSheet').open && document.querySelector('#taskSheet').classList.contains('${cls}')`;
+const laterale = (t) => `document.querySelector('#sideSheet').open && document.querySelector('#sideSheetTitle')?.textContent.trim() === ${JSON.stringify(t)}`;
 const SCHERMATE = [
-  ['01-oggi', tab('oggi')],
-  ['02-prossimi', tab('prossimi')],
-  ['03-sveglie', tab('sveglie')],
-  ['04-progetti', tab('progetti')],
-  ['05-progetto', `${tab('progetti')}; document.querySelector('[data-proj="${IDS.casa}"]').click()`],
-  ['06-aggiunta', `${tab('oggi')}; document.querySelector('[data-act="newTask"]').click()`],
-  ['07-dettaglio', `${tab('oggi')}; document.querySelector('#main [data-open="${IDS.assicurazione}"]').click()`],
-  ['08-ricerca', `${tab('oggi')}; document.querySelector('#btnSearch').click(); const q = document.querySelector('#q'); q.value = 'bolletta'; q.dispatchEvent(new Event('input', { bubbles: true }))`],
-  ['09-impostazioni', `document.querySelector('[data-act="settings"]').click()`],
+  { nome: '01-oggi', azione: tab('oggi'), segnale: () => titolo('Oggi') },
+  { nome: '02-prossimi', azione: tab('prossimi'), segnale: () => titolo('Prossimi'), scorri: '#main' },
+  // Sveglie: il tocco su «Sveglia 07:00» in Oggi (data-act="alarms"). Sotto
+  // 1280px apre la scheda Sveglie, da 1280px in su il pannello laterale.
+  { nome: '03-sveglie', azione: `${tab('oggi')}; document.querySelector('#main [data-act="alarms"]').click()`, segnale: (s) => (s.desk ? laterale('Sveglie') : titolo('Sveglie')) },
+  { nome: '04-progetti', azione: tab('progetti'), segnale: () => titolo('Progetti') },
+  { nome: '05-progetto', azione: `${tab('progetti')}; document.querySelector('[data-proj="${IDS.casa}"]').click()`, segnale: () => titolo('Casa') },
+  { nome: '06-aggiunta', azione: `${tab('oggi')}; document.querySelector('[data-act="newTask"]').click()`, segnale: () => foglio('isNew') },
+  { nome: '07-dettaglio', azione: `${tab('oggi')}; document.querySelector('#main [data-open="${IDS.assicurazione}"]').click()`, segnale: () => foglio('isEdit'), scorri: '#taskSheet' },
+  { nome: '08-ricerca', azione: `${tab('oggi')}; document.querySelector('#btnSearch').click(); const q = document.querySelector('#q'); q.value = 'bolletta'; q.dispatchEvent(new Event('input', { bubbles: true }))`,
+    segnale: () => `!!document.querySelector('#main [data-open="${ID(12)}"]') && !document.querySelector('#main [data-open="${ID(13)}"]')` },
+  { nome: '09-impostazioni', azione: `document.querySelector('[data-act="settings"]').click()`, segnale: () => laterale('Impostazioni'), scorri: '#sideSheet' },
 ];
 
 // Gira prima di ogni script della pagina: niente intro né suggerimenti,
-// identificativi prevedibili e, nell'app, un RaptorNative finto.
+// identificativi prevedibili, un service worker finto e, nell'app, un
+// RaptorNative finto.
 function iniziale(app) {
   localStorage.setItem('raptor.intro', 'off');
   localStorage.setItem('raptor.tips', '2');
   localStorage.setItem('raptor.owner', '1');
   let n = 1000;
   crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+  // Il service worker vero è bloccato, e allora navigator.serviceWorker.ready
+  // non si risolverebbe mai: openSettings aspetta refreshPush, che aspetta
+  // ready, e il foglio Impostazioni non si aprirebbe. Questo risponde subito,
+  // come un browser senza iscrizione alle notifiche push.
+  const reg = { pushManager: { getSubscription: async () => null }, showNotification: async () => {} };
+  const sw = { ready: Promise.resolve(reg), controller: null, register: async () => reg, getRegistration: async () => reg, addEventListener() {}, removeEventListener() {} };
+  Object.defineProperty(Navigator.prototype, 'serviceWorker', { configurable: true, get: () => sw });
   if (!app) return;
   const fisso = {
     getServer: '', isNight: false, canUpdate: false, appVersion: '0.0.0-prova', takeCompose: false, deviceName: 'Telefono di prova',
@@ -112,25 +135,48 @@ async function serverFinto(route) {
   await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(corpo) });
 }
 
-function avviaServer() {
-  const srv = spawn('python3', ['-m', 'http.server', String(PORTA), '--bind', '127.0.0.1'], { cwd: PUBLIC, stdio: 'ignore' });
+// Il server della cartella: python3 -m http.server. Se la porta è già presa
+// da un altro server si fermerebbe tutto su file sbagliati, quindi si esce.
+async function avviaServer() {
+  if (!fs.existsSync(path.join(PUBLIC, 'index.html'))) throw new Error(`Manca ${path.join(PUBLIC, 'index.html')}: PUBLIC deve essere una cartella come backend/public`);
+  const url = `http://127.0.0.1:${PORTA}/index.html`;
+  if (await fetch(url).then(() => true, () => false)) throw new Error(`La porta ${PORTA} è già occupata da un altro server: liberala o scegline un'altra con PORTA=`);
+  const srv = spawn('python3', ['-m', 'http.server', String(PORTA), '--bind', '127.0.0.1'], { cwd: PUBLIC, stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = '';
+  srv.stderr.on('data', (d) => { err += d; });
+  const caduto = new Promise((_, rifiuta) => {
+    srv.on('error', (e) => rifiuta(new Error(e.code === 'ENOENT' ? 'python3 non trovato: serve a servire la cartella (vedi LEGGIMI.md)' : `python3 non parte: ${e.message}`)));
+    srv.on('exit', (c) => rifiuta(new Error(`python3 è uscito (codice ${c}) prima di rispondere sulla porta ${PORTA}: porta occupata? ${err.trim().split('\n').pop() || ''}`)));
+  });
+  const pronto = (async () => {
+    for (let i = 0; i < 50; i++) {
+      if (await fetch(url).then((r) => r.ok, () => false)) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`Il server su ${PORTA} non risponde`);
+  })();
+  try { await Promise.race([pronto, caduto]); } catch (e) { srv.kill(); throw e; }
   return srv;
 }
-async function aspettaServer() {
-  for (let i = 0; i < 50; i++) {
-    try { if ((await fetch(`http://127.0.0.1:${PORTA}/index.html`)).ok) return; } catch { /* non ancora su */ }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`Il server su ${PORTA} non risponde`);
+
+// Il contenitore che scorre dentro sel (sel stesso o un discendente), portato
+// in fondo. false se non c'è niente da scorrere.
+function inFondo(sel) {
+  const r = document.querySelector(sel);
+  const ok = [r, ...r.querySelectorAll('*')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1);
+  if (!ok.length) return false;
+  const e = ok.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight))[0];
+  e.scrollTop = e.scrollHeight;
+  return true;
 }
 
 async function scatta(cartella) {
   fs.mkdirSync(cartella, { recursive: true });
-  const srv = avviaServer();
+  console.log(`Servo ${PUBLIC}`);
+  const srv = await avviaServer();
   const b = await chromium.launch({ executablePath: CHROME, args: ['--lang=it-IT', '--font-render-hinting=none', '--force-color-profile=srgb', '--disable-gpu', '--disable-lcd-text', '--disable-partial-raster', '--disable-skia-runtime-opts'] });
-  const errori = [];
+  const errori = [], problemi = [];
   try {
-    await aspettaServer();
     for (const s of SUPERFICI) {
       const ctx = await b.newContext({
         viewport: s.viewport, deviceScaleFactor: 1, isMobile: s.mobile, hasTouch: s.mobile,
@@ -141,31 +187,71 @@ async function scatta(cartella) {
       const p = await ctx.newPage();
       p.on('pageerror', (e) => errori.push(`${s.nome}: ${e.stack}`));
       p.on('console', (m) => m.type() === 'error' && errori.push(`${s.nome}: ${m.text()}`));
+      // Richieste in volo: la pagina è ferma quando non ce n'è nessuna per
+      // due fotogrammi di fila.
+      let inVolo = 0;
+      p.on('request', () => inVolo++);
+      p.on('requestfinished', () => inVolo--);
+      p.on('requestfailed', () => inVolo--);
+      const fotogrammi = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const ferma = async () => {
+        for (let i = 0; i < 500; i++) {
+          await fotogrammi();
+          if (inVolo) continue;
+          await fotogrammi();
+          if (!inVolo) return;
+        }
+        throw new Error(`${s.nome}: la pagina continua a fare richieste`);
+      };
       await p.clock.setFixedTime(ADESSO);
       const apri = async () => {
         await p.goto(`http://127.0.0.1:${PORTA}/`);
         await p.waitForFunction(() => window.raptorBack && document.querySelector('#main').childElementCount > 0);
         await p.evaluate(() => document.fonts.ready);
-        await p.waitForTimeout(400);
+        await ferma();
       };
       await apri();
       await p.evaluate(semina, IDS);
-      await p.waitForTimeout(1200); // salvataggio e sincronizzazione finta
-      for (const [nome, azione] of SCHERMATE) {
-        await apri();
-        await p.evaluate(azione);
-        await p.waitForTimeout(700);
+      // Dati salvati e, nel browser, sincronizzati col server finto: niente
+      // più da mandare, così il ricaricamento non sincronizza a metà.
+      await p.waitForFunction((id) => {
+        const d = JSON.parse(localStorage.getItem('raptor.data.v1') || 'null');
+        return !!d?.tasks[id] && (!window.RaptorStore.hasServer() || Object.values(d.dirty).every((k) => !Object.keys(k).length));
+      }, ID(18), { timeout: 10000 });
+      const visti = new Map();
+      const salva = async (nome) => {
+        await ferma();
         await p.evaluate(fermaGif);
-        await p.screenshot({ path: path.join(cartella, `${s.nome}--${nome}.png`), animations: 'disabled', caret: 'hide' });
+        await ferma();
+        const png = await p.screenshot({ animations: 'disabled', caret: 'hide' });
+        fs.writeFileSync(path.join(cartella, `${s.nome}--${nome}.png`), png);
+        const h = crypto.createHash('sha256').update(png).digest('hex');
+        if (visti.has(h)) problemi.push(`${s.nome}: ${nome} è identica a ${visti.get(h)}`);
+        visti.set(h, nome);
+      };
+      for (const x of SCHERMATE) {
+        await apri();
+        await p.evaluate(x.azione);
+        try {
+          await p.waitForFunction(x.segnale(s), null, { timeout: 5000 });
+        } catch {
+          problemi.push(`${s.nome}: ${x.nome} non è arrivata (manca il segnale ${x.segnale(s)})`);
+        }
+        await salva(x.nome);
+        if (!x.scorri) continue;
+        if (await p.evaluate(inFondo, x.scorri)) await salva(`${x.nome}-fondo`);
+        else console.log(`${s.nome}: ${x.nome} non scorre, niente schermata -fondo`);
       }
       await ctx.close();
-      console.log(`${s.nome}: ${SCHERMATE.length} schermate`);
+      console.log(`${s.nome}: ${visti.size} schermate`);
     }
   } finally {
     await b.close();
     srv.kill();
   }
   if (errori.length) { console.log('Errori nella pagina:'); for (const e of errori) console.log('  ' + e); }
+  if (problemi.length) { console.log('Schermate non valide:'); for (const e of problemi) console.log('  ' + e); }
+  if (errori.length || problemi.length) process.exitCode = 1;
 }
 
 // Confronto pixel per pixel, fatto da Chrome stesso (nessuna libreria PNG).
@@ -204,8 +290,9 @@ async function confronta(prima, dopo) {
   } finally { await b.close(); }
   console.log(`${tutti.length} schermate confrontate, ${diverse.length} diverse`);
   for (const x of diverse) console.log(`  ${x.f}: ${x.nota}`);
-  // Fuori dall'app non deve cambiare nulla (spec #89, storia 1).
-  const fuori = diverse.filter((x) => !x.f.startsWith('app--'));
+  // Fuori dall'app non deve cambiare nulla (spec #89, storia 1). app-1280
+  // conta come fuori: da 1280px in su l'app tiene il layout del PC.
+  const fuori = diverse.filter((x) => x.f.split('--')[0] !== 'app');
   if (fuori.length) { console.log(`${fuori.length} diverse fuori dall'app`); process.exitCode = 1; }
 }
 

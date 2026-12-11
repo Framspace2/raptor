@@ -6,3 +6,4 @@ backups/
 backend/data/
 aggiorna.log
 certs-dev/
+tmp/

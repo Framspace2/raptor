@@ -13,7 +13,8 @@
 <script>
   (function () {
     // Nell'app Android (c'è il ponte nativo) la classe app su <html>, prima
-    // del primo paint: le regole solo per l'app stanno sotto html.app (T5, #43).
+    // del primo paint: le regole solo per l'app stanno sotto html.app
+    // (#90, regole in T5 #43).
     if (window.RaptorNative) document.documentElement.classList.add('app');
     var t = localStorage.getItem('raptor.theme') || 'auto';
     if (t === 'auto') t = (window.RaptorNative && RaptorNative.isNight ? RaptorNative.isNight() : matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
