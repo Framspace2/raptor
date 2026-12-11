@@ -48,6 +48,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «dettaglio» e «pannello» come nome di questo foglio nei testi dell'interfaccia.
 - Ambiguità risolta: chiuderlo in qualsiasi modo (swipe, Indietro, tocco fuori) salva le modifiche, come in Todoist; Rimanda ed Elimina stanno nel menu ⋯.
 
+## Spiegazione
+- Definizione: testo che dice come funziona una cosa (es. i ruoli in Condividi, la firma dei webhook); nell'app Android sotto i 1280px sta dietro un'icona «?» che apre un foglio dal basso.
+- Confine: non è un avviso né un messaggio di stato (errori, «Copialo ora: non si potrà rivedere», «Un attimo…», liste vuote), che dice cosa succede ora e resta sempre visibile; non è la descrizione di una riga delle Impostazioni, che resta sotto il nome, al massimo una riga.
+- Evita: «tooltip» nei testi dell'interfaccia: sul touch non c'è il passaggio del mouse.
+- Ambiguità risolta: decisa in T11 (#49); la dichiarazione «Raptor non è creato, affiliato né supportato da Todoist» non è una Spiegazione e resta visibile.
+
 ## <term>
 - Definizione:
 - Confine: (è X, non Y)
