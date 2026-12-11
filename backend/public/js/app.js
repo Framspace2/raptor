@@ -58,6 +58,8 @@
     tag: '<path d="M3 12V4.5A1.5 1.5 0 0 1 4.5 3H12l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+    // L'ingranaggio delle Impostazioni, lo stesso di #btnSettings.
+    cog: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
@@ -759,6 +761,8 @@
   // task senza progetto si chiamano «In arrivo» (#92, T6 #44).
   const appNav = () => S.isApp && !desk();
   const noProject = () => (appNav() ? 'In arrivo' : 'Senza progetto');
+  // Da dove si torna indietro da un progetto o da una lista di Naviga.
+  const parentTab = () => (ui.tab === 'filtro' ? 'filtri' : appNav() ? 'naviga' : 'progetti');
   function renderRail() {
     const d = today(), t0 = M.today();
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
@@ -845,6 +849,7 @@
   //   #progetto  !1 !2 !3  ritardo  oggi  domani  settimana  «senza data»
   //   aperti  «in corso»  fatti  ricorrenti  promemoria  *etichetta  -*etichetta
   const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const hasLabel = (t, name) => (t.labels || []).some((l) => fold(l) === fold(name));
   function searchFilter(raw) {
     const t0 = M.today();
     const q = fold(raw).replace(/senza\s+data/g, 'senzadata').replace(/in\s+ritardo/g, 'ritardo').replace(/in\s+corso/g, 'incorso').replace(/da\s+fare/g, 'aperti');
@@ -865,7 +870,7 @@
       if (w.startsWith('@') && w.length > 1) { const k = w.slice(1); tests.push((t) => (t.assignees || []).some((id) => fold(people(t.project_id).find((x) => x.id === id)?.name).replace(/\s+/g, '').startsWith(k))); continue; }
       // *etichetta (anche «-*etichetta» per escluderla)
       const lm = /^(-?)\*(.+)$/.exec(w);
-      if (lm) { const k = lm[2], no = !!lm[1]; tests.push((t) => no !== (t.labels || []).some((l) => fold(l) === k)); continue; }
+      if (lm) { const k = lm[2], no = !!lm[1]; tests.push((t) => no !== hasLabel(t, k)); continue; }
       const pm = /^(?:!|p)([123])$/.exec(w);
       if (pm) { tests.push((t) => t.priority === Number(pm[1])); continue; }
       const kw = {
@@ -881,10 +886,10 @@
     return (t) => (wantDone === null || (t.status === 'done') === wantDone) && tests.every((f) => f(t)) &&
       words.every((w) => fold(t.title).includes(w) || fold(t.notes).includes(w));
   }
-  function renderSearch(ok = searchFilter(ui.q), title = 'Risultati') {
+  function renderSearch(ok = searchFilter(ui.q), title = 'Risultati', empty = emptyHtml('frena', 'Nessun task trovato', 'Prova con un\'altra parola o togli un filtro.')) {
     const hits = S.tasks().filter(ok)
       .sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b)).slice(0, 200);
-    return `<div class="list">${section(title, hits) || emptyHtml('frena', 'Nessun task trovato', 'Prova con un\'altra parola o togli un filtro.')}</div>`;
+    return `<div class="list">${section(title, hits) || empty}</div>`;
   }
 
   // Filtri rapidi e ricerche salvate (su questo dispositivo), sotto la lente.
@@ -895,7 +900,7 @@
   const NAV_FILTERS = [...QUICK.filter(([k]) => k !== 'oggi'), ['miei', 'Assegnati a me']];
   const navItem = (icon, label, attrs, n = '') => `<button class="navItem" ${attrs}>${icon}<span class="grow">${esc(label)}</span>${n !== '' ? `<span class="n">${n}</span>` : ''}</button>`;
   function renderNaviga() {
-    const inbox = open().filter((t) => !S.project(t.project_id) && !isSub(t)).length;
+    const inbox = open().filter((t) => inProject(t, 'none') && !isSub(t)).length;
     const projs = projTree().map(({ p, depth }) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name,
       `data-proj="${esc(p.id)}" style="--d:${depth}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
     return `<div class="list navPage">
@@ -914,8 +919,10 @@
   const filtroName = () => (ui.filter?.startsWith('*') ? ui.filter.slice(1) : NAV_FILTERS.find(([k]) => k === ui.filter)?.[1] || '');
   function renderFiltro() {
     const k = ui.filter || '';
-    const ok = k.startsWith('*') ? (t) => (t.labels || []).some((l) => fold(l) === fold(k.slice(1))) : searchFilter(k);
-    return renderSearch(ok, 'Task');
+    // Solo task aperti, tranne nella lista «Fatti» (#92).
+    const ok = k.startsWith('*') ? (t) => hasLabel(t, k.slice(1)) : searchFilter(k);
+    return renderSearch(k === 'fatti' ? ok : (t) => t.status !== 'done' && ok(t), 'Task',
+      emptyHtml('aspetta', 'Niente qui', 'Quando un task corrisponde a questa lista, compare qui.'));
   }
   const savedSearches = () => { try { return JSON.parse(localStorage.getItem('raptor.saved') || '[]'); } catch { return []; } };
   function paintFilters() {
@@ -961,7 +968,7 @@
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
     let right = '';
-    if (ui.tab === 'naviga') right = `<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('gear')}</button>`;
+    if (ui.tab === 'naviga') right = `<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>`;
     if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     const d = ui.tab === 'oggi' && !desk() ? today() : null;
@@ -1036,7 +1043,7 @@
     $('#nSveglie').textContent = na ? na.a.time : '–';
     const p = ui.tab === 'progetto' ? currentProject() : null;
     $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
-    $('#settingsDot').hidden = !needsAttention();
+    $('#settingsDot').hidden = $('#navDot').hidden = !needsAttention();
     document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView !== 'list');
     if (desk()) { renderRail(); renderPane(); }
     paintGantt();
@@ -1117,7 +1124,7 @@
     if (a === 'gToday') gToToday();
     if (a === 'gDay' || a === 'gWeek') { ui.gZoom = a === 'gWeek' ? 'week' : 'day'; save('raptor.gZoom', ui.gZoom); render(); }
     if (a === 'gDone') { ui.gDone = !ui.gDone; render(); }
-    if (a === 'back') go(ui.tab === 'filtro' ? 'filtri' : appNav() ? 'naviga' : 'progetti');
+    if (a === 'back') go(parentTab());
     if (a === 'inbox') go('progetto', { project: 'none' });
     if (a === 'navFilters') go('filtri');
     if (a === 'filtro') go('filtro', { filter: t.dataset.k });
@@ -1390,7 +1397,7 @@
     if (kind === 'proj' && (v || null) !== (t.project_id || null)) {
       const prev = { id, project_id: t.project_id };
       S.saveTask({ id, project_id: v || null });
-      toast(`In ${S.project(v)?.name || 'nessun progetto'}`, 'Annulla', () => S.saveTask(prev));
+      toast(S.project(v) ? `In ${S.project(v).name}` : appNav() ? 'Spostato in In arrivo' : 'In nessun progetto', 'Annulla', () => S.saveTask(prev));
     }
   }
 
@@ -1770,7 +1777,7 @@
     $('#fDeadline').value = v.deadline || '';
     $('#fDepFind').value = '';
     $('#fDepRes').hidden = true;
-    $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + projTree().filter(({ p }) => !readOnly(p.id) || p.id === v.project_id)
+    $('#fProject').innerHTML = `<option value="">${appNav() ? 'In arrivo' : 'Nessun progetto'}</option>` + projTree().filter(({ p }) => !readOnly(p.id) || p.id === v.project_id)
       .map(({ p, path }) => `<option value="${esc(p.id)}">${esc(path)}${p.role === 'read' ? ' (sola lettura)' : ''}</option>`).join('');
     $('#fProject').value = v.project_id || '';
     fWho = new Set(v.assignees || []);
@@ -2251,8 +2258,24 @@
 
   // ── Pannello laterale (impostazioni, progetti) ──────────────
   const side = $('#sideSheet');
-  side.addEventListener('click', (e) => { if (e.target === side || e.target.closest('[data-side-close]')) side.close(); });
-  const head = (title) => `<div class="grab"></div><div class="sheetHead"><h2 id="sideSheetTitle">${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
+  side.addEventListener('click', (e) => {
+    if (e.target.closest('[data-side-back]')) return sideBack();
+    if ((e.target === side && !side.classList.contains('pagina')) || e.target.closest('[data-side-close]')) side.close();
+  });
+  // Il ‹ si vede solo quando il pannello è una pagina (sotto, sideBack).
+  const head = (title) => `<div class="grab"></div><div class="sheetHead"><button type="button" class="iconBtn" data-side-back aria-label="Indietro">${ic('left')}</button><h2 id="sideSheetTitle">${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
+  // Nell'app sotto i 1280px le Impostazioni e le loro sottopagine sono una
+  // pagina a tutto schermo, non un foglio (#92): il pannello prende la classe
+  // «pagina» finché resta aperto. ‹ e Indietro di Android tornano di una
+  // pagina: dove c'è, come il pulsante Indietro della sottopagina; altrimenti
+  // alle Impostazioni, e dalle Impostazioni a Naviga.
+  side.addEventListener('close', () => side.classList.remove('pagina'));
+  function sideBack() {
+    const b = $('#sideBody :is([data-tback], [data-back])');
+    if (b) b.click();
+    else if ($('#sideSheetTitle')?.textContent === 'Impostazioni') side.close();
+    else openSettings();
+  }
 
   // Gesto dei fogli dal basso, solo nell'app sotto i 1280px (#91): il foglio
   // segue il dito e al rilascio decide RaptorGesto. Chiudere col gesto è
@@ -2267,7 +2290,7 @@
     let d = null;
     dlg.addEventListener('touchstart', (e) => {
       d = null;
-      if (!S.isApp || desk() || !foglioBasso.matches || e.touches.length !== 1) return;
+      if (!S.isApp || desk() || !foglioBasso.matches || e.touches.length !== 1 || dlg.classList.contains('pagina')) return;
       // Tocco sullo sfondo, fuori dal foglio: resta il tocco fuori.
       const r = dlg.getBoundingClientRect(), p0 = e.touches[0];
       if (e.target === dlg && (p0.clientX < r.left || p0.clientX > r.right || p0.clientY < r.top || p0.clientY > r.bottom)) return;
@@ -2914,6 +2937,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
     html += '</div>';
     body.innerHTML = html;
+    side.classList.toggle('pagina', appNav());
     if (!side.open) side.showModal();
 
     if (!S.isApp && ui.user) loadDevices();
@@ -3589,7 +3613,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // notifiche); senza, il telefono. Si scarica come CSV o testo.
   const A = window.RaptorActivity;
   const actCtx = {
-    project: (id) => S.project(id)?.name || (id ? 'progetto eliminato' : 'nessuno'),
+    project: (id) => S.project(id)?.name || (id ? 'progetto eliminato' : appNav() ? 'In arrivo' : 'nessuno'),
     task: (id) => S.task(id)?.title || 'task eliminato',
   };
   const ACT_KINDS = [['', 'Tutto'], ['tasks', 'Task'], ['projects', 'Progetti'], ['events', 'Eventi'], ['alarms', 'Sveglie']];
@@ -4035,7 +4059,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const dateLabel = (d) => (d ? relDate(d).toLowerCase() : 'senza data');
   const dateOpts = (fn) => [[M.today(), 'Oggi'], [M.addDays(M.today(), 1), 'Domani'], [nextMonday(), 'Lunedì'], [M.addDays(M.today(), 7), 'Tra una settimana'], [null, 'Senza data']]
     .map(([d, l]) => ({ label: l, sub: d ? cap(longDate(d)) : 'Toglie la data', run: () => fn(d) }));
-  const projOpts = (fn) => [{ id: null, name: 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].map((p) => ({ label: p.name, dot: p.color, run: () => fn(p) }));
+  const projOpts = (fn) => [{ id: null, name: appNav() ? 'In arrivo' : 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].map((p) => ({ label: p.name, dot: p.color, run: () => fn(p) }));
   const prioOpts = (fn) => [[1, 'Alta'], [2, 'Media'], [3, 'Bassa'], [0, 'Nessuna']].map(([n, l]) => ({ label: l, dot: n ? M.PRIORITY_COLOR?.[n] : null, run: () => fn(n, l) }));
   const setDue = (t, d) => S.saveTask({ id: t.id, due_date: d, due_time: d ? t.due_time : null });
   $('#selBar').addEventListener('click', (e) => {
@@ -4081,7 +4105,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Sveglie', icon: 'alarm', run: showAlarms },
       { label: 'Vai a Oggi', hint: '1', icon: 'sun', run: () => go('oggi', { sel: null }) },
       { label: 'Vai a Prossimi', hint: '2', icon: 'cal', run: () => go('prossimi') },
-      { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
+      appNav() ? { label: 'Vai a Naviga', hint: '3', icon: 'folder', run: () => go('naviga') } : { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
       ...S.projects().map((p) => ({ label: `Apri ${p.name}`, dot: p.color, run: () => go('progetto', { project: p.id }) })),
       { label: 'Seleziona più task', icon: 'subs', run: () => { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); } },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
@@ -4089,7 +4113,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Scrivi in blocco: più task, uno per riga', icon: 'notes', run: () => openBulk() },
       { label: 'Modifica come testo i task di questa vista', hint: 'T', icon: 'notes', run: () => openBulk({ tasks: visibleTasks() }) },
       { label: 'Registro attività', icon: 'clock', run: () => openActivity() },
-      ...(shared() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
+      ...(shared() || appNav() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
       { label: 'Impostazioni', icon: 'gear', run: openSettings },
       { label: 'Tema scuro', icon: 'moon', run: () => setTheme('dark') },
       { label: 'Tema chiaro', icon: 'sun', run: () => setTheme('light') },
@@ -4109,8 +4133,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Rimanda a lunedì', icon: 'later', run: () => setFields(t, { due_date: nextMonday() }, `Rimandato a lunedì: ${t.title}`) },
       { label: 'Togli la data', icon: 'cal', run: () => setFields(t, { due_date: null, due_time: null }, `Senza data: ${t.title}`) },
       pr(1, 'alta'), pr(2, 'media'), pr(3, 'bassa'), { ...pr(0, 'nessuna'), label: 'Nessuna priorità' },
-      ...[{ id: null, name: 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
-        .map((p) => ({ label: `Sposta in ${p.name}`, dot: p.color, run: () => setFields(t, { project_id: p.id }, `In ${p.name}: ${t.title}`) })),
+      ...[{ id: null, name: appNav() ? 'In arrivo' : 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
+        .map((p) => ({ label: `Sposta in ${p.name}`, dot: p.color, run: () => setFields(t, { project_id: p.id }, `${p.id || !appNav() ? 'In' : 'Spostato in'} ${p.name}: ${t.title}`) })),
       { label: 'Seleziona', icon: 'subs', run: () => pick(t.id, true) },
       { label: 'Elimina', icon: 'trash', danger: true, run: () => deleteWithUndo(t.id) },
     ].map((c) => ({ ...c, group: 'Azioni' }));
@@ -4757,11 +4781,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Tasto indietro di Android: chiude prima pannelli e ricerca
     window.raptorBack = () => {
       const open = [...document.querySelectorAll('dialog[open]')].pop();
+      if (open === side && side.classList.contains('pagina')) { sideBack(); return true; }
       if (open) { open.close(); return true; }
       if (sel.size) { clearSel(); return true; }
       if ($('#searchBox').classList.contains('on')) { $('#btnSearch').click(); return true; }
-      if (ui.tab === 'filtro') { go('filtri'); return true; }
-      if (ui.tab === 'progetto' || ui.tab === 'filtri') { go(appNav() ? 'naviga' : 'progetti'); return true; }
+      if (['progetto', 'filtri', 'filtro'].includes(ui.tab)) { go(parentTab()); return true; }
       if (ui.tab !== 'oggi') { go('oggi'); return true; }
       return false;
     };
