@@ -1232,7 +1232,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .fgCal{ display: flex; flex-direction: column; gap: 4px; }
   html.app .fgMese{ display: flex; align-items: center; justify-content: space-between; }
   html.app .fgMese b{ font-size: 16px; }
-  html.app .fgMese .fgDopo svg.i{ transform: scaleX(-1); }
   html.app .fgGiorni{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
   html.app .fgGiorni > span{ font-size: 12px; font-weight: 600; color: var(--text-muted); line-height: 24px; }
   html.app .fgGiorni button{ height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--text); font: inherit; font-size: 15px; }
@@ -1246,4 +1245,4 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #taskSheet.fg.fgTutto{ height: 100dvh; border-radius: 0; overflow-y: auto; }
   html.app #taskSheet.fg.fgTutto .fgTop{ padding-top: calc(10px + env(safe-area-inset-top)); }
 }
-@media (prefers-reduced-motion: reduce){ html.app #taskSheet.fg{ transition: none; } }
+@media (max-width: 1279px) and (prefers-reduced-motion: reduce){ html.app #taskSheet.fg{ transition: none; } }

@@ -62,7 +62,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 
 ## Snackbar
 - Definizione: messaggio breve in basso che sparisce da solo dopo pochi secondi, con al massimo un'azione (Annulla, Apri, Mostra); nel codice è la funzione `toast()` con la classe `.toast`.
-- Confine: non è una notifica di sistema (quella di un promemoria), né un avviso che resta visibile, né una Spiegazione; con l'Aggiunta rapida aperta compare sopra il foglio.
+- Confine: non è una notifica di sistema (quella di un promemoria), né un avviso che resta visibile, né una Spiegazione; con l'Aggiunta rapida aperta compare sopra il foglio, e col Foglio del task aperto compare dentro di lui quando da lì si passa a un altro task.
 - Evita: «toast», «popup», «notifica» per questo messaggio in spec, issue e testi; `toast` resta solo come nome nel codice.
 - Ambiguità risolta: «snackbar» come in Material e in Todoist per Android (revisione di #96).
 

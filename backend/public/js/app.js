@@ -2684,7 +2684,7 @@
     $('#fgMenu').hidden = ro;
     const ci = FG.filter(([k]) => fgC(k));
     const righe = ci.filter(([k]) => fg.aperti.has(k) || fgValore(k).testo);
-    const chip = ro ? [] : ci.filter((x) => !righe.includes(x) && x[0] !== 'stato' && x[0] !== 'pomodoro');
+    const chip = ro ? [] : ci.filter((x) => !righe.includes(x) && x[0] !== 'pomodoro');
     $('#fgAttr').innerHTML = righe.map(([k, nomeK, icona, campo]) => {
       const v = fgValore(k), aperta = fg.aperti.has(k);
       return `<div class="fgRiga${aperta ? ' aperta' : ''}"><button type="button" class="fgTesta" data-fg="${k}" ${campo ? `aria-expanded="${aperta}"` : 'aria-haspopup="dialog"'}>${ic(icona)}<span class="fgLab">${nomeK}</span><span class="fgVal ${v.tono || ''}" data-fgv="${k}">${esc(v.testo)}</span></button>${aperta ? `<div class="fgSlot" data-fgslot="${k}"></div>` : ''}</div>`;
@@ -2741,18 +2741,21 @@
     const t = !sheet.open && $('.toast', sheet);
     if (t) document.body.append(t);
   }
-  // Salva una volta sola, se qualcosa è cambiato; Annulla rimette il task
-  // com'era all'apertura. Un titolo svuotato torna quello di prima.
-  function fgSalva() {
+  // Salva se qualcosa è cambiato; Annulla rimette il task com'era prima di
+  // questo salvataggio. Un titolo svuotato torna quello di prima. Se il foglio
+  // resta aperto (allegato caricato) l'istantanea riparte da qui, così la
+  // chiusura salva solo quello che cambia dopo. muto: senza snackbar.
+  function fgSalva(muto) {
     if (!fg.on || fg.salta) return;
-    fg.salta = true;
     if (!editing || !S.task(editing.id) || readOnly(editing.project_id)) return;
     if (!$('#fTitle').value.trim()) $('#fTitle').value = fg.ist.title;
     const m = RF.modifiche(fg.ist, formFields());
     if (!m) return;
     const prima = fg.prima;
     S.saveTask(m);
-    toast('Modifiche salvate', 'Annulla', () => S.saveTask(RF.ripristino(prima, m)));
+    fg.ist = formFields();
+    fg.prima = JSON.parse(JSON.stringify(S.task(editing.id)));
+    if (!muto) toast('Modifiche salvate', 'Annulla', () => S.saveTask(RF.ripristino(prima, m)));
   }
   sheet.addEventListener('close', () => { if (sheet.open) return; fgSalva(); fgEsci(); });
   deskMq.addEventListener('change', () => { if (fg.on && !appNav()) sheet.close(); });
@@ -2779,7 +2782,7 @@
         celle += `<button type="button" data-fgd="${d}" class="${d === M.today() ? 'oggi' : ''}" aria-pressed="${d === inp.value}" aria-label="${esc(cap(longDate(d)))}">${g}</button>`;
       }
       body.innerHTML = head(scad ? 'Scadenza' : 'Data') + `<div class="pickList">${opts.map((o, i) => `<button type="button" class="btn" data-pk="${i}"><span>${esc(o.label)}</span><small>${esc(o.sub)}</small></button>`).join('')}</div>
-        <div class="fgCal"><div class="fgMese"><button type="button" class="iconBtn" data-fgm="-1" aria-label="Mese prima">${ic('left')}</button><b>${cap(MESI[m - 1])} ${y}</b><button type="button" class="iconBtn fgDopo" data-fgm="1" aria-label="Mese dopo">${ic('left')}</button></div>
+        <div class="fgCal"><div class="fgMese"><button type="button" class="iconBtn" data-fgm="-1" aria-label="Mese prima">${ic('left')}</button><b>${cap(MESI[m - 1])} ${y}</b><button type="button" class="iconBtn" data-fgm="1" aria-label="Mese dopo">${ic('right')}</button></div>
         <div class="fgGiorni" aria-hidden="true">${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((x) => `<span>${x}</span>`).join('')}</div><div class="fgGiorni">${celle}</div></div>
         ${scad ? '' : `<label class="field fgOra"><span>Ora</span><input class="inp" type="time" id="fgOra" value="${esc($('#fTime').value)}"></label>`}`;
     };
@@ -2804,8 +2807,10 @@
   }
   // Duplica: una copia del task (e dei sottotask) subito dopo, senza
   // allegati, commenti, dipendenze e tempo lavorato. Annulla la toglie.
+  // Le modifiche si salvano senza snackbar: la copia parte da loro, e uno
+  // snackbar proprio sparirebbe subito sotto «Task duplicato».
   function fgDuplica() {
-    keepForm();
+    fgSalva(true);
     const t = S.task(editing.id);
     const CAMPI = ['title', 'notes', 'status', 'project_id', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'labels', 'assignees', 'repeat', 'remind', 'remind_offset', 'place', 'col'];
     const copia = (x, extra) => { const f = {}; for (const k of CAMPI) if (x[k] !== undefined) f[k] = x[k]; return S.saveTask({ ...f, ...extra }); };
