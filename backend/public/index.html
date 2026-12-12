@@ -88,6 +88,13 @@
 <dialog class="sheet" id="taskSheet" aria-labelledby="taskSheetTitle">
   <form class="sheetIn" id="taskForm" method="dialog">
     <div class="grab"></div>
+    <!-- Foglio del task, solo nell'app sotto i 1280px (#97, T9 #47): maniglia,
+         percorso del progetto e ⋯ in alto, spunta accanto al titolo, righe e
+         chip degli attributi sotto. I campi qui sotto entrano nelle righe. -->
+    <div class="fgTop" id="fgTop" hidden>
+      <div class="grab"></div>
+      <div class="fgBar"><button type="button" class="fgCrumb" id="fgCrumb"></button><button type="button" class="iconBtn" id="fgMenu" aria-label="Altre azioni"></button></div>
+    </div>
     <div class="sheetHead">
       <h2 id="taskSheetTitle">Nuovo task</h2>
       <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -100,9 +107,11 @@
     </div>
     <label class="sr" for="fTitle">Titolo</label>
     <div class="titleRow">
+      <button type="button" class="check sq" id="fgCheck" hidden></button>
       <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 chiama Mario #lavoro" required maxlength="500" autocomplete="off" enterkeyhint="done">
       <button type="button" class="iconBtn mic" id="fMic" aria-label="Detta il task" hidden><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
     </div>
+    <div class="fgAttr" id="fgAttr" hidden></div>
     <div class="parsed" id="fParsed" aria-live="polite" hidden></div>
     <div class="quick" id="fQuick" role="group" aria-label="Cambia">
       <button type="button" data-more="when" aria-expanded="false">Data</button>
@@ -261,6 +270,7 @@
 <script src="js/parse.js"></script>
 <script src="js/gesto.js"></script>
 <script src="js/barra.js"></script>
+<script src="js/foglio.js"></script>
 <script src="js/activity.js"></script>
 <script src="js/bulk.js"></script>
 <script src="js/importer.js"></script>

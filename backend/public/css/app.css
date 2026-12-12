@@ -1187,3 +1187,63 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .fab.trascina{ z-index: 60; box-shadow: var(--shadow-lg); opacity: .92; }
   html.app .piuSu{ outline: 2px solid var(--accent); outline-offset: 2px; }
 }
+
+/* Foglio del task nell'app (#97, variante B di T9 #47): a metà schermo con
+   la maniglia, a tutto schermo tirato su; in alto percorso e ⋯ (restano in
+   vista scorrendo), spunta quadrata e titolo, righe degli attributi impostati
+   e chip scorrevoli per quelli vuoti, poi sottotask e commenti con la barra
+   fissa in basso. Il campo aperto sotto una riga non ripete il suo nome. */
+@media (max-width: 1279px){
+  html.app #taskSheet.fg .sheetIn{ min-height: 100%; padding-top: 0; gap: 12px; }
+  html.app #taskSheet.fg .sheetIn > :is(.grab, .sheetHead, #fKind, #fParsed, #fQuick, #fSnoozeBox, .field.more-when, .grid2.more-project, .field.more-priority, #fLabelBox, #fWhoBox, .field.more-place, #fPomoBox, .field.more-status, .field.more-remind, label.more-notes, #fFilesBox, #fDepsBox, #fDone, .btns:not(#fDelAsk), #fHelp),
+  html.app #taskSheet.fg :is(#fMic, #fExplode){ display: none; }
+  html.app #taskSheet.fg .fgTop{ position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: 6px; margin: 0 -20px; padding: 10px 20px 4px; background: var(--surface-raised); }
+  html.app #taskSheet.fg .fgTop .grab{ display: block; }
+  html.app .fgBar{ display: flex; align-items: center; gap: 8px; }
+  html.app .fgCrumb{ flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--surface-sunken); color: var(--text-secondary); font: inherit; font-size: 15px; font-weight: 600; text-align: left; }
+  html.app .fgCrumb span{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.app .fgCrumb .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  html.app #taskSheet.fg .titleRow{ align-items: flex-start; gap: 4px; }
+  html.app #taskSheet.fg #fgCheck{ width: 40px; height: 44px; margin-left: -8px; }
+  html.app #taskSheet.fg .titleRow .inp.title{ font-size: 20px; font-weight: 700; min-height: 44px; }
+  html.app .fgAttr{ display: flex; flex-direction: column; gap: 6px; }
+  html.app .fgRiga{ border-radius: 12px; background: var(--surface-sunken); }
+  html.app .fgTesta{ width: 100%; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; }
+  html.app .fgTesta svg.i{ width: 20px; height: 20px; color: var(--text-muted); flex: none; }
+  html.app .fgLab{ flex: none; }
+  html.app .fgVal{ flex: 1; min-width: 0; text-align: right; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.app .fgVal.today{ color: var(--success); }
+  html.app .fgVal.tomorrow{ color: var(--warn); }
+  html.app .fgVal.late{ color: var(--danger); font-weight: 700; }
+  html.app .fgVal.pr1{ color: #d64545; }
+  html.app .fgVal.pr2{ color: #d98c00; }
+  html.app .fgVal.pr3{ color: #2f6f9f; }
+  html.app .fgRiga.aperta .fgTesta{ font-weight: 700; }
+  html.app .fgSlot{ padding: 0 14px 14px; }
+  html.app .fgSlot :is(.lbl, label.field > span:first-child){ display: none; }
+  html.app .fgSlot .seg{ flex-wrap: wrap; }
+  html.app .fgChips{ display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+  html.app .fgChip{ flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
+  html.app .fgChip svg.i{ width: 16px; height: 16px; }
+  html.app #taskSheet.fg .sheetIn > #fCommentAdd{ position: sticky; bottom: 0; z-index: 2; flex-wrap: nowrap; margin: auto -20px calc(-20px - env(safe-area-inset-bottom)); padding: 8px 20px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border-soft); background: var(--surface-raised); }
+  html.app #taskSheet.fg .sheetIn > #fCommentAdd textarea{ min-height: 44px; height: 44px; resize: none; }
+  html.app #taskSheet.fg .sheetIn > #fCommentAdd textarea::placeholder{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Selettore della data a foglio: il calendario del mese sotto le scorciatoie. */
+  html.app .fgCal{ display: flex; flex-direction: column; gap: 4px; }
+  html.app .fgMese{ display: flex; align-items: center; justify-content: space-between; }
+  html.app .fgMese b{ font-size: 16px; }
+  html.app .fgMese .fgDopo svg.i{ transform: scaleX(-1); }
+  html.app .fgGiorni{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+  html.app .fgGiorni > span{ font-size: 12px; font-weight: 600; color: var(--text-muted); line-height: 24px; }
+  html.app .fgGiorni button{ height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--text); font: inherit; font-size: 15px; }
+  html.app .fgGiorni button.oggi{ color: var(--accent); font-weight: 700; }
+  html.app .fgGiorni button[aria-pressed="true"]{ background: var(--accent); color: var(--text-on-accent); }
+}
+/* Metà schermo solo dove il foglio sta in basso (sotto i 700px, come la
+   maniglia): lì il contenuto non scorre finché il foglio non è tutto su. */
+@media (max-width: 699px){
+  html.app #taskSheet.fg{ height: 58dvh; max-height: none; overflow: hidden; transition: transform .2s ease, height .2s ease; }
+  html.app #taskSheet.fg.fgTutto{ height: 100dvh; border-radius: 0; overflow-y: auto; }
+  html.app #taskSheet.fg.fgTutto .fgTop{ padding-top: calc(10px + env(safe-area-inset-top)); }
+}
+@media (prefers-reduced-motion: reduce){ html.app #taskSheet.fg{ transition: none; } }

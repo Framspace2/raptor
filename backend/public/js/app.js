@@ -2079,6 +2079,11 @@
   const form = $('#taskForm');
   let editing = null;
   let newCol = null; // nuovo task creato dentro una colonna del Kanban
+  // Foglio del task (#97): on se il pannello è il Foglio (app sotto i 1280px,
+  // task esistente); stato 'meta' | 'tutto'; aperti: righe col campo aperto;
+  // ist e prima: valori del modulo e copia del task all'apertura; salta: già
+  // salvato, o chiuso da un'azione che non risalva il modulo.
+  const fg = { on: false, stato: 'meta', aperti: new Set(), ist: null, prima: null, salta: false, park: new Map(), barra: null };
   let fRemind = 'none', fOffset = 0, fStatus = 'todo', fPriority = 0, fPlace = null;
   // Inserimento a parole: cosa ha riconosciuto, cosa resta testo, cosa è stato cambiato a mano.
   const P = window.RaptorParse;
@@ -2122,6 +2127,8 @@
   // Un task nuovo: solo la frase, i pezzi capiti e quattro pulsanti per
   // cambiarli. Un task esistente: tutti i campi, Rimanda e Segna come fatto.
   function openTask(t, defaults = {}) {
+    // Dal Foglio a un altro task (padre, sottotask): prima si salva.
+    if (fg.on) { fgSalva(); fgEsci(); }
     editing = t;
     newCol = t ? null : defaults.col || null;
     const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none',
@@ -2185,6 +2192,7 @@
     saveLabel();
     paintSubs();
     paintDeps();
+    if (t && appNav()) fgEntra();
     // Sempre in sovraimpressione, centrato sopra a tutto (come gli eventi).
     if (!sheet.open) sheet.showModal();
     sheet.scrollTop = 0;
@@ -2221,6 +2229,7 @@
   }
   // Prima di passare dal padre a un sottotask (o indietro) si tengono le modifiche.
   function keepForm() {
+    if (fg.on) return fgSalva();
     if (!editing) return;
     const f = formFields();
     const cur = S.task(editing.id);
@@ -2606,8 +2615,252 @@
     else if (newCol) fields.col = newCol;
     return fields;
   }
+  // ── Foglio del task (app sotto i 1280px, #97, T9 #47) ────────
+  // Il pannello di un task esistente diventa il Foglio: maniglia, percorso del
+  // progetto e ⋯ in alto, spunta e titolo, una riga per ogni attributo
+  // impostato e chip per quelli vuoti, poi sottotask e commenti con la barra
+  // fissa in basso. I campi restano quelli del pannello: un tocco su una riga
+  // li sposta sotto di lei (senza fuoco, il nome lo dice già la riga) e
+  // tornano al loro posto chiudendo. Data e Scadenza si scelgono in un foglio.
+  // Niente Salva: chiudere in qualsiasi modo, o passare a un altro task, salva
+  // se qualcosa è cambiato (RaptorFoglio) e lo snackbar ha Annulla.
+  // Fuori dall'app resta il pannello con Salva.
+  const RF = window.RaptorFoglio;
+  // chiave, nome, icona, campo del pannello che si apre sotto la riga
+  const FG = [
+    ['data', 'Data', 'cal'], ['scadenza', 'Scadenza', 'clock'], ['ripeti', 'Ripeti', 'repeat', 'label.more-repeat'],
+    ['promemoria', 'Promemoria', 'bell', '.field.more-remind'], ['luogo', 'Luogo', 'pin', '.field.more-place'],
+    ['priorita', 'Priorità', 'flag', '.field.more-priority'], ['etichette', 'Etichette', 'tag', '#fLabelBox'],
+    ['assegnato', 'Assegnato a', 'people', '#fWhoBox'], ['stato', 'Stato', 'check', '.field.more-status'],
+    ['dipende', 'Dipende da', 'lock', '#fDepsBox'], ['descrizione', 'Descrizione', 'notes', 'label.more-notes'],
+    ['allegati', 'Allegati', 'copy', '#fFilesBox'], ['pomodoro', 'Pomodoro', 'timer', '#fPomoBox'],
+  ];
+  $('#fgMenu').innerHTML = ic('more');
+  $('#fgCheck').innerHTML = checkSvg;
+  // Una riga c'è solo se il suo campo c'è per questo task (persone, server, task aperto).
+  const FG_SE = { assegnato: '#fWhoBox', allegati: '#fFilesBox', pomodoro: '#fPomoBox' };
+  const fgC = (k) => !FG_SE[k] || !$(FG_SE[k]).hidden;
+  function fgValore(k) {
+    const t = S.task(editing.id) || editing;
+    switch (k) {
+      case 'data': { const r = M.dataRiga({ status: fStatus, due_date: $('#fDate').value || null, due_time: $('#fTime').value || null }); return r ? { testo: cap(r.testo), tono: r.tono } : { testo: '' }; }
+      case 'scadenza': return { testo: $('#fDeadline').value ? cap(relDate($('#fDeadline').value)) : '' };
+      case 'ripeti': return { testo: $('#fRepeat').value !== 'none' ? M.repeatLabel($('#fRepeat').value) : '' };
+      case 'promemoria': return { testo: fRemind === 'none' ? '' : (fRemind === 'alarm' ? 'Sveglia' : 'Notifica') + ($('#fOffsets [aria-pressed="true"]') ? ' · ' + $('#fOffsets [aria-pressed="true"]').textContent.toLowerCase() : '') };
+      case 'luogo': return { testo: fPlace?.name || '' };
+      case 'priorita': return { testo: fPriority ? M.PRIORITY_LABEL[fPriority] : '', tono: fPriority ? 'pr' + fPriority : '' };
+      case 'etichette': return { testo: fLabels.join(', ') };
+      case 'assegnato': return { testo: people($('#fProject').value).filter((x) => fWho.has(x.id)).map((x) => (x.id === S.me() ? 'Io' : x.name)).join(', ') };
+      case 'stato': return { testo: fStatus === 'doing' ? 'In corso' : fStatus === 'done' ? 'Fatto' : '' };
+      case 'dipende': { const l = PL.deps(t).map(S.task).filter(Boolean); const n = l.filter((d) => d.status !== 'done').length; return { testo: l.length ? (n ? `${n} da fare` : 'tutti fatti') : '' }; }
+      case 'descrizione': return { testo: $('#fNotes').value.trim().split('\n')[0] };
+      case 'allegati': { const n = $$('#fFiles .file').length; return { testo: n ? `${n} file` : '' }; }
+      case 'pomodoro': return { testo: t.time_spent >= 60 ? spent(t.time_spent) : '' };
+    }
+    return { testo: '' };
+  }
+  // Rimette al loro posto i campi spostati sotto le righe.
+  function fgRimetti() {
+    for (const [el, segno] of fg.park) segno.replaceWith(el);
+    fg.park.clear();
+  }
+  function fgSposta(el, dove) {
+    const segno = document.createComment('foglio');
+    el.before(segno);
+    fg.park.set(el, segno);
+    dove.append(el);
+  }
+  function fgDisegna() {
+    // Il campo col fuoco, spostato, lo perderebbe: lo si riprende dopo.
+    const fuoco = document.activeElement;
+    fgRimetti();
+    const t = editing, par = S.parent(t), p = S.project($('#fProject').value), ro = readOnly(t.project_id);
+    const nome = p ? p.name : 'In arrivo';
+    const crumb = $('#fgCrumb');
+    crumb.innerHTML = `<i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span>${esc(par ? `${nome} › ${par.title || 'Senza titolo'}` : nome)}</span>`;
+    crumb.setAttribute('aria-label', par ? `Apri ${par.title || 'Senza titolo'}` : `Progetto: ${nome}`);
+    crumb.disabled = !par && ro;
+    // In sola lettura il ⋯ non avrebbe voci.
+    $('#fgMenu').hidden = ro;
+    const ci = FG.filter(([k]) => fgC(k));
+    const righe = ci.filter(([k]) => fg.aperti.has(k) || fgValore(k).testo);
+    const chip = ro ? [] : ci.filter((x) => !righe.includes(x) && x[0] !== 'stato' && x[0] !== 'pomodoro');
+    $('#fgAttr').innerHTML = righe.map(([k, nomeK, icona, campo]) => {
+      const v = fgValore(k), aperta = fg.aperti.has(k);
+      return `<div class="fgRiga${aperta ? ' aperta' : ''}"><button type="button" class="fgTesta" data-fg="${k}" ${campo ? `aria-expanded="${aperta}"` : 'aria-haspopup="dialog"'}>${ic(icona)}<span class="fgLab">${nomeK}</span><span class="fgVal ${v.tono || ''}" data-fgv="${k}">${esc(v.testo)}</span></button>${aperta ? `<div class="fgSlot" data-fgslot="${k}"></div>` : ''}</div>`;
+    }).join('') + (chip.length ? `<div class="fgChips">${chip.map(([k, nomeK, icona]) => `<button type="button" class="fgChip" data-fg="${k}">${ic(icona)}${nomeK}</button>`).join('')}</div>` : '');
+    for (const k of fg.aperti) {
+      const campo = FG.find((x) => x[0] === k)[3], slot = $(`[data-fgslot="${k}"]`, form);
+      if (campo && slot) fgSposta($(campo, form), slot);
+    }
+    if (fuoco && fuoco !== document.activeElement && form.contains(fuoco)) fuoco.focus({ preventScroll: true });
+    fgSpunta();
+  }
+  // Solo i valori, a ogni modifica: le righe e i campi restano dove sono.
+  function fgValori() {
+    if (!fg.on) return;
+    for (const el of $$('[data-fgv]', sheet)) { const v = fgValore(el.dataset.fgv); el.textContent = v.testo; el.className = 'fgVal ' + (v.tono || ''); }
+    fgSpunta();
+  }
+  function fgSpunta() {
+    const b = $('#fgCheck'), done = fStatus === 'done';
+    b.className = 'check sq' + (fPriority ? ' pr' + fPriority : '');
+    b.setAttribute('aria-pressed', String(done));
+    b.setAttribute('aria-label', (done ? 'Segna da fare' : 'Segna come fatto') + (fPriority ? `, priorità ${M.PRIORITY_LABEL[fPriority].toLowerCase()}` : ''));
+    b.disabled = readOnly(editing.project_id);
+  }
+  function fgStato(s) {
+    fg.stato = s;
+    sheet.classList.toggle('fgTutto', s === 'tutto');
+  }
+  function fgEntra() {
+    fg.on = true;
+    fg.salta = false;
+    fg.aperti.clear();
+    sheet.classList.add('fg');
+    // Su uno schermo largo (tablet) il foglio è una finestra centrata: niente metà.
+    fgStato(foglioBasso.matches ? 'meta' : 'tutto');
+    for (const id of ['#fgTop', '#fgCheck', '#fgAttr']) $(id).hidden = false;
+    // La barra dei commenti esce dalla sua sezione per restare in fondo al foglio.
+    if (!$('#fTalkBox').hidden) { fg.barra = document.createComment('commenti'); $('#fCommentAdd').before(fg.barra); form.append($('#fCommentAdd')); }
+    // Un task senza titolo: il titolo vuoto non si salva, quindi lo si scrive.
+    if (!$('#fTitle').value.trim()) $('#fTitle').value = 'Senza titolo';
+    fgDisegna();
+    fg.ist = formFields();
+    fg.prima = JSON.parse(JSON.stringify(S.task(editing.id) || editing));
+  }
+  function fgEsci() {
+    if (!fg.on) return;
+    fg.on = false;
+    fgRimetti();
+    if (fg.barra) { fg.barra.replaceWith($('#fCommentAdd')); fg.barra = null; }
+    fg.aperti.clear();
+    sheet.classList.remove('fg', 'fgTutto');
+    for (const id of ['#fgTop', '#fgCheck', '#fgAttr']) $(id).hidden = true;
+    // Lo snackbar ancora acceso esce dal foglio chiuso, che non si vede più.
+    const t = !sheet.open && $('.toast', sheet);
+    if (t) document.body.append(t);
+  }
+  // Salva una volta sola, se qualcosa è cambiato; Annulla rimette il task
+  // com'era all'apertura. Un titolo svuotato torna quello di prima.
+  function fgSalva() {
+    if (!fg.on || fg.salta) return;
+    fg.salta = true;
+    if (!editing || !S.task(editing.id) || readOnly(editing.project_id)) return;
+    if (!$('#fTitle').value.trim()) $('#fTitle').value = fg.ist.title;
+    const m = RF.modifiche(fg.ist, formFields());
+    if (!m) return;
+    const prima = fg.prima;
+    S.saveTask(m);
+    toast('Modifiche salvate', 'Annulla', () => S.saveTask(RF.ripristino(prima, m)));
+  }
+  sheet.addEventListener('close', () => { if (sheet.open) return; fgSalva(); fgEsci(); });
+  deskMq.addEventListener('change', () => { if (fg.on && !appNav()) sheet.close(); });
+  for (const ev of ['input', 'change', 'click']) form.addEventListener(ev, () => { if (fg.on) setTimeout(fgValori); });
+  // Selettore della data a foglio: scorciatoie, calendario del mese e, per
+  // la Data, l'ora. Un giorno scelto chiude il foglio; l'ora resta lì.
+  function fgData(k) {
+    const scad = k === 'scadenza', inp = $(scad ? '#fDeadline' : '#fDate');
+    const avvisa = (el) => el.dispatchEvent(new Event('change', { bubbles: true }));
+    const metti = (d) => {
+      inp.value = d || '';
+      avvisa(inp);
+      if (!scad && !d) { $('#fTime').value = ''; avvisa($('#fTime')); }
+      fgDisegna();
+    };
+    let mese = (inp.value || M.today()).slice(0, 7);
+    const body = $('#sideBody');
+    const opts = dateOpts((d) => metti(d));
+    const disegna = () => {
+      const [y, m] = mese.split('-').map(Number);
+      let celle = '<span></span>'.repeat((new Date(y, m - 1, 1).getDay() + 6) % 7);
+      for (let g = 1, n = new Date(y, m, 0).getDate(); g <= n; g++) {
+        const d = `${mese}-${pad(g)}`;
+        celle += `<button type="button" data-fgd="${d}" class="${d === M.today() ? 'oggi' : ''}" aria-pressed="${d === inp.value}" aria-label="${esc(cap(longDate(d)))}">${g}</button>`;
+      }
+      body.innerHTML = head(scad ? 'Scadenza' : 'Data') + `<div class="pickList">${opts.map((o, i) => `<button type="button" class="btn" data-pk="${i}"><span>${esc(o.label)}</span><small>${esc(o.sub)}</small></button>`).join('')}</div>
+        <div class="fgCal"><div class="fgMese"><button type="button" class="iconBtn" data-fgm="-1" aria-label="Mese prima">${ic('left')}</button><b>${cap(MESI[m - 1])} ${y}</b><button type="button" class="iconBtn fgDopo" data-fgm="1" aria-label="Mese dopo">${ic('left')}</button></div>
+        <div class="fgGiorni" aria-hidden="true">${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((x) => `<span>${x}</span>`).join('')}</div><div class="fgGiorni">${celle}</div></div>
+        ${scad ? '' : `<label class="field fgOra"><span>Ora</span><input class="inp" type="time" id="fgOra" value="${esc($('#fTime').value)}"></label>`}`;
+    };
+    body.oninput = null;
+    body.onchange = (e) => {
+      if (e.target.id !== 'fgOra') return;
+      if (!$('#fDate').value && e.target.value) { $('#fDate').value = M.today(); avvisa($('#fDate')); }
+      $('#fTime').value = e.target.value;
+      avvisa($('#fTime'));
+      fgDisegna();
+    };
+    body.onclick = (e) => {
+      const pk = e.target.closest('[data-pk]');
+      if (pk) { side.close(); return opts[Number(pk.dataset.pk)].run(); }
+      const g = e.target.closest('[data-fgd]');
+      if (g) { side.close(); return metti(g.dataset.fgd); }
+      const mm = e.target.closest('[data-fgm]');
+      if (mm) { const [y, m] = mese.split('-').map(Number), d = new Date(y, m - 1 + Number(mm.dataset.fgm), 1); mese = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; disegna(); }
+    };
+    disegna();
+    if (!side.open) side.showModal();
+  }
+  // Duplica: una copia del task (e dei sottotask) subito dopo, senza
+  // allegati, commenti, dipendenze e tempo lavorato. Annulla la toglie.
+  function fgDuplica() {
+    keepForm();
+    const t = S.task(editing.id);
+    const CAMPI = ['title', 'notes', 'status', 'project_id', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'labels', 'assignees', 'repeat', 'remind', 'remind_offset', 'place', 'col'];
+    const copia = (x, extra) => { const f = {}; for (const k of CAMPI) if (x[k] !== undefined) f[k] = x[k]; return S.saveTask({ ...f, ...extra }); };
+    const nuovo = copia(t, { parent_id: t.parent_id || null, position: t.position + 1e-3 });
+    const figli = S.children(t.id).map((k) => copia(k, { parent_id: nuovo.id, position: k.position }));
+    fg.salta = true;
+    sheet.close();
+    toast('Task duplicato', 'Annulla', () => { for (const x of [...figli, nuovo]) S.deleteTask(x.id); });
+  }
+  function fgMenu() {
+    const t = S.task(editing.id) || editing, ro = readOnly(t.project_id);
+    const voci = [];
+    if (!ro && t.status !== 'done') voci.push(...snoozeOptions(t).map((o, i) => ({ label: 'Rimanda: ' + o.label, sub: cap(relDate(o.due_date)) + (o.due_time ? ' ' + o.due_time : ''), run: () => { fg.salta = true; $(`#fSnooze [data-snooze="${i}"]`)?.click(); } })));
+    if (!ro && !$('#fPomoBox').hidden) voci.push({ label: $('#fPomo').textContent === 'Ferma' ? 'Ferma il pomodoro' : 'Avvia un pomodoro', run: () => $('#fPomo').click() });
+    if (!$('#fExplode').hidden) voci.push({ label: 'Rendi i sottotask task singoli', run: () => { $('#fExplode').click(); fgStato('tutto'); $('#fExplodeAsk').scrollIntoView({ block: 'nearest' }); } });
+    if (!ro) {
+      voci.push({ label: 'Duplica', run: fgDuplica });
+      voci.push({ label: 'Elimina', sub: 'Si può annullare', run: () => {
+        // Ricorrente: solo questa volta o tutta la serie, come nel pannello.
+        if (M.isRepeat(t.repeat) && t.due_date && t.status !== 'done') {
+          return pickSheet('Elimina', [
+            { label: `Solo ${relDate(t.due_date).toLowerCase()}`, sub: 'Passa alla prossima data', run: () => { fg.salta = true; $('#fDelAsk [data-del="one"]').click(); } },
+            { label: 'Tutta la serie', run: () => { fg.salta = true; $('#fDelAsk [data-del="all"]').click(); } },
+          ]);
+        }
+        fg.salta = true;
+        $('#fDelete').click();
+      } });
+    }
+    pickSheet('Altre azioni', voci);
+  }
+  form.addEventListener('click', (e) => {
+    if (!fg.on) return;
+    if (e.target.closest('#fgCheck')) { fg.salta = true; return $('#fDone').click(); }
+    if (e.target.closest('#fgMenu')) return fgMenu();
+    if (e.target.closest('#fgCrumb')) {
+      const par = S.parent(editing);
+      if (par) { keepForm(); return openTask(S.task(par.id)); }
+      return pickSheet('Progetto', [...$('#fProject').options].map((o) => ({ label: o.textContent, dot: o.value ? S.project(o.value)?.color : NO_PROJECT,
+        run: () => { $('#fProject').value = o.value; $('#fProject').dispatchEvent(new Event('change', { bubbles: true })); fgDisegna(); } })));
+    }
+    const r = e.target.closest('[data-fg]');
+    if (!r) return;
+    const k = r.dataset.fg;
+    if (k === 'data' || k === 'scadenza') return fgData(k);
+    if (fg.aperti.has(k)) fg.aperti.delete(k); else fg.aperti.add(k);
+    fgDisegna();
+    // Un campo aperto si vede intero: il foglio va a tutto schermo.
+    if (fg.aperti.has(k)) { fgStato('tutto'); $(`[data-fgslot="${k}"]`, form).scrollIntoView({ block: 'nearest' }); }
+  });
+
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    // Nel Foglio Invio nel titolo finisce la modifica: si salva chiudendo.
+    if (fg.on) { document.activeElement?.blur(); return; }
     // «sveglia alle 7 giorni feriali», «evento venerdì dalle 10 alle 12 audit»:
     // dal pannello del nuovo task come dalla vecchia barra veloce.
     if (!editing && otherKind($('#fTitle').value)) {
@@ -2661,8 +2914,8 @@
 
   // Gesto dei fogli dal basso, solo nell'app sotto i 1280px (#91): il foglio
   // segue il dito e al rilascio decide RaptorGesto. Chiudere col gesto è
-  // close(), come la X, Indietro e il tocco fuori. Nessun foglio ha ancora la
-  // metà schermo (arriva col Foglio del task, #97): tirati giù si chiudono.
+  // close(), come la X, Indietro e il tocco fuori. Solo il Foglio del task
+  // (#97) ha la metà schermo: parte lì e tirato su va a tutto schermo.
   const G = window.RaptorGesto;
   // Foglio dal basso con la maniglia: stessa soglia del CSS (app.css,
   // @media (min-width: 700px) → finestra centrata e .grab nascosta): la
@@ -2670,6 +2923,8 @@
   const foglioBasso = matchMedia('not all and (min-width: 700px)');
   for (const dlg of [sheet, side, qa]) {
     let d = null;
+    const meta = () => dlg === sheet && fg.on;
+    const stato = () => (meta() ? fg.stato : 'tutto');
     dlg.addEventListener('touchstart', (e) => {
       d = null;
       if (!S.isApp || desk() || !foglioBasso.matches || e.touches.length !== 1 || dlg.classList.contains('pagina')) return;
@@ -2693,7 +2948,7 @@
       if (!d.preso) {
         if (Math.abs(dx) < G.PRESA && Math.abs(dy) < G.PRESA) return;
         // In orizzontale (file di chip), da un campo di testo o se il gesto è del contenuto, il foglio non si muove.
-        if (Math.abs(dx) > Math.abs(dy) || d.campo || G.esito({ stato: 'tutto', origine: d.origine, dy, scrollTop: d.scrollTop }) === 'scorri') { d = null; return; }
+        if (Math.abs(dx) > Math.abs(dy) || d.campo || G.esito({ stato: stato(), origine: d.origine, dy, scrollTop: d.scrollTop, meta: meta() }) === 'scorri') { d = null; return; }
         d.preso = true;
         dlg.style.transition = 'none';
       }
@@ -2709,7 +2964,9 @@
       if (!g?.preso) return;
       g.vy = G.velocita(g.vy, e.timeStamp - g.ts);
       // L'Aggiunta rapida con del testo chiede prima di chiudersi.
-      if (e.type === 'touchend' && G.esito({ stato: 'tutto', origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop }) === 'chiudi') { if (dlg === qa) qaChiudi(); else dlg.close(); }
+      const es = e.type === 'touchend' ? G.esito({ stato: stato(), origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop, meta: meta() }) : null;
+      if (es === 'chiudi') { if (dlg === qa) qaChiudi(); else dlg.close(); }
+      else if (meta() && (es === 'meta' || es === 'tutto')) fgStato(es);
       dlg.style.transition = '';
       dlg.style.transform = '';
     };
@@ -4045,6 +4302,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     try { ({ attachments: list } = await S.api(`/api/tasks/${encodeURIComponent(id)}/attachments`)); } catch { list = []; }
     if (!editing || editing.id !== id) return;
     $('#lblFiles').textContent = list.length ? `Allegati · ${list.length}` : 'Allegati';
+    // Nel Foglio la riga Allegati compare (o torna chip) quando arriva l'elenco.
+    if (fg.on && !fg.aperti.has('allegati') && !!$('[data-fgv="allegati"]', sheet) !== list.length > 0) setTimeout(fgDisegna);
     box.innerHTML = list.map((a) => `<div class="file" data-file="${esc(a.id)}">
       ${/^image\//.test(a.mime) ? `<img class="thumb" alt="" data-thumb="${esc(a.id)}">` : `<span class="thumb ext">${esc((a.name.split('.').pop() || '').slice(0, 4).toUpperCase())}</span>`}
       <button type="button" class="fname" data-fopen="${esc(a.id)}"><b>${esc(a.name)}</b><small>${kb(a.size)}</small></button>
@@ -4812,7 +5071,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
     if (action) el.querySelector('button').addEventListener('click', () => { el.remove(); fn(); });
     // Con l'Aggiunta rapida aperta il resto della pagina è inerte: lo snackbar sta nel foglio.
-    (qa.open ? qa : document.body).appendChild(el);
+    // Col Foglio del task aperto (passando a un altro task) sta nel foglio.
+    (qa.open ? qa : fg.on && sheet.open ? sheet : document.body).appendChild(el);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.remove(), action ? 5000 : 2500);
   }

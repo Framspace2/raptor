@@ -31,6 +31,8 @@ Nell'app sotto i 1280px Progetti non è più nella barra (#92): solo per la supe
 
 Nell'app sotto i 1280px il + apre l'Aggiunta rapida (#96) invece del pannello del task: solo per la superficie `app` la schermata 06 aspetta `#qaSheet`; l'azione è la stessa per tutte.
 
+Nell'app sotto i 1280px il tocco su un task apre il Foglio del task (#97), con la stessa classe `.isEdit`: parte a metà schermo e lì il contenuto non scorre, quindi per la superficie `app` la schermata 07 non ha la `-fondo`.
+
 Per Prossimi, dettaglio e Impostazioni lo script porta in fondo il contenitore che scorre e scatta una seconda schermata `-fondo`; se non c'è niente da scorrere lo scrive e non la scatta (con questi dati Prossimi sta tutto in una schermata).
 
 Il service worker vero è bloccato e lo script ne mette uno finto, senza iscrizione alle notifiche push: con quello vero bloccato `navigator.serviceWorker.ready` non si risolverebbe e il foglio Impostazioni non si aprirebbe.
