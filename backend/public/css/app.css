@@ -1246,3 +1246,15 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #taskSheet.fg.fgTutto .fgTop{ padding-top: calc(10px + env(safe-area-inset-top)); }
 }
 @media (max-width: 1279px) and (prefers-reduced-motion: reduce){ html.app #taskSheet.fg{ transition: none; } }
+/* Mascotte dell'app (#98): in piedi a destra della barra di Oggi, alta
+   circa una riga, e piccola nello snackbar di un task chiuso. Usa le GIF
+   «-piccolo», 63×38 con un pixel per cella del disegno: quelle grandi hanno celle
+   di 3 px più 1 di fuga trasparente e, ridotte a 63×38 a dpr 2 o 3, in alcuni
+   fotogrammi il pixel più vicino cade sulle fughe e il Raptor esce a righe. */
+@media (max-width: 1279px){
+  html.app .progRiga{ display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  html.app .progRiga button.progress{ flex: 1; min-width: 0; margin-top: 0; }
+  html.app .progRiga .resident, html.app .progRiga .resident img, html.app .toast .tRap{ width: 63px; height: 38px; }
+  html.app .progRiga .resident{ margin: 0 -4px 0 0; }
+  html.app .toast .tRap{ flex: none; margin: -3px -2px -3px -6px; }
+}

@@ -81,7 +81,8 @@
   };
   // Dimensione del testo = zoom della pagina: i gesti convertono i pixel del dito.
   const zoom = () => parseFloat(document.documentElement.style.zoom) || 1;
-  const rap = (pose, cls = '') => `<img class="px rd ${cls}" src="img/raptor/raptor-${pose}-scuro.gif" alt="" aria-hidden="true"><img class="px rl ${cls}" src="img/raptor/raptor-${pose}-chiaro.gif" alt="" aria-hidden="true">`;
+  // small: la GIF ridotta a un pixel per cella (63×38), per i Raptor piccoli dell'app.
+  const rap = (pose, cls = '', small) => { const f = small ? '-piccolo' : ''; return `<img class="px rd ${cls}" src="img/raptor/raptor-${pose}-scuro${f}.gif" alt="" aria-hidden="true"><img class="px rl ${cls}" src="img/raptor/raptor-${pose}-chiaro${f}.gif" alt="" aria-hidden="true">`; };
 
   // Stato vuoto: Raptor e una riga su cosa fare.
   const emptyHtml = (pose, title, text) => `<div class="empty">${rap(pose, 'emptyRap')}<b>${title}</b>${text}</div>`;
@@ -1042,11 +1043,12 @@
     if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     const d = ui.tab === 'oggi' && !desk() ? today() : null;
-    if (d && d.late.length + d.todayAll.length) right = residentHtml();
+    if (d && d.late.length + d.todayAll.length && !appNav()) right = residentHtml();
     if (appNav() && (ui.tab === 'oggi' || ui.tab === 'prossimi')) right = `<div class="hActs">${right}${moreBtn()}</div>`;
     // In Prossimi titolo, Settimana/Mese e ⋯ non stanno su una riga: Settimana/Mese e ⋯ vanno a capo.
     let h = `<div class="hRow${appNav() && ui.tab === 'prossimi' ? ' acapo' : ''}"><h1>${heading}</h1>${right}</div>`;
-    if (d) h += progressHtml(d);
+    // Nell'app Raptor sta in piedi a destra della barra, che c'è solo se oggi ci sono task.
+    if (d) h += !appNav() ? progressHtml(d) : d.total ? `<div class="progRiga">${progressHtml(d)}${residentHtml()}</div>` : '';
     if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
   }
@@ -1060,7 +1062,7 @@
     return `<div class="boardBar">${ui.projView === 'kanban' ? `<button class="barBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie per persona</button>` : ''}
       <button class="barBtn barPeople" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${n} persone"><span class="avs">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${n > 4 ? `<span class="av more">+${n - 4}</span>` : ''}</span>${n} persone</button></div>`;
   }
-  const residentHtml = () => `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
+  const residentHtml = () => `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta', '', appNav())}</span><span class="loud">${rap('ruggisce', '', appNav())}</span></button>`;
   function progressHtml(d) {
     const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
     return `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
@@ -1251,8 +1253,8 @@
     // Chiuso un task: chi lo aspettava può partire.
     const free = t.status === 'done' ? PL.dependents(t.id, S.tasks()).filter((d) => d.status !== 'done' && !PL.blockers(d, S.task).length) : [];
     const tail = free.length === 1 ? ` · ora tocca a «${free[0].title}»` : free.length ? ` · ${free.length} task sbloccati` : '';
-    if (t.status === 'done') toast(`Fatto: ${t.title}${tail}`, 'Annulla', () => { S.saveTask({ id: t.id, status: was === 'doing' ? 'doing' : 'todo' }); undoKids(); });
-    else if (t.repeat !== 'none' && t.due_date && was !== 'done') toast(`Prossima volta: ${relDate(t.due_date)}`);
+    if (t.status === 'done') toast(`Fatto: ${t.title}${tail}`, 'Annulla', () => { S.saveTask({ id: t.id, status: was === 'doing' ? 'doing' : 'todo' }); undoKids(); }, true);
+    else if (t.repeat !== 'none' && t.due_date && was !== 'done') toast(`Prossima volta: ${relDate(t.due_date)}`, null, null, true);
     else if (was === 'done') toast(`Di nuovo da fare: ${t.title}`, 'Annulla', () => { S.toggleDone(t.id); undoKids(); });
   }
 
@@ -1814,8 +1816,8 @@
     const n = S.tasks().filter((x) => sameProject(x, t) && !isSub(x) && B.colOf(x, list)?.id === c.id).length;
     const over = c.limit && n > c.limit ? ` · ${n} su ${c.limit}, oltre il limite` : '';
     const ruled = Object.keys(patch).length || r.subsDone || added.length;
-    if (saved.status === 'done') toast(`Fatto: ${t.title}${over}`, 'Annulla', undo);
-    else if (c.status === 'done') toast(`Prossima volta: ${relDate(saved.due_date)}`, 'Annulla', undo);
+    if (saved.status === 'done') toast(`Fatto: ${t.title}${over}`, 'Annulla', undo, true);
+    else if (c.status === 'done') toast(`Prossima volta: ${relDate(saved.due_date)}`, 'Annulla', undo, true);
     else if (ruled || over) toast(`In «${c.name}»${ruled ? ': ' + B.describe({ rules: c.rules }, peopleNames(t.project_id)).join(', ') : ''}${over}`, 'Annulla', undo);
     return saved;
   }
@@ -5068,12 +5070,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
 
   // ── Toast ───────────────────────────────────────────────────
   let toastTimer = null;
-  function toast(msg, action, fn) {
+  // roars: nell'app un task chiuso fa ruggire un Raptor piccolo nello snackbar; il
+  // fondo dello snackbar è scuro in ogni tema, quindi sempre la GIF per il tema scuro.
+  function toast(msg, action, fn, roars) {
     document.querySelector('.toast')?.remove();
     const el = document.createElement('div');
     el.className = 'toast';
     el.setAttribute('role', 'status');
-    el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
+    el.innerHTML = `${roars && appNav() ? '<img class="px tRap" src="img/raptor/raptor-ruggisce-scuro-piccolo.gif" alt="" aria-hidden="true">' : ''}<span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
     if (action) el.querySelector('button').addEventListener('click', () => { el.remove(); fn(); });
     // Con l'Aggiunta rapida aperta il resto della pagina è inerte: lo snackbar sta nel foglio.
     // Col Foglio del task aperto (passando a un altro task) sta nel foglio.
