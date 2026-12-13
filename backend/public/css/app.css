@@ -1271,3 +1271,13 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .progRiga .resident{ margin: 0 -4px 0 0; }
   html.app .toast .tRap{ flex: none; margin: -3px -2px -3px -6px; }
 }
+
+/* Sotto i 400px il titolo delle liste non si taglia (#60, #100): se titolo
+   ed elemento a destra non stanno su una riga, l'elemento va a capo sotto,
+   allineato a destra, e il titolo non scende sotto la sua parola più lunga.
+   Sopra i 400px niente cambia. */
+@media (max-width: 399px){
+  .hRow{ flex-wrap: wrap; row-gap: 8px; }
+  .top .hRow > h1{ min-width: min-content; }
+  .hRow > h1 + *, .top .hRow .seg.mini{ margin-left: auto; }
+}
