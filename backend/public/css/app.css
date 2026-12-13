@@ -1011,6 +1011,19 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app dialog.sheet .grab::before{ content: ''; position: absolute; inset: -10px -60px -12px; }
 }
 
+/* Spiegazioni dietro «?» nell'app (#99): pulsante ? accanto al titolo, foglio dal basso. */
+.spiegBtn{ display:none; }
+@media (max-width: 1279px){
+  html.app .hint.spieg{ display:none; }
+  html.app .spiegBtn{ display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; border:1px solid var(--border); border-radius:50%; background:var(--surface-raised); color:var(--text-secondary); font-size:14px; font-weight:700; line-height:1; margin-left:6px; flex:none; }
+  @media (hover:hover){ html.app .spiegBtn:hover{ background:var(--state-bg); color:var(--state-text); border-color:var(--state-bg); } }
+  /* Descrizioni brevi nelle Impostazioni: una riga, troncata */
+  html.app .setRow .txt{ min-width:0; }
+  html.app .setRow .txt small{ display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* Il «?» accanto a #sideSheetTitle sta nella riga flex .sheetHead fra titolo e X */
+  html.app .sheetHead .spiegBtn{ margin: 0 4px; }
+}
+
 /* Impostazioni come pagina nell'app (#92): a tutto schermo, senza maniglia né
    sfondo scuro, con ‹ al posto della X. Fuori dalla pagina il ‹ non si vede. */
 #sideSheet:not(.pagina) [data-side-back]{ display: none; }

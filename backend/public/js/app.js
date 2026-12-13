@@ -1889,7 +1889,7 @@
         <label class="chkRow"><input type="checkbox" name="subsDone" ${r.subsDone ? 'checked' : ''}> Segna come fatti i sottotask</label>
         <h3 class="setGroup">Raccogli qui da sola</h3>
         <label class="field"><span class="sr">Raccogli qui da sola</span><select class="inp" name="pull">${opt([['', 'No'], ['late', 'I task in ritardo'], ['today', 'I task di oggi o in ritardo']], c.pull)}</select></label>
-        <p class="hint">Le regole valgono quando sposti un task qui, quando lo crei con «+ Aggiungi» in questa colonna e quando la colonna lo raccoglie da sola.</p>
+        <p class="hint spieg">Le regole valgono quando sposti un task qui, quando lo crei con «+ Aggiungi» in questa colonna e quando la colonna lo raccoglie da sola.</p>
         <div class="colMove"><button type="button" class="btn sm grow" data-cmove="-1" ${i === 0 ? 'disabled' : ''}>${ic('left')}A sinistra</button><button type="button" class="btn sm grow" data-cmove="1" ${i === b.cols.length - 1 ? 'disabled' : ''}>A destra${ic('right')}</button></div>
         <button type="button" class="btn danger" data-cdel ${b.cols.length < 2 ? 'disabled' : ''}>Elimina colonna</button>
       </form>`;
@@ -2919,6 +2919,50 @@
     else side.close();
   }
 
+  // ── Foglio delle spiegazioni (dietro «?») nell'app (#99) ───────
+  const spiegSheet = $('#spiegSheet');
+  const spiegBody = $('#spiegBody');
+  spiegSheet.addEventListener('click', (e) => {
+    if (e.target === spiegSheet || e.target.closest('[data-close]')) spiegSheet.close();
+  });
+  // Titolo della sezione di una Spiegazione: il primo h3.setGroup che la
+  // precede (fratelli precedenti, poi quelli dei genitori fino a root),
+  // altrimenti il titolo della pagina.
+  function titoloDi(p, root) {
+    for (let n = p; n && n !== root; n = n.parentElement) {
+      for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.matches('h3.setGroup')) return s;
+    }
+    return $('#sideSheetTitle');
+  }
+  function spiegazioni(root) {
+    if (!root || !appNav()) return;
+    const gruppi = new Map();
+    for (const p of root.querySelectorAll('.hint.spieg')) {
+      const h = titoloDi(p, root);
+      if (h) gruppi.set(h, [...(gruppi.get(h) || []), p]);
+    }
+    for (const [h, ps] of gruppi) {
+      const gia = h.id === 'sideSheetTitle' ? h.nextElementSibling?.classList.contains('spiegBtn') : h.querySelector('.spiegBtn');
+      if (gia) continue;
+      const titolo = h.textContent.trim();
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'spiegBtn';
+      btn.textContent = '?';
+      btn.setAttribute('aria-label', 'Spiegazione: ' + titolo);
+      btn.addEventListener('click', () => {
+        $('#spiegTitle').textContent = titolo;
+        spiegBody.innerHTML = ps.map((x) => `<p>${x.innerHTML}</p>`).join('');
+        spiegSheet.showModal();
+      });
+      // Il titolo della pagina prende il fuoco al cambio di pagina: il «?»
+      // gli va accanto, non dentro, così non entra nel nome del titolo.
+      if (h.id === 'sideSheetTitle') h.after(btn); else h.appendChild(btn);
+    }
+  }
+  // MutationObserver su #sideBody per iniettare i pulsanti «?» quando si apre una pagina delle Impostazioni
+  new MutationObserver(() => spiegazioni($('#sideBody'))).observe($('#sideBody'), { childList: true });
+
   // Gesto dei fogli dal basso, solo nell'app sotto i 1280px (#91): il foglio
   // segue il dito e al rilascio decide RaptorGesto. Chiudere col gesto è
   // close(), come la X, Indietro e il tocco fuori. Solo il Foglio del task
@@ -2928,7 +2972,7 @@
   // @media (min-width: 700px) → finestra centrata e .grab nascosta): la
   // negazione esatta di quella regola, senza ripetere 699 a mano.
   const foglioBasso = matchMedia('not all and (min-width: 700px)');
-  for (const dlg of [sheet, side, qa]) {
+  for (const dlg of [sheet, side, qa, spiegSheet]) {
     let d = null;
     const meta = () => dlg === sheet && fg.on;
     const stato = () => (meta() ? fg.stato : 'tutto');
@@ -3053,7 +3097,7 @@
       body.innerHTML = head('Progetti', back) + `<div class="setList">
         <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nome del nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
         <button class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>
-        ${S.projects().length ? '<p class="hint">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
+        ${S.projects().length ? '<p class="hint spieg">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
         ${projTree().map(({ p, depth }) => p.owner ? `<div class="projRow" style="--d:${depth}">
           <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)} · ${esc(ROLE_LABEL[p.role] || 'Lettura e scrittura')}</small></div>
           <button class="btn sm" data-pshare="${p.id}">Persone</button>
@@ -3230,7 +3274,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const name = (u) => esc(u.display_name || u.username);
       const me = S.me() || ui.user?.id;
       body.innerHTML = head(`Condividi «${esc(p.name)}»`, back) + `<div class="setList">
-        <p class="hint">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto e lo rinomina.</p>
+        <p class="hint spieg">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto e lo rinomina.</p>
         <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
         ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[m.role])}</small></div>
           ${info.canManage ? roleSelect(m.role, `data-mrole="${m.id}" aria-label="Permesso di ${name(m)}"`) : ''}
@@ -3244,7 +3288,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           ${roleSelect('write', 'id="shareRole" aria-label="Permesso"')}
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
         ${info.canManage ? `<h3 class="setGroup">${ic('link')}Link senza account</h3>
-          <p class="hint">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
+          <p class="hint spieg">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
           ${links.map((l) => `<div class="setRow shareRow"><div class="txt"><b>${esc(l.name)}</b><small>${l.role === 'write' ? 'Lettura e scrittura' : 'Sola lettura'}${l.password ? ' · con password' : ''}${l.expires_at ? ' · scade ' + esc(relDate(M.ymd(new Date(l.expires_at))).toLowerCase()) : ''}${l.created_by ? ' · di ' + esc(l.created_by) : ''}</small></div>
             <button class="btn sm danger" data-unlink="${esc(l.id)}">Revoca</button></div>`).join('')}
           <form class="setList" id="linkForm">
@@ -3254,7 +3298,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="0">Mai</option><option value="7">7 giorni</option><option value="30" selected>30 giorni</option><option value="90">90 giorni</option></select></label></div>
             <button class="btn sm" type="submit">Crea link</button><div id="linkOut"></div></form>` : ''}
         ${info.canManage ? `<h3 class="setGroup">${ic('bolt')}Webhook</h3>
-          <p class="hint">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
+          <p class="hint spieg">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
           ${hooks.map((h) => `<div class="setRow shareRow"><div class="txt"><b class="hookUrl">${esc(h.url)}</b><small>${h.events.map((x) => esc(HOOK_EV[x] || x)).join(', ')}${h.last_status ? ' · ultima: ' + esc(h.last_status) : ''}${!h.active ? ' · <span class="warn">spento' + (h.failures >= 10 ? ' dopo 10 errori' : '') + '</span>' : ''}</small></div>
             <button class="btn sm" data-hping="${h.id}">Prova</button><button class="btn sm" data-hon="${h.id}" data-v="${h.active ? 0 : 1}">${h.active ? 'Spegni' : 'Accendi'}</button><button class="btn sm danger" data-hdel="${h.id}">Togli</button></div>`).join('')}
           <form class="setList" id="hookForm">
@@ -3405,7 +3449,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       let teams;
       try { teams = (await S.api('/api/teams')).teams; } catch (err) { body.innerHTML = head('Team', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       body.innerHTML = head('Team', openSettings) + `<div class="setList">
-        <p class="hint">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
+        <p class="hint spieg">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
         ${teams.map((t) => `<div class="setRow"><div class="txt"><b>${esc(t.name)}</b><small>${t.size} ${t.size === 1 ? 'persona' : 'persone'}${t.admin ? ' · sei admin' : t.member ? '' : ' · non ne fai parte'}${t.description ? ' · ' + esc(t.description) : ''}</small></div>
           <button class="btn sm" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
         <form class="projRow" id="newTeam"><label class="sr" for="nt">Nuovo team</label><input class="inp" id="nt" placeholder="Nome del nuovo team" maxlength="80" required><button class="btn primary sm" type="submit">Crea</button></form>
@@ -3673,10 +3717,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const srv = S.server();
       if (srv) {
         const st = S.status();
-        html += `<div class="setRow"><div class="txt"><b>Server collegato</b><small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small><small>${st.error ? 'Errore: ' + esc(st.error) : st.lastSync ? 'Ultima sincronizzazione ' + new Date(st.lastSync).toLocaleString('it-IT') : 'Mai sincronizzato'}</small></div>
+        html += `<div class="setRow"><div class="txt"><b>Server collegato</b>${appNav() ? (st.error ? `<small>Errore: ${esc(st.error)}</small>` : `<small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small>`) : `<small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small><small>${st.error ? 'Errore: ' + esc(st.error) : st.lastSync ? 'Ultima sincronizzazione ' + new Date(st.lastSync).toLocaleString('it-IT') : 'Mai sincronizzato'}</small>`}</div>
           <div class="btns">${ui.user ? '<button class="btn sm" data-s="profile">Profilo</button>' : ''}<button class="btn sm" data-s="syncNow">Sincronizza ora</button><button class="btn sm danger" data-s="unlink">Scollega</button></div></div>`;
       } else {
-        html += `<div class="setRow"><div class="txt"><b>Server (facoltativo)</b><small>Senza server i task restano solo su questo telefono. Collegalo per averli anche nel browser e sugli altri dispositivi.</small></div></div>
+        html += `<div class="setRow"><div class="txt"><b>Server (facoltativo)</b><small>${appNav() ? 'Senza server i task restano sul telefono.' : 'Senza server i task restano solo su questo telefono. Collegalo per averli anche nel browser e sugli altri dispositivi.'}</small></div></div>
           <form class="setList" id="linkForm">
             <label class="field"><span>Indirizzo del server</span><input class="inp" name="url" type="url" placeholder="https://raptor.azienda.local:8443" required></label>
             <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="user" autocomplete="username"></label>
@@ -3699,9 +3743,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const st = nativeStatus() || {};
       const row = (ok, title, desc, key) => `<div class="setRow"><div class="txt"><b>${title}</b><small>${desc}</small></div>${ok ? '<span class="pill">Attivo</span>' : `<button class="btn sm primary" data-s="perm-${key}">Consenti</button>`}</div>`;
       html += row(st.notifications, 'Notifiche', 'Per i promemoria dei task.', 'notifications');
-      html += row(st.exactAlarms, 'Sveglie e promemoria esatti', "Fanno partire il promemoria all'orario preciso.", 'exact');
-      html += row(st.fullScreen, 'Sveglia a schermo intero', 'Mostra la sveglia anche a telefono bloccato.', 'fullscreen');
-      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>Per i promemoria per luogo («quando arrivo a casa»). Meglio «sempre consentita».</small></div>${st.backgroundLocation ? '<span class="pill">Sempre</span>' : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? 'Sempre' : 'Consenti'}</button>`}</div>`;
+      html += row(st.exactAlarms, 'Sveglie e promemoria esatti', appNav() ? "All'orario preciso." : "Fanno partire il promemoria all'orario preciso.", 'exact');
+      html += row(st.fullScreen, 'Sveglia a schermo intero', appNav() ? 'Anche a telefono bloccato.' : 'Mostra la sveglia anche a telefono bloccato.', 'fullscreen');
+      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>${appNav() ? 'Per i promemoria per luogo.' : 'Per i promemoria per luogo («quando arrivo a casa»). Meglio «sempre consentita».'}</small></div>${st.backgroundLocation ? '<span class="pill">Sempre</span>' : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? 'Sempre' : 'Consenti'}</button>`}</div>`;
       html += `<div class="setRow"><div class="txt"><b>Prova</b><small>Tra 10 secondi, anche ad app chiusa.</small></div><div class="btns"><button class="btn sm" data-s="testNotify">Notifica</button><button class="btn sm" data-s="testAlarm">Sveglia</button></div></div>`;
     } else if (pushState.supported) {
       html += `<div class="setRow"><div class="txt"><b>Notifiche su questo browser</b><small>${pushState.subscribed ? 'Attive: i promemoria arrivano anche a pagina chiusa.' : Notification.permission === 'denied' ? 'Bloccate nelle impostazioni del browser per questo sito.' : 'Spente: i promemoria arrivano solo a pagina aperta.'}</small></div>
@@ -3710,7 +3754,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       html += `<div class="setRow"><div class="txt"><b>Notifiche</b><small>Questo browser non supporta le notifiche push, oppure la pagina non è in HTTPS con un certificato valido.</small></div></div>`;
     }
 
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Notifiche via email e calendari</b><small>Task assegnati, commenti, promemoria per mail; task ed eventi degli altri nel calendario.</small></div><button class="btn sm" data-s="notifyMail">Imposta</button></div>`;
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Notifiche via email e calendari</b><small>${appNav() ? 'Mail e calendari esterni.' : 'Task assegnati, commenti, promemoria per mail; task ed eventi degli altri nel calendario.'}</small></div><button class="btn sm" data-s="notifyMail">Imposta</button></div>`;
     html += grp('Aspetto');
     // Aspetto
     html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
@@ -3721,12 +3765,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const zv = localStorage.getItem('raptor.zoom') || '1';
     html += `<div class="setRow"><div class="txt"><b>Dimensione del testo</b></div><div class="seg" role="group" aria-label="Dimensione del testo" id="zoomSeg">
       ${[['0.9', 'Piccolo'], ['1', 'Normale'], ['1.12', 'Grande'], ['1.25', 'Più grande']].map(([v, l]) => `<button data-zoom-v="${v}" aria-pressed="${zv === v}">${l}</button>`).join('')}</div></div>`;
-    if (S.native?.vibrate || 'vibrate' in navigator) html += `<div class="setRow"><div class="txt"><b>Vibrazione</b><small>Un piccolo colpo negli swipe, nel trascinamento e nella selezione.</small></div><div class="seg" role="group" aria-label="Vibrazione" id="hapSeg">
+    if (S.native?.vibrate || 'vibrate' in navigator) html += `<div class="setRow"><div class="txt"><b>Vibrazione</b><small>${appNav() ? 'Negli swipe e nel trascinamento.' : 'Un piccolo colpo negli swipe, nel trascinamento e nella selezione.'}</small></div><div class="seg" role="group" aria-label="Vibrazione" id="hapSeg">
       ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-hap-v="${v}" aria-pressed="${(localStorage.getItem('raptor.haptics') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
     html += grp('Organizza');
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b><small>Gruppi di persone con cui condividere i progetti.</small></div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b>${appNav() ? '' : '<small>Gruppi di persone con cui condividere i progetti.</small>'}</div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
     // Nell'app sotto i 1280px Report, Scrivi in blocco e Guida stanno in Naviga
     // e nella Barra comandi (#92).
     if (!appNav()) {
@@ -3737,10 +3781,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     }
     if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
     html += grp('Integrazioni');
-    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
+    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>${appNav() ? 'Link .ics per altre app di calendario.' : 'Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.'}</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
     if (S.hasServer()) html += '<div id="calProviders"></div>';
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Chiavi API</b><small>Per script e automazioni: leggere e creare task con /api/v1.</small></div><button class="btn sm" data-s="apiKeys">Gestisci</button></div>`;
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>Scrivi o inoltra una mail a Raptor: l'oggetto diventa il task.</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Chiavi API</b><small>${appNav() ? 'Per script e automazioni.' : 'Per script e automazioni: leggere e creare task con /api/v1.'}</small></div><button class="btn sm" data-s="apiKeys">Gestisci</button></div>`;
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>${appNav() ? "L'oggetto della mail diventa il task." : 'Scrivi o inoltra una mail a Raptor: l\'oggetto diventa il task.'}</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
     // Collega l'app (dal browser)
     if (!S.isApp && ui.user) {
@@ -3750,7 +3794,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     html += grp('Sistema');
     if (!appNav()) html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
-    if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
+    if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>${appNav() ? 'Si aggiorna da solo.' : 'Si aggiorna da solo quando esce una versione nuova.'}</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
     html += '</div>';
     body.innerHTML = html;
@@ -4451,7 +4495,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null;
     let list = [], done = false, busy = false;
     body.innerHTML = head('Registro attività', back) + `<div class="setList">
-      <p class="hint">Task, progetti, eventi e sveglie creati, modificati, completati o eliminati${S.hasServer() ? ', da tutti i dispositivi' : ' su questo telefono'}. Si tiene un anno.</p>
+      <p class="hint spieg">Task, progetti, eventi e sveglie creati, modificati, completati o eliminati${S.hasServer() ? ', da tutti i dispositivi' : ' su questo telefono'}. Si tiene un anno.</p>
       <div class="seg" role="group" aria-label="Mostra" id="actSeg">${ACT_KINDS.map(([k, l]) => `<button type="button" data-act-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join('')}</div>
       <div class="btns"><button type="button" class="btn sm" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn sm" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
       <div class="actList" id="actList" aria-live="polite"></div>
