@@ -45,12 +45,12 @@ Servono anche `python3` (serve `backend/public` sulla porta 8137) e `/usr/bin/go
 ## Uso
 La serie «prima» si scatta dal codice prima della modifica, estratto da git in una cartella a parte:
 
-    mkdir -p /tmp/prima && git archive <commit> backend/public | tar -x -C /tmp/prima
+    rm -rf /tmp/prima && mkdir -p /tmp/prima && git archive <commit> backend/public | tar -x -C /tmp/prima
     PUBLIC=/tmp/prima/backend/public node superfici.js scatta ../../tmp/superfici/prima
     node superfici.js scatta ../../tmp/superfici/dopo       # il codice di adesso
     node superfici.js confronta ../../tmp/superfici/prima ../../tmp/superfici/dopo
 
-`scatta` esce con codice 1 se un segnale non arriva, se due schermate della stessa superficie sono identiche o se la pagina scrive errori (`pageerror`, `console.error`); le schermate scattate restano comunque. Esce con 2 se non parte (python3 assente, porta già occupata, cartella senza `index.html`).
+`scatta` esce con codice 1 se una schermata fallisce (azione con selettore assente, attesa scaduta o segnale mancante), se `<html>` non ha la classe `app` solo nelle superfici `app` e `app-1280`, se due schermate della stessa superficie sono identiche o se la pagina scrive errori (`pageerror`, `console.error`); le schermate riuscite restano comunque. Esce con 2 se non parte o non riesce a usare il browser (argomenti errati, python3 assente, porta già occupata, cartella senza `index.html`, Chrome non avviabile).
 
 `confronta` elenca le schermate diverse, con la percentuale di pixel diversi e il riquadro che li contiene, ed esce con codice 1 se ce n'è almeno una fuori dall'app (le differenze in `app--*` sono attese, quelle in `app-1280--*` no). Le schermate restano in `tmp/`, fuori da git.
 

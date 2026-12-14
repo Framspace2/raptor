@@ -1,4 +1,4 @@
-// Schermate di Raptor sulle quattro superfici e confronto tra due serie.
+// Schermate di Raptor sulle cinque superfici e confronto tra due serie.
 //
 //   node superfici.js scatta <cartella>
 //   node superfici.js confronta <prima> <dopo>
@@ -209,45 +209,56 @@ async function scatta(cartella) {
         throw new Error(`${s.nome}: la pagina continua a fare richieste`);
       };
       await p.clock.setFixedTime(ADESSO);
-      const apri = async () => {
-        await p.goto(`http://127.0.0.1:${PORTA}/`);
-        await p.waitForFunction(() => window.raptorBack && document.querySelector('#main').childElementCount > 0);
-        await p.evaluate(() => document.fonts.ready);
-        await ferma();
-      };
-      await apri();
-      await p.evaluate(semina, IDS);
-      // Dati salvati e, nel browser, sincronizzati col server finto: niente
-      // più da mandare, così il ricaricamento non sincronizza a metà.
-      await p.waitForFunction((id) => {
-        const d = JSON.parse(localStorage.getItem('raptor.data.v1') || 'null');
-        return !!d?.tasks[id] && (!window.RaptorStore.hasServer() || Object.values(d.dirty).every((k) => !Object.keys(k).length));
-      }, ID(18), { timeout: 10000 });
       const visti = new Map();
-      const salva = async (nome) => {
-        await ferma();
-        await p.evaluate(fermaGif);
-        await ferma();
-        const png = await p.screenshot({ animations: 'disabled', caret: 'hide' });
-        fs.writeFileSync(path.join(cartella, `${s.nome}--${nome}.png`), png);
-        const h = crypto.createHash('sha256').update(png).digest('hex');
-        if (visti.has(h)) problemi.push(`${s.nome}: ${nome} è identica a ${visti.get(h)}`);
-        visti.set(h, nome);
-      };
-      for (const x of SCHERMATE) {
+      try {
+        const apri = async () => {
+          await p.goto(`http://127.0.0.1:${PORTA}/`);
+          await p.waitForFunction(() => window.raptorBack && document.querySelector('#main').childElementCount > 0);
+          await p.evaluate(() => document.fonts.ready);
+          await ferma();
+        };
         await apri();
-        await p.evaluate(typeof x.azione === 'function' ? x.azione(s) : x.azione);
-        try {
-          await p.waitForFunction(x.segnale(s), null, { timeout: 5000 });
-        } catch {
-          problemi.push(`${s.nome}: ${x.nome} non è arrivata (manca il segnale ${x.segnale(s)})`);
+        const haApp = await p.evaluate(() => document.documentElement.classList.contains('app'));
+        if (haApp !== s.app) problemi.push(`${s.nome}: <html> ${haApp ? 'ha' : 'non ha'} la classe app (atteso: ${s.app ? 'sì' : 'no'})`);
+        await p.evaluate(semina, IDS);
+        // Dati salvati e, nel browser, sincronizzati col server finto: niente
+        // più da mandare, così il ricaricamento non sincronizza a metà.
+        await p.waitForFunction((id) => {
+          const d = JSON.parse(localStorage.getItem('raptor.data.v1') || 'null');
+          return !!d?.tasks[id] && (!window.RaptorStore.hasServer() || Object.values(d.dirty).every((k) => !Object.keys(k).length));
+        }, ID(18), { timeout: 10000 });
+        const salva = async (nome) => {
+          await ferma();
+          await p.evaluate(fermaGif);
+          await ferma();
+          const png = await p.screenshot({ animations: 'disabled', caret: 'hide' });
+          fs.writeFileSync(path.join(cartella, `${s.nome}--${nome}.png`), png);
+          const h = crypto.createHash('sha256').update(png).digest('hex');
+          if (visti.has(h)) problemi.push(`${s.nome}: ${nome} è identica a ${visti.get(h)}`);
+          visti.set(h, nome);
+        };
+        for (const x of SCHERMATE) {
+          try {
+            await apri();
+            await p.evaluate(typeof x.azione === 'function' ? x.azione(s) : x.azione);
+            try {
+              await p.waitForFunction(x.segnale(s), null, { timeout: 5000 });
+            } catch {
+              problemi.push(`${s.nome}: ${x.nome} non è arrivata (manca il segnale ${x.segnale(s)})`);
+            }
+            await salva(x.nome);
+            if (!x.scorri) continue;
+            if (await p.evaluate(inFondo, x.scorri)) await salva(`${x.nome}-fondo`);
+            else console.log(`${s.nome}: ${x.nome} non scorre, niente schermata -fondo`);
+          } catch (e) {
+            problemi.push(`${s.nome}: ${x.nome} fallita (${e.message.split('\n')[0]})`);
+          }
         }
-        await salva(x.nome);
-        if (!x.scorri) continue;
-        if (await p.evaluate(inFondo, x.scorri)) await salva(`${x.nome}-fondo`);
-        else console.log(`${s.nome}: ${x.nome} non scorre, niente schermata -fondo`);
+      } catch (e) {
+        problemi.push(`${s.nome}: preparazione fallita (${e.message.split('\n')[0]})`);
+      } finally {
+        await ctx.close();
       }
-      await ctx.close();
       console.log(`${s.nome}: ${visti.size} schermate`);
     }
   } finally {
