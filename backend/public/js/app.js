@@ -5216,6 +5216,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const cq = $('#cmdQ');
   let cmdTask = null, cmdItems = [], cmdAt = 0;
   function openCmd() {
+    if (appNav()) return;
     if (sheet.open && sheet.matches(':modal')) return;
     cmdTask = null; cq.value = ''; cmdAt = 0;
     paintCmd();
