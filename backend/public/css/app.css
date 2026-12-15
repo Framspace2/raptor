@@ -1155,9 +1155,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 @media (max-width: 1279px){
   html.app .hActs{ display: flex; align-items: flex-end; gap: 8px; flex: none; }
   html.app .top .hActs .seg.mini{ margin: 0; }
-  html.app .hRow.acapo{ flex-wrap: wrap; row-gap: 8px; }
-  html.app .hRow.acapo h1{ flex: none; }
-  html.app .hRow.acapo .hActs{ margin-left: auto; }
   html.app .pull{ position: fixed; left: calc(50% - 20px); z-index: 30; width: 40px; height: 40px; margin-top: -44px; border-radius: 50%; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
   html.app .pull[hidden]{ display: none; }
   html.app .pull.pronto, html.app .pull.gira{ color: var(--accent); }
@@ -1280,6 +1277,44 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .progRiga .resident, html.app .progRiga .resident img, html.app .toast .tRap{ width: 63px; height: 38px; }
   html.app .progRiga .resident{ margin: 0 -4px 0 0; }
   html.app .toast .tRap{ flex: none; margin: -3px -2px -3px -6px; }
+}
+
+/* Calendario espandibile di Prossimi nell'app sotto i 1280px (#103):
+   striscia settimanale L–D scorrevole e griglia continua a 5 settimane tra i mesi. */
+@media (max-width: 1279px){
+  html.app .calApp{ --cal-row: 48px; margin-top: 2px; }
+  html.app .calBar{ display: flex; align-items: center; justify-content: space-between; min-height: 36px; gap: 8px; }
+  html.app .calMese{ border: 0; background: transparent; padding: 4px 2px; font: inherit; font-size: 15px; font-weight: 600; color: var(--text); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  html.app .calApp.exp .calMese{ color: var(--kick); }
+  html.app .calMese .calChev{ font-size: 12px; line-height: 1; }
+  html.app .calOggi{ width: 36px; height: 36px; padding: 0; border: 0; background: transparent; color: var(--kick); display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+  html.app .calOggi[hidden]{ display: none; }
+  html.app .calOggiIco{ width: 22px; height: 22px; border: 1.5px solid currentColor; border-top-width: 5px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  html.app .calDow{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 2px 0 4px; }
+  html.app .calBody{ transition: max-height .18s ease; }
+  html.app .calApp.dragging .calBody{ transition: none; }
+  html.app .calStrip{ display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+  html.app .calStrip::-webkit-scrollbar, html.app .calGrid::-webkit-scrollbar{ display: none; }
+  html.app .calStrip .calWeek{ flex: 0 0 100%; scroll-snap-align: start; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+  html.app .calGrid{ height: calc(var(--cal-row) * 5); overflow-y: auto; scrollbar-width: none; overscroll-behavior-y: contain; }
+  html.app .calGrid .calWeek{ height: var(--cal-row); display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+  html.app .calDay{ height: var(--cal-row); border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text); font: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0; font-variant-numeric: tabular-nums; cursor: pointer; }
+  html.app .calDay .dn{ font-size: 15px; font-weight: 500; line-height: 1.15; }
+  html.app .calDay .mTag{ min-height: 11px; line-height: 11px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--kick); }
+  html.app .calDay.mAlt{ background: var(--surface-sunken); }
+  html.app .calDay.past{ color: var(--text-muted); opacity: .55; }
+  html.app .calDay.today{ color: var(--kick); border-color: var(--accent); font-weight: 700; }
+  html.app .calDay.today .dn{ font-weight: 700; }
+  html.app .calDay[aria-pressed="true"]{ background: var(--state-bg); border-color: var(--state-bg); color: var(--state-text); opacity: 1; font-weight: 700; }
+  html.app .calDay[aria-pressed="true"] .dn, html.app .calDay[aria-pressed="true"] .mTag{ color: inherit; font-weight: 700; }
+  html.app .calDay.over, html.app .calDay.piuSu{ outline: 2px dashed var(--accent); outline-offset: -2px; }
+  html.app .calGrab{ position: relative; width: 100%; height: 18px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; touch-action: none; cursor: pointer; }
+  html.app .calGrab::before{ content: ''; position: absolute; inset: -6px 0; }
+  html.app .calGrab i{ width: 36px; height: 4px; border-radius: 2px; background: var(--border-strong); display: block; transition: background-color .15s ease; }
+  html.app .calApp.pronta .calGrab i{ background: var(--accent); }
+}
+@media (max-width: 1279px) and (prefers-reduced-motion: reduce){
+  html.app .calBody, html.app .calGrab i{ transition: none; }
 }
 
 /* Sotto i 400px il titolo delle liste non si taglia (#60, #100): se titolo

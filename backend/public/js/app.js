@@ -8,6 +8,7 @@
   const M = window.RaptorModel;
   const B = window.RaptorBoard;
   const PL = window.RaptorPlan;
+  const RC = window.RaptorCalendario;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -108,6 +109,24 @@
     user: null,
   };
   { const d = new Date(); ui.month = { y: d.getFullYear(), m: d.getMonth() }; }
+  // Stato effimero del calendario espandibile in Prossimi (solo app < 1280px, #103).
+  const calApp = { exp: false, centro: null, vista: null, scrollY: null, drag: false, ingoia: false, syncing: false, timer: null, win: null, rowH: 48 };
+  function resetCalApp(giorno) {
+    if (!RC) return;
+    clearTimeout(calApp.timer);
+    calApp.timer = null;
+    calApp.exp = false;
+    calApp.centro = calApp.vista = RC.lunediDi(giorno || M.today());
+    calApp.scrollY = null;
+    calApp.win = null;
+  }
+  function calIndiceAlto(win) {
+    if (!RC || !win) return 0;
+    const maxIdx = Math.max(0, win.settimane.length - RC.RIGHE_GRIGLIA);
+    if (calApp.scrollY !== null) return Math.max(0, Math.min(maxIdx, Math.round(calApp.scrollY / calApp.rowH)));
+    return RC.indiceInizioMese(win.settimane, calApp.vista, RC.RIGHE_GRIGLIA);
+  }
+  resetCalApp(M.today());
   const save = (k, v) => localStorage.setItem(k, v);
 
   // ── Utilità sulle date ──────────────────────────────────────
@@ -426,6 +445,207 @@
       <div class="mHead"><button class="iconBtn" data-act="calPrev" aria-label="Mese precedente">${ic('left')}</button><b>${MESI[m]} ${y}</b><button class="iconBtn" data-act="calNext" aria-label="Mese successivo">${ic('right')}</button></div>
       <div class="wdays" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>G</span><span>V</span><span>S</span><span>D</span></div>
       <div class="mdays">${days}</div></div>`;
+  }
+
+  // Pre-indicizza eventi e task aperti nella finestra [da, a] per disegnare i puntini in O(N).
+  function dotsIndex(da, a) {
+    const evMap = new Map();
+    for (const e of S.events()) {
+      for (const d of M.eventDays(e, da, a)) {
+        let arr = evMap.get(d.date);
+        if (!arr) { arr = []; evMap.set(d.date, arr); }
+        arr.push({ e, o: d });
+      }
+    }
+    const tMap = new Map();
+    for (const t of open()) {
+      if (t.due_date && t.due_date >= da && t.due_date <= a) {
+        let arr = tMap.get(t.due_date);
+        if (!arr) { arr = []; tMap.set(t.due_date, arr); }
+        arr.push(t);
+      }
+    }
+    return (ymdStr) => {
+      const evs = evMap.get(ymdStr);
+      if (evs && evs.length > 1) evs.sort((x, y) => evKey(x).localeCompare(evKey(y)) || (x.e.title || '').localeCompare(y.e.title || ''));
+      const ts = tMap.get(ymdStr) || [];
+      const evDots = (evs || []).slice(0, 2).map(({ e }) => `<i class="ev" style="--c:${esc(evColor(e))}"></i>`);
+      const tkDots = ts.slice(0, 3 - evDots.length).map((t) => `<i style="--c:${esc(color(t))}"></i>`);
+      const ec = evs ? evs.length : 0;
+      return { html: [...evDots, ...tkDots].join(''), tasks: ts.length, events: ec, tot: ts.length + ec };
+    };
+  }
+  function calAppHtml() {
+    const t0 = M.today();
+    if (!calApp.centro || !calApp.vista) resetCalApp(ui.sel || t0);
+    const win = calApp.exp ? RC.finestraSettimane(calApp.centro, 16, 24) : RC.finestraSettimane(calApp.centro, 12, 12);
+    calApp.win = win;
+    const idxAlto = calApp.exp ? calIndiceAlto(win) : -1;
+    if (calApp.exp) calApp.vista = win.settimane[idxAlto].lunedi;
+    const meseInfo = calApp.exp ? RC.meseGriglia(win.settimane, idxAlto, RC.RIGHE_GRIGLIA) : RC.meseSettimana(calApp.vista, ui.sel);
+    const tornaOggi = RC.mostraTornaOggi({ settimanaVista: calApp.vista, oggi: t0, sel: ui.sel, espanso: calApp.exp, visibili: RC.RIGHE_GRIGLIA });
+    const dotsOf = dotsIndex(win.da, win.a);
+    const dowHtml = M.DOW_SHORT.slice(1).map((l) => `<span>${l}</span>`).join('');
+    const dayBtn = (g, exp) => {
+      const info = dotsOf(g.ymd);
+      const cls = ['calDay', g.ymd < t0 && 'past', g.ymd === t0 && 'today', g.weekend && 'we', exp && g.meseAlt && 'mAlt'].filter(Boolean).join(' ');
+      const cosa = [info.tasks ? `${info.tasks} task` : '', info.events ? `${info.events} ${info.events === 1 ? 'evento' : 'eventi'}` : ''].filter(Boolean).join(', ') || 'libero';
+      return `<button type="button" class="${cls}" data-day="${g.ymd}" data-drop="date:${g.ymd}" aria-pressed="${ui.sel === g.ymd}" aria-label="${cap(longDate(g.ymd))}, ${cosa}">${exp ? `<span class="mTag">${g.meseBreve}</span>` : ''}<span class="dn">${g.giorno}</span><span class="dots">${info.html}</span></button>`;
+    };
+    const weeksHtml = win.settimane.map((w) => `<div class="calWeek">${w.giorni.map((g) => dayBtn(g, calApp.exp)).join('')}</div>`).join('');
+    return `<div class="calApp${calApp.exp ? ' exp' : ''}" id="calApp">
+      <div class="calBar">
+        <button type="button" class="calMese" id="calMese" data-act="calToggle" aria-expanded="${calApp.exp}" aria-controls="calBody"><span class="calMeseTxt">${esc(meseInfo.testo)}</span><span class="calChev" aria-hidden="true">${calApp.exp ? '▴' : '▾'}</span></button>
+        <button type="button" class="calOggi" id="calOggi" data-act="calToday" aria-label="Torna a oggi"${tornaOggi ? '' : ' hidden'}><span class="calOggiIco" aria-hidden="true">${M.parseYmd(t0).getDate()}</span></button>
+      </div>
+      <div class="calDow" aria-hidden="true">${dowHtml}</div>
+      <div class="calBody" id="calBody">${calApp.exp ? `<div class="calGrid" id="calGrid">${weeksHtml}</div>` : `<div class="calStrip" id="calStrip">${weeksHtml}</div>`}</div>
+      <button type="button" class="calGrab" id="calGrab" data-act="calToggle" aria-expanded="${calApp.exp}" aria-label="${calApp.exp ? 'Riduci calendario alla settimana' : 'Espandi calendario al mese'}"><i aria-hidden="true"></i></button>
+    </div>`;
+  }
+  function calToggleApp() {
+    if (!RC) return;
+    if (!calApp.exp) {
+      calApp.exp = true;
+      calApp.centro = calApp.vista || RC.lunediDi(M.today());
+      calApp.scrollY = null;
+      return render();
+    }
+    const win = calApp.win;
+    let target = calApp.vista || RC.lunediDi(M.today());
+    if (win) {
+      const idxAlto = calIndiceAlto(win);
+      const da = win.settimane[idxAlto]?.lunedi;
+      const fineIdx = Math.min(win.settimane.length - 1, idxAlto + RC.RIGHE_GRIGLIA - 1);
+      const a = win.settimane[fineIdx]?.giorni[6]?.ymd;
+      if (ui.sel && da && a && ui.sel >= da && ui.sel <= a) target = ui.sel;
+      else target = win.settimane[Math.min(win.settimane.length - 1, idxAlto + 2)]?.lunedi || target;
+    }
+    calApp.exp = false;
+    calApp.vista = RC.lunediDi(target);
+    calApp.centro = calApp.vista;
+    calApp.scrollY = null;
+    render();
+  }
+  function paintCalApp() {
+    clearTimeout(calApp.timer);
+    calApp.timer = null;
+    if (ui.q || ui.tab !== 'prossimi' || !appNav() || !RC) return;
+    const root = $('#calApp'), body = $('#calBody'), grab = $('#calGrab'), win = calApp.win;
+    const meseTxt = $('#calMese .calMeseTxt'), oggiBtn = $('#calOggi');
+    if (!root || !body || !win) return;
+    const aggiornaBarra = (txt, showToday) => {
+      if (meseTxt) meseTxt.textContent = txt;
+      if (oggiBtn) oggiBtn.hidden = !showToday;
+    };
+    if (!calApp.exp) {
+      const strip = $('#calStrip', body);
+      if (strip && strip.clientWidth) {
+        let idx = win.settimane.findIndex((s) => s.lunedi === calApp.vista);
+        if (idx < 0) idx = win.indiceCentro;
+        calApp.syncing = true;
+        strip.scrollLeft = idx * strip.clientWidth;
+        requestAnimationFrame(() => { calApp.syncing = false; });
+        strip.addEventListener('scroll', () => {
+          if (calApp.syncing || !strip.clientWidth) return;
+          const i = Math.max(0, Math.min(win.settimane.length - 1, Math.round(strip.scrollLeft / strip.clientWidth)));
+          calApp.vista = win.settimane[i].lunedi;
+          aggiornaBarra(RC.meseSettimana(calApp.vista, ui.sel).testo, RC.mostraTornaOggi({ settimanaVista: calApp.vista, oggi: M.today(), sel: ui.sel, espanso: false }));
+          clearTimeout(calApp.timer);
+          calApp.timer = setTimeout(() => {
+            if (!strip.isConnected || calApp.exp || calApp.drag || !strip.clientWidth) return;
+            const cur = Math.max(0, Math.min(win.settimane.length - 1, Math.round(strip.scrollLeft / strip.clientWidth)));
+            if (RC.serveRicentrare(cur, win.settimane.length, 3)) {
+              calApp.vista = win.settimane[cur].lunedi;
+              calApp.centro = calApp.vista;
+              render();
+            }
+          }, 150);
+        }, { passive: true });
+      }
+    } else {
+      const grid = $('#calGrid', body);
+      const rowEl = grid?.querySelector('.calWeek');
+      const rowH = rowEl ? rowEl.getBoundingClientRect().height : calApp.rowH;
+      if (grid && grid.clientWidth && rowH) {
+        calApp.rowH = rowH;
+        const maxIdx = Math.max(0, win.settimane.length - RC.RIGHE_GRIGLIA);
+        const targetY = calApp.scrollY !== null ? calApp.scrollY : calIndiceAlto(win) * rowH;
+        calApp.syncing = true;
+        grid.scrollTop = targetY;
+        requestAnimationFrame(() => { calApp.syncing = false; });
+        grid.addEventListener('scroll', () => {
+          if (calApp.syncing || !grid.clientWidth || !calApp.rowH) return;
+          calApp.scrollY = grid.scrollTop;
+          const iAlto = Math.max(0, Math.min(maxIdx, Math.round(grid.scrollTop / calApp.rowH)));
+          calApp.vista = win.settimane[iAlto].lunedi;
+          aggiornaBarra(RC.meseGriglia(win.settimane, iAlto, RC.RIGHE_GRIGLIA).testo, RC.mostraTornaOggi({ settimanaVista: calApp.vista, oggi: M.today(), sel: ui.sel, espanso: true, visibili: RC.RIGHE_GRIGLIA }));
+          clearTimeout(calApp.timer);
+          calApp.timer = setTimeout(() => {
+            if (!grid.isConnected || !calApp.exp || calApp.drag || !calApp.rowH) return;
+            const cur = Math.max(0, Math.min(maxIdx, Math.round(grid.scrollTop / calApp.rowH)));
+            if (RC.serveRicentrare(cur, win.settimane.length, 4)) {
+              const lun = win.settimane[cur].lunedi;
+              const fraz = grid.scrollTop - cur * calApp.rowH;
+              calApp.centro = lun;
+              calApp.vista = lun;
+              calApp.scrollY = 16 * calApp.rowH + fraz;
+              render();
+            }
+          }, 180);
+        }, { passive: true });
+      }
+    }
+    if (!grab) return;
+    let y0 = 0, lastY = 0, lastT = 0, dy = 0, vy = 0, mosso = false;
+    grab.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      y0 = lastY = t.clientY;
+      lastT = Date.now();
+      dy = 0; vy = 0; mosso = false;
+    }, { passive: true });
+    grab.addEventListener('touchmove', (e) => {
+      if (!e.touches.length) return;
+      const t = e.touches[0], now = Date.now(), z = zoom();
+      dy = (t.clientY - y0) / z;
+      const dt = Math.max(1, now - lastT);
+      vy = ((t.clientY - lastY) / z) / dt;
+      lastY = t.clientY;
+      lastT = now;
+      if (!mosso) {
+        if (Math.abs(dy) < RC.PRESA) return;
+        mosso = true;
+        calApp.drag = true;
+        root.classList.add('dragging');
+      }
+      e.preventDefault();
+      if (!calApp.exp) {
+        grab.style.transform = `translateY(${Math.max(0, Math.min(dy * 0.25, 14))}px)`;
+        root.classList.toggle('pronta', dy >= RC.SOGLIA);
+      } else {
+        body.style.overflow = 'hidden';
+        body.style.maxHeight = `${Math.max(calApp.rowH, RC.RIGHE_GRIGLIA * calApp.rowH + Math.min(0, dy))}px`;
+        root.classList.toggle('pronta', -dy >= RC.SOGLIA);
+      }
+    }, { passive: false });
+    const fine = (e) => {
+      grab.style.transform = '';
+      body.style.maxHeight = '';
+      body.style.overflow = '';
+      root.classList.remove('pronta', 'dragging');
+      if (!mosso) return;
+      e.preventDefault();
+      calApp.drag = false;
+      calApp.ingoia = true;
+      setTimeout(() => { calApp.ingoia = false; }, 400);
+      const v = window.RaptorGesto ? window.RaptorGesto.velocita(vy, Date.now() - lastT) : vy;
+      const prossimo = e.type === 'touchend' ? RC.esitoManiglia({ espanso: calApp.exp, dy, vy: v }) : calApp.exp;
+      if (prossimo !== calApp.exp) calToggleApp();
+      else if (renderLater) render();
+    };
+    grab.addEventListener('touchend', fine);
+    grab.addEventListener('touchcancel', fine);
   }
 
   // ── Progetti ────────────────────────────────────────────────
@@ -1040,16 +1260,15 @@
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
     let right = '';
     if (ui.tab === 'naviga') right = `<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>`;
-    if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
+    if (ui.tab === 'prossimi' && !desk() && !appNav()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     const d = ui.tab === 'oggi' && !desk() ? today() : null;
     if (d && d.late.length + d.todayAll.length && !appNav()) right = residentHtml();
     if (appNav() && (ui.tab === 'oggi' || ui.tab === 'prossimi')) right = `<div class="hActs">${right}${moreBtn()}</div>`;
-    // In Prossimi titolo, Settimana/Mese e ⋯ non stanno su una riga: Settimana/Mese e ⋯ vanno a capo.
-    let h = `<div class="hRow${appNav() && ui.tab === 'prossimi' ? ' acapo' : ''}"><h1>${heading}</h1>${right}</div>`;
+    let h = `<div class="hRow"><h1>${heading}</h1>${right}</div>`;
     // Nell'app Raptor sta in piedi a destra della barra, che c'è solo se oggi ci sono task.
     if (d) h += !appNav() ? progressHtml(d) : d.total ? `<div class="progRiga">${progressHtml(d)}${residentHtml()}</div>` : '';
-    if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
+    if (ui.tab === 'prossimi') h += appNav() && RC ? calAppHtml() : (ui.cal === 'month' && !desk() ? monthHtml() : weekHtml());
     return h;
   }
   // Sul PC largo persone e «Corsie» stanno in una barra in testa alla board
@@ -1070,6 +1289,7 @@
   function kickHtml() {
     if (ui.tab === 'progetto' || ui.tab === 'filtri') return `<button class="back" data-act="back">${ic('left')}${appNav() ? 'Naviga' : 'Progetti'}</button>`;
     if (ui.tab === 'filtro') return `<button class="back" data-act="back">${ic('left')}Filtri ed etichette</button>`;
+    if (ui.tab === 'prossimi' && appNav()) return '';
     const txt = ui.tab === 'oggi' ? cap(longDate(M.today()))
       : ui.tab === 'prossimi' ? (ui.cal === 'month' && !desk() ? 'Il calendario' : 'I prossimi 7 giorni')
       : ui.tab === 'sveglie' ? alarmsKick()
@@ -1084,7 +1304,9 @@
   // Lista tirata giù per sincronizzare (#93): neanche allora si ridisegna.
   const tira = { on: false };
   function render() {
-    if ((sw.row && sw.on) || drag.active || gd.on || tira.on || piu.on) { renderLater = true; return; }
+    if ((sw.row && sw.on) || drag.active || gd.on || tira.on || piu.on || calApp.drag) { renderLater = true; return; }
+    clearTimeout(calApp.timer);
+    calApp.timer = null;
     renderLater = false;
     kidIndex = null;
     evCache = new Map();
@@ -1128,6 +1350,7 @@
     document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView !== 'list');
     if (desk()) { renderRail(); renderPane(); }
     paintGantt();
+    paintCalApp();
     paintSel();
   }
   function syncHtml() {
@@ -1147,8 +1370,13 @@
 
   function setProjView(v) { ui.projView = v; save('raptor.projView', v); render(); }
   function go(tab, extra = {}) {
+    const prevTab = ui.tab;
     sel.clear();
     Object.assign(ui, { tab, showDone: false }, extra);
+    if (tab === 'prossimi' && prevTab !== 'prossimi' && appNav() && RC) {
+      if (!('sel' in extra)) ui.sel = null;
+      resetCalApp(ui.sel || M.today());
+    }
     save('raptor.tab', tab === 'filtri' || tab === 'filtro' ? 'naviga' : tab);
     if (ui.project) save('raptor.openProject', ui.project);
     $('#main').scrollTop = 0;
@@ -1189,7 +1417,19 @@
     if (appNav() && t.closest('.tabs') && t.dataset.act !== 'search' && $('#searchBox').classList.contains('on')) closeSearch();
     if (t.dataset.tab) { if (ui.q) closeSearch(); return go(t.dataset.tab, t.dataset.tab === 'prossimi' ? {} : { sel: null }); }
     if (t.dataset.proj) return go('progetto', { project: t.dataset.proj });
-    if (t.dataset.day) { ui.sel = ui.sel === t.dataset.day ? null : t.dataset.day; const d = M.parseYmd(t.dataset.day); if (ui.cal === 'month') ui.month = { y: d.getFullYear(), m: d.getMonth() }; return render(); }
+    if (t.dataset.day) {
+      ui.sel = ui.sel === t.dataset.day ? null : t.dataset.day;
+      if (appNav() && RC) {
+        if (!calApp.exp) {
+          calApp.vista = RC.lunediDi(t.dataset.day);
+          if (!calApp.win || !calApp.win.settimane.some((s) => s.lunedi === calApp.vista)) calApp.centro = calApp.vista;
+        }
+        return render();
+      }
+      const d = M.parseYmd(t.dataset.day);
+      if (ui.cal === 'month') ui.month = { y: d.getFullYear(), m: d.getMonth() };
+      return render();
+    }
     if (t.dataset.goday) { const d = M.parseYmd(t.dataset.goday); return go('prossimi', { sel: t.dataset.goday, month: { y: d.getFullYear(), m: d.getMonth() } }); }
     if (t.dataset.cal) { ui.cal = t.dataset.cal; save('raptor.cal', ui.cal); if (ui.cal === 'week' && ui.sel && (ui.sel <= M.today() || ui.sel > M.addDays(M.today(), 7))) ui.sel = null; return render(); }
     if (t.dataset.projview) return setProjView(t.dataset.projview);
@@ -1203,6 +1443,8 @@
     const a = t.dataset.act;
     if (a === 'toggleDone') { ui.showDone = !ui.showDone; render(); }
     if (a === 'toggleNoDate') { ui.showNoDate = !ui.showNoDate; save('raptor.noDate', ui.showNoDate ? '1' : '0'); render(); }
+    if (a === 'calToggle') { if (calApp.ingoia) { calApp.ingoia = false; return; } calToggleApp(); }
+    if (a === 'calToday' && RC) { ui.sel = null; calApp.centro = calApp.vista = RC.lunediDi(M.today()); calApp.scrollY = null; render(); }
     if (a === 'calPrev' || a === 'calNext') { const d = new Date(ui.month.y, ui.month.m + (a === 'calNext' ? 1 : -1), 1); ui.month = { y: d.getFullYear(), m: d.getMonth() }; render(); }
     if (a === 'allDays') { ui.sel = null; render(); }
     if (a === 'gToday') gToToday();
@@ -2078,7 +2320,12 @@
 
   // ── Pannello del task ───────────────────────────────────────
   const sheet = $('#taskSheet');
-  deskMq.addEventListener('change', () => render());
+  deskMq.addEventListener('change', () => {
+    calApp.drag = false;
+    clearTimeout(calApp.timer);
+    calApp.timer = null;
+    render();
+  });
   const modalOpen = () => [...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'));
   const form = $('#taskForm');
   let editing = null;
@@ -5678,6 +5925,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (sel.size) { clearSel(); return true; }
       if ($('#searchBox').classList.contains('on')) { $('#btnSearch').click(); return true; }
       if (['progetto', 'filtri', 'filtro'].includes(ui.tab)) { go(parentTab()); return true; }
+      if (ui.tab === 'prossimi' && appNav() && RC && calApp.exp) { calToggleApp(); return true; }
       if (ui.tab !== 'oggi') { go('oggi'); return true; }
       return false;
     };
