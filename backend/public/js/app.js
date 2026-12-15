@@ -1244,6 +1244,8 @@
   const PROJ_VIEWS = [['list', 'Elenco'], ['kanban', 'Kanban'], ['gantt', 'Gantt']];
   const viewBtn = () => `<button class="iconBtn" data-act="viewMenu" aria-label="Vista: ${PROJ_VIEWS.find(([v]) => v === ui.projView)?.[1] || 'Elenco'}">${ic('view')}</button>`;
   const moreBtn = () => `<button class="iconBtn" data-act="listMenu" aria-label="Altre azioni">${ic('more')}</button>`;
+  const searchBtn = () => `<button class="iconBtn" data-act="search" aria-label="Cerca">${ic('search')}</button>`;
+  const backIconBtn = () => `<button class="iconBtn hBack" data-act="back" aria-label="Indietro">${ic('left')}</button>`;
   function headHtml() {
     const seg = (act, items, cur) => `<div class="seg mini" role="group" aria-label="Vista">${items.map(([v, l]) => `<button data-${act}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
     if (ui.tab === 'progetto') {
@@ -1252,23 +1254,41 @@
       const kids = S.projects().filter((x) => x.parent_id === p.id);
       const people = p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : '';
       const swim = ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : '';
+      if (appNav()) {
+        return `<div class="hRow"><div class="hLeft">${backIconBtn()}<h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div><div class="hActs">${people}${viewBtn()}${searchBtn()}${moreBtn()}</div></div>
+          ${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
+          ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
+          ${swim ? `<div class="hRow2">${swim}</div>` : ''}`;
+      }
       return `${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
-        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${appNav() ? `<div class="hActs">${people}${viewBtn()}${moreBtn()}</div>` : people}</div>
+        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${people}</div>
         ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
-        ${appNav() ? (swim ? `<div class="hRow2">${swim}</div>` : '') : `<div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${swim}</div>`}`;
+        <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${swim}</div>`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
+    const d = ui.tab === 'oggi' && !desk() ? today() : null;
+    if (appNav()) {
+      const left = ui.tab === 'oggi' ? `<div class="hTitle"><h1>Oggi</h1><div class="hSub">${esc(cap(longDate(M.today())))}</div></div>`
+        : ui.tab === 'sveglie' ? `<div class="hTitle"><h1>Sveglie</h1><div class="hSub">${esc(alarmsKick())}</div></div>`
+        : ui.tab === 'filtri' || ui.tab === 'filtro' ? `<div class="hLeft">${backIconBtn()}<h1>${heading}</h1></div>`
+        : `<h1>${heading}</h1>`;
+      const acts = ui.tab === 'oggi' || ui.tab === 'prossimi' ? `${searchBtn()}${moreBtn()}`
+        : ui.tab === 'naviga' ? `${searchBtn()}<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>`
+        : searchBtn();
+      let h = `<div class="hRow">${left}<div class="hActs">${acts}</div></div>`;
+      // Nell'app Raptor sta in piedi a destra della barra, che c'è solo se oggi ci sono task.
+      if (d) h += d.total ? `<div class="progRiga">${progressHtml(d)}${residentHtml()}</div>` : '';
+      if (ui.tab === 'prossimi') h += RC ? calAppHtml() : (ui.cal === 'month' && !desk() ? monthHtml() : weekHtml());
+      return h;
+    }
     let right = '';
     if (ui.tab === 'naviga') right = `<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>`;
-    if (ui.tab === 'prossimi' && !desk() && !appNav()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
+    if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
-    const d = ui.tab === 'oggi' && !desk() ? today() : null;
-    if (d && d.late.length + d.todayAll.length && !appNav()) right = residentHtml();
-    if (appNav() && (ui.tab === 'oggi' || ui.tab === 'prossimi')) right = `<div class="hActs">${right}${moreBtn()}</div>`;
+    if (d && d.late.length + d.todayAll.length) right = residentHtml();
     let h = `<div class="hRow"><h1>${heading}</h1>${right}</div>`;
-    // Nell'app Raptor sta in piedi a destra della barra, che c'è solo se oggi ci sono task.
-    if (d) h += !appNav() ? progressHtml(d) : d.total ? `<div class="progRiga">${progressHtml(d)}${residentHtml()}</div>` : '';
-    if (ui.tab === 'prossimi') h += appNav() && RC ? calAppHtml() : (ui.cal === 'month' && !desk() ? monthHtml() : weekHtml());
+    if (d) h += progressHtml(d);
+    if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
   }
   // Sul PC largo persone e «Corsie» stanno in una barra in testa alla board

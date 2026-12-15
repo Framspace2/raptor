@@ -1045,6 +1045,9 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .tabs [data-tab="naviga"]{ display: flex; }
   /* L'ingranaggio sta solo in Naviga e la Barra comandi non serve nell'app (ogni azione ha il suo posto). */
   html.app #btnSettings, html.app #btnCmd{ display: none; }
+  /* Nell'app la prima riga .topRow sparisce: ricerca e azioni stanno in .hRow, come in Todoist. */
+  html.app .topRow{ display: none; }
+  html.app .search.on{ margin-top: 0; margin-bottom: 8px; }
   html.app .tabs [data-tab="naviga"]{ position: relative; }
   html.app .tabs .dot{ position: absolute; top: 10px; left: calc(50% + 24px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
   html.app .navPage{ gap: 14px; }
@@ -1140,20 +1143,22 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .projAdd{ margin-top: 8px; }
   html.app .hero .open{ padding: 10px 6px 10px 16px; }
   html.app .clear{ padding: 16px; }
-  html.app .top{ padding: calc(8px + env(safe-area-inset-top)) 16px 8px; }
-  html.app .topRow{ min-height: 36px; }
-  html.app .kick{ font-size: 11px; }
+  html.app .top{ padding: calc(10px + env(safe-area-inset-top)) 16px 8px; }
   html.app .top .iconBtn{ width: 40px; height: 40px; }
-  html.app .hRow{ align-items: center; }
-  html.app .top h1{ margin: 2px 0 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; gap: 8px; }
+  html.app .hRow{ align-items: center; min-height: 40px; }
+  html.app .hLeft{ display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  html.app .hBack{ border: 0; background: transparent; margin-left: -10px; flex: none; }
+  html.app .hTitle{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  html.app .hSub{ font-size: 12px; color: var(--text-muted); line-height: 1.2; }
+  html.app .top h1{ margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; gap: 8px; }
   html.app .top h1 .sq{ width: 10px; height: 10px; }
 }
 
 /* Intestazione delle liste e tira giù nell'app (#93, T6 #44): a destra del
-   titolo Vista e ⋯; l'indicatore della sincronizzazione scende dall'alto
+   titolo Vista, Cerca e ⋯; l'indicatore della sincronizzazione scende dall'alto
    della lista mentre la si tira e gira finché la sincronizzazione finisce. */
 @media (max-width: 1279px){
-  html.app .hActs{ display: flex; align-items: flex-end; gap: 8px; flex: none; }
+  html.app .hActs{ display: flex; align-items: center; gap: 8px; flex: none; }
   html.app .top .hActs .seg.mini{ margin: 0; }
   html.app .pull{ position: fixed; left: calc(50% - 20px); z-index: 30; width: 40px; height: 40px; margin-top: -44px; border-radius: 50%; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
   html.app .pull[hidden]{ display: none; }
@@ -1272,12 +1277,10 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
    di 3 px più 1 di fuga trasparente e, ridotte a 63×38 a dpr 2 o 3, in alcuni
    fotogrammi il pixel più vicino cade sulle fughe e il Raptor esce a righe. */
 @media (max-width: 1279px){
-  html.app .progRiga{ display: flex; align-items: center; gap: 6px; margin-top: 2px; padding: 2px 8px 2px 10px; border-radius: 10px; background: color-mix(in srgb, var(--surface-sunken) 65%, transparent); }
-  html.app .progRiga button.progress{ flex: 1; min-width: 0; margin-top: 0; padding: 2px 0; gap: 8px; font-size: 12px; }
-  html.app .progRiga .track{ height: 5px; }
-  html.app .progRiga .pchart{ width: 14px; height: 14px; }
+  html.app .progRiga{ display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  html.app .progRiga button.progress{ flex: 1; min-width: 0; margin-top: 0; }
   html.app .progRiga .resident, html.app .progRiga .resident img, html.app .toast .tRap{ width: 63px; height: 38px; }
-  html.app .progRiga .resident{ margin: -3px -4px -3px 0; }
+  html.app .progRiga .resident{ margin: 0 -4px 0 0; }
   html.app .toast .tRap{ flex: none; margin: -3px -2px -3px -6px; }
 }
 
