@@ -1360,6 +1360,7 @@
     qaScelte = { ...def };
     $('#qaChiedi').hidden = true;
     $('#qaCampo').append($('#composer'));
+    document.body.classList.add('qaOpen');
     if (!qa.open) qa.showModal();
     paintQuick();
     $('#quick').focus();
@@ -1542,6 +1543,7 @@
   $('#quick').addEventListener('keyup', () => { if (qa.open) { $('#qSpecchio').scrollLeft = $('#quick').scrollLeft; paintQaMenu(); } });
   $('#quick').addEventListener('click', () => { if (qa.open) paintQaMenu(); });
   qa.addEventListener('close', () => {
+    document.body.classList.remove('qaOpen');
     $('.dock').append($('#composer'));
     $('#quick').value = ''; qKeep = []; paintQuick();
     $('#qaMenu').hidden = true;
@@ -2197,6 +2199,7 @@
     if (t && appNav()) fgEntra();
     // Sempre in sovraimpressione, centrato sopra a tutto (come gli eventi).
     if (!sheet.open) sheet.showModal();
+    if (fg.on && document.activeElement === $('#fgCrumb')) $('#fgCrumb').blur();
     sheet.scrollTop = 0;
     if (!t) setTimeout(() => $('#fTitle').focus(), 50);
   }
@@ -2913,7 +2916,12 @@
     if (nuova && side.classList.contains('pagina')) setTimeout(() => $('#sideSheetTitle')?.focus());
     return `<div class="grab"></div><div class="sheetHead"><button type="button" class="iconBtn" data-side-back aria-label="Indietro">${ic('left')}</button><h2 id="sideSheetTitle"${side.classList.contains('pagina') ? ' tabindex="-1"' : ''}>${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
   }
-  side.addEventListener('close', () => { sideParent = null; sidePath = false; sideTitle = ''; paintSide(); });
+  side.addEventListener('close', () => {
+    sideParent = null; sidePath = false; sideTitle = ''; paintSide();
+    const t = $('.toast', side);
+    if (t) (qa.open ? qa : fg.on && sheet.open ? sheet : document.body).append(t);
+    setTimeout(() => { if (qa.open && !side.open) $('#quick').focus(); });
+  });
   function sideBack() {
     if (sideParent) sideParent();
     else side.close();
@@ -3741,11 +3749,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Notifiche
     if (S.isApp) {
       const st = nativeStatus() || {};
-      const row = (ok, title, desc, key) => `<div class="setRow"><div class="txt"><b>${title}</b><small>${desc}</small></div>${ok ? '<span class="pill">Attivo</span>' : `<button class="btn sm primary" data-s="perm-${key}">Consenti</button>`}</div>`;
-      html += row(st.notifications, 'Notifiche', 'Per i promemoria dei task.', 'notifications');
-      html += row(st.exactAlarms, 'Sveglie e promemoria esatti', appNav() ? "All'orario preciso." : "Fanno partire il promemoria all'orario preciso.", 'exact');
-      html += row(st.fullScreen, 'Sveglia a schermo intero', appNav() ? 'Anche a telefono bloccato.' : 'Mostra la sveglia anche a telefono bloccato.', 'fullscreen');
-      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>${appNav() ? 'Per i promemoria per luogo.' : 'Per i promemoria per luogo («quando arrivo a casa»). Meglio «sempre consentita».'}</small></div>${st.backgroundLocation ? '<span class="pill">Sempre</span>' : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? 'Sempre' : 'Consenti'}</button>`}</div>`;
+      const okPill = (l) => (appNav() ? `<span class="pill ok">✓ ${l}</span>` : `<span class="pill">${l}</span>`);
+      const row = (ok, title, desc, key, sys) => `<div class="setRow"><div class="txt"><b>${title}</b><small>${desc}</small></div>${ok ? okPill('Attivo') : `<button class="btn sm primary" data-s="perm-${key}">${appNav() && sys ? 'Impostazioni ↗' : 'Consenti'}</button>`}</div>`;
+      html += row(st.notifications, 'Notifiche', 'Per i promemoria dei task.', 'notifications', false);
+      html += row(st.exactAlarms, 'Sveglie e promemoria esatti', appNav() ? "All'orario preciso." : "Fanno partire il promemoria all'orario preciso.", 'exact', true);
+      html += row(st.fullScreen, 'Sveglia a schermo intero', appNav() ? 'Anche a telefono bloccato.' : 'Mostra la sveglia anche a telefono bloccato.', 'fullscreen', true);
+      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>${appNav() ? 'Per i promemoria per luogo.' : 'Per i promemoria per luogo («quando arrivo a casa»). Meglio «sempre consentita».'}</small></div>${st.backgroundLocation ? okPill('Sempre') : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? (appNav() ? 'Sempre ↗' : 'Sempre') : 'Consenti'}</button>`}</div>`;
       html += `<div class="setRow"><div class="txt"><b>Prova</b><small>Tra 10 secondi, anche ad app chiusa.</small></div><div class="btns"><button class="btn sm" data-s="testNotify">Notifica</button><button class="btn sm" data-s="testAlarm">Sveglia</button></div></div>`;
     } else if (pushState.supported) {
       html += `<div class="setRow"><div class="txt"><b>Notifiche su questo browser</b><small>${pushState.subscribed ? 'Attive: i promemoria arrivano anche a pagina chiusa.' : Notification.permission === 'denied' ? 'Bloccate nelle impostazioni del browser per questo sito.' : 'Spente: i promemoria arrivano solo a pagina aperta.'}</small></div>
@@ -5123,9 +5132,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     el.setAttribute('role', 'status');
     el.innerHTML = `${roars && appNav() ? '<img class="px tRap" src="img/raptor/raptor-ruggisce-scuro-piccolo.gif" alt="" aria-hidden="true">' : ''}<span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
     if (action) el.querySelector('button').addEventListener('click', () => { el.remove(); fn(); });
-    // Con l'Aggiunta rapida aperta il resto della pagina è inerte: lo snackbar sta nel foglio.
-    // Col Foglio del task aperto (passando a un altro task) sta nel foglio.
-    (qa.open ? qa : fg.on && sheet.open ? sheet : document.body).appendChild(el);
+    // Con #sideSheet aperto (Impostazioni o menu chip), Aggiunta rapida o Foglio del task
+    // il resto della pagina è inerte: lo snackbar sta nel dialog in cima al top layer.
+    (side.open ? side : qa.open ? qa : fg.on && sheet.open ? sheet : document.body).appendChild(el);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.remove(), action ? 5000 : 2500);
   }
@@ -5653,7 +5662,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     setInterval(minuteTick, 60000);
     document.addEventListener('visibilitychange', minuteTick);
     window.raptorShowAlarm = (id) => showAlarm(S.task(id));
-    window.raptorRender = render;
+    window.raptorRender = () => {
+      render();
+      if (side.open && sideTitle === 'Impostazioni') {
+        const top = side.scrollTop;
+        openSettings().then(() => { side.scrollTop = top; });
+      }
+    };
     // Tasto indietro di Android: chiude prima pannelli e ricerca
     window.raptorBack = () => {
       const open = [...document.querySelectorAll('dialog[open]')].pop();

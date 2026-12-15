@@ -1034,6 +1034,8 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #sideSheet.pagina .sheetIn{ padding-top: calc(12px + env(safe-area-inset-top)); }
   html.app #sideSheet.pagina .sheetHead{ justify-content: flex-start; }
   html.app #sideSheet.pagina [data-side-back]{ margin-left: -8px; }
+  html.app #sideSheet.pagina #sideSheetTitle:focus-visible{ box-shadow: none; }
+  html.app .pill.ok{ background: color-mix(in srgb, var(--success) 16%, transparent); border: 1px solid color-mix(in srgb, var(--success) 38%, transparent); color: var(--success); font-weight: 600; }
 }
 
 /* Barra e pagina Naviga nell'app (#92, T6 #44): Progetti esce dalla barra e
@@ -1051,7 +1053,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .navGroup .hint{ margin: 0; padding: 12px 14px; }
   html.app .navItem{ display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px 0 calc(14px + var(--d, 0) * 18px); border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 16px; text-align: left; }
   html.app .navItem:first-child{ border-top: 0; }
-  html.app .navItem svg.i{ width: 20px; height: 20px; color: var(--text-muted); flex: none; }
+  html.app .navItem svg.i{ width: 20px; height: 20px; color: var(--accent); flex: none; }
   html.app .navItem .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 5px; }
   html.app .navItem .grow{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   html.app .navItem .n{ color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -1138,7 +1140,13 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .projAdd{ margin-top: 8px; }
   html.app .hero .open{ padding: 10px 6px 10px 16px; }
   html.app .clear{ padding: 16px; }
-  html.app .top{ padding-bottom: 12px; }
+  html.app .top{ padding: calc(8px + env(safe-area-inset-top)) 16px 8px; }
+  html.app .topRow{ min-height: 36px; }
+  html.app .kick{ font-size: 11px; }
+  html.app .top .iconBtn{ width: 40px; height: 40px; }
+  html.app .hRow{ align-items: center; }
+  html.app .top h1{ margin: 2px 0 0; font-size: 24px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; gap: 8px; }
+  html.app .top h1 .sq{ width: 12px; height: 12px; }
 }
 
 /* Intestazione delle liste e tira giù nell'app (#93, T6 #44): a destra del
@@ -1197,6 +1205,8 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .qaChiedi span{ flex: 1 1 100%; }
   html.app #qaSheet .toast{ position: absolute; bottom: calc(100% + 12px); }
   html.app .fab{ touch-action: none; }
+  html.app .fab:hover{ background: var(--accent); color: var(--text-on-accent); }
+  html.app body.qaOpen .fab{ display: none; }
   html.app .fab.trascina{ z-index: 60; box-shadow: var(--shadow-lg); opacity: .92; }
   html.app .piuSu{ outline: 2px solid var(--accent); outline-offset: 2px; }
 }
@@ -1265,7 +1275,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
    di 3 px più 1 di fuga trasparente e, ridotte a 63×38 a dpr 2 o 3, in alcuni
    fotogrammi il pixel più vicino cade sulle fughe e il Raptor esce a righe. */
 @media (max-width: 1279px){
-  html.app .progRiga{ display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  html.app .progRiga{ display: flex; align-items: center; gap: 8px; margin-top: 4px; }
   html.app .progRiga button.progress{ flex: 1; min-width: 0; margin-top: 0; }
   html.app .progRiga .resident, html.app .progRiga .resident img, html.app .toast .tRap{ width: 63px; height: 38px; }
   html.app .progRiga .resident{ margin: 0 -4px 0 0; }
