@@ -89,7 +89,7 @@
     if (idxVista < 0) idxVista = Math.floor(settimane.length / 2);
 
     const { anno, mese } = meseSettimana(settimane[idxVista].lunedi, null);
-    const primoGiorno = `${anno}-${String(mese + 1).padStart(2, '0')}-01`;
+    const primoGiorno = M.ymd(new Date(anno, mese, 1));
     const lunediPrimo = lunediDi(primoGiorno);
     const idxPrimo = settimane.findIndex((s) => s.lunedi === lunediPrimo);
 

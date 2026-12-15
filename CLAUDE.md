@@ -37,10 +37,7 @@ Un indice, una colonna aggiunta, un ritocco dell'interfaccia o una dipendenza so
 
   Finché manca, scrivi «Refs #N» invece di parole di chiusura (close, fix, resolve e varianti) nel titolo o nel corpo della PR e nei messaggi di commit, e lascia l'issue aperta. (Perché: GitHub chiude l'issue da solo quando quelle parole arrivano su `main`; il comportamento di Todoist è il criterio di accettazione, e una supposizione su di esso non lo è.)
 
-## Contesto condiviso
-- Glossario: GLOSSARY.md
-
 ## Guida per gli agenti
-- La consegna segue il flusso canonico plan → execute → review → verify; `/oh-my-claudecode:launch` è una pipeline di consegna governata facoltativa (opt-in, da invocare esplicitamente).
-- Nei conflitti di termini vale GLOSSARY.md; un termine nuovo si registra lì appena si fissa.
+- Prima di scrivere spec, issue, testi dell'interfaccia o nuovi simboli di dominio, leggi `GLOSSARY.md`: nei conflitti di termini prevale il glossario, e ogni nuovo termine con un confine specifico di Raptor si registra lì appena si fissa. (Perché: evita che UI, codice e ticket usino sinonimi diversi per la stessa cosa.)
+- La consegna segue il flusso canonico plan → execute → review → verify; eventuali pipeline governate esterne sono solo opt-in su richiesta esplicita. (Perché: separa progettazione, modifica, revisione indipendente e verifica finale senza sovrapporre i ruoli.)
 - Quando una superficie rinviata compare per la prima volta (standard, decisioni, conoscenza di business, skill di progetto, design system), riceve qui una sezione di indice nel momento in cui viene creata, non prima; le skill locali (fuori da git) non vanno indicizzate. (Perché: l'indice serve a chi clona il repo, che le skill locali non le ha.)

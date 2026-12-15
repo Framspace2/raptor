@@ -31,6 +31,7 @@ div.app{ height: 100%; display: flex; flex-direction: column; }
 .iconBtn .dot{ position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .search{ display: none; margin-top: 10px; }
 .search.on{ display: block; }
+.searchClose{ display: none; }
 .search input{ width: 100%; min-height: 44px; border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); padding: 0 14px; }
 
 .hRow{ display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
@@ -1043,11 +1044,12 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 @media (max-width: 1279px){
   html.app .tabs [data-tab="progetti"]{ display: none; }
   html.app .tabs [data-tab="naviga"]{ display: flex; }
-  /* L'ingranaggio sta solo in Naviga e la Barra comandi non serve nell'app (ogni azione ha il suo posto). */
-  html.app #btnSettings, html.app #btnCmd{ display: none; }
-  /* Nell'app la prima riga .topRow sparisce: ricerca e azioni stanno in .hRow, come in Todoist. */
+  /* Nell'app la prima riga .topRow sparisce (compresi ingranaggio e Barra comandi): ricerca e azioni stanno in .hRow, come in Todoist. */
   html.app .topRow{ display: none; }
   html.app .search.on{ margin-top: 0; margin-bottom: 8px; }
+  html.app .searchRow{ display: flex; align-items: center; gap: 8px; }
+  html.app .searchRow input{ flex: 1; min-width: 0; }
+  html.app .searchClose{ display: inline-flex; flex: none; }
   html.app .tabs [data-tab="naviga"]{ position: relative; }
   html.app .tabs .dot{ position: absolute; top: 10px; left: calc(50% + 24px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
   html.app .navPage{ gap: 14px; }
@@ -1159,7 +1161,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
    della lista mentre la si tira e gira finché la sincronizzazione finisce. */
 @media (max-width: 1279px){
   html.app .hActs{ display: flex; align-items: center; gap: 8px; flex: none; }
-  html.app .top .hActs .seg.mini{ margin: 0; }
   html.app .pull{ position: fixed; left: calc(50% - 20px); z-index: 30; width: 40px; height: 40px; margin-top: -44px; border-radius: 50%; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
   html.app .pull[hidden]{ display: none; }
   html.app .pull.pronto, html.app .pull.gira{ color: var(--accent); }
@@ -1296,8 +1297,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .calOggi[hidden]{ display: none; }
   html.app .calOggiIco{ width: 22px; height: 22px; border: 1.5px solid currentColor; border-top-width: 5px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   html.app .calDow{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 2px 0 4px; }
-  html.app .calBody{ transition: max-height .18s ease; }
-  html.app .calApp.dragging .calBody{ transition: none; }
   html.app .calStrip{ display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
   html.app .calStrip::-webkit-scrollbar, html.app .calGrid::-webkit-scrollbar{ display: none; }
   html.app .calStrip .calWeek{ flex: 0 0 100%; scroll-snap-align: start; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
@@ -1319,7 +1318,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .calApp.pronta .calGrab i{ background: var(--accent); }
 }
 @media (max-width: 1279px) and (prefers-reduced-motion: reduce){
-  html.app .calBody, html.app .calGrab i{ transition: none; }
+  html.app .calGrab i{ transition: none; }
 }
 
 /* Sotto i 400px il titolo delle liste non si taglia (#60, #100): se titolo
@@ -1328,6 +1327,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
    Sopra i 400px niente cambia. */
 @media (max-width: 399px){
   .hRow{ flex-wrap: wrap; row-gap: 8px; }
-  .top .hRow > h1{ min-width: min-content; }
-  .hRow > h1 + *, .top .hRow .seg.mini{ margin-left: auto; }
+  .top .hRow > h1, html.app .top .hRow > .hLeft{ min-width: min-content; }
+  .hRow > h1 + *, html.app .hRow > .hLeft + *, .top .hRow .seg.mini{ margin-left: auto; }
 }

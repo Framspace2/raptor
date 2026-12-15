@@ -9,6 +9,7 @@
   const B = window.RaptorBoard;
   const PL = window.RaptorPlan;
   const RC = window.RaptorCalendario;
+  const G = window.RaptorGesto;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -488,7 +489,7 @@
     const dowHtml = M.DOW_SHORT.slice(1).map((l) => `<span>${l}</span>`).join('');
     const dayBtn = (g, exp) => {
       const info = dotsOf(g.ymd);
-      const cls = ['calDay', g.ymd < t0 && 'past', g.ymd === t0 && 'today', g.weekend && 'we', exp && g.meseAlt && 'mAlt'].filter(Boolean).join(' ');
+      const cls = ['calDay', g.ymd < t0 && 'past', g.ymd === t0 && 'today', exp && g.meseAlt && 'mAlt'].filter(Boolean).join(' ');
       const cosa = [info.tasks ? `${info.tasks} task` : '', info.events ? `${info.events} ${info.events === 1 ? 'evento' : 'eventi'}` : ''].filter(Boolean).join(', ') || 'libero';
       return `<button type="button" class="${cls}" data-day="${g.ymd}" data-drop="date:${g.ymd}" aria-pressed="${ui.sel === g.ymd}" aria-label="${cap(longDate(g.ymd))}, ${cosa}">${exp ? `<span class="mTag">${g.meseBreve}</span>` : ''}<span class="dn">${g.giorno}</span><span class="dots">${info.html}</span></button>`;
     };
@@ -504,7 +505,6 @@
     </div>`;
   }
   function calToggleApp() {
-    if (!RC) return;
     if (!calApp.exp) {
       calApp.exp = true;
       calApp.centro = calApp.vista || RC.lunediDi(M.today());
@@ -530,7 +530,7 @@
   function paintCalApp() {
     clearTimeout(calApp.timer);
     calApp.timer = null;
-    if (ui.q || ui.tab !== 'prossimi' || !appNav() || !RC) return;
+    if (ui.q || ui.tab !== 'prossimi' || !appNav()) return;
     const root = $('#calApp'), body = $('#calBody'), grab = $('#calGrab'), win = calApp.win;
     const meseTxt = $('#calMese .calMeseTxt'), oggiBtn = $('#calOggi');
     if (!root || !body || !win) return;
@@ -639,7 +639,7 @@
       calApp.drag = false;
       calApp.ingoia = true;
       setTimeout(() => { calApp.ingoia = false; }, 400);
-      const v = window.RaptorGesto ? window.RaptorGesto.velocita(vy, Date.now() - lastT) : vy;
+      const v = G.velocita(vy, Date.now() - lastT);
       const prossimo = e.type === 'touchend' ? RC.esitoManiglia({ espanso: calApp.exp, dy, vy: v }) : calApp.exp;
       if (prossimo !== calApp.exp) calToggleApp();
       else if (renderLater) render();
@@ -1244,7 +1244,7 @@
   const PROJ_VIEWS = [['list', 'Elenco'], ['kanban', 'Kanban'], ['gantt', 'Gantt']];
   const viewBtn = () => `<button class="iconBtn" data-act="viewMenu" aria-label="Vista: ${PROJ_VIEWS.find(([v]) => v === ui.projView)?.[1] || 'Elenco'}">${ic('view')}</button>`;
   const moreBtn = () => `<button class="iconBtn" data-act="listMenu" aria-label="Altre azioni">${ic('more')}</button>`;
-  const searchBtn = () => `<button class="iconBtn" data-act="search" aria-label="Cerca">${ic('search')}</button>`;
+  const searchBtn = () => `<button class="iconBtn" data-act="search" aria-label="Cerca" aria-expanded="${$('#searchBox').classList.contains('on')}">${ic('search')}</button>`;
   const backIconBtn = () => `<button class="iconBtn hBack" data-act="back" aria-label="Indietro">${ic('left')}</button>`;
   function headHtml() {
     const seg = (act, items, cur) => `<div class="seg mini" role="group" aria-label="Vista">${items.map(([v, l]) => `<button data-${act}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
@@ -1278,11 +1278,10 @@
       let h = `<div class="hRow">${left}<div class="hActs">${acts}</div></div>`;
       // Nell'app Raptor sta in piedi a destra della barra, che c'è solo se oggi ci sono task.
       if (d) h += d.total ? `<div class="progRiga">${progressHtml(d)}${residentHtml()}</div>` : '';
-      if (ui.tab === 'prossimi') h += RC ? calAppHtml() : (ui.cal === 'month' && !desk() ? monthHtml() : weekHtml());
+      if (ui.tab === 'prossimi') h += calAppHtml();
       return h;
     }
     let right = '';
-    if (ui.tab === 'naviga') right = `<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>`;
     if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     if (d && d.late.length + d.todayAll.length) right = residentHtml();
@@ -1307,9 +1306,8 @@
     return `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
   }
   function kickHtml() {
-    if (ui.tab === 'progetto' || ui.tab === 'filtri') return `<button class="back" data-act="back">${ic('left')}${appNav() ? 'Naviga' : 'Progetti'}</button>`;
-    if (ui.tab === 'filtro') return `<button class="back" data-act="back">${ic('left')}Filtri ed etichette</button>`;
-    if (ui.tab === 'prossimi' && appNav()) return '';
+    if (appNav()) return '';
+    if (ui.tab === 'progetto') return `<button class="back" data-act="back">${ic('left')}Progetti</button>`;
     const txt = ui.tab === 'oggi' ? cap(longDate(M.today()))
       : ui.tab === 'prossimi' ? (ui.cal === 'month' && !desk() ? 'Il calendario' : 'I prossimi 7 giorni')
       : ui.tab === 'sveglie' ? alarmsKick()
@@ -1393,7 +1391,7 @@
     const prevTab = ui.tab;
     sel.clear();
     Object.assign(ui, { tab, showDone: false }, extra);
-    if (tab === 'prossimi' && prevTab !== 'prossimi' && appNav() && RC) {
+    if (tab === 'prossimi' && prevTab !== 'prossimi' && appNav()) {
       if (!('sel' in extra)) ui.sel = null;
       resetCalApp(ui.sel || M.today());
     }
@@ -1439,7 +1437,7 @@
     if (t.dataset.proj) return go('progetto', { project: t.dataset.proj });
     if (t.dataset.day) {
       ui.sel = ui.sel === t.dataset.day ? null : t.dataset.day;
-      if (appNav() && RC) {
+      if (appNav()) {
         if (!calApp.exp) {
           calApp.vista = RC.lunediDi(t.dataset.day);
           if (!calApp.win || !calApp.win.settimane.some((s) => s.lunedi === calApp.vista)) calApp.centro = calApp.vista;
@@ -1464,7 +1462,7 @@
     if (a === 'toggleDone') { ui.showDone = !ui.showDone; render(); }
     if (a === 'toggleNoDate') { ui.showNoDate = !ui.showNoDate; save('raptor.noDate', ui.showNoDate ? '1' : '0'); render(); }
     if (a === 'calToggle') { if (calApp.ingoia) { calApp.ingoia = false; return; } calToggleApp(); }
-    if (a === 'calToday' && RC) { ui.sel = null; calApp.centro = calApp.vista = RC.lunediDi(M.today()); calApp.scrollY = null; render(); }
+    if (a === 'calToday') { ui.sel = null; calApp.centro = calApp.vista = RC.lunediDi(M.today()); calApp.scrollY = null; render(); }
     if (a === 'calPrev' || a === 'calNext') { const d = new Date(ui.month.y, ui.month.m + (a === 'calNext' ? 1 : -1), 1); ui.month = { y: d.getFullYear(), m: d.getMonth() }; render(); }
     if (a === 'allDays') { ui.sel = null; render(); }
     if (a === 'gToday') gToToday();
@@ -1869,15 +1867,19 @@
   fab.addEventListener('pointerup', piuFine);
   fab.addEventListener('pointercancel', piuFine);
   fab.addEventListener('contextmenu', (e) => { if (appNav()) e.preventDefault(); });
+  function paintSearchExp(on) {
+    $('#btnSearch').setAttribute('aria-expanded', String(on));
+    for (const b of $$('[data-act="search"]:not(.searchClose)')) b.setAttribute('aria-expanded', String(on));
+  }
   function closeSearch() {
     $('#searchBox').classList.remove('on');
-    $('#btnSearch').setAttribute('aria-expanded', 'false');
+    paintSearchExp(false);
     ui.q = ''; $('#q').value = ''; $('#q').blur();
   }
   $('#btnSearch').addEventListener('click', () => {
     if ($('#searchBox').classList.contains('on')) { closeSearch(); return render(); }
     $('#searchBox').classList.add('on');
-    $('#btnSearch').setAttribute('aria-expanded', 'true');
+    paintSearchExp(true);
     paintNavCur();
     paintFilters();
     $('#q').focus();
@@ -3048,14 +3050,14 @@
     const opts = dateOpts((d) => metti(d));
     const disegna = () => {
       const [y, m] = mese.split('-').map(Number);
-      let celle = '<span></span>'.repeat((new Date(y, m - 1, 1).getDay() + 6) % 7);
+      let celle = '<span></span>'.repeat(M.isoDow(new Date(y, m - 1, 1)) - 1);
       for (let g = 1, n = new Date(y, m, 0).getDate(); g <= n; g++) {
         const d = `${mese}-${pad(g)}`;
         celle += `<button type="button" data-fgd="${d}" class="${d === M.today() ? 'oggi' : ''}" aria-pressed="${d === inp.value}" aria-label="${esc(cap(longDate(d)))}">${g}</button>`;
       }
       body.innerHTML = head(scad ? 'Scadenza' : 'Data') + `<div class="pickList">${opts.map((o, i) => `<button type="button" class="btn" data-pk="${i}"><span>${esc(o.label)}</span><small>${esc(o.sub)}</small></button>`).join('')}</div>
         <div class="fgCal"><div class="fgMese"><button type="button" class="iconBtn" data-fgm="-1" aria-label="Mese prima">${ic('left')}</button><b>${cap(MESI[m - 1])} ${y}</b><button type="button" class="iconBtn" data-fgm="1" aria-label="Mese dopo">${ic('right')}</button></div>
-        <div class="fgGiorni" aria-hidden="true">${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((x) => `<span>${x}</span>`).join('')}</div><div class="fgGiorni">${celle}</div></div>
+        <div class="fgGiorni" aria-hidden="true">${M.DOW_SHORT.slice(1).map((x) => `<span>${x}</span>`).join('')}</div><div class="fgGiorni">${celle}</div></div>
         ${scad ? '' : `<label class="field fgOra"><span>Ora</span><input class="inp" type="time" id="fgOra" value="${esc($('#fTime').value)}"></label>`}`;
     };
     body.oninput = null;
@@ -3084,6 +3086,7 @@
   function fgDuplica() {
     fgSalva(true);
     const t = S.task(editing.id);
+    if (!t) return;
     const CAMPI = ['title', 'notes', 'status', 'project_id', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'labels', 'assignees', 'repeat', 'remind', 'remind_offset', 'place', 'col'];
     const copia = (x, extra) => { const f = {}; for (const k of CAMPI) if (x[k] !== undefined) f[k] = x[k]; return S.saveTask({ ...f, ...extra }); };
     const nuovo = copia(t, { parent_id: t.parent_id || null, position: t.position + 1e-3 });
@@ -3242,7 +3245,6 @@
   // segue il dito e al rilascio decide RaptorGesto. Chiudere col gesto è
   // close(), come la X, Indietro e il tocco fuori. Solo il Foglio del task
   // (#97) ha la metà schermo: parte lì e tirato su va a tutto schermo.
-  const G = window.RaptorGesto;
   // Foglio dal basso con la maniglia: stessa soglia del CSS (app.css,
   // @media (min-width: 700px) → finestra centrata e .grab nascosta): la
   // negazione esatta di quella regola, senza ripetere 699 a mano.
@@ -4047,8 +4049,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     html += grp('Organizza');
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b>${appNav() ? '' : '<small>Gruppi di persone con cui condividere i progetti.</small>'}</div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
-    // Nell'app sotto i 1280px Report, Scrivi in blocco e Guida stanno in Naviga
-    // e nella Barra comandi (#92).
+    // Nell'app sotto i 1280px Report, Scrivi in blocco e Guida stanno in Naviga (#92).
     if (!appNav()) {
       if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
       html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
@@ -4518,7 +4519,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     rec.start();
   }
   // Dal + del widget Android
-  window.raptorCompose = () => { if (!sheet.open) openTask(null, { due_date: M.today() }); };
+  window.raptorCompose = () => {
+    if (appNav()) { if (!qa.open && !sheet.open) apriAggiunta({ due_date: M.today() }); return; }
+    if (!sheet.open) openTask(null, { due_date: M.today() });
+  };
 
   // ── Allegati (solo con il server) ───────────────────────────
   const blobUrls = [];
@@ -5251,7 +5255,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Sveglie', icon: 'alarm', run: showAlarms },
       { label: 'Vai a Oggi', hint: '1', icon: 'sun', run: () => go('oggi', { sel: null }) },
       { label: 'Vai a Prossimi', hint: '2', icon: 'cal', run: () => go('prossimi') },
-      appNav() ? { label: 'Vai a Naviga', hint: '3', icon: 'folder', run: () => go('naviga') } : { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
+      { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
       ...S.projects().map((p) => ({ label: `Apri ${p.name}`, dot: p.color, run: () => go('progetto', { project: p.id }) })),
       { label: 'Seleziona più task', icon: 'subs', run: selectMore },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
@@ -5259,7 +5263,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Scrivi in blocco: più task, uno per riga', icon: 'notes', run: () => openBulk() },
       { label: 'Modifica come testo i task di questa vista', hint: 'T', icon: 'notes', run: editAsText },
       { label: 'Registro attività', icon: 'clock', run: () => openActivity() },
-      ...(shared() || appNav() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
+      ...(shared() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
       { label: 'Impostazioni', icon: 'cog', run: openSettings },
       { label: 'Tema scuro', icon: 'moon', run: () => setTheme('dark') },
       { label: 'Tema chiaro', icon: 'sun', run: () => setTheme('light') },
@@ -5279,8 +5283,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Rimanda a lunedì', icon: 'later', run: () => setFields(t, { due_date: nextMonday() }, `Rimandato a lunedì: ${t.title}`) },
       { label: 'Togli la data', icon: 'cal', run: () => setFields(t, { due_date: null, due_time: null }, `Senza data: ${t.title}`) },
       pr(1, 'alta'), pr(2, 'media'), pr(3, 'bassa'), { ...pr(0, 'nessuna'), label: 'Nessuna priorità' },
-      ...[{ id: null, name: noProjectName('Nessun progetto'), color: NO_PROJECT }, ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
-        .map((p) => ({ label: `Sposta in ${p.name}`, dot: p.color, run: () => setFields(t, { project_id: p.id }, `${movedTo(p.id && p, 'In Nessun progetto')}: ${t.title}`) })),
+      ...[{ id: null, name: 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
+        .map((p) => ({ label: `Sposta in ${p.name}`, dot: p.color, run: () => setFields(t, { project_id: p.id }, `${p.id ? 'In ' + p.name : 'In Nessun progetto'}: ${t.title}`) })),
       { label: 'Seleziona', icon: 'subs', run: () => pick(t.id, true) },
       { label: 'Elimina', icon: 'trash', danger: true, run: () => deleteWithUndo(t.id) },
     ].map((c) => ({ ...c, group: 'Azioni' }));
@@ -5946,7 +5950,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (sel.size) { clearSel(); return true; }
       if ($('#searchBox').classList.contains('on')) { $('#btnSearch').click(); return true; }
       if (['progetto', 'filtri', 'filtro'].includes(ui.tab)) { go(parentTab()); return true; }
-      if (ui.tab === 'prossimi' && appNav() && RC && calApp.exp) { calToggleApp(); return true; }
+      if (ui.tab === 'prossimi' && appNav() && calApp.exp) { calToggleApp(); return true; }
       if (ui.tab !== 'oggi') { go('oggi'); return true; }
       return false;
     };

@@ -28,8 +28,8 @@ const api = (() => {
     });
     const sc = res.headers.get('set-cookie');
     if (sc) cookie = sc.split(';')[0];
-    let json = null;
-    try { json = await res.json(); } catch {}
+    const text = await res.text();
+    const json = text ? JSON.parse(text) : null;
     return { status: res.status, json };
   };
 })();
@@ -101,7 +101,7 @@ test('API v1: PATCH con un padre che fa un giro risponde 400 e non cambia nulla'
   const tok = k.json.token;
   const call = async (p, { method, body } = {}) => {
     const res = await fetch(base + p, { method: method || (body ? 'POST' : 'GET'), headers: { Authorization: `Bearer ${tok}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-    let json = null; try { json = await res.json(); } catch {}
+    const text = await res.text(); const json = text ? JSON.parse(text) : null;
     return { status: res.status, json };
   };
   const a = (await call('/api/v1/tasks', { body: { title: 'Padre' } })).json.task.id;

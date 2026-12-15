@@ -103,7 +103,7 @@ async function fermaGif() {
     }
     img.src = await primo.get(img.src);
   }
-  await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
+  await Promise.all([...document.images].map((i) => i.decode().catch((e) => { throw new Error(`Immagine non decodificata: ${i.src} (${e.message})`); })));
 }
 
 // Dati di prova, creati con lo stesso store dell'app.

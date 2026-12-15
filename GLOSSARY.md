@@ -65,9 +65,3 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Confine: non è una notifica di sistema (quella di un promemoria), né un avviso che resta visibile, né una Spiegazione; con l'Aggiunta rapida aperta compare sopra il foglio, e col Foglio del task aperto compare dentro di lui quando da lì si passa a un altro task.
 - Evita: «toast», «popup», «notifica» per questo messaggio in spec, issue e testi; `toast` resta solo come nome nel codice.
 - Ambiguità risolta: «snackbar» come in Material e in Todoist per Android (revisione di #96).
-
-## <term>
-- Definizione:
-- Confine: (è X, non Y)
-- Evita: (sinonimi che Raptor non usa)
-- Ambiguità risolta:
