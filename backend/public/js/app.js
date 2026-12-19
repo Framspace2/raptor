@@ -327,7 +327,7 @@
   // ── Oggi ────────────────────────────────────────────────────
   function renderOggi() {
     const d = today();
-    let html = '<div class="list">' + nextAlarmHtml();
+    let html = '<div class="list">' + copyHtml() + nextAlarmHtml();
     const movable = d.late.filter((t) => t.due_date < M.today());
     const evToday = eventsOn(M.today()).filter((x) => M.eventSpan(x.e, x.o.start).end > Date.now() || !x.e.start_time);
     html += eventsSection('Agenda di oggi', evToday);
@@ -1226,6 +1226,8 @@
     if (a === 'stats') openStats();
     if (a === 'workload') openWorkload(ui.project);
     if (a === 'templates') openTemplates();
+    if (a === 'copyNow') openExport();
+    if (a === 'copyLater') { setCopyState({ later: Date.now() + 3 * 86400000 }); render(); }
     if (a === 'swim') { ui.swim = !ui.swim; localStorage.setItem('raptor.swim', ui.swim ? 'on' : 'off'); render(); }
     if (a === 'lateToToday') {
       const moved = today().late.filter((x) => x.due_date < M.today()).map((x) => ({ id: x.id, due_date: x.due_date }));
@@ -3501,6 +3503,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       html += `<div class="setRow"><div class="txt"><b>Collega l'app Android</b><small>Nell'app: Impostazioni › Server. Con un account locale bastano utente e password; con SSO crea qui un codice e incollalo nell'app.</small></div><button class="btn sm" data-s="newDevice">Crea codice</button></div><div id="deviceOut"></div><div id="devices"></div>`;
     }
 
+    html += grp('I tuoi dati');
+    { const c = copyState();
+      html += `<div class="setRow"><div class="txt"><b>Esporta i miei dati</b><small>Task, progetti, eventi, sveglie${S.hasServer() ? ', commenti e allegati' : ''} in un file da conservare. ${c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : 'Nessuna copia fatta da qui.'}</small></div><button class="btn sm" data-s="export">Esporta</button></div>
+      <div class="setRow"><div class="txt"><b>Ripristina da una copia</b><small>Prima vedi cosa cambierà. Non elimina nulla.</small></div><button class="btn sm" data-s="restore">Ripristina</button></div>`; }
     html += grp('Sistema');
     html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
@@ -3537,7 +3543,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (S.status().error && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
           await S.api('/api/logout', { body: {} });
           S.resetLocal();
-          for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner']) localStorage.removeItem(k);
+          for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner', 'raptor.copy']) localStorage.removeItem(k);
           location.href = '/login.html';
         }
         if (s === 'alarms') return showAlarms();
@@ -3564,6 +3570,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'workload') openWorkload();
         if (s === 'apiKeys') openApiKeys();
         if (s === 'import') openImport();
+        if (s === 'export') openExport();
+        if (s === 'restore') openRestore();
         if (s === 'mail') openMail();
         if (s === 'keys') openKeys();
         if (s === 'guide') openGuide();
@@ -4274,6 +4282,181 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       out('Leggo i task da Todoist…');
       try { done(applyImport(RaptorImport.fromApi(await S.api('/api/import/todoist', { body: { token: $('#impTok', body).value } })))); } catch (err) { out(err.message); }
     }));
+    if (!side.open) side.showModal();
+  }
+
+  // ── Copia dei propri dati ───────────────────────────────────
+  // Esporta tutto in un file .zip e lo rilegge (backup.js fa il lavoro).
+  // raptor.copy, sul dispositivo: at = ultima copia fatta da qui, later =
+  // fino a quando non ripetere l'invito.
+  const Backup = window.RaptorBackup;
+  function copyState() { try { return JSON.parse(localStorage.getItem('raptor.copy') || '{}') || {}; } catch { return {}; } }
+  const setCopyState = (x) => localStorage.setItem('raptor.copy', JSON.stringify({ ...copyState(), ...x }));
+  // Il prossimo aggiornamento cambia la forma dei dati e non si torna indietro:
+  // in Oggi si invita a farne una copia, finché non c'è.
+  function copyHtml() {
+    const c = copyState();
+    if ((c.at && c.complete !== false) || (c.later || 0) > Date.now() || !S.allTasks().length) return '';
+    return `<section class="copyCard" aria-label="Copia dei dati"><div class="txt"><b>Fai una copia dei tuoi dati</b><small>Il prossimo aggiornamento di Raptor cambia come sono salvati i task. Scarica adesso un file con tutto: se serve, si ripristina da lì.</small></div>
+      <div class="btns"><button class="btn sm" data-act="copyLater">Più tardi</button><button class="btn sm primary" data-act="copyNow">Esporta</button></div></section>`;
+  }
+  // Salva il file dove sceglie l'utente. Nell'app lo scrive Android, a pezzi:
+  // la WebView non sa scaricare un file creato dalla pagina. false: annullato.
+  async function saveFile(name, blob) {
+    if (!S.native?.saveStart) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      return true;
+    }
+    const chosen = await new Promise((resolve) => { window.raptorSave = resolve; S.native.saveStart(name, blob.type); });
+    delete window.raptorSave;
+    if (chosen === 'error') throw new Error('Non riesco a scrivere in quella posizione: scegline un\'altra');
+    if (chosen !== 'ok') return false;
+    let ok = true;
+    try {
+      const STEP = 3 << 18; // multiplo di 3: ogni pezzo è un base64 intero
+      for (let at = 0; ok && at < blob.size; at += STEP) {
+        const part = blob.slice(at, at + STEP);
+        const b64 = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1));
+          r.onerror = () => reject(r.error);
+          r.readAsDataURL(part);
+        });
+        ok = S.native.saveChunk(b64);
+      }
+    } catch (e) { ok = false; console.warn('saveFile', e); }
+    if (!S.native.saveEnd(ok)) throw new Error('Il file non è stato salvato: controlla lo spazio libero');
+    return true;
+  }
+  // Una copia o un ripristino alla volta, anche se si chiude e riapre il pannello.
+  let copyBusy = false;
+  const many = (n, one, more) => `${n.toLocaleString('it-IT')} ${n === 1 ? one : more}`;
+  const savedDetails = (p) => [
+    p.localCounts.searches && many(p.localCounts.searches, 'ricerca salvata', 'ricerche salvate'),
+    p.localCounts.places && many(p.localCounts.places, 'luogo salvato', 'luoghi salvati'),
+    p.prefs && 'preferenze dei progetti',
+  ];
+  function openExport() {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null; body.oninput = null;
+    const srv = S.hasServer();
+    body.innerHTML = head('Esporta i miei dati') + `<div class="setList">
+      <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti, eventi, sveglie${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
+      <p class="hint">Nel file non ci sono password, chiavi o collegamenti ad altri servizi, ma i tuoi dati sono leggibili da chi lo apre: conservalo in un posto sicuro.</p>
+      <div class="btns"><button type="button" class="btn" data-exp="back">Indietro</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
+      <p class="hint" id="expOut" role="status" hidden></p>
+      <div class="btns" id="expLess" hidden><button type="button" class="btn sm" data-exp="less">Esporta senza commenti e allegati</button></div></div>`;
+    const out = (msg, warn = false) => { const o = $('#expOut', body); if (!o) return; o.hidden = false; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
+    body.onclick = async (e) => {
+      const b = e.target.closest('[data-exp]');
+      if (!b) return;
+      if (b.dataset.exp === 'back') return openSettings();
+      if (copyBusy) return out('Un\'altra copia o un ripristino è ancora in corso: aspetta che finisca.', true);
+      copyBusy = true;
+      for (const x of $$('[data-exp]', body)) x.disabled = true;
+      try {
+        const parse = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
+        const r = await Backup.exportAll(S, { extras: b.dataset.exp === 'all', version: S.native?.appVersion?.() || '', onStep: out, local: { searches: parse('raptor.saved'), places: parse('raptor.places') } });
+        out('Salvo il file…');
+        if (await saveFile(r.name, r.blob)) {
+          setCopyState({ at: Date.now(), complete: r.complete });
+          const c = r.counts;
+          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')} e ${many(c.attachments, 'allegato', 'allegati')}` : srv ? ', senza commenti e allegati' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
+          render();
+        } else out('Esportazione annullata: nessun file salvato.');
+      } catch (err) {
+        out(err.status === 404 ? 'Il server è di una versione precedente e non sa dare commenti e allegati.' : err.message, true);
+        if (srv && $('#expLess', body)) $('#expLess', body).hidden = false;
+      }
+      copyBusy = false;
+      for (const x of $$('[data-exp]', body)) x.disabled = false;
+    };
+    if (!side.open) side.showModal();
+  }
+  function openRestore() {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null; body.oninput = null;
+    // Nell'app il selettore di Android oscura gli .zip che altre app hanno
+    // salvato con un altro tipo: si può scegliere qualsiasi file.
+    body.innerHTML = head('Ripristina da una copia') + `<div class="setList">
+      <div class="setRow"><div class="txt"><b>File della copia</b><small>Il file raptor-….zip esportato da Raptor.</small></div>
+        <label class="btn sm primary fileBtn"><input type="file" id="resFile" ${S.isApp ? '' : 'accept=".zip,application/zip"'} hidden>Scegli file</label></div>
+      <p class="hint" id="resOut" role="status" hidden></p><div class="setList" id="resPrev"></div>
+      <div class="btns"><button type="button" class="btn" data-res="back">Indietro</button></div></div>`;
+    const out = (msg, warn = false) => { const o = $('#resOut', body); if (!o) return; o.hidden = !msg; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
+    let doc = null, chk = null;
+    const LINES = [['projects', 'Progetti'], ['tasks', 'Task'], ['events', 'Eventi'], ['alarms', 'Sveglie']];
+    const overwrite = () => !!$('#resOver', body)?.checked;
+    function draw(over) {
+      const p = chk.preview(over);
+      const tot = (k) => LINES.reduce((n, [x]) => n + p.stats[x][k], 0);
+      const line = (label, s) => `<div class="setRow"><div class="txt"><b>${label}</b><small>${[s.add && `${s.add.toLocaleString('it-IT')} da aggiungere`, s.change && `${many(s.change, 'diverso', 'diversi')}, ${over ? (s.change === 1 ? 'torna' : 'tornano') + ' come nella copia' : s.change === 1 ? "resta com'è" : 'restano come sono'}`,
+        s.same && `${many(s.same, 'uguale', 'uguali')}`, s.locked && `${s.locked.toLocaleString('it-IT')} in sola lettura, non si toccano`].filter(Boolean).join(' · ') || 'Nessuno nella copia'}</small></div></div>`;
+      const extra = [
+        p.comments.length && many(p.comments.length, 'commento', 'commenti'),
+        p.attachments.length && many(p.attachments.length, 'allegato', 'allegati'),
+        p.templates.length && many(p.templates.length, 'modello', 'modelli'),
+        ...savedDetails(p),
+      ].filter(Boolean);
+      const todo = tot('add') + extra.length + (over ? tot('change') : 0);
+      $('#resPrev', body).innerHTML = `${LINES.map(([k, l]) => line(l, p.stats[k])).join('')}
+        ${extra.length ? `<div class="setRow"><div class="txt"><b>Altri dati da ripristinare</b><small>${extra.join(' · ')}</small></div></div>` : ''}
+        ${p.left ? `<p class="hint warn">Nella copia ci sono anche commenti, allegati o modelli (${p.left}): hanno bisogno di un server. Se ne colleghi uno, ripeti il ripristino con lo stesso file.</p>` : ''}
+        ${doc.complete ? '' : '<p class="hint warn">Questa copia è parziale. Possono mancare commenti, allegati o altri dati del server.</p>'}
+        ${over || tot('change') || p.prefsOverwrite ? `<label class="chkRow"><input type="checkbox" id="resOver" ${over ? 'checked' : ''}> Riporta anche gli elementi diversi a com'erano nella copia. Le modifiche fatte dopo si perdono.</label>` : ''}
+        <p class="hint">Quello che non è nella copia resta dov'è: il ripristino non elimina nulla. Gli elementi eliminati dopo la copia tornano.</p>
+        <div class="btns"><button type="button" class="btn primary" data-res="go" ${todo ? '' : 'disabled'}>${todo ? 'Ripristina' : 'Niente da ripristinare'}</button></div>`;
+    }
+    body.onchange = async (e) => {
+      if (e.target.id === 'resOver') return draw(e.target.checked);
+      if (e.target.id !== 'resFile') return;
+      if (copyBusy) return out('Un\'altra copia o un ripristino è ancora in corso: aspetta che finisca.', true);
+      const f = e.target.files[0];
+      if (!f) return;
+      copyBusy = true;
+      $('#resPrev', body).innerHTML = '';
+      try {
+        out('Controllo il file…');
+        doc = await Backup.read(f);
+        chk = await Backup.check(S, doc, { storage: localStorage });
+        if (!body.contains(e.target)) return;
+        const when = doc.date ? `di ${longDate(doc.date)} ${doc.date.slice(0, 4)}${doc.time ? ', ore ' + doc.time : ''}` : '';
+        out(`Copia ${when}${doc.user ? `, di ${doc.user.name || doc.user.username}` : ''}. Ecco cosa cambia:`);
+        draw(false);
+      } catch (err) { out(err.message, true); }
+      finally { copyBusy = false; e.target.value = ''; }
+    };
+    body.onclick = async (e) => {
+      const b = e.target.closest('[data-res]');
+      if (!b) return;
+      if (b.dataset.res === 'back') return openSettings();
+      if (copyBusy) return;
+      copyBusy = true;
+      const over = overwrite();
+      for (const x of $$('button, input', body)) if (!x.matches('[data-side-close]')) x.disabled = true;
+      try {
+        const r = await Backup.restore(S, doc, { overwrite: over, onStep: out, storage: localStorage, previewIds: chk.here.ids });
+        const sum = (k) => LINES.reduce((n, [x]) => n + r.stats[x][k], 0);
+        const done = [
+          sum('add') && many(sum('add'), 'elemento aggiunto', 'elementi aggiunti'),
+          over && sum('change') && `${many(sum('change'), 'riportato', 'riportati')} alla copia`,
+          r.comments && many(r.comments, 'commento', 'commenti'),
+          r.attachments && many(r.attachments, 'allegato', 'allegati'),
+          ...savedDetails(r),
+        ].filter(Boolean);
+        const title = r.failed.length ? 'Ripristino parziale' : 'Ripristino finito';
+        $('#resPrev', body)?.replaceChildren();
+        out(`${title}${done.length ? ' · ' + done.join(', ') : ''}.${r.failed.length ? ' Non riusciti: ' + r.failed.join('; ') : ''}`, !!r.failed.length);
+        toast(title);
+        render();
+      } catch (err) { out(`${err.message}. Il ripristino non è completo: ripetilo con lo stesso file, quello che c'è già non si raddoppia.`, true); }
+      copyBusy = false;
+      for (const x of $$('button, input', body)) x.disabled = false;
+    };
     if (!side.open) side.showModal();
   }
 
@@ -5389,14 +5572,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   });
 
   // ── Avvio ───────────────────────────────────────────────────
-  window.addEventListener('raptor-storage-full', () => toast('Spazio del browser pieno: le modifiche si salvano sul server ma non qui'));
+  window.addEventListener('raptor-storage-full', () => toast(S.hasServer() ? 'Spazio del browser pieno: le modifiche si salvano sul server ma non qui' : 'Spazio pieno su questo telefono: le ultime modifiche non sono salvate'));
   async function boot() {
     let startSync = () => S.start();
     if (!S.isApp) {
       const whoami = async () => {
         const { user } = await S.api('/api/me');
         ui.user = user;
-        if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
+        if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.removeItem('raptor.copy'); localStorage.setItem('raptor.owner', String(user.id)); }
       };
       try { await whoami(); } catch (e) {
         // Server non raggiungibile ma su questo browser c'è già un accesso: si

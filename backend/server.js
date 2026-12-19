@@ -298,16 +298,18 @@ app.get('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
 app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const since = Number(req.body.since) || 0;
   const conflicts = [], notices = [];
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices, req.device ? req.device.name : 'browser');
+  const rejected = req.body.restore ? [] : null;
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices, req.device ? req.device.name : 'browser', rejected);
   if (Array.isArray(req.body.events) && req.body.events.length) calendars.kick(req.user.id);
   // Task assegnato a qualcuno: gli arriva una notifica (e la mail, se l'ha chiesta).
   const by = req.user.display_name || req.user.username;
-  for (const n of notices.slice(0, 50)) {
+  // Non per quelli che tornano da una copia: l'avviso l'avevano già avuto.
+  for (const n of req.body.restore ? [] : notices.slice(0, 50)) {
     notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }, baseUrl(req));
   }
   // Preferenze dei progetti (preferiti, viste, sottoprogetti): arrivano solo se cambiate.
   const prefs = req.body.prefs && typeof req.body.prefs === 'object' ? db.setProjectPrefs(req.user.id, req.body.prefs) : db.projectPrefs(req.user.id);
-  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since), prefs });
+  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since), prefs, ...(rejected && { rejected }) });
 });
 
 // Registro delle attività: le voci più recenti prima (before per le precedenti).
@@ -520,6 +522,23 @@ app.delete('/api/attachments/:id', requireAuth, (req, res) => {
   if (!a || !db.canEditTask(req.user.id, a.task_id)) return res.status(404).json({ error: 'Allegato non trovato' });
   db.deleteAttachment(a.id);
   res.json({ ok: true });
+});
+// ── Copia dei propri dati ────────────────────────────────────
+// Il file lo fa e lo legge il dispositivo (public/js/backup.js): qui c'è
+// quello che sta solo sul server. Le righe passano dal sync, con i suoi permessi.
+const userBackup = require('./user-backup')(db);
+app.get('/api/backup', requireAuth, fullSyncSlot, (req, res) => res.json({
+  rev: db.currentRev(), user: { id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username },
+  ...userBackup.extras(req.user.id),
+}));
+app.post('/api/backup/check', requireAuth, (req, res) => res.json(userBackup.check(req.user.id, req.body || {})));
+app.post('/api/backup/comments', requireAuth, (req, res) => res.json(userBackup.restoreComments(req.user.id, req.body?.comments)));
+app.post('/api/backup/attachments/:id', requireAuth, express.raw({ type: () => true, limit: MAX_ATTACH }), (req, res) => {
+  const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  const r = userBackup.restoreAttachment(req.user.id, req.params.id, String(req.query.task || ''), { name: String(req.query.name || 'file').replace(/[\/\\\0\r\n]/g, '_'), mime: String(req.query.mime || ''), at: Number(req.query.at), data });
+  if (!r) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
+  if (r.error) return res.status(409).json(r);
+  res.json(r);
 });
 // ── Chiavi API e webhook ─────────────────────────────────────
 // Le chiavi le gestisce solo l'utente dalla sua sessione (non con un'altra chiave).

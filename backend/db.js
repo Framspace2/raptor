@@ -836,40 +836,54 @@ function merge3(table, cols, cur, row, base, out) {
 }
 
 const ADMIN_COLS = new Set(['name', 'color', 'parent_id', 'position', 'description', 'status', 'target_date', 'archived_at']);
-function upsert(table, cols, userId, row, base = null, conflicts = [], notices = null) {
+function upsert(table, cols, userId, row, base = null, conflicts = [], notices = null, rejected = null) {
   row.updated_at = Math.min(row.updated_at, Date.now() + MAX_SKEW);
   const cur = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(row.id);
   // Permessi (come Vikunja): sola lettura non cambia nulla, scrittura
   // modifica i task e gli eventi del progetto, admin anche nome, colore,
   // posto, descrizione, stato e archivio. Eliminare un progetto (e metterlo
   // nel cestino) resta del proprietario. Le sveglie sono personali.
-  const denied = () => { if (cur) bump(table, cur.id); return false; };
+  const denied = (refresh = true) => {
+    if (cur && refresh) bump(table, cur.id);
+    rejected?.push({ kind: table, id: row.id });
+    return false;
+  };
   let reparent = null;
   if (table === 'alarms') {
-    if (cur && cur.user_id !== userId) return false;
+    if (cur && cur.user_id !== userId) return denied(false);
   } else if (table === 'projects') {
     if (cur && cur.user_id !== userId) {
       const r = projectRight(userId, cur.id);
-      if (r < 2) return denied();
+      if (r < (rejected ? 3 : 2)) return denied();
       for (const c of cols) if (!(c === 'board' || c === 'updated_at' || (r >= 3 && ADMIN_COLS.has(c)))) row[c] = cur[c];
     }
     // Madre: si mette dentro un progetto dove si scrive, senza giri e al massimo a 5 livelli.
     if (row.parent_id && row.parent_id !== cur?.parent_id) {
       const chain = ancestors(row.parent_id);
       const depth = chain.length + 1 + Math.max(0, ...descendants(row.id).map((d) => ancestors(d).indexOf(row.id)));
-      if (projectRight(userId, row.parent_id) < 2 || chain.includes(row.id) || depth > MAX_DEPTH) row.parent_id = cur ? cur.parent_id : null;
+      if (projectRight(userId, row.parent_id) < 2 || chain.includes(row.id) || depth > MAX_DEPTH) {
+        if (rejected) return denied();
+        row.parent_id = cur?.parent_id || null;
+      }
     }
     if (cur && !same(cur.parent_id, row.parent_id)) reparent = audiencesOf([row.id]);
   } else if (cur) {
     const mine = cur.user_id === userId;
     const r = cur.project_id ? projectRight(userId, cur.project_id) : 0;
     // Il mio task in un progetto che non vedo più resta mio; in sola lettura no.
-    if (!mine && !r) return false;
+    if (!mine && !r) return denied(false);
     if (mine ? r === 1 : r < 2) return denied();
     // Non lo si sposta in un progetto dove non si scrive, o che il proprietario non vede.
     if (row.project_id !== cur.project_id && row.project_id
-      && (projectRight(userId, row.project_id) < 2 || (!mine && !projectAudience(row.project_id).includes(cur.user_id)))) row.project_id = cur.project_id;
-  } else if (row.project_id && projectRight(userId, row.project_id) < 2) row.project_id = null;
+      && (projectRight(userId, row.project_id) < 2 || (!mine && !projectAudience(row.project_id).includes(cur.user_id)))) {
+      if (rejected) return denied();
+      row.project_id = cur.project_id;
+    }
+  } else if (row.project_id && projectRight(userId, row.project_id) < 2) {
+    // Durante il ripristino non spostare di nascosto un elemento rimasto senza permessi.
+    if (rejected) return denied();
+    row.project_id = null;
+  }
   // Si assegna solo a chi vede il progetto.
   if (table === 'tasks') {
     const who = new Set(projectAudience(row.project_id));
@@ -983,17 +997,17 @@ function activityFor(userId, { before = null, limit = 200, kind = null, item = n
 const purgeActivity = (now = Date.now()) => db.prepare('DELETE FROM activity_log WHERE at < ?').run(now - 366 * 86400000).changes;
 
 const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clean({ ...x._base, id: x.id }) : null);
-const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = [], notices = []) => {
+const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = [], notices = [], rejected = null) => {
   let applied = 0;
-  for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts)) applied++;
-  for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts)) applied++;
-  for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts)) applied++;
-  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices)) applied++;
+  for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts, null, rejected)) applied++;
+  for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, rejected)) applied++;
+  for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++;
+  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices, rejected)) applied++;
   return applied;
 });
-function applyChanges(userId, changes, conflicts = [], notices = [], from = null) {
+function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null) {
   source = from;
-  try { return applyChangesTx(userId, changes, conflicts, notices); } finally { source = null; }
+  try { return applyChangesTx(userId, changes, conflicts, notices, rejected); } finally { source = null; }
 }
 
 // ── Storico delle modifiche ──────────────────────────────────
@@ -1448,13 +1462,29 @@ const liveEventsWithReminders = () => db.prepare(`SELECT * FROM events WHERE del
 const ATTACH_DIR = path.join(path.dirname(DB_PATH), 'attachments');
 fs.mkdirSync(ATTACH_DIR, { recursive: true });
 const attachPath = (id) => path.join(ATTACH_DIR, id);
-function addAttachment(userId, taskId, { name, mime, data }) {
-  const id = crypto.randomUUID();
-  fs.writeFileSync(attachPath(id), data);
-  const row = { id, user_id: userId, task_id: taskId, name: str(name, 200) || 'file', mime: str(mime, 120) || 'application/octet-stream', size: data.length, created_at: Date.now() };
-  db.prepare('INSERT INTO attachments (id, user_id, task_id, name, mime, size, created_at) VALUES (@id, @user_id, @task_id, @name, @mime, @size, @created_at)').run(row);
-  return stripUser(row);
+function attachmentFilePresent(a) {
+  const stat = fs.statSync(attachPath(a.id), { throwIfNoEntry: false });
+  return !!stat?.isFile() && stat.size === a.size;
 }
+
+function writeAttachmentFile(id, data) {
+  const file = attachPath(id);
+  const tmp = attachPath(`.${id}.${crypto.randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+// id e at: solo dal ripristino di una copia, che conserva quelli originali.
+const addAttachment = db.transaction((userId, taskId, { name, mime, data, id = crypto.randomUUID(), at = Date.now() }) => {
+  const row = { id, user_id: userId, task_id: taskId, name: str(name, 200) || 'file', mime: str(mime, 120) || 'application/octet-stream', size: data.length, created_at: at };
+  db.prepare('INSERT INTO attachments (id, user_id, task_id, name, mime, size, created_at) VALUES (@id, @user_id, @task_id, @name, @mime, @size, @created_at)').run(row);
+  writeAttachmentFile(id, data);
+  return stripUser(row);
+});
 const listAttachments = (taskId) => db.prepare('SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at').all(taskId).map(stripUser);
 const getAttachment = (id) => db.prepare('SELECT * FROM attachments WHERE id = ?').get(String(id)) || null;
 function deleteAttachment(id) {
@@ -1544,7 +1574,7 @@ const deletePushSub = (endpoint, userId = null) => userId == null
   : db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').run(endpoint, userId);
 
 module.exports = {
-  raw: db, getSetting, setSetting,
+  raw: db, MINE_OR_SHARED, isId, personOf, getSetting, setSetting,
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, updateUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
@@ -1558,5 +1588,5 @@ module.exports = {
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
   listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
-  deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
+  deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath, attachmentFilePresent, writeAttachmentFile,
 };

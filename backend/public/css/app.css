@@ -867,6 +867,11 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .nextAlarm{ display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 14px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-raised); color: var(--text-secondary); font-size: 14px; text-align: left; }
 .nextAlarm svg.i{ width: 18px; height: 18px; color: var(--warn); flex: none; }
 .nextAlarm b{ font-variant-numeric: var(--auror-num); color: var(--text); }
+/* Invito a fare una copia dei dati, in cima a Oggi */
+.copyCard{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 14px; padding: 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-raised); }
+.copyCard .txt{ display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0; }
+.copyCard small{ color: var(--text-muted); font-size: 13px; line-height: 1.45; }
+.copyCard .btns{ margin-left: auto; }
 .alRow{ display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-soft); }
 .alOpen{ flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; border: 0; background: transparent; padding: 0; text-align: left; color: var(--text); }
 .alTime{ font-size: 34px; line-height: 1; font-variant-numeric: var(--auror-num); }

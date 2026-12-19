@@ -103,11 +103,11 @@
     const timer = setTimeout(() => ctrl.abort(), opts.body ? 600000 : 120000);
     let res;
     try {
-      res = await fetch(s.url + path, { method: opts.method || 'GET', headers, body: opts.body, credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal });
+      res = await fetch(s.url + path, { method: opts.method || 'GET', headers, body: opts.body, cache: opts.cache, credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal });
     } catch (e) {
       throw e.name === 'AbortError' ? new Error('Il server non risponde') : e;
     } finally { clearTimeout(timer); }
-    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `Errore ${res.status}`); }
+    if (!res.ok) { const j = await res.json().catch(() => ({})); throw Object.assign(new Error(j.error || `Errore ${res.status}`), { status: res.status }); }
     return res;
   }
 
@@ -129,15 +129,15 @@
   const children = (id) => tasks().filter((t) => t.parent_id === id).sort((a, b) => a.position - b.position);
 
   // ── Scrittura ───────────────────────────────────────────────
-  function touch(kind, row) {
+  function touch(kind, row, flush = true) {
     const prev = data[kind][row.id];
     // Prima modifica dopo l'ultimo sync: si ricorda com'era, per l'unione sul server.
     if (!data.dirty[kind][row.id]) data.base[kind][row.id] = prev ? { ...prev } : null;
     row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
-    if (!hasServer()) logLocal(kind, prev, row);
+    if (!hasServer()) logLocal(kind, prev, row, flush);
     data[kind][row.id] = row;
     data.dirty[kind][row.id] = 1;
-    changed();
+    if (flush) changed();
     return row;
   }
   // ── Registro delle attività senza server ────────────────────
@@ -150,14 +150,14 @@
     return localLog;
   }
   let logQueued = false;
-  function logLocal(kind, prev, row) {
+  function logLocal(kind, prev, row, flush) {
     const A = window.RaptorActivity;
     const d = A && A.diff(kind, prev, row);
     if (!d) return;
     const log = readLog();
     log.push({ id: (log.length ? log[log.length - 1].id : 0) + 1, at: Date.now(), ...d, source: isApp ? 'telefono' : 'browser' });
     if (log.length > 3000) log.splice(0, log.length - 3000);
-    if (logQueued) return;
+    if (!flush || logQueued) return;
     logQueued = true;
     queueMicrotask(() => { logQueued = false; try { localStorage.setItem(LOG_KEY, JSON.stringify(localLog)); } catch (e) { console.warn('activity', e); } });
   }
@@ -324,13 +324,13 @@
   }
   // ── Preferenze dei progetti ─────────────────────────────────
   const prefs = () => data.prefs;
-  function setPrefs(fn) {
+  function setPrefs(fn, flush = true) {
     const p = cleanPrefs(data.prefs);
     fn(p);
     p.updated_at = Math.max(Date.now(), (data.prefs.updated_at || 0) + 1);
     data.prefs = p;
     data.prefsDirty = 1;
-    changed();
+    if (flush) changed();
   }
   function deleteProject(id) {
     const p = data.projects[id];
@@ -391,7 +391,82 @@
   }
   function emit() { for (const fn of listeners) try { fn(); } catch (e) { console.error(e); } }
 
+  // ── Copia e ripristino (backup.js) ──────────────────────────
+  function putBackupLocal(local) {
+    const written = [];
+    try {
+      for (const [key, value] of Object.entries(local)) {
+        const old = localStorage.getItem(key);
+        if (value === old) continue;
+        localStorage.setItem(key, value);
+        written.push([key, old]);
+      }
+    } catch (error) {
+      // In ordine inverso si torna a occupare lo spazio di prima.
+      for (const [key, old] of written.reverse()) {
+        if (old === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, old);
+      }
+      throw new Error('Su questo dispositivo non c\'è abbastanza spazio per tutta la copia', { cause: error });
+    }
+  }
+
+  // Righe già pronte, come le ha preparate il ripristino: niente regole di
+  // saveTask, che sposterebbero date e sottotask. Torna quando sono al sicuro
+  // (sul server, se c'è).
+  async function putRows(rows, { prefs, local } = {}) {
+    const connected = hasServer();
+    const before = data, log = connected ? null : readLog();
+    if (connected) {
+      // L'indicazione per gli avvisi resta finché la coda non è partita.
+      data.restoring = 1;
+    } else {
+      const copyKinds = (from) => Object.fromEntries(KINDS.map((k) => [k, { ...from[k] }]));
+      data = { ...before, ...copyKinds(before), dirty: copyKinds(before.dirty), base: copyKinds(before.base) };
+      localLog = [...log];
+    }
+
+    try {
+      for (const kind of KINDS) for (const row of rows[kind] || []) touch(kind, { ...row }, connected);
+      if (prefs) setPrefs((p) => Object.assign(p, cleanPrefs(prefs)), connected);
+      if (connected) return syncAll();
+
+      const values = { ...local };
+      if (data.prefs !== before.prefs || KINDS.some((k) => rows[k]?.length)) values[KEY] = JSON.stringify(data);
+      if (localLog[localLog.length - 1]?.id !== log[log.length - 1]?.id) values[LOG_KEY] = JSON.stringify(localLog);
+      putBackupLocal(values);
+      if (KEY in values) storageFull = false;
+    } catch (error) {
+      if (connected) throw error;
+      data = before;
+      localLog = log;
+      throw new Error('Su questo dispositivo non c\'è abbastanza spazio per tutta la copia: non è stato cambiato nulla. Collega un server e riprova', { cause: error });
+    }
+    emit();
+    scheduleNative();
+  }
+  // Manda tutto quello che manca e riprende il resto; se non ci riesce, errore.
+  async function syncAll() {
+    if (!hasServer()) return;
+    const rejected = [];
+    do {
+      const batch = await sync();
+      if (status.error) throw new Error(status.error);
+      if (batch) rejected.push(...batch);
+    } while (data.prefsDirty || KINDS.some((k) => Object.keys(data.dirty[k]).length));
+    return rejected;
+  }
+
   // ── Sincronizzazione ────────────────────────────────────────
+  // Più righe di così non partono in una richiesta sola: il server ha un
+  // limite di dimensione e di numero. Le altre partono subito dopo.
+  const MAX_SEND = 4e6;
+  const MAX_ROWS = { projects: 5000, tasks: 10000, events: 10000, alarms: 500 };
+  function projectDepth(id) {
+    let depth = 0;
+    for (let p = project(id); p?.parent_id && depth < 5; p = project(p.parent_id)) depth++;
+    return depth;
+  }
   async function sync() {
     if (!hasServer()) return;
     if (syncing) return syncing;
@@ -400,22 +475,43 @@
       const body = { since: data.since || 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) };
       const prefsSent = data.prefsDirty ? data.prefs.updated_at : null;
       if (prefsSent) body.prefs = data.prefs;
-      for (const kind of KINDS) {
-        for (const id of Object.keys(data.dirty[kind])) {
+      if (data.restoring) body.restore = 1;
+      let size = 0, more = false;
+      // Prima i progetti, in ordine di profondità. Gli eventi sono elaborati
+      // dal server prima dei progetti della stessa richiesta.
+      for (const kind of ['projects', ...KINDS.filter((k) => k !== 'projects')]) {
+        const ids = Object.keys(data.dirty[kind]);
+        if (kind !== 'projects' && body.projects.length) { more ||= ids.length > 0; continue; }
+        if (kind === 'projects') ids.sort((a, b) => projectDepth(a) - projectDepth(b));
+        for (const id of ids) {
           const row = data[kind][id];
           if (!row) { delete data.dirty[kind][id]; continue; }
-          const base = data.base[kind][id];
-          body[kind].push(base ? { ...row, _base: base } : row);
+          const base = data.base[kind][id], out = base ? { ...row, _base: base } : row;
+          const entrySize = JSON.stringify(out).length + 1;
+          if ((size && size + entrySize > MAX_SEND) || body[kind].length >= MAX_ROWS[kind]) { more = true; break; }
+          size += entrySize;
+          body[kind].push(out);
           sent[kind][id] = row.updated_at;
         }
       }
       try {
         const res = await api('/api/sync', { body });
+        for (const { kind, id } of res.rejected || []) {
+          if (!(id in sent[kind]) || data[kind][id]?.updated_at !== sent[kind][id]) continue;
+          const before = data.base[kind][id];
+          if (before) data[kind][id] = before;
+          else delete data[kind][id];
+          delete data.dirty[kind][id];
+          delete data.base[kind][id];
+        }
         for (const kind of KINDS) {
           // Inviato e non più modificato nel frattempo: non è più "sporco"
           for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) { delete data.dirty[kind][id]; delete data.base[kind][id]; }
           for (const row of res[kind] || []) {
             const local = data[kind][row.id];
+            // Cambiata qui e non ancora partita: andrà con la sua base, e le
+            // due modifiche le unisce il server.
+            if (local && data.dirty[kind][row.id] && data.base[kind][row.id] && !(row.id in sent[kind])) continue;
             if (local && data.dirty[kind][row.id] && local.updated_at > row.updated_at) continue;
             data[kind][row.id] = row;
           }
@@ -430,11 +526,14 @@
         if (prefsSent && data.prefs.updated_at === prefsSent) data.prefsDirty = 0;
         if (res.prefs && !data.prefsDirty && (res.prefs.updated_at || 0) >= (data.prefs.updated_at || 0)) data.prefs = cleanPrefs(res.prefs);
         data.lastSync = Date.now();
+        if (data.restoring && !KINDS.some((k) => Object.keys(data.dirty[k]).length)) delete data.restoring;
         dropOldTombstones();
         status = { ...status, lastSync: data.lastSync, error: null, online: true };
         persist();
         emit();
         scheduleNative();
+        if (more) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 0); }
+        return res.rejected;
       } catch (e) {
         status = { ...status, error: e.message, online: navigator.onLine };
         emit();
@@ -578,7 +677,7 @@
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
     tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
     allTasks, allProjects, archivedProjects, trashedProjects, family, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
-    prefs, setPrefs,
+    prefs, setPrefs, snapshot: () => data, putRows, putBackupLocal, syncAll,
     takeNativeActions, scheduleNative, activity,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },

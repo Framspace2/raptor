@@ -77,6 +77,7 @@ Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser,
   <tr><td>📱 <b>App Android offline</b></td><td>Funziona anche senza rete e senza server: i task stanno sul telefono e i promemoria partono dal telefono. Se colleghi il server si sincronizzano con il browser e gli altri dispositivi.</td></tr>
   <tr><td>🔐 <b>Accesso</b></td><td>Account locali e SSO con qualsiasi provider OIDC (Keycloak, Authentik, Entra ID, Google…), senza installarne uno.</td></tr>
   <tr><td>📈 <b>Statistiche e log</b></td><td>Per l'amministratore, Impostazioni › Statistiche e log: chi usa Raptor e quanto (giorni, richieste da browser e app, task creati e fatti, commenti), tempi di risposta, errori, stato del server ogni 5 minuti (CPU, memoria, attese, richieste al minuto) e il log del server. Dice anche se la configurazione attuale basta o va potenziata. Tutto si scarica in un .zip di CSV per Excel, anche anonimizzato. Solo conteggi e tempi, mai il contenuto delle richieste né gli indirizzi IP.</td></tr>
+  <tr><td>📦 <b>Copia dei tuoi dati</b></td><td>Impostazioni › Esporta i miei dati: un file .zip con task, progetti, eventi, sveglie, commenti e allegati, anche nell'app senza server. Si ripristina dallo stesso file, vedendo prima cosa cambia e senza doppioni.</td></tr>
   <tr><td>💾 <b>Backup ogni notte</b></td><td>Copia verificata del database e degli allegati in <code>./backups</code>; il ripristino è spiegato nella <a href="#-la-guida">guida</a>.</td></tr>
 </table>
 
