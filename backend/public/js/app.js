@@ -4370,7 +4370,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         } else out('Esportazione annullata: nessun file salvato.');
       } catch (err) {
         out(err.status === 404 ? 'Il server è di una versione precedente e non sa dare commenti e allegati.' : err.message, true);
-        if (srv && $('#expLess', body)) $('#expLess', body).hidden = false;
+        // 409: il server è più nuovo di quest'app, e una copia ridotta perderebbe dei dati.
+        if (srv && err.status !== 409 && $('#expLess', body)) $('#expLess', body).hidden = false;
       }
       copyBusy = false;
       for (const x of $$('[data-exp]', body)) x.disabled = false;

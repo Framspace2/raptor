@@ -848,7 +848,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     rejected?.push({ kind: table, id: row.id });
     return false;
   };
-  let reparent = null;
+  let reparent = null, resend = false;
   if (table === 'alarms') {
     if (cur && cur.user_id !== userId) return denied(false);
   } else if (table === 'projects') {
@@ -864,6 +864,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
       if (projectRight(userId, row.parent_id) < 2 || chain.includes(row.id) || depth > MAX_DEPTH) {
         if (rejected) return denied();
         row.parent_id = cur?.parent_id || null;
+        resend = true; // chi l'ha spostato deve sapere che è rimasto dov'era
       }
     }
     if (cur && !same(cur.parent_id, row.parent_id)) reparent = audiencesOf([row.id]);
@@ -897,9 +898,9 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     // Nulla da cambiare e il client ha già la stessa riga: niente scrittura.
     // Se invece il client ha una versione diversa, si riscrive con un rev
     // nuovo così gli torna indietro quella giusta.
-    if (cols.every((c) => c === 'updated_at' || (same(m[c], cur[c]) && same(row[c], cur[c])))) return false;
+    if (!resend && cols.every((c) => c === 'updated_at' || (same(m[c], cur[c]) && same(row[c], cur[c])))) return false;
     Object.assign(row, m);
-  } else if (cur && cur.updated_at >= row.updated_at) return false;
+  } else if (cur && cur.updated_at >= row.updated_at) { if (resend) bump(table, cur.id); return false; }
   // Progetto eliminato: chi lo vedeva (anche attraverso una madre) deve
   // riceverlo come eliminato, e quello che c'era dentro non deve restare
   // appeso a un progetto che non c'è più (vedi dropProject).

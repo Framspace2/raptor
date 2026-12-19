@@ -613,6 +613,42 @@ test('il sync divide anche i progetti, prima di task ed eventi che li usano', as
   assert.equal(Object.keys(S.snapshot().dirty.projects).length, 0);
 });
 
+test('i progetti eliminati partono per ultimi: un server nuovo elimina i task che vi trova ancora', async (t) => {
+  const real = globalThis.fetch, sent = [];
+  globalThis.fetch = (url, opts) => { if (String(url).endsWith('/api/sync')) sent.push(JSON.parse(opts.body)); return real(url, opts); };
+  t.after(() => { globalThis.fetch = real; });
+  const uid = user('eliminati-ultimi'), S = device(uid);
+  const p = S.saveProject({ name: 'Da eliminare' }), task = S.saveTask({ title: 'Resta', project_id: p.id });
+  await S.syncAll();
+  sent.length = 0;
+  S.saveProject({ name: 'Nuovo' });
+  S.deleteProject(p.id);
+  await S.syncAll();
+  const at = (kind, id) => sent.findIndex((b) => b[kind].some((x) => x.id === id));
+  assert.ok(at('tasks', task.id) >= 0 && at('tasks', task.id) < at('projects', p.id), JSON.stringify(sent.map((b) => [b.projects.length, b.tasks.length])));
+  assert.equal(db.getTask(uid, task.id).project_id, null);
+  // Spostato altrove e progetto eliminato, tutto in coda: il task resta dove è stato messo.
+  const da = S.saveProject({ name: 'Da' }), a = S.saveProject({ name: 'A' }), x = S.saveTask({ title: 'Spostato', project_id: da.id });
+  await S.syncAll();
+  S.saveTask({ id: x.id, project_id: a.id });
+  S.deleteProject(da.id);
+  await S.syncAll();
+  assert.equal(db.getTask(uid, x.id).project_id, a.id);
+});
+
+test('spostamento rifiutato perché troppo profondo: il dispositivo riceve la madre giusta', async () => {
+  const uid = user('troppo-profondo'), S = device(uid);
+  const a = [S.saveProject({ name: 'A' })];
+  for (let i = 1; i < 4; i++) a.push(S.saveProject({ name: `A${i}`, parent_id: a[i - 1].id }));
+  const m = S.saveProject({ name: 'M' }), m2 = S.saveProject({ name: 'M2', parent_id: m.id });
+  await S.syncAll();
+  S.saveProject({ id: a[3].id, deleted: 1 });
+  S.saveProject({ id: a[0].id, parent_id: m2.id });
+  await S.syncAll();
+  await S.syncAll();
+  assert.equal(S.project(a[0].id).parent_id, db.raw.prepare('SELECT parent_id FROM projects WHERE id = ?').get(a[0].id).parent_id);
+});
+
 test('offline il rollback comprende preferenze, ricerche, luoghi e registro', async () => {
   const source = device();
   const p = source.saveProject({ name: 'Preferito' });

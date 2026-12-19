@@ -479,8 +479,11 @@
       let size = 0, more = false;
       // Prima i progetti, in ordine di profondità. Gli eventi sono elaborati
       // dal server prima dei progetti della stessa richiesta.
-      for (const kind of ['projects', ...KINDS.filter((k) => k !== 'projects')]) {
-        const ids = Object.keys(data.dirty[kind]);
+      // I progetti eliminati per ultimi, in una richiesta a parte: il server tocca
+      // i task che vi trova ancora, e quelli spostati altrove devono essere già arrivati.
+      for (const [kind, gone] of [...['projects', ...KINDS.filter((k) => k !== 'projects')].map((k) => [k, false]), ['projects', true]]) {
+        const ids = Object.keys(data.dirty[kind]).filter((id) => kind !== 'projects' || !!data.projects[id]?.deleted === gone);
+        if (gone && (more || size)) { more ||= ids.length > 0; break; }
         if (kind !== 'projects' && body.projects.length) { more ||= ids.length > 0; continue; }
         if (kind === 'projects') ids.sort((a, b) => projectDepth(a) - projectDepth(b));
         for (const id of ids) {
