@@ -1541,3 +1541,13 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
   .top .hRow > h1, html.app .top .hRow > .hLeft{ min-width: min-content; }
   .hRow > h1 + *, html.app .hRow > .hLeft + *, .top .hRow .seg.mini{ margin-left: auto; }
 }
+
+:is(#settingsDot, #navDot).updateDot { width: 10px; height: 10px; background: #f5a000; box-shadow: 0 0 0 2px var(--bg); }
+.updateBanner { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; text-align: left; color: inherit; background: color-mix(in srgb, #f5a000 14%, var(--bg)); border: 1px solid color-mix(in srgb, #f5a000 50%, var(--border-soft)); border-radius: 14px; }
+.updateBanner[hidden] { display: none; }
+.updateBanner .txt { flex: 1; }
+.updateBanner small { display: block; margin-top: 3px; }
+.updateBannerIcon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: #111827; background: #f5a000; }
+.updateBanner:not(.hasUpdate) { background: transparent; border-color: var(--border-soft); }
+.updateBanner:not(.hasUpdate) .updateBannerIcon { background: transparent; color: inherit; }
+.updateBanner:not(.hasUpdate) .updateVersion { display: none; }

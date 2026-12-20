@@ -252,6 +252,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        Updater.dismissPrompt(this)
         if (current?.get() === this) current = null
         super.onDestroy()
     }
@@ -390,7 +391,16 @@ class Bridge(activity: MainActivity) {
     fun canUpdate(): Boolean = Updater.enabled
 
     @JavascriptInterface
-    fun checkUpdate() = ui { Updater.check(it, force = true) }
+    fun availableUpdateVersion(): String = Updater.availableVersion(ctx)
+
+    @JavascriptInterface
+    fun automaticUpdates(): Boolean = Updater.automatic(ctx)
+
+    @JavascriptInterface
+    fun setAutomaticUpdates(enabled: Boolean) = ui { Updater.setAutomatic(it, enabled) }
+
+    @JavascriptInterface
+    fun checkUpdate() = ui { Updater.check(it, openDetails = true) }
 
     @JavascriptInterface
     fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()

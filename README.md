@@ -144,7 +144,7 @@ La prima parte spiega l'uso (schede, scrittura veloce con `#progetto#sottoproget
 
 ## 📱 App Android
 
-Scarica `raptor.apk` dalle [release `android-v*`](https://github.com/ranzaWARE/raptor/releases?q=android-v&expanded=true) e installalo. Poi si aggiorna da solo: all'apertura controlla le release e installa la versione nuova (la prima volta Android chiede il permesso di installare app da Raptor).
+Scarica `raptor.apk` dalle [release `android-v*`](https://github.com/ranzaWARE/raptor/releases?q=android-v&expanded=true) e installalo. All'apertura controlla le release e, se trova una nuova versione, mostra le novità e ti permette di aggiornare o rimandare. Se rimandi, la versione resta disponibile in cima alle Impostazioni, da cui puoi anche disattivare il controllo automatico. La prima volta Android chiede il permesso di installare app da Raptor.
 L'app parte subito, senza server. Per sincronizzare: Impostazioni › Server, indirizzo e utente/password (con l'SSO: crea un codice dal browser in Impostazioni › Collega l'app Android e incollalo nell'app).
 
 Al primo promemoria l'app chiede il permesso per le notifiche; da Impostazioni si controllano anche sveglie esatte e sveglia a schermo intero.
