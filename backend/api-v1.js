@@ -96,6 +96,8 @@ module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
     const cur = find(req);
     if (!cur) return res.status(404).json({ error: 'Task non trovato' });
     if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
+    const pid = req.body?.parent_id;
+    if (pid && pid !== cur.parent_id && db.taskCycle(cur.id, String(pid))) return res.status(400).json({ error: 'Un task non può stare dentro un suo sottotask' });
     write(req, { ...cur, ...pick(req.body), id: cur.id, updated_at: Math.max(Date.now(), cur.updated_at + 1) }, cur);
     res.json({ task: task(find(req)) });
   });

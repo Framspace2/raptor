@@ -300,3 +300,62 @@ test('abbreviazioni, intervalli feriali, ordinali e ISO: casi limite (#19)', () 
   for (const t of ['gio-ven palestra', 'v1.2026-12-20', 'ticket 2026-12-20-01', '2026-13-40 bug', 'mar 2027', 'ogni primo dicembre', 'ogni primo del mese', 'il decimo anniversario', 'torta della pom', 'di pom']) c(t, null, null, 'none');
   assert.equal(parse('mese prossimo', { now: new Date(2027, 0, 31, 10) }).due_date, '2027-02-28');
 });
+
+// Punto A della spec #89: l'Aggiunta rapida colora le parole capite usando la
+// posizione dei token (start incluso, end escluso, sul testo così com'è).
+// Posizioni contate a mano sul testo, non ricalcolate col parser.
+const pos = (text, extra) => p(text, extra).tokens.map((t) => [t.kind, t.start, t.end, t.text]);
+
+test('token con posizione: la frase dell\'Aggiunta rapida', () => {
+  //            0         1         2         3
+  //            0123456789012345678901234567890123456
+  assert.deepStrictEqual(pos('domani alle 9 pagare affitto p1 #Cas'), [
+    ['date', 0, 6, 'domani'], ['time', 7, 13, 'alle 9'], ['priority', 29, 31, 'p1'], ['project', 32, 36, '#Cas'],
+  ]);
+});
+
+test('token con posizione: in mezzo, con spazi in testa e in coda', () => {
+  //            0         1         2
+  //            0123456789012345678901234567
+  assert.deepStrictEqual(pos('  chiamare Mario venerdì  '), [['date', 17, 24, 'venerdì']]);
+  assert.deepStrictEqual(pos('spesa *casa @Anna avvisami', { people: [{ id: 7, name: 'Anna' }] }), [
+    ['label', 6, 11, '*casa'], ['assign', 12, 17, '@Anna'], ['remind', 18, 26, 'avvisami'],
+  ]);
+  assert.deepStrictEqual(pos('palestra ogni lunedì !2'), [['repeat', 9, 20, 'ogni lunedì'], ['priority', 21, 23, '!2']]);
+});
+
+test('token con posizione: i connettori fanno parte della data', () => {
+  assert.deepStrictEqual(pos('consegna entro domani'), [['date', 9, 21, 'entro domani']]);
+  assert.deepStrictEqual(pos('cena domani sera'), [['date', 5, 16, 'domani sera']]);
+});
+
+test('token con posizione: un testo tenuto nel titolo non è un token', () => {
+  assert.deepStrictEqual(pos('domani spesa domani', { ignore: ['domani'] }), [['date', 13, 19, 'domani']]);
+  assert.deepStrictEqual(pos('comprare "domani" il libro'), []);
+});
+
+test('progetti ed etichette con punteggiatura: il testo che scrive il menu # ritrova quello vero', () => {
+  const pr = [{ id: 'p1', name: 'Casa (prova)' }, { id: 'p2', name: "L'orto" }];
+  assert.strictEqual(p('spesa #Casa_prova', { projects: pr }).project_id, 'p1');
+  assert.strictEqual(p('spesa #Casa_prova', { projects: pr }).project_name, 'Casa (prova)');
+  assert.strictEqual(p('spesa #Lorto', { projects: pr }).project_id, 'p2');
+  assert.deepStrictEqual(p('spesa *Casa_prova', { labels: ['Casa (prova)'] }).labels, ['Casa (prova)']);
+});
+
+test('progetti: il nome esatto vince su uno ridotto a lettere e cifre', () => {
+  const pr = [{ id: 'a', name: 'Casa (prova)' }, { id: 'b', name: 'Casa prova' }];
+  assert.strictEqual(p('spesa #Casa_prova', { projects: pr }).project_id, 'b');
+});
+
+test('etichette: i doppioni si contano sul nome risolto', () => {
+  assert.deepStrictEqual(p('x *ab *a-b', { labels: ['ab'] }).labels, ['ab']);
+  assert.deepStrictEqual(p('x *Casa_prova *casa-prova', { labels: ['Casa (prova)'] }).labels, ['Casa (prova)']);
+});
+
+test('lettere e cifre: la corrispondenza vale solo se è unica', () => {
+  const pr = [{ id: 'a', name: 'Casa (prova)' }, { id: 'b', name: 'Casa-prova' }];
+  const r = p('spesa #Casaprova', { projects: pr, newProjects: true });
+  assert.strictEqual(r.project_id, null);
+  assert.deepStrictEqual(r.project_missing, ['Casaprova']);
+  assert.deepStrictEqual(p('x *ab', { labels: ['a-b', 'a.b'] }).labels, ['ab']);
+});
