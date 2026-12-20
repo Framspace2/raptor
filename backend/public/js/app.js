@@ -4714,7 +4714,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (banner) {
       banner.classList.toggle('hasUpdate', !!version);
       $('b', banner).textContent = version ? 'Aggiornamento disponibile' : 'Controlla aggiornamenti';
-      $('.updateVersion', banner).textContent = version ? `Raptor ${version} è pronto da installare` : '';
+      $('.updateVersion', banner).textContent = version ? `Raptor ${version} è disponibile` : '';
     }
   }
   window.raptorUpdateStatus = updateStatus;
@@ -4966,7 +4966,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     localStorage.setItem('raptor.theme', v);
     const t = v === 'auto' ? (systemDark() ? 'dark' : 'light') : v;
     document.documentElement.dataset.theme = t;
-    S.native?.setTheme?.(t);
+    S.native?.setTheme?.(v);
   }
 
   async function loadDevices() {

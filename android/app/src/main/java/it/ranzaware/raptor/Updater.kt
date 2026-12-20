@@ -1,6 +1,5 @@
 package it.ranzaware.raptor
 
-import android.app.AlertDialog
 import android.app.Dialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -58,10 +57,17 @@ object Updater {
 
     /** All'apertura controlla le release. Il banner apre direttamente il dettaglio. */
     fun check(activity: MainActivity, openDetails: Boolean = false) {
-        if (!enabled || prompt != null || (!openDetails && !automatic(activity))) return
+        if (!enabled || prompt != null) return
         val p = prefs(activity)
+        val installVersion = p.getString("installVersion", null)
+        if (installVersion != null && newer(BuildConfig.VERSION_NAME, installVersion) >= 0) {
+            p.edit().remove("installAt").remove("installVersion").remove("availableVersion").apply()
+            release = null
+            activity.js("window.raptorUpdateStatus && window.raptorUpdateStatus()")
+        }
+        if (!openDetails && !automatic(activity)) return
         val now = System.currentTimeMillis()
-        if (running || now - p.getLong("installAt", 0) < WAIT_INSTALL) {
+        if (running || (!openDetails && now - p.getLong("installAt", 0) < WAIT_INSTALL)) {
             if (openDetails) toast(activity, "Aggiornamento in corso…")
             return
         }
@@ -95,23 +101,12 @@ object Updater {
     }
 
     private fun offerUpdate(activity: MainActivity, rel: Release) {
-        val postpone = {
-            prefs(activity).edit().putString("skipped", rel.version).apply()
-        }
-        val highlights = rel.notes.firstOrNull()?.text.orEmpty().lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotBlank() && !it.startsWith("#") }
-            .take(3)
-            .joinToString("\n") { if (it.startsWith("- ")) "• " + it.drop(2) else it }
-        val offer = AlertDialog.Builder(activity)
-            .setTitle("Aggiornamento disponibile")
-            .setMessage(listOf("È disponibile Raptor ${rel.version}.", highlights)
-                .filter { it.isNotBlank() }.joinToString("\n\n"))
-            .setCancelable(false)
-            .setNegativeButton("Più tardi") { _, _ -> postpone() }
-            .setNeutralButton("Vedi tutte") { _, _ -> showUpdate(activity, rel) }
-            .setPositiveButton("Aggiorna") { _, _ -> applyUpdate(activity, rel) }
-            .create()
+        val offer = UpdateOfferDialog(
+            activity, rel,
+            onLater = { prefs(activity).edit().putString("skipped", rel.version).apply() },
+            onDetails = { showUpdate(activity, rel) },
+            onUpdate = { applyUpdate(activity, rel) }
+        )
         showPrompt(activity, offer)
     }
 
@@ -263,7 +258,10 @@ object Updater {
             }
             val intent = Intent(ctx, UpdateReceiver::class.java).setAction(ACTION_STATUS).putExtra(EXTRA_VERSION, version)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            prefs(ctx).edit().putLong("installAt", System.currentTimeMillis()).apply()
+            prefs(ctx).edit()
+                .putLong("installAt", System.currentTimeMillis())
+                .putString("installVersion", version)
+                .apply()
             s.commit(PendingIntent.getBroadcast(ctx, id, intent, flags).intentSender)
         }
     }
@@ -276,17 +274,17 @@ object Updater {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try { ctx.startActivity(confirm) } catch (e: Exception) {
                     // Il dettaglio resta disponibile nelle impostazioni se Android blocca la conferma.
-                    prefs(ctx).edit().putLong("installAt", 0).apply()
+                    prefs(ctx).edit().remove("installAt").remove("installVersion").apply()
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
             PackageInstaller.STATUS_FAILURE_ABORTED ->
-                prefs(ctx).edit().putLong("installAt", 0).apply()
+                prefs(ctx).edit().remove("installAt").remove("installVersion").apply()
             else -> {
                 Log.w("Raptor", "aggiornamento: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
                 // Firma diversa o file rovinato: si scarica di nuovo al prossimo controllo.
                 dir(ctx).listFiles()?.forEach { it.delete() }
-                prefs(ctx).edit().putLong("installAt", 0).apply()
+                prefs(ctx).edit().remove("installAt").remove("installVersion").apply()
                 Toast.makeText(ctx, "Installazione dell’aggiornamento non riuscita", Toast.LENGTH_LONG).show()
             }
         }

@@ -309,8 +309,17 @@ class MainActivity : ComponentActivity() {
         if (v.hasVibrator()) v.vibrate(VibrationEffect.createOneShot(ms.coerceIn(1L, 200L), VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
+    private fun appearance() = getSharedPreferences("appearance", MODE_PRIVATE)
+
+    internal fun updateDarkTheme(): Boolean = when (appearance().getString("theme", null)) {
+        "dark" -> true
+        "light", "eink" -> false
+        else -> isNight()
+    }
+
     fun applyTheme(theme: String) {
-        val dark = theme == "dark"
+        appearance().edit().putString("theme", theme).apply()
+        val dark = updateDarkTheme()
         window.decorView.setBackgroundColor(Color.parseColor(if (dark) "#15191F" else "#F3F5F7"))
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark
