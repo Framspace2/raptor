@@ -14,7 +14,9 @@ button{ cursor: pointer; }
 svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ── Struttura ─────────────────────────────────────────── */
-.app{ height: 100%; display: flex; flex-direction: column; }
+/* Il contenitore si scrive sempre div.app e l'app Android html.app, mai .app
+   da solo (#90, regole in T5 #43). */
+div.app{ height: 100%; display: flex; flex-direction: column; }
 .top{ flex: none; position: relative; padding: calc(12px + env(safe-area-inset-top)) 20px 16px; background-color: var(--surface-raised);
   background-image: radial-gradient(120% 100% at 100% 0%, var(--accent-soft), transparent 60%); border-bottom: 1px solid var(--border-soft); }
 .top > *{ max-width: 760px; margin-left: auto; margin-right: auto; }
@@ -29,6 +31,7 @@ svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; 
 .iconBtn .dot{ position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .search{ display: none; margin-top: 10px; }
 .search.on{ display: block; }
+.searchClose{ display: none; }
 .search input{ width: 100%; min-height: 44px; border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); padding: 0 14px; }
 
 .hRow{ display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
@@ -209,6 +212,8 @@ body.selecting .fab{ display: none; }
 .tabs [aria-current="page"]{ color: var(--text); }
 .tabs [aria-current="page"] .bar{ background: var(--accent); }
 .tabs [aria-current="page"] .lbl{ font-weight: 700; }
+/* Naviga è solo dell'app sotto i 1280px (#92): fuori resta Progetti. */
+.tabs [data-tab="naviga"]{ display: none; }
 
 /* ── L'ingresso di Raptor ──────────────────────────────── */
 .intro{ position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; align-items: center; justify-content: center; padding-bottom: 60px; cursor: pointer;
@@ -486,6 +491,9 @@ button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
 .composer{ padding: 0 6px 0 4px; gap: 4px; }
 .composer:focus-within{ border-color: var(--accent); box-shadow: var(--shadow-md), var(--focus-ring); }
 .qInput{ flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; font-size: 16px; padding: 0 10px; outline: none; }
+/* Il campo e il suo specchio (le parole capite colorate, solo nell'Aggiunta rapida dell'app, #96). */
+.qCampo{ position: relative; flex: 1; min-width: 0; height: 100%; display: flex; }
+.qSpecchio{ display: none; }
 .qInput::placeholder{ color: var(--text-muted); }
 .qBtn{ width: 38px; height: 42px; flex: none; border: 0; border-radius: 9px; background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; padding: 0; }
 @media (hover: hover){ .qBtn:hover{ background: var(--state-bg); color: var(--state-text); } }
@@ -699,17 +707,17 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .rail, .calPane, .dsHeaderRail{ display: none; }
 @media (min-width: 1280px){
   :root{ --railW: clamp(200px, 15vw, 240px); --midW: clamp(430px, 33vw, 600px); --calW: calc(100vw - var(--railW) - var(--midW)); }
-  .app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "head head head" "rail top cal" "rail main cal" "rail dock cal"; }
+  div.app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "head head head" "rail top cal" "rail main cal" "rail dock cal"; }
   /* Kanban/Gantt a tutta larghezza: due colonne sole, così la card arriva
      allo stesso bordo destro dell'header (una terza colonna da 0 lasciava
      comunque lo spazio tra le colonne). */
-  body.wideBoard .app{ grid-template-columns: var(--railW) minmax(0, 1fr); grid-template-areas: "head head" "rail top" "rail main" "rail dock"; }
+  body.wideBoard div.app{ grid-template-columns: var(--railW) minmax(0, 1fr); grid-template-areas: "head head" "rail top" "rail main" "rail dock"; }
   body.wideBoard .top > *{ max-width: none; }
   body.wideBoard .calPane{ display: none; }
   /* Il titolo della pagina è nella barra: sopra l'elenco resta solo quello
      che serve (cerca, la settimana di Prossimi). Elenco e calendario sono
      card di AUROR sul fondo. */
-  .app{ column-gap: 10px; padding: 0 10px 0 0; }
+  div.app{ column-gap: 10px; padding: 0 10px 0 0; }
   .top{ grid-area: top; background: none; border: 0; padding: 0; }
   /* Vista nella barra in alto, persone e «Corsie» nella barra della board. */
   .top .topRow, .top h1, .top .peopleBtn, #headMain .hRow2{ display: none; }
@@ -1198,3 +1206,330 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .pAct.danger, .pAct.danger svg.i{ color: var(--danger); }
 .pAct small{ font-size: 13px; color: var(--text-muted); }
 [data-theme="dark"] :is(.ctx button.danger:not(:focus), .pAct.danger, .delOpt.danger:not(:hover)) :is(span, b, svg.i), [data-theme="dark"] .ctx button.danger:not(:focus){ color: #f87171; }
+/* Gesto dei fogli nell'app (#91): la maniglia si prende con un dito (zona di
+   tocco più grande del disegno) e il foglio lasciato a metà torna al suo posto. */
+@media (max-width: 1279px){
+  html.app dialog.sheet{ transition: transform .2s ease; overscroll-behavior-y: contain; }
+  html.app dialog.sheet .grab{ position: relative; }
+  /* Zona di tocco: la maniglia è 40×5 px; 10 px sopra e 12 sotto (fino alla riga del titolo) e 60 px per lato la portano a circa 160×27 px: resta sotto i 48 px in altezza per non invadere il titolo. */
+  html.app dialog.sheet .grab::before{ content: ''; position: absolute; inset: -10px -60px -12px; }
+}
+
+/* Spiegazioni dietro «?» nell'app (#99): pulsante ? accanto al titolo, foglio dal basso. */
+.spiegBtn{ display:none; }
+@media (max-width: 1279px){
+  html.app .hint.spieg{ display:none; }
+  html.app .spiegBtn{ display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; border:1px solid var(--border); border-radius:50%; background:var(--surface-raised); color:var(--text-secondary); font-size:14px; font-weight:700; line-height:1; margin-left:6px; flex:none; }
+  @media (hover:hover){ html.app .spiegBtn:hover{ background:var(--state-bg); color:var(--state-text); border-color:var(--state-bg); } }
+  /* Descrizioni brevi nelle Impostazioni: una riga, troncata */
+  html.app .setRow .txt{ min-width:0; }
+  html.app .setRow .txt small{ display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* Il «?» accanto a #sideSheetTitle sta nella riga flex .sheetHead fra titolo e X */
+  html.app .sheetHead .spiegBtn{ margin: 0 4px; }
+}
+
+/* Impostazioni come pagina nell'app (#92): a tutto schermo, senza maniglia né
+   sfondo scuro, con ‹ al posto della X. Fuori dalla pagina il ‹ non si vede. */
+#sideSheet:not(.pagina) [data-side-back]{ display: none; }
+@media (max-width: 1279px){
+  html.app #sideSheet.pagina{ inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border-radius: 0; box-shadow: none; transition: none; }
+  html.app #sideSheet.pagina::backdrop{ background: transparent; }
+  html.app #sideSheet.pagina .grab, html.app #sideSheet.pagina [data-side-close]{ display: none; }
+  html.app #sideSheet.pagina .sheetIn{ padding-top: calc(12px + env(safe-area-inset-top)); }
+  html.app #sideSheet.pagina .sheetHead{ justify-content: flex-start; }
+  html.app #sideSheet.pagina [data-side-back]{ margin-left: -8px; }
+  html.app #sideSheet.pagina #sideSheetTitle:focus-visible{ box-shadow: none; }
+  html.app .pill.ok{ background: color-mix(in srgb, var(--success) 16%, transparent); border: 1px solid color-mix(in srgb, var(--success) 38%, transparent); color: var(--success); font-weight: 600; }
+}
+
+/* Barra e pagina Naviga nell'app (#92, T6 #44): Progetti esce dalla barra e
+   va in «I miei progetti»; le voci sono righe in riquadri come le schede. */
+@media (max-width: 1279px){
+  html.app .tabs [data-tab="progetti"]{ display: none; }
+  html.app .tabs [data-tab="naviga"]{ display: flex; }
+  /* Nell'app la prima riga .topRow sparisce (compresi ingranaggio e Barra comandi): ricerca e azioni stanno in .hRow, come in Todoist. */
+  html.app .topRow{ display: none; }
+  html.app .search.on{ margin-top: 0; margin-bottom: 8px; }
+  html.app .searchRow{ display: flex; align-items: center; gap: 8px; }
+  html.app .searchRow input{ flex: 1; min-width: 0; }
+  html.app .searchClose{ display: inline-flex; flex: none; }
+  html.app .tabs [data-tab="naviga"]{ position: relative; }
+  html.app .tabs .dot{ position: absolute; top: 10px; left: calc(50% + 24px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  html.app .navPage{ gap: 14px; }
+  html.app .navPage section > .projAdd{ margin-top: 8px; }
+  html.app .navGroup{ display: flex; flex-direction: column; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-raised); overflow: hidden; }
+  html.app .navGroup .hint{ margin: 0; padding: 12px 14px; }
+  html.app .navItem{ display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px 0 calc(14px + var(--d, 0) * 18px); border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 16px; text-align: left; }
+  html.app .navItem:first-child{ border-top: 0; }
+  html.app .navItem svg.i{ width: 20px; height: 20px; color: var(--accent); flex: none; }
+  html.app .navItem .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 5px; }
+  html.app .navItem .grow{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.app .navItem .n{ color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  html.app .navItem:active{ background: var(--state-bg); }
+}
+
+/* Barra personalizzabile nell'app (#94, T12 #80): da 3 a 5 pulsanti (--nb,
+   scritto da app.js) e il + che galleggia sopra la barra a sinistra, al
+   centro o a destra senza spostarne i pulsanti; pagina dell'impostazione. */
+@media (max-width: 1279px){
+  html.app .tabs{ grid-template-columns: repeat(var(--nb, 4), minmax(0, 100px)); }
+  html.app .fab[data-piu="sinistra"]{ right: auto; left: 16px; }
+  html.app .fab[data-piu="centro"]{ right: auto; left: calc(50% - 28px); }
+  html.app .nbPos{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  html.app .nbOpt{ display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 8px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-raised); }
+  html.app .nbOpt:has(input:checked){ border-color: var(--accent); }
+  html.app .nbMini{ position: relative; width: 100%; max-width: 96px; height: 60px; border-radius: 8px; background: var(--surface-sunken); overflow: hidden; }
+  html.app .nbMini::after{ content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 12px; background: var(--border-strong); }
+  html.app .nbMini b{ position: absolute; bottom: 17px; width: 16px; height: 16px; border-radius: 5px; background: var(--accent); color: var(--text-on-accent); font-size: 13px; line-height: 16px; text-align: center; }
+  html.app .nbMini[data-piu="sinistra"] b{ left: 8px; }
+  html.app .nbMini[data-piu="centro"] b{ left: calc(50% - 8px); }
+  html.app .nbMini[data-piu="destra"] b{ right: 8px; }
+  html.app .nbRadio{ display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+  html.app .nbRadio input{ width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+  html.app .nbItem{ display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 6px 0 0; border-top: 1px solid var(--border-soft); background: var(--surface-raised); transition: transform .15s ease; }
+  html.app .nbItem:first-child{ border-top: 0; }
+  html.app .nbItem > svg.i{ width: 20px; height: 20px; color: var(--text-muted); flex: none; }
+  html.app .nbItem .grow{ flex: 1; min-width: 0; font-size: 16px; }
+  html.app .nbItem .iconBtn{ border: 0; background: transparent; }
+  html.app .nbItem.trascina{ position: relative; z-index: 1; transition: none; box-shadow: var(--shadow-md); }
+  html.app .nbGrip{ width: 40px; height: 52px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--text-muted); touch-action: none; }
+  html.app .nbGrip svg.i{ width: 20px; height: 20px; fill: currentColor; stroke: none; }
+  html.app .nbMenu{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 12px 52px; background: var(--surface-raised); }
+  html.app .nbMenu .hint{ margin: 0; }
+  html.app .nbAdd{ align-self: flex-start; }
+}
+@media (prefers-reduced-motion: reduce){ html.app .nbItem{ transition: none; } }
+
+/* Riga del task nell'app (#95, variante B di T7 #45): spunta quadrata col
+   colore della priorità; riga 2 su una linea con i dati a sinistra e il
+   progetto o il padre a destra; riga 3 con etichette grigie e assegnati. */
+@media (max-width: 1279px){
+  html.app .check.sq span{ border-color: var(--text-muted); }
+  html.app .check.sq[aria-pressed="true"] span{ background: var(--text-muted); }
+  html.app .check.sq.pr1 span{ border-color: #d64545; background: rgb(214 69 69 / .12); }
+  html.app .check.sq.pr2 span{ border-color: #d98c00; background: rgb(217 140 0 / .12); }
+  html.app .check.sq.pr3 span{ border-color: #2f6f9f; background: rgb(47 111 159 / .12); }
+  html.app .check.sq.pr1[aria-pressed="true"] span{ background: #d64545; }
+  html.app .check.sq.pr2[aria-pressed="true"] span{ background: #d98c00; }
+  html.app .check.sq.pr3[aria-pressed="true"] span{ background: #2f6f9f; }
+  /* Niente tagli: se sinistra e destra non stanno su una riga, la destra
+     scende su una riga sua allineata a destra; se la sola sinistra è più
+     larga della riga va a capo tra un pezzo e l'altro, mai dentro un pezzo.
+     Niente parole tagliate (verificato in Todoist, #95): il nome del progetto
+     o del padre e il «Dopo ‹titolo›» del blocco vanno a capo tra le parole,
+     il primo allineato a destra col pallino accanto alla prima riga; solo una
+     parola più lunga della riga si spezza. */
+  html.app .meta.l2{ flex-wrap: wrap; gap: 2px 8px; }
+  html.app .meta.l2 .sx{ display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; white-space: nowrap; }
+  html.app .meta.l2 .sx > span{ display: inline-flex; align-items: center; gap: 3px; flex: none; }
+  html.app .meta.l2 .sx > .blk{ flex: 0 1 auto; white-space: normal; }
+  html.app .meta.l2 .blk .bt{ max-width: none; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+  html.app .meta.l2 .dx{ margin-left: auto; min-width: 0; max-width: 100%; white-space: normal; text-align: right; overflow-wrap: anywhere; }
+  html.app .meta.l2 .dx .par{ display: inline; }
+  html.app .meta.l2 .dx .par svg.i{ vertical-align: -3px; margin-right: 3px; }
+  html.app .meta.l2 svg.i{ width: 14px; height: 14px; }
+  html.app .meta .dt.today{ color: var(--success); }
+  html.app .meta .dt.tomorrow{ color: var(--warn); }
+  html.app .meta .dt.late{ color: var(--danger); font-weight: 700; }
+  html.app .meta.l3{ font-size: 12px; }
+  html.app .meta.l3 .tlab::before{ display: none; }
+}
+
+/* Densità dell'app (#95, variante D di T13 #87): l'aspetto di oggi con
+   righe, sezioni e schede più strette. */
+@media (max-width: 1279px){
+  html.app .list{ gap: 14px; }
+  html.app .rows{ gap: 5px; }
+  html.app .row{ min-height: 52px; }
+  html.app .row .open{ padding: 8px 0; }
+  html.app .secTitle{ margin-bottom: 6px; }
+  html.app .pcard{ padding: 12px 12px 12px 18px; }
+  html.app .list:has(> .pcard){ gap: 6px; }
+  html.app .projAdd{ margin-top: 8px; }
+  html.app .hero .open{ padding: 10px 6px 10px 16px; }
+  html.app .clear{ padding: 16px; }
+  html.app .top{ padding: calc(10px + env(safe-area-inset-top)) 16px 8px; }
+  html.app .top .iconBtn{ width: 40px; height: 40px; }
+  html.app .hRow{ align-items: center; min-height: 40px; }
+  html.app .hLeft{ display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  html.app .hBack{ border: 0; background: transparent; margin-left: -10px; flex: none; }
+  html.app .hTitle{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  html.app .hSub{ font-size: 12px; color: var(--text-muted); line-height: 1.2; }
+  html.app .top h1{ margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; gap: 8px; }
+  html.app .top h1 .sq{ width: 10px; height: 10px; }
+}
+
+/* Intestazione delle liste e tira giù nell'app (#93, T6 #44): a destra del
+   titolo Vista, Cerca e ⋯; l'indicatore della sincronizzazione scende dall'alto
+   della lista mentre la si tira e gira finché la sincronizzazione finisce. */
+@media (max-width: 1279px){
+  html.app .hActs{ display: flex; align-items: center; gap: 8px; flex: none; }
+  html.app .pull{ position: fixed; left: calc(50% - 20px); z-index: 30; width: 40px; height: 40px; margin-top: -44px; border-radius: 50%; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
+  html.app .pull[hidden]{ display: none; }
+  html.app .pull.pronto, html.app .pull.gira{ color: var(--accent); }
+  html.app .pull.gira svg.i{ animation: pullGira .8s linear infinite; }
+}
+@keyframes pullGira{ to{ transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce){ html.app .pull.gira svg.i{ animation-duration: 2.4s; } }
+
+/* Aggiunta rapida nell'app (#96, T8 #46): foglio basso sulla tastiera col
+   #composer della barra, parole capite in rosso nello specchio sotto il campo
+   (testo del campo trasparente), un solo pulsante (microfono, poi invio), chip
+   sotto, menu # e * sopra il campo, snackbar sopra il foglio. Il + trascinato
+   e il punto dove lo si lascia. */
+@media (max-width: 1279px){
+  html.app #qaSheet{ overflow: visible; }
+  html.app #qaSheet .sheetIn{ padding: 6px 12px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+  html.app #qaSheet .composer{ display: flex !important; height: 48px; max-width: none; padding: 0; gap: 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+  html.app #qaSheet .composer:focus-within{ box-shadow: none; }
+  html.app #qaSheet .qInput, html.app #qaSheet .qSpecchio{ font-family: inherit; font-size: 17px; letter-spacing: normal; padding: 0 4px; }
+  html.app #qaSheet .qInput{ position: relative; color: transparent; caret-color: var(--text); }
+  html.app #qaSheet .qInput:focus-visible{ box-shadow: none; }   /* il campo è tutto il foglio: niente anello */
+  html.app #qaSheet .qSpecchio{ display: block; position: absolute; inset: 0; line-height: 48px; white-space: pre; overflow: hidden; color: var(--text); pointer-events: none; }
+  html.app #qaSheet .qSpecchio mark{ background: rgb(214 69 69 / .12); color: #d64545; border-radius: 3px; }
+  html.app #qaSheet #qMore{ display: none; }
+  html.app #qaSheet.scritto #qMic, html.app #qaSheet:not(.scritto) #qMic:not([hidden]) ~ #qAdd{ display: none; }
+  html.app #qaSheet #qMic, html.app #qaSheet #qAdd{ width: 42px; height: 42px; border-radius: 50%; }
+  html.app #qaSheet #qMic{ background: var(--accent); color: var(--text-on-accent); }
+  html.app .qaChips{ display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  html.app .qaChip{ flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
+  html.app .qaChip svg.i{ width: 16px; height: 16px; }
+  html.app .qaChip .pdot{ width: 10px; height: 10px; border-radius: 3px; }
+  html.app .qaChip.on{ color: var(--text); }
+  html.app .qaChip.today{ color: var(--success); }
+  html.app .qaChip.tomorrow{ color: var(--warn); }
+  html.app .qaChip.late{ color: var(--danger); }
+  html.app .qaChip.pr1{ color: #d64545; border-color: #d64545; }
+  html.app .qaChip.pr2{ color: #d98c00; border-color: #d98c00; }
+  html.app .qaChip.pr3{ color: #2f6f9f; border-color: #2f6f9f; }
+  html.app .qaMenu{ display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; border: 1px solid var(--border-soft); border-radius: 10px; }
+  html.app .qaMenu button{ display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; }
+  html.app .qaMenu button:first-child{ border-top: 0; }
+  html.app .qaMenu .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  html.app .qaMenu svg.i{ width: 18px; height: 18px; color: var(--text-muted); }
+  html.app .qaChiedi{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; }
+  html.app .qaChiedi span{ flex: 1 1 100%; }
+  html.app #qaSheet .toast{ position: absolute; bottom: calc(100% + 12px); }
+  html.app .fab{ touch-action: none; }
+  html.app .fab:hover{ background: var(--accent); color: var(--text-on-accent); }
+  html.app body.qaOpen .fab{ display: none; }
+  html.app .fab.trascina{ z-index: 60; box-shadow: var(--shadow-lg); opacity: .92; }
+  html.app .piuSu{ outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+/* Foglio del task nell'app (#97, variante B di T9 #47): a metà schermo con
+   la maniglia, a tutto schermo tirato su; in alto percorso e ⋯ (restano in
+   vista scorrendo), spunta quadrata e titolo, righe degli attributi impostati
+   e chip scorrevoli per quelli vuoti, poi sottotask e commenti con la barra
+   fissa in basso. Il campo aperto sotto una riga non ripete il suo nome. */
+@media (max-width: 1279px){
+  html.app #taskSheet.fg .sheetIn{ min-height: 100%; padding-top: 0; gap: 12px; }
+  html.app #taskSheet.fg .sheetIn > :is(.grab, .sheetHead, #fKind, #fParsed, #fQuick, #fSnoozeBox, .field.more-when, .grid2.more-project, .field.more-priority, #fLabelBox, #fWhoBox, .field.more-place, #fPomoBox, .field.more-status, .field.more-remind, label.more-notes, #fFilesBox, #fDepsBox, #fDone, .btns:not(#fDelAsk), #fHelp),
+  html.app #taskSheet.fg :is(#fMic, #fExplode){ display: none; }
+  html.app #taskSheet.fg .fgTop{ position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: 6px; margin: 0 -20px; padding: 10px 20px 4px; background: var(--surface-raised); }
+  html.app #taskSheet.fg .fgTop .grab{ display: block; }
+  html.app .fgBar{ display: flex; align-items: center; gap: 8px; }
+  html.app .fgCrumb{ flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--surface-sunken); color: var(--text-secondary); font: inherit; font-size: 15px; font-weight: 600; text-align: left; }
+  html.app .fgCrumb span{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.app .fgCrumb .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  html.app #taskSheet.fg .titleRow{ align-items: flex-start; gap: 4px; }
+  html.app #taskSheet.fg #fgCheck{ width: 40px; height: 44px; margin-left: -8px; }
+  html.app #taskSheet.fg .titleRow .inp.title{ font-size: 20px; font-weight: 700; min-height: 44px; }
+  html.app .fgAttr{ display: flex; flex-direction: column; gap: 6px; }
+  html.app .fgRiga{ border-radius: 12px; background: var(--surface-sunken); }
+  html.app .fgTesta{ width: 100%; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; }
+  html.app .fgTesta svg.i{ width: 20px; height: 20px; color: var(--text-muted); flex: none; }
+  html.app .fgLab{ flex: none; }
+  html.app .fgVal{ flex: 1; min-width: 0; text-align: right; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.app .fgVal.today{ color: var(--success); }
+  html.app .fgVal.tomorrow{ color: var(--warn); }
+  html.app .fgVal.late{ color: var(--danger); font-weight: 700; }
+  html.app .fgVal.pr1{ color: #d64545; }
+  html.app .fgVal.pr2{ color: #d98c00; }
+  html.app .fgVal.pr3{ color: #2f6f9f; }
+  html.app .fgRiga.aperta .fgTesta{ font-weight: 700; }
+  html.app .fgSlot{ padding: 0 14px 14px; }
+  html.app .fgSlot :is(.lbl, label.field > span:first-child){ display: none; }
+  html.app .fgSlot .seg{ flex-wrap: wrap; }
+  html.app .fgChips{ display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+  html.app .fgChip{ flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
+  html.app .fgChip svg.i{ width: 16px; height: 16px; }
+  html.app #taskSheet.fg .sheetIn > #fCommentAdd{ position: sticky; bottom: 0; z-index: 2; flex-wrap: nowrap; margin: auto -20px calc(-20px - env(safe-area-inset-bottom)); padding: 8px 20px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border-soft); background: var(--surface-raised); }
+  html.app #taskSheet.fg .sheetIn > #fCommentAdd textarea{ min-height: 44px; height: 44px; resize: none; }
+  html.app #taskSheet.fg .sheetIn > #fCommentAdd textarea::placeholder{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Selettore della data a foglio: il calendario del mese sotto le scorciatoie. */
+  html.app .fgCal{ display: flex; flex-direction: column; gap: 4px; }
+  html.app .fgMese{ display: flex; align-items: center; justify-content: space-between; }
+  html.app .fgMese b{ font-size: 16px; }
+  html.app .fgGiorni{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+  html.app .fgGiorni > span{ font-size: 12px; font-weight: 600; color: var(--text-muted); line-height: 24px; }
+  html.app .fgGiorni button{ height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--text); font: inherit; font-size: 15px; }
+  html.app .fgGiorni button.oggi{ color: var(--accent); font-weight: 700; }
+  html.app .fgGiorni button[aria-pressed="true"]{ background: var(--accent); color: var(--text-on-accent); }
+}
+/* Metà schermo solo dove il foglio sta in basso (sotto i 700px, come la
+   maniglia): lì il contenuto non scorre finché il foglio non è tutto su. */
+@media (max-width: 699px){
+  html.app #taskSheet.fg{ height: 58dvh; max-height: none; overflow: hidden; transition: transform .2s ease, height .2s ease; }
+  html.app #taskSheet.fg.fgTutto{ height: 100dvh; border-radius: 0; overflow-y: auto; }
+  html.app #taskSheet.fg.fgTutto .fgTop{ padding-top: calc(10px + env(safe-area-inset-top)); }
+}
+@media (max-width: 1279px) and (prefers-reduced-motion: reduce){ html.app #taskSheet.fg{ transition: none; } }
+/* Mascotte dell'app (#98): in piedi a destra della barra di Oggi, alta
+   circa una riga, e piccola nello snackbar di un task chiuso. Usa le GIF
+   «-piccolo», 63×38 con un pixel per cella del disegno: quelle grandi hanno celle
+   di 3 px più 1 di fuga trasparente e, ridotte a 63×38 a dpr 2 o 3, in alcuni
+   fotogrammi il pixel più vicino cade sulle fughe e il Raptor esce a righe. */
+@media (max-width: 1279px){
+  html.app .progRiga{ display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  html.app .progRiga button.progress{ flex: 1; min-width: 0; margin-top: 0; }
+  html.app .progRiga .resident, html.app .progRiga .resident img, html.app .toast .tRap{ width: 63px; height: 38px; }
+  html.app .progRiga .resident{ margin: 0 -4px 0 0; }
+  html.app .toast .tRap{ flex: none; margin: -3px -2px -3px -6px; }
+}
+
+/* Calendario espandibile di Prossimi nell'app sotto i 1280px (#103):
+   striscia settimanale L–D scorrevole e griglia continua a 5 settimane tra i mesi. */
+@media (max-width: 1279px){
+  html.app .calApp{ --cal-row: 48px; margin-top: 2px; }
+  html.app .calBar{ display: flex; align-items: center; justify-content: space-between; min-height: 36px; gap: 8px; }
+  html.app .calMese{ border: 0; background: transparent; padding: 4px 2px; font: inherit; font-size: 15px; font-weight: 600; color: var(--text); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  html.app .calApp.exp .calMese{ color: var(--kick); }
+  html.app .calMese .calChev{ font-size: 12px; line-height: 1; }
+  html.app .calOggi{ width: 36px; height: 36px; padding: 0; border: 0; background: transparent; color: var(--kick); display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+  html.app .calOggi[hidden]{ display: none; }
+  html.app .calOggiIco{ width: 22px; height: 22px; border: 1.5px solid currentColor; border-top-width: 5px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  html.app .calDow{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 2px 0 4px; }
+  html.app .calStrip{ display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+  html.app .calStrip::-webkit-scrollbar, html.app .calGrid::-webkit-scrollbar{ display: none; }
+  html.app .calStrip .calWeek{ flex: 0 0 100%; scroll-snap-align: start; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+  html.app .calGrid{ height: calc(var(--cal-row) * 5); overflow-y: auto; scrollbar-width: none; overscroll-behavior-y: contain; }
+  html.app .calGrid .calWeek{ height: var(--cal-row); display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+  html.app .calDay{ height: var(--cal-row); border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text); font: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0; font-variant-numeric: tabular-nums; cursor: pointer; }
+  html.app .calDay .dn{ font-size: 15px; font-weight: 500; line-height: 1.15; }
+  html.app .calDay .mTag{ min-height: 11px; line-height: 11px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--kick); }
+  html.app .calDay.mAlt{ background: var(--surface-sunken); }
+  html.app .calDay.past{ color: var(--text-muted); opacity: .55; }
+  html.app .calDay.today{ color: var(--kick); border-color: var(--accent); font-weight: 700; }
+  html.app .calDay.today .dn{ font-weight: 700; }
+  html.app .calDay[aria-pressed="true"]{ background: var(--state-bg); border-color: var(--state-bg); color: var(--state-text); opacity: 1; font-weight: 700; }
+  html.app .calDay[aria-pressed="true"] .dn, html.app .calDay[aria-pressed="true"] .mTag{ color: inherit; font-weight: 700; }
+  html.app .calDay.over, html.app .calDay.piuSu{ outline: 2px dashed var(--accent); outline-offset: -2px; }
+  html.app .calGrab{ position: relative; width: 100%; height: 18px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; touch-action: none; cursor: pointer; }
+  html.app .calGrab::before{ content: ''; position: absolute; inset: -6px 0; }
+  html.app .calGrab i{ width: 36px; height: 4px; border-radius: 2px; background: var(--border-strong); display: block; transition: background-color .15s ease; }
+  html.app .calApp.pronta .calGrab i{ background: var(--accent); }
+}
+@media (max-width: 1279px) and (prefers-reduced-motion: reduce){
+  html.app .calGrab i{ transition: none; }
+}
+
+/* Sotto i 400px il titolo delle liste non si taglia (#60, #100): se titolo
+   ed elemento a destra non stanno su una riga, l'elemento va a capo sotto,
+   allineato a destra, e il titolo non scende sotto la sua parola più lunga.
+   Sopra i 400px niente cambia. */
+@media (max-width: 399px){
+  .hRow{ flex-wrap: wrap; row-gap: 8px; }
+  .top .hRow > h1, html.app .top .hRow > .hLeft{ min-width: min-content; }
+  .hRow > h1 + *, html.app .hRow > .hLeft + *, .top .hRow .seg.mini{ margin-left: auto; }
+}

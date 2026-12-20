@@ -1,0 +1,30 @@
+# Raptor — sviluppo in container (stessa immagine della produzione).
+#
+#   docker compose -f compose.dev.yml up --build -V
+#
+# Il codice di ./backend è montato nel container: salvando un file il server
+# riparte (node --watch). Debugger su 127.0.0.1:9229 (VS Code: «Attach»).
+# Le porte ascoltano solo su 127.0.0.1; dall'emulatore Android è 10.0.2.2.
+
+name: raptor-dev
+
+services:
+  raptor:
+    build: ./backend
+    image: raptor:dev
+    command: ["--watch", "--inspect=0.0.0.0:9229"]
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3443:3443"
+      - "127.0.0.1:9229:9229"
+    volumes:
+      - ./backend:/app
+      # node_modules resta quello dell'immagine (compilato per musl)
+      - /app/node_modules
+      - ./certs-dev:/app/certs
+    environment:
+      SESSION_SECRET: sviluppo-non-segreto-0123456789
+      DB_PATH: /app/data/dev.db
+      SERVER_IP: 10.0.2.2
+      ALLOW_HTTP: "true"
+      TZ: Europe/Rome

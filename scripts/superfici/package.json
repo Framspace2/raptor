@@ -1,0 +1,13 @@
+{
+  "name": "raptor-superfici",
+  "private": true,
+  "description": "Schermate di Raptor sulle quattro superfici e confronto pixel per pixel tra due serie",
+  "license": "UNLICENSED",
+  "scripts": {
+    "scatta": "node superfici.js scatta",
+    "confronta": "node superfici.js confronta"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}
