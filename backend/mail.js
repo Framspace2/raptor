@@ -60,12 +60,18 @@ function cleanBody(text) {
 // Toglie commenti (anche annidati) e testo fra virgolette, rispettando le barre
 // inverse: lì dentro può esserci quello che ha scelto chi spedisce. Una passata
 // sola: l'intestazione può essere lunga e il controllo gira su mail di chiunque.
+// Una virgoletta dentro un commento lascia il dubbio su dove finisce: da lì in
+// poi non si crede più a niente, compreso l'esito a metà.
 function bareHeader(v) {
   let out = '', depth = 0, quoted = false;
   for (let i = 0; i < v.length; i++) {
     const c = v[i];
     if ((quoted || depth) && c === '\\') i++;
-    else if (c === '"') { quoted = !quoted; if (!depth && quoted) out += '""'; }
+    else if (c === '"') {
+      if (depth) return out.includes(';') ? out.slice(0, out.lastIndexOf(';')) : out;
+      quoted = !quoted;
+      if (quoted) out += '""';
+    }
     else if (quoted) continue;
     else if (c === '(') depth++;
     else if (c === ')' && depth) { if (!--depth) out += ' '; }

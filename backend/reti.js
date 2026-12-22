@@ -1,5 +1,5 @@
 // Richieste verso indirizzi scelti dagli utenti (webhook, CalDAV) senza aprire
-// la rete interna (SSRF). Loopback, link-local (169.254.x e 100.100.100.200, metadati del cloud),
+// la rete interna (SSRF). Loopback, link-local (169.254.x), metadati dei cloud,
 // multicast e indirizzi non instradabili sono sempre vietati; le reti private
 // (10.x, 192.168.x, …) solo se chi gestisce il server lo permette.
 const http = require('http');
@@ -9,10 +9,13 @@ const net = require('net');
 
 const bare = (h) => String(h).replace(/^\[|\]$/g, '');
 
+// Metadati dei cloud (credenziali della macchina) fuori da 169.254.x.
+const META = new Set(['100.100.100.200', '168.63.129.16', '192.0.0.192']);
+const META6 = new Set(['fd00:ec2:0:0:0:0:0:254', 'fd20:ce:0:0:0:0:0:254']);
 function v4Kind(a) {
   const p = a.split('.').map(Number);
   if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return 'blocked';
-  if (p[0] === 127 || p[0] === 0 || (p[0] === 169 && p[1] === 254) || p[0] >= 224 || a === '100.100.100.200' || (p[0] === 198 && (p[1] & 254) === 18)) return 'blocked';
+  if (p[0] === 127 || p[0] === 0 || (p[0] === 169 && p[1] === 254) || p[0] >= 224 || META.has(a) || (p[0] === 198 && (p[1] & 254) === 18)) return 'blocked';
   // 100.64/10: reti dei provider e VPN come Tailscale.
   if (p[0] === 10 || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168)) return 'private';
   return 'public';
@@ -34,6 +37,7 @@ function ipKind(ip) {
   if (g[0] === 0x2002) return v4(g[1], g[2]);
   if (g[0] === 0x2001 && g[1] === 0) return 'blocked';                       // Teredo
   if ((g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xff00) === 0xff00) return 'blocked'; // link-local, multicast
+  if (META6.has(g.map((x) => x.toString(16)).join(':'))) return 'blocked';
   if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfec0) return 'private'; // ULA, site-local
   return 'public';
 }
@@ -64,14 +68,16 @@ function once(u, { method, headers, body, signal }, g) {
     const fail = (e) => reject(e.denied || e.name === 'AbortError' || e.name === 'TimeoutError' ? e : Object.assign(new Error('fetch failed'), { cause: e }));
     const data = body == null ? null : Buffer.from(body);
     const req = (u.protocol === 'https:' ? https : http).request(u, { method, signal, lookup: g.lookup, agent: false, headers: { 'User-Agent': 'Raptor/1', 'Accept-Encoding': 'identity', ...headers, ...(data ? { 'Content-Length': data.length } : {}) } }, (res) => {
-      const enc = res.headers['content-encoding'];
-      if (enc && enc.toLowerCase() !== 'identity') { res.destroy(); return fail(new Error('risposta compressa non richiesta: ' + enc)); }
       const parts = [];
       let size = 0;
       res.on('data', (c) => { size += c.length; if (size > MAX_BODY) res.destroy(new Error('risposta troppo grande')); else parts.push(c); });
       res.on('error', fail);
-      res.on('end', () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300,
-        headers: { get: (k) => { const v = res.headers[k.toLowerCase()]; return v == null ? null : Array.isArray(v) ? v.join(', ') : v; } }, text: async () => Buffer.concat(parts).toString('utf8') }));
+      res.on('end', () => {
+        const ok = res.statusCode >= 200 && res.statusCode < 300, enc = res.headers['content-encoding'];
+        if (ok && size && enc && enc.toLowerCase() !== 'identity') return reject(new Error(`Il server risponde in forma compressa (${enc}) anche se non richiesto`));
+        resolve({ status: res.statusCode, ok,
+        headers: { get: (k) => { const v = res.headers[k.toLowerCase()]; return v == null ? null : Array.isArray(v) ? v.join(', ') : v; } }, text: async () => Buffer.concat(parts).toString('utf8') });
+      });
     });
     req.on('error', fail);
     req.end(data);

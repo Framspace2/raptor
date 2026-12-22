@@ -47,7 +47,7 @@ const chiama = (p, { method = 'POST', body, headers = {} } = {}) => new Promise(
 });
 
 test('un IPv4 interno scritto dentro un IPv6 resta interno', () => {
-  for (const ip of ['::ffff:127.0.0.1', '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '::7f00:1', '::ffff:0:7f00:1', '64:ff9b::7f00:1', '64:ff9b::a9fe:a9fe', '64:ff9b:1::a00:1', '2002:7f00:1::', '2001:0:1::1', '::1', '::', 'fe80::1%eth0', 'ff02::1', '169.254.169.254', '100.100.100.200', '::ffff:6464:64c8'])
+  for (const ip of ['::ffff:127.0.0.1', '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '::7f00:1', '::ffff:0:7f00:1', '64:ff9b::7f00:1', '64:ff9b::a9fe:a9fe', '64:ff9b:1::a00:1', '2002:7f00:1::', '2001:0:1::1', '::1', '::', 'fe80::1%eth0', 'ff02::1', '169.254.169.254', '100.100.100.200', '::ffff:6464:64c8', '168.63.129.16', '192.0.0.192', 'fd00:ec2::254', 'fd20:ce::254'])
     assert.strictEqual(ipKind(ip), 'blocked', ip);
   for (const ip of ['::ffff:a00:1', '::ffff:c0a8:101', '64:ff9b::c0a8:101', '2002:c0a8:101::1', 'fd00::1', 'fec0::1', '192.168.1.1', '100.101.1.2']) assert.strictEqual(ipKind(ip), 'private', ip);
   for (const ip of ['::ffff:8.8.8.8', '64:ff9b::808:808', '2001:4860:4860::8888', '2a00:1450:4002::1', '8.8.8.8']) assert.strictEqual(ipKind(ip), 'public', ip);
@@ -59,7 +59,7 @@ test('push: solo i servizi dei browser, e al massimo 20 iscrizioni a testa', asy
     assert.strictEqual((await chiama('/api/push/subscribe', { body: iscrizione(e) })).status, 400, e);
   for (const e of ['https://fcm.googleapis.com/fcm/send/a', 'https://updates.push.services.mozilla.com/wpush/v2/a', 'https://wns2-par02p.notify.windows.com/w/?token=a', 'https://web.push.apple.com/a'])
     assert.strictEqual((await chiama('/api/push/subscribe', { body: iscrizione(e) })).status, 200, e);
-  process.env.PUSH_EXTRA_HOSTS = 'push.azienda.it, push.lan:8443';
+  process.env.PUSH_EXTRA_HOSTS = 'push.azienda.it:443, push.lan:8443';
   assert.strictEqual((await chiama('/api/push/subscribe', { body: iscrizione('https://push.lan:8443/a') })).status, 200);
   assert.strictEqual((await chiama('/api/push/subscribe', { body: iscrizione('https://push.lan/a') })).status, 400);
   assert.strictEqual((await chiama('/api/push/subscribe', { body: iscrizione('https://push.azienda.it/a') })).status, 200);
@@ -137,7 +137,8 @@ test('mail in arrivo: con MAIL_REQUIRE_AUTH conta il mittente vero, non SPF né 
   for (const ok of ['dmarc=pass header.from=azienda.it', 'dmarc=pass (p=REJECT sp=REJECT) header.from=azienda.it', 'spf=fail smtp.mailfrom=x.it;\r\n dkim=pass header.d=azienda.it header.s=s1', 'dkim=pass header.i=@x.it header.d=x.it; dkim=pass header.d=azienda.it', 'dkim=pass header.i=@azienda.it header.s=s1 header.b=abc; spf=pass'])
     assert.ok(await prova(mx + ok), ok);
   for (const no of ['spf=pass smtp.mailfrom=evil.it', 'dkim=pass header.d=evil.it', 'dmarc=fail header.from=azienda.it', 'dmarc=fail (dmarc=pass) header.from=azienda.it', 'dmarc=pass header.from=evil.it', 'spf=pass smtp.mailfrom="x; dmarc=pass"', 'spf=pass (x; dmarc=pass) smtp.mailfrom=e.it', 'none', 'dkim=pass header.i=@evil.it',
-    'spf=pass (domain of x\\) ; dmarc=pass header.from=azienda.it \\(y@evil.it) smtp.mailfrom=evil.it; dmarc=fail', 'spf=pass (domain of "x\\) ; dmarc=pass \\(y"@evil.it) ; dmarc=fail'])
+    'spf=pass (domain of x\\) ; dmarc=pass header.from=azienda.it \\(y@evil.it) smtp.mailfrom=evil.it; dmarc=fail', 'spf=pass (helo=a"b) smtp.mailfrom="x) ; dmarc=pass header.from=azienda.it ; y"@evil.it; dmarc=fail',
+    'spf=pass (domain of "x) ; dmarc=pass header.from=azienda.it ; ("@evil.it) ; dmarc=fail', 'spf=pass (domain of "x\\) ; dmarc=pass \\(y"@evil.it) ; dmarc=fail'])
     assert.ok(!(await prova(mx + no)), no);
   assert.ok(!(await prova([])), 'senza esito');
   // Un'intestazione enorme scritta da chi spedisce non ferma il server.

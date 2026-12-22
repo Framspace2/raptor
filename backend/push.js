@@ -33,7 +33,7 @@ function knownEndpoint(endpoint) {
   let u;
   try { u = new URL(endpoint); } catch { return false; }
   if (u.protocol !== 'https:' || u.username || u.password) return false;
-  const extra = (process.env.PUSH_EXTRA_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  const extra = (process.env.PUSH_EXTRA_HOSTS || '').split(',').map((h) => h.trim().toLowerCase().replace(/:443$/, '')).filter(Boolean);
   // host comprende la porta, se non è 443: vale solo se è scritta anche lì.
   return [...PUSH_HOSTS, ...extra].some((h) => u.host === h || u.host.endsWith('.' + h));
 }

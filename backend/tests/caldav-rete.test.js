@@ -113,7 +113,7 @@ test('CalDAV: una risposta compressa o che non è un elenco non svuota il calend
       assert.strictEqual(statusOf(u.id, 'caldav').error, null);
       assert.deepStrictEqual([...chieste], ['identity']);
       for (const [f, errore] of [
-        [(res) => { res.writeHead(207, { 'content-encoding': 'gzip' }); res.end(require('zlib').gzipSync('<multistatus/>')); return true; }, /fetch failed|compressa/],
+        [(res) => { res.writeHead(207, { 'content-encoding': 'gzip' }); res.end(require('zlib').gzipSync('<multistatus/>')); return true; }, /compressa/],
         [(res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html>Manutenzione</html>'); return true; }, /non riconosciuta/],
       ]) {
         guasto = f;
