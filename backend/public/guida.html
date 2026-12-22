@@ -457,6 +457,29 @@ git pull
 ./installa.sh                            # tiene il .env, ricostruisce e riavvia</code></pre>
   <p>Per spegnere gli aggiornamenti automatici: <code>AGGIORNAMENTI_AUTOMATICI=false</code> in <code>.env</code> e di nuovo <code>./installa.sh</code>.
   L’app Android si aggiorna da sola dalle release <code>android-v*</code>.</p>
+  <p>Se la build non riesce, Raptor resta com’è e si ritenta all’ora dopo. Se la versione nuova non parte, tornano da soli codice, immagine e,
+  se era già cambiato, il database di prima; quella release si salta finché non ne esce un’altra (per ritentarla: <code>git pull &amp;&amp; ./installa.sh</code>).
+  Il database tolto resta nel volume come <code>raptor.db.scartato-&lt;release&gt;</code>. Cosa è successo si legge con
+  <code>journalctl -u raptor-aggiorna</code> (o in <code>aggiorna.log</code>).</p>
+  <h3>Tornare indietro a mano</h3>
+  <p>Serve con l’immagine pronta (<code>ghcr.io/ranzaware/raptor</code>), dove gli aggiornamenti li fa un altro strumento. Prima di cambiare il formato del database
+  Raptor ne lascia una copia nel volume, <code>raptor.db.schema-N</code>, dove <code>N</code> è la versione del formato di prima: il nome è nel log dell’avvio.
+  Quello che si è scritto dopo la copia si perde.</p>
+  <pre><code>docker compose stop raptor
+docker compose run --rm --no-deps --entrypoint sh raptor -c '
+  set -e
+  ls /app/data/raptor.db.schema-*
+  mkdir -p /app/data/prima-del-ripristino
+  for f in /app/data/raptor.db /app/data/raptor.db-wal /app/data/raptor.db-shm; do
+    if [ -e "$f" ]; then cp "$f" /app/data/prima-del-ripristino/; fi
+  done
+  cp /app/data/raptor.db.schema-N /app/data/raptor.db.torna
+  rm -f /app/data/raptor.db-wal /app/data/raptor.db-shm
+  mv /app/data/raptor.db.torna /app/data/raptor.db'
+# nel compose: image: ghcr.io/ranzaware/raptor:&lt;versione di prima&gt;
+docker compose up -d raptor</code></pre>
+  <p>Se nel log non c’è nessuna copia, il formato non è cambiato: basta rimettere la versione di prima nel compose.
+  Le copie (<code>schema-</code> e <code>scartato-</code>) non si cancellano da sole; quando la versione nuova va bene si possono togliere.</p>
 </section>
 
 <section id="it" class="it">

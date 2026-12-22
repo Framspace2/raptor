@@ -5,5 +5,8 @@ ca/
 backups/
 backend/data/
 aggiorna.log
+.aggiorna.lock
+.aggiorna-in-corso
+.aggiorna-scartata
 certs-dev/
 tmp/

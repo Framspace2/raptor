@@ -94,11 +94,11 @@ cd raptor
 Lo script crea `.env` con un segreto casuale, chiede IP e nome del server, avvia il container e stampa l'indirizzo, ad esempio `https://192.168.1.20:8443`.
 Al primo accesso crei l'account amministratore; gli altri utenti si aggiungono da Impostazioni › Utenti (account creato da te o invito con un link valido 7 giorni, spedito anche via mail se c'è `SMTP_*` in `.env`) oppure entrano con l'SSO. Un utente eliminato perde i dati personali; i progetti che condivideva passano a un altro membro.
 
-Si aggiorna da solo: ogni ora `aggiorna.sh` controlla le release e, se ne è uscita una nuova, la scarica e riavvia Raptor (timer systemd se installi da root, altrimenti cron). Per aggiornare a mano: `git pull && ./installa.sh`; per spegnere gli aggiornamenti automatici: `AGGIORNAMENTI_AUTOMATICI=false` in `.env` e di nuovo `./installa.sh`.
+Si aggiorna da solo: ogni ora `aggiorna.sh` controlla le release e, se ne è uscita una nuova, la scarica e riavvia Raptor (timer systemd se installi da root, altrimenti cron). Se la versione nuova non parte, torna da solo a quella di prima. Per aggiornare a mano: `git pull && ./installa.sh`; per spegnere gli aggiornamenti automatici: `AGGIORNAMENTI_AUTOMATICI=false` in `.env` e di nuovo `./installa.sh`.
 
 ### Con l'immagine pronta (Portainer, Unraid, WUD)
 
-A ogni release l'immagine è pubblicata su `ghcr.io/ranzaware/raptor` (`latest` e il numero di versione): basta un compose con `image: ghcr.io/ranzaware/raptor:latest` al posto di `build`, le stesse variabili di `.env.example` (almeno `SESSION_SECRET`) e un volume su `/app/data`. Gli aggiornamenti li fa il tuo strumento (WUD, Watchtower, Portainer). Dietro un reverse proxy che fa già HTTPS, puntalo alla porta `3000` e imposta `TRUST_PROXY=1`.
+A ogni release l'immagine è pubblicata su `ghcr.io/ranzaware/raptor` (`latest` e il numero di versione): basta un compose con `image: ghcr.io/ranzaware/raptor:latest` al posto di `build`, le stesse variabili di `.env.example` (almeno `SESSION_SECRET`) e un volume su `/app/data`. Gli aggiornamenti li fa il tuo strumento (WUD, Watchtower, Portainer); per tornare a una versione precedente vedi la guida, «Aggiornare». Dietro un reverse proxy che fa già HTTPS, puntalo alla porta `3000` e imposta `TRUST_PROXY=1`.
 
 ### Certificato e notifiche push
 
