@@ -9,7 +9,7 @@ L'interfaccia è `backend/public`, copiata nell'APK in fase di build: l'app funz
 
 ## Firma della release
 
-Senza segreti la CI pubblica solo l'APK debug. Per l'APK firmato:
+Le pull request compilano solo la debug, senza segreti. Su `main` la CI pubblica nella release solo `raptor.apk` firmato, dopo i test; `raptor-debug.apk` resta tra i file della run. Senza segreti non si pubblica niente. Per l'APK firmato:
 
 ```bash
 keytool -genkeypair -v -keystore raptor.jks -alias raptor -keyalg RSA -keysize 4096 -validity 36500

@@ -48,6 +48,13 @@ jobs:
         run: npm ci && npm test
         env:
           TZ: Europe/Rome
+      # Un'immagine che non parte non deve arrivare ai server: si prova qui,
+      # anche sopra i dati dell'ultima release.
+      - name: Avvio di prova dell'immagine
+        if: env.PUBBLICA == 'si'
+        run: |
+          docker build -t raptor:ci backend
+          .github/scripts/avvio-di-prova.sh raptor:ci
       - uses: softprops/action-gh-release@v2
         if: env.PUBBLICA == 'si'
         with:
