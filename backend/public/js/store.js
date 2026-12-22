@@ -968,7 +968,15 @@
       const p = JSON.parse(localStorage.getItem('raptor.pomo') || 'null');
       if (p && p.paused == null && p.end > now) list.push({ id: 'pomodoro', at: p.end, title: p.phase === 'work' ? 'Pomodoro finito' : 'Pausa finita', body: p.phase === 'work' ? `25 min su «${p.title}». Pausa di 5 minuti.` : 'Pronto per un altro pomodoro?', alarm: false });
     } catch {}
-    try { native.setReminders(JSON.stringify(list), JSON.stringify(Object.keys(data.dirty.alarms))); } catch (e) { console.warn('setReminders', e); }
+    // dirty: sveglie da inviare. off: spente o eliminate, via anche i posticipi.
+    // synced: ultimo sync; l'app può aver scaricato sveglie più nuove di queste.
+    const info = {
+      dirty: Object.keys(data.dirty.alarms).map((id) => 'al:' + id),
+      off: [...Object.values(data.alarms).filter((a) => a.deleted || !a.enabled).map((a) => 'al:' + a.id),
+        ...Object.values(data.events).filter((e) => e.deleted || !e.remind || e.remind === 'none').map((e) => 'ev:' + e.id)],
+      synced: hasServer() ? data.lastSync || 0 : now,
+    };
+    try { native.setReminders(JSON.stringify(list), JSON.stringify(info)); } catch (e) { console.warn('setReminders', e); }
     // Promemoria per luogo: i task aperti con un luogo
     if (native.setPlaces) {
       const places = tasks().filter((t) => t.place && t.status !== 'done' && Number.isFinite(t.place.lat))

@@ -21,6 +21,8 @@ object Rules {
     const val MISSED_MS = 24 * 60 * 60_000L
     /** Fino a qui una sveglia in ritardo suona ancora; dopo, avviso senza suono. */
     const val RING_MS = 10 * 60_000L
+    /** Due volte di una sveglia più vicine di così sono la stessa, con l'orologio corretto. */
+    private const val SAME_MS = 60 * 60_000L
 
     /** Istante di un'ora locale «2026-12-10T09:00» nel fuso dato, o null. */
     fun instant(local: String, zone: ZoneId): Long? = try {
@@ -67,20 +69,36 @@ object Rules {
      * (l'elenco nuovo). Un'ora locale si rilegge nel fuso di adesso. Un
      * promemoria passato conta come perso solo se era già in archivio: se non
      * c'è, ha già suonato oppure è nato con l'ora passata.
+     * rung: quelli suonati da poco. Se l'orologio torna indietro, o si viaggia
+     * verso ovest, la stessa ora non suona due volte.
+     * off: sveglie («al:…») ed eventi («ev:…») spenti o eliminati, che non
+     * tornano nemmeno se erano posticipati.
      */
-    fun plan(before: List<Reminders.Item>, items: List<Reminders.Item>, now: Long, zone: ZoneId): Plan {
+    fun plan(before: List<Reminders.Item>, items: List<Reminders.Item>, now: Long, zone: ZoneId,
+             rung: List<Reminders.Item> = emptyList(), off: Set<String> = emptySet()): Plan {
         val here = { i: Reminders.Item -> instant(i.local, zone)?.let { i.copy(at = it) } ?: i }
         val waiting = before.map(here).associateBy { it.id }
+        val last = rung.associateBy { it.id }
         // Sveglie ed eventi posticipati: l'interfaccia non li conosce, restano.
-        val all = (items + before.filter { it.isSnoozed }).map(here).distinctBy { it.id }
+        val snoozed = before.filter { b -> b.isSnoozed && off.none { b.id == it + Reminders.SNOOZED || b.id.startsWith("$it:") } }
+        val all = (items + snoozed).map(here).distinctBy { it.id }
         val later = mutableListOf<Reminders.Item>()
         val missed = mutableListOf<Reminders.Item>()
         for (i in all) {
             val old = waiting[i.id]
-            val repeats = i.kind == "clock" && !i.isSnoozed && i.days.isNotEmpty()
-            if (old != null && old.at <= now && old.at > now - MISSED_MS && !i.isTransient && (if (repeats) i.time == old.time else i.at <= now)) missed += old
-            if (repeats) next(i.time, i.days, "", i.skip, now, zone)?.let { later += i.copy(at = it, local = stamp(it, zone)) }
-            else if (i.at > now) later += i
+            val done = last[i.id]
+            if (i.repeats) {
+                val following = { after: Long -> next(i.time, i.days, "", i.skip, after, zone) }
+                // Quella volta c'è ancora, con l'ora, i giorni e i salti di adesso?
+                if (old != null && old.at <= now && old.at > now - MISSED_MS && following(old.at - 1) == old.at) missed += old
+                var at = following(now)
+                if (at != null && done != null && kotlin.math.abs(at - done.at) < SAME_MS) at = following(at)
+                at?.let { later += i.copy(at = it, local = stamp(it, zone)) }
+            } else {
+                if (done != null && i.local.isNotEmpty() && i.local == done.local) continue
+                if (i.at > now) later += i
+                else if (old != null && old.at <= now && old.at > now - MISSED_MS && !i.isTransient) missed += old
+            }
         }
         return Plan(later, missed)
     }

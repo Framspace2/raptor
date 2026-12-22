@@ -75,8 +75,9 @@ object AlarmSync {
         // essere più vecchia: si richiede.
         repeat(3) {
             val seen = Reminders.changes()
+            val asked = System.currentTimeMillis()
             val clocks = fetch(ctx) ?: return
-            if (Reminders.setClocks(ctx, clocks, seen)) return
+            if (Reminders.setClocks(ctx, clocks, asked, seen)) return
         }
     }
 

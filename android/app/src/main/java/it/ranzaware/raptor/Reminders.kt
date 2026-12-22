@@ -37,6 +37,8 @@ object Reminders {
     private const val KEY_LIST = "reminders"
     private const val KEY_ACTIONS = "actions"
     private const val KEY_DIRTY = "dirtyAlarms"
+    private const val KEY_RUNG = "rung"
+    private const val KEY_CLOCKS_AT = "clocksAt"
     private const val KEY_MOVED = "moved"
     private const val STORE = "promemoria"
 
@@ -55,6 +57,7 @@ object Reminders {
     ) {
         val isTask get() = kind == "task"
         val isSnoozed get() = id.endsWith(SNOOZED)
+        val repeats get() = kind == "clock" && !isSnoozed && days.isNotEmpty()
         /** Fine del pomodoro e prove: passato il momento non servono più. */
         val isTransient get() = id == "pomodoro" || id.startsWith("test-")
 
@@ -101,37 +104,68 @@ object Reminders {
         return (0 until arr.length()).map { Item.from(arr.getJSONObject(it)) }
     }
 
-    fun load(ctx: Context): List<Item> = try {
-        parse(prefs(ctx).getString(KEY_LIST, "[]") ?: "[]")
+    fun load(ctx: Context) = read(ctx, KEY_LIST)
+
+    private fun read(ctx: Context, key: String): List<Item> = try {
+        parse(prefs(ctx).getString(key, "[]") ?: "[]")
     } catch (e: Exception) {
         emptyList()
     }
 
-    private fun save(ctx: Context, items: List<Item>) {
+    private fun save(ctx: Context, items: List<Item>, key: String = KEY_LIST) {
         val arr = JSONArray()
         items.forEach { arr.put(it.toJson()) }
-        prefs(ctx).edit().putString(KEY_LIST, arr.toString()).apply()
+        prefs(ctx).edit().putString(key, arr.toString()).apply()
     }
 
     /** Sostituisce tutti i promemoria programmati con questi. */
     @Synchronized
-    fun setAll(ctx: Context, items: List<Item>) {
+    fun setAll(ctx: Context, items: List<Item>, off: Set<String> = emptySet()) {
         val am = ctx.getSystemService(AlarmManager::class.java)
         val before = load(ctx)
         for (old in before) {
             pending(ctx, old, PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it); it.cancel() }
         }
         val now = System.currentTimeMillis()
-        val plan = Rules.plan(before, items, now, ZoneId.systemDefault())
+        val plan = Rules.plan(before, items, now, ZoneId.systemDefault(), read(ctx, KEY_RUNG), off)
         save(ctx, plan.later)
         plan.later.forEach { schedule(ctx, it) }
         // Telefono spento o app fermata all'ora giusta: si avvisa adesso.
+        rung(ctx, plan.missed)
         plan.missed.forEach { show(ctx, it, quiet = now - it.at > Rules.RING_MS) }
     }
 
     /** Dopo un riavvio o un cambio d'ora o di fuso: di nuovo tutti. */
     @Synchronized
-    fun rescheduleAll(ctx: Context) = setAll(ctx, load(ctx))
+    fun rescheduleAll(ctx: Context) {
+        // Appena aggiornata e non ancora sbloccata: l'elenco è ancora in quello
+        // di prima, che non si legge. Scrivendo adesso si perderebbe.
+        if (!prefs(ctx).getBoolean(KEY_MOVED, false)) return
+        setAll(ctx, load(ctx))
+    }
+
+    private fun rung(ctx: Context, items: List<Item>) {
+        if (items.isEmpty()) return
+        val ids = items.map { it.id }.toSet()
+        val old = System.currentTimeMillis() - 2 * Rules.MISSED_MS
+        save(ctx, read(ctx, KEY_RUNG).filter { it.at > old && it.id !in ids } + items, KEY_RUNG)
+    }
+
+    /**
+     * È l'ora di «item»: esce dall'archivio, e se si ripete si programma la
+     * volta dopo. False se intanto è stato tolto, spostato o già mostrato.
+     */
+    @Synchronized
+    fun fired(ctx: Context, item: Item): Boolean {
+        val list = load(ctx)
+        if (list.none { it.id == item.id && it.at == item.at }) return false
+        save(ctx, list.filter { it.id != item.id })
+        rung(ctx, listOf(item))
+        val zone = ZoneId.systemDefault()
+        if (item.repeats) Rules.next(item.time, item.days, "", item.skip, maxOf(System.currentTimeMillis(), item.at) + 1000, zone)
+            ?.let { add(ctx, item.copy(at = it, local = Rules.stamp(it, zone))) }
+        return true
+    }
 
     // ── Sveglie con modifiche non ancora inviate al server ────────────
     // changes conta gli elenchi arrivati dall'interfaccia: AlarmSync butta la
@@ -139,20 +173,26 @@ object Reminders {
     @Volatile private var changes = 0
     fun changes() = changes
 
-    /** L'elenco dell'interfaccia; dirty: id delle sveglie ancora da inviare. */
+    /**
+     * L'elenco dell'interfaccia. dirty: sveglie ancora da inviare («al:…»); off:
+     * vedi Rules.plan; synced: quando l'interfaccia ha parlato col server. Se
+     * AlarmSync l'ha fatto dopo, per le sveglie non cambiate qui vale l'archivio.
+     */
     @Synchronized
-    fun setFromUi(ctx: Context, items: List<Item>, dirty: Set<String>) {
+    fun setFromUi(ctx: Context, items: List<Item>, dirty: Set<String>, off: Set<String>, synced: Long) {
         changes++
         prefs(ctx).edit().putString(KEY_DIRTY, JSONArray(dirty.toList()).toString()).apply()
-        setAll(ctx, items)
+        val older = prefs(ctx).getLong(KEY_CLOCKS_AT, 0L) > synced
+        setAll(ctx, if (older) Rules.merge(items, load(ctx).filter { it.kind == "clock" && !it.isSnoozed }, dirty) else items, off)
     }
 
-    /** Le sveglie del server; false se intanto l'interfaccia ne ha passate altre. */
+    /** Le sveglie del server, chieste all'ora asked; false se intanto l'interfaccia ne ha passate altre. */
     @Synchronized
-    fun setClocks(ctx: Context, clocks: List<Item>, seen: Int): Boolean {
+    fun setClocks(ctx: Context, clocks: List<Item>, asked: Long, seen: Int): Boolean {
         if (seen != changes) return false
         val arr = try { JSONArray(prefs(ctx).getString(KEY_DIRTY, "[]")) } catch (e: Exception) { JSONArray() }
-        val dirty = (0 until arr.length()).map { "al:" + arr.getString(it) }.toSet()
+        val dirty = (0 until arr.length()).map { arr.getString(it) }.toSet()
+        prefs(ctx).edit().putLong(KEY_CLOCKS_AT, asked).apply()
         setAll(ctx, Rules.merge(load(ctx), clocks, dirty))
         return true
     }

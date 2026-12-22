@@ -78,6 +78,44 @@ class RulesTest {
     }
 
     @Test
+    fun `aprire l'app senza rete non toglie le sveglie arrivate dal PC`() {
+        // L'interfaccia ha una copia più vecchia: per lei «spenta» è accesa e «pc» non c'è.
+        val ui = listOf(clock("2026-12-11T07:00", "al:spenta"), clock("2026-12-11T08:00", "al:mia"))
+        val archive = listOf(clock("2026-12-11T06:00", "al:pc"), clock("2026-12-11T09:00", "al:mia"))
+        val m = Rules.merge(ui, archive, setOf("al:mia"))
+        assertEquals(listOf("al:mia", "al:pc"), ids(m))
+        assertEquals("08:00", m[0].time)
+    }
+
+    @Test
+    fun `spegnere una sveglia o eliminare un evento toglie anche il posticipo`() {
+        val z = { id: String -> clock("2026-12-10T09:40", id + Reminders.SNOOZED).copy(local = "") }
+        val before = listOf(z("al:a"), z("al:b"), z("ev:x:2026-12-10"), z("ev:xy:2026-12-10"))
+        val p = Rules.plan(before, emptyList(), now, rome, off = setOf("al:a", "ev:x"))
+        assertEquals(listOf("al:b#posticipa", "ev:xy:2026-12-10#posticipa"), ids(p.later))
+    }
+
+    @Test
+    fun `la stessa ora non suona due volte se l'orologio torna indietro o cambia il fuso`() {
+        val rang = listOf(clock("2026-12-10T09:30"), task("2026-12-10T09:00"))
+        val back = ms("2026-12-10T09:29")
+        assertEquals("2026-12-11T09:30", Rules.plan(rang, listOf(rang[0]), back, rome, rang).later[0].local)
+        // A Roma sono le 9:30, a New York le 3:30: le 9 di là sono future.
+        assertEquals(0, Rules.plan(emptyList(), listOf(rang[1]), now, ny, rang).later.size)
+        // Una sveglia invece suona anche alle 9:30 di New York.
+        assertEquals("2026-12-10T09:30", Rules.plan(emptyList(), listOf(rang[0]), now, ny, rang).later[0].local)
+    }
+
+    @Test
+    fun `una volta saltata o tolta dai giorni non è persa`() {
+        val old = clock("2026-12-10T07:00")
+        val next = clock("2026-12-11T07:00")
+        assertEquals(1, Rules.plan(listOf(old), listOf(next), now, rome).missed.size)
+        assertEquals(0, Rules.plan(listOf(old), listOf(next.copy(skip = "2026-12-10")), now, rome).missed.size)
+        assertEquals(0, Rules.plan(listOf(old), listOf(next.copy(days = "567")), now, rome).missed.size)
+    }
+
+    @Test
     fun `l'archivio di prima si legge ancora`() {
         val old = JSONObject("""{"id":"t","at":5,"title":"T","body":"","alarm":false,"kind":"task","time":"","days":"","skip":"","snooze":10}""")
         val i = Reminders.Item.from(old)

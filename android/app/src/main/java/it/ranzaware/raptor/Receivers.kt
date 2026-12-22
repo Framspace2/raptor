@@ -6,20 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.UserManager
 import org.json.JSONObject
-import java.time.ZoneId
 
 /** Scatta all'orario del promemoria. */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val item = Reminders.Item.from(intent) ?: return
-        Reminders.remove(ctx, item.id)
-        Reminders.show(ctx, item)
-        // Sveglia che si ripete: si programma subito la prossima volta.
-        if (item.kind == "clock" && !item.isSnoozed) {
-            val zone = ZoneId.systemDefault()
-            if (item.days.isNotEmpty()) Rules.next(item.time, item.days, "", item.skip, maxOf(System.currentTimeMillis(), item.at) + 1000, zone)
-                ?.let { Reminders.add(ctx, item.copy(at = it, local = Rules.stamp(it, zone))) }
-        }
+        if (Reminders.fired(ctx, item)) Reminders.show(ctx, item)
     }
 }
 
