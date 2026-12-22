@@ -16,8 +16,8 @@ const evUrl = (gid = '') => `${API}/calendars/${calId()}/events${gid ? '/' + enc
 // Una volta di una serie complessa: rid «master#istanza».
 const gidOf = (rid) => (rid.includes('#') ? rid.split('#')[1] : rid);
 
-async function api(ctx, method, url, body) {
-  const res = await ctx.http(url, { method, body: body ? JSON.stringify(body) : undefined, headers: body ? { 'Content-Type': 'application/json' } : {} });
+async function api(ctx, method, url, body, opts) {
+  const res = await ctx.http(url, { ...opts, method, body: body ? JSON.stringify(body) : undefined, headers: body ? { 'Content-Type': 'application/json' } : {} });
   if (!res.ok) {
     let j = null; try { j = res.json(); } catch {}
     throw new HttpError(res.status, `Google: ${j?.error?.message || 'HTTP ' + res.status}`, j?.error?.status);
@@ -26,6 +26,7 @@ async function api(ctx, method, url, body) {
 }
 
 // ── Conversioni ──────────────────────────────────────────────
+const MARK = 'raptor'; // proprietà privata: la vede solo questa applicazione
 const compact = (d) => d.replace(/-/g, '');
 function exdates(e, keep) {
   const out = [];
@@ -88,7 +89,8 @@ function seriesRepeat(o, f) {
   if (rr.length !== 1 || lines.some((x) => /^(RDATE|EXRULE)/i.test(x))) return null;
   return repeatFromRRule(rr[0], f.start_date);
 }
-const itemOf = (o, ctx, rid = o.id) => ({ rid, etag: o.etag || null, modifiedAt: Date.parse(o.updated) || 0, cancelled: o.status === 'cancelled', series: false, fields: fieldsOf(o, ctx.state.defaultReminder) });
+const itemOf = (o, ctx, rid = o.id) => ({ rid, etag: o.etag || null, modifiedAt: Date.parse(o.updated) || 0, cancelled: o.status === 'cancelled', series: false, fields: fieldsOf(o, ctx.state.defaultReminder),
+  mark: (!o.recurringEventId && o.extendedProperties?.private?.[MARK]) || null }); // le volte di una serie ereditano il segno
 
 // Serie complessa: le volte nella finestra diventano eventi a sé.
 async function expand(ctx, o) {
@@ -144,6 +146,19 @@ async function handle(ctx, o, seen) {
   }
   seen?.add(o.id);
   ctx.upsertItem(item);
+}
+
+// Un evento letto da solo. null se è una serie che Raptor non sa ripetere.
+function readItem(o, ctx, rid = o.id) {
+  const item = itemOf(o, ctx, rid);
+  if (!rid.includes('#') && o.recurrence?.length) {
+    const rep = seriesRepeat(o, item.fields);
+    if (!rep) return null;
+    item.series = true;
+    item.fields.repeat = rep;
+    item.fields.skip = skipFrom(o.recurrence).join(',');
+  }
+  return item;
 }
 
 module.exports = {
@@ -205,21 +220,30 @@ module.exports = {
   async get(ctx, rid) {
     let o;
     try { o = await api(ctx, 'GET', evUrl(gidOf(rid))); } catch (err) { if (err.status === 404 || err.status === 410) return null; throw err; }
-    if (o.status === 'cancelled') return null;
-    const item = itemOf(o, ctx, rid);
-    if (!rid.includes('#') && o.recurrence?.length) {
-      const rep = seriesRepeat(o, item.fields);
-      if (!rep) return null;
-      item.series = true;
-      item.fields.repeat = rep;
-      item.fields.skip = skipFrom(o.recurrence).join(',');
-    }
-    return item;
+    return o.status === 'cancelled' ? null : readItem(o, ctx, rid);
   },
-  async create(ctx, e) {
-    const body = toGoogle(e);
+  calendar: () => process.env.GOOGLE_CALENDAR_ID || 'primary',
+  // Google segnala i limiti di frequenza anche con 403.
+  limited: (status, text) => status === 403 && /"(rateLimitExceeded|userRateLimitExceeded|quotaExceeded)"/.test(text),
+  async find(ctx, eventId, mark) {
+    const j = await api(ctx, 'GET', `${evUrl()}?${new URLSearchParams({ privateExtendedProperty: `${MARK}=${mark}`, singleEvents: 'false', maxResults: '50' })}`);
+    const o = (j.items || []).find((x) => x.status !== 'cancelled' && !x.recurringEventId);
+    return o ? readItem(o, ctx) || itemOf(o, ctx) : null;
+  },
+  async mark(ctx, m, mark) {
+    const url = evUrl(gidOf(m.remote_id));
+    let o;
+    try { o = await api(ctx, 'PATCH', url, { extendedProperties: { private: { [MARK]: mark } } }); } catch (err) {
+      // Eliminato qui, o mai stato in questo calendario? Se Google lo conosce, è eliminato.
+      if (err.status === 404 && await api(ctx, 'GET', url).catch(() => null)) throw new HttpError(410, err.message);
+      throw err;
+    }
+    return readItem(o, ctx) || itemOf(o, ctx);
+  },
+  async create(ctx, e, mark) {
+    const body = { ...toGoogle(e), extendedProperties: { private: { [MARK]: mark } } };
     if (!body.recurrence.length) delete body.recurrence;
-    const o = await api(ctx, 'POST', evUrl(), body);
+    const o = await api(ctx, 'POST', evUrl(), body, { once: true });
     return { rid: o.id, etag: o.etag || null };
   },
   async update(ctx, m, e, changed) {

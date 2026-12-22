@@ -70,7 +70,12 @@ function fakeGraph() {
     g.log.push(`${method} ${p}`);
     const body = opts.body ? JSON.parse(opts.body) : null;
     if (p === '/me') return res(200, { mail: 'marco@example.com' });
+    if (p === '/me/events' && method === 'GET') {
+      const v = / and ep\/value eq '([^']+)'/.exec(u.searchParams.get('$filter'))[1];
+      return res(200, { value: [...g.events.values()].filter((o) => o.singleValueExtendedProperties?.some((x) => x.value === v)) });
+    }
     if (p === '/me/events' && method === 'POST') { const o = g.add({ id: 'new' + g.seq, ...body, type: body.recurrence ? 'seriesMaster' : 'singleInstance' }); return res(201, o); }
+    if (/^\/me\/events\/[^/]+\/calendar$/.test(p)) { const o = g.events.get(decodeURIComponent(p.split('/')[3])); return res(200, { id: o.cal || 'principale', isDefaultCalendar: !o.cal }); }
     const m = /^\/me\/events\/([^/]+)(\/instances)?$/.exec(p);
     if (m) {
       const id = decodeURIComponent(m[1]);
@@ -183,6 +188,10 @@ function fakeGoogle() {
     g.log.push(`${method} ${p}`);
     const body = opts.body ? JSON.parse(opts.body) : null;
     if (p === '/users/me/calendarList/primary') return res(200, { id: 'marco@gmail.com', defaultReminders: [{ method: 'popup', minutes: 10 }] });
+    if (p === '/calendars/primary/events' && method === 'GET' && u.searchParams.has('privateExtendedProperty')) {
+      const [k, v] = u.searchParams.get('privateExtendedProperty').split('=');
+      return res(200, { items: [...g.events.values()].filter((o) => o.status !== 'cancelled' && o.extendedProperties?.private?.[k] === v).map(out) });
+    }
     if (p === '/calendars/primary/events' && method === 'GET') {
       const since = Number(u.searchParams.get('syncToken') || 0);
       return res(200, { items: [...g.events.values()].filter((o) => o._t > since).map(out), nextSyncToken: String(g.tick) });
@@ -459,4 +468,340 @@ test('evento di un\'altra persona nato in Google, in un progetto condiviso: arri
   await cal.syncUser(bea);
   assert.deepStrictEqual([...graph.events.values()].map((o) => o.subject), ['Nato fuori']);
   assert.strictEqual(google.events.size, 1);
+});
+
+// ── Doppioni, eliminazioni ed errori (#154, #175–#179, #200, #201) ──
+const nuovo = (username) => db.createUser({ username, password: 'password123' }).id;
+const vivi = (g) => [...g.events.values()].filter((o) => o.status !== 'cancelled');
+const link = (uid, p) => db.raw.prepare('SELECT * FROM cal_links WHERE user_id = ? AND provider = ?').get(uid, p);
+const stato = (uid, p) => JSON.parse(link(uid, p).state);
+const inAttesa = (uid, p, patch) => db.raw.prepare('UPDATE cal_links SET state = ? WHERE user_id = ? AND provider = ?').run(JSON.stringify({ ...stato(uid, p), ...patch }), uid, p);
+const servizi = {
+  google: { finto: fakeGoogle, titolo: 'summary', collega: (u) => connectOAuth(u, 'google'), copie: vivi },
+  outlook: { finto: fakeGraph, titolo: 'subject', collega: (u) => connectOAuth(u, 'outlook'), copie: vivi },
+  caldav: { finto: fakeDav, collega: (u) => cal.connectWithPassword(u, 'caldav', { url: 'https://dav.example.com/', username: 'marco', password: 'app-pass' }), copie: (d) => [...d.objs.values()] },
+};
+for (const [p, s] of Object.entries(servizi)) {
+  test(`${p}: scollegare e ricollegare non fa doppioni, e le modifiche fatte intanto arrivano`, async () => {
+    const f = s.finto(); cal._setFetch(f.fetch);
+    const u = nuovo('scollegato-' + p);
+    const [a, b, c] = [ev({ title: 'Uguale' }), ev({ title: 'Cambiato' }), ev({ title: 'Eliminato' })];
+    const serie = ev({ title: 'Serie', repeat: 'weekly', skip: M.addDays(M.today(), 9) });
+    db.applyChanges(u, { events: [a, b, c, serie] });
+    await s.collega(u); await cal.syncUser(u);
+    assert.strictEqual(statusOf(u, p).error, null);
+    assert.strictEqual(s.copie(f).length, 4);
+    cal.disconnect(u, p);
+    edit(u, b.id, { title: 'Cambiato dopo' }); edit(u, c.id, { deleted: 1 });
+    db.raw.prepare('UPDATE events SET updated_at = ? WHERE id = ?').run(Date.now() + 1000, b.id);
+    const prima = row(a.id).rev;
+    await s.collega(u); await cal.syncUser(u); await cal.syncUser(u);
+    assert.strictEqual(statusOf(u, p).error, null);
+    assert.strictEqual(s.copie(f).length, 4, 'nessuna copia nuova fuori');
+    const miei = rows(u).map((e) => e.title).sort();
+    if (p === 'outlook') assert.deepStrictEqual(miei.filter((t) => t !== 'Eliminato'), ['Cambiato dopo', 'Serie', 'Uguale']);
+    else assert.deepStrictEqual(miei, ['Cambiato dopo', 'Serie', 'Uguale']);
+    assert.ok(JSON.stringify(s.copie(f)).includes('Cambiato dopo'));
+    assert.strictEqual(row(a.id).rev, prima, 'quello uguale non si riscrive');
+  });
+  test(`${p}: creazione riuscita ma risposta persa, un solo evento`, async () => {
+    const f = s.finto(); const u = nuovo('persa-' + p);
+    cal._setFetch(f.fetch); await s.collega(u); await cal.syncUser(u);
+    let perse = 0;
+    for (const guasto of [() => { throw new Error('timeout'); }, () => ({ ok: false, status: 503, headers: { get: () => null }, text: async () => '' })]) {
+      let rotto = true;
+      cal._setFetch(async (url, o) => {
+        const r = await f.fetch(url, o);
+        const crea = o?.method === 'POST' && /\/events$/.test(new URL(url).pathname) || o?.method === 'PUT';
+        if (crea && rotto) { rotto = false; perse++; return guasto(); }
+        return r;
+      });
+      db.applyChanges(u, { events: [ev({ title: 'Una volta sola ' + perse })] });
+      await cal.syncUser(u);
+      assert.ok(statusOf(u, p).error);
+      await cal.syncUser(u);
+      assert.strictEqual(statusOf(u, p).error, null);
+    }
+    assert.strictEqual(perse, 2);
+    assert.deepStrictEqual([s.copie(f).length, rows(u).length], [2, 2]);
+  });
+}
+
+test('ricerca della copia rifiutata dal servizio: si crea lo stesso', async () => {
+  const g = fakeGraph(); const u = nuovo('ricerca-no');
+  cal._setFetch((url, o) => (new URL(url).searchParams.has('$filter') ? res(400, { error: { message: 'filtro' } }) : g.fetch(url, o)));
+  db.applyChanges(u, { events: [ev({ title: 'Va fuori' })] });
+  await connectOAuth(u, 'outlook'); await cal.syncUser(u);
+  assert.deepStrictEqual([vivi(g).length, statusOf(u, 'outlook').error], [1, null]);
+});
+
+test('copie create prima del segno: lo ricevono al primo giro, poi reggono un ricollegamento', async () => {
+  const g = fakeGoogle(); cal._setFetch(g.fetch);
+  const u = nuovo('senza-segno');
+  db.applyChanges(u, { events: [ev({ title: 'Vecchio 1' }), ev({ title: 'Vecchio 2' })] });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  for (const o of g.events.values()) delete o.extendedProperties;
+  inAttesa(u, 'google', { marked: undefined, calendar: undefined });
+  const rev = db.currentRev();
+  await cal.syncUser(u);
+  assert.ok(vivi(g).every((o) => o.extendedProperties?.private?.raptor));
+  assert.strictEqual(db.currentRev(), rev, 'in Raptor non cambia niente');
+  g.log.length = 0; await cal.syncUser(u);
+  assert.deepStrictEqual(g.log.filter((l) => !l.startsWith('GET')), [], 'una volta sola');
+  cal.disconnect(u, 'google'); await connectOAuth(u, 'google'); await cal.syncUser(u);
+  assert.deepStrictEqual([vivi(g).length, rows(u).length], [2, 2]);
+});
+
+test('Google: cambiare calendario nel .env non elimina niente, nemmeno ricollegando o da una versione di prima', async () => {
+  for (const come of ['aperto', 'ricollegato', 'versione di prima']) {
+    const vecchio = fakeGoogle(), altro = fakeGoogle();
+    cal._setFetch((url, o) => (/\/nuovo(\/|$)/.test(new URL(url).pathname) ? altro.fetch(url.replace('/nuovo', '/primary'), o) : vecchio.fetch(url, o)));
+    const u = nuovo('env-' + come.replace(/ /g, '-'));
+    db.applyChanges(u, { events: [ev({ title: 'Mio' })] });
+    vecchio.add({ id: 'V1', summary: 'Del vecchio', start: { date: M.addDays(M.today(), 3) }, end: { date: M.addDays(M.today(), 4) } });
+    altro.add({ id: 'N1', summary: 'Del nuovo', start: { date: M.addDays(M.today(), 3) }, end: { date: M.addDays(M.today(), 4) } });
+    await connectOAuth(u, 'google'); await cal.syncUser(u);
+    if (come === 'versione di prima') inAttesa(u, 'google', { marked: undefined, calendar: undefined });
+    process.env.GOOGLE_CALENDAR_ID = 'nuovo';
+    try {
+      if (come === 'ricollegato') await connectOAuth(u, 'google');
+      await cal.syncUser(u); await cal.syncUser(u);
+      assert.strictEqual(statusOf(u, 'google').error, null, come);
+      assert.deepStrictEqual(rows(u).map((e) => e.title).sort(), ['Del nuovo', 'Mio'], come);
+      assert.deepStrictEqual([vivi(vecchio).length, vivi(altro).length], [2, 2], come);
+    } finally { delete process.env.GOOGLE_CALENDAR_ID; }
+  }
+});
+
+test('CalDAV: un elenco incompleto non elimina un evento nato in Raptor; cancellato davvero, sì', async () => {
+  const d = fakeDav(); const u = nuovo('parziale');
+  const mio = ev({ title: 'Ordine' });
+  db.applyChanges(u, { events: [mio] });
+  let nascondi = false;
+  cal._setFetch(async (url, o) => {
+    const r = await d.fetch(url, o);
+    if (!nascondi || o.method !== 'PROPFIND' || o.headers.Depth !== '1') return r;
+    const t = (await r.text()).replace(/<d:response>(?:(?!<\/d:response>)[\s\S])*\.ics[\s\S]*?<\/d:response>/g, '');
+    return { ...r, text: async () => t };
+  });
+  await servizi.caldav.collega(u); await cal.syncUser(u);
+  nascondi = true; d.ctag++;
+  await cal.syncUser(u);
+  assert.deepStrictEqual([statusOf(u, 'caldav').error, row(mio.id).deleted], [null, 0]);
+  nascondi = false; d.ctag++; await cal.syncUser(u);
+  d.objs.clear(); d.ctag++; await cal.syncUser(u);
+  assert.strictEqual(row(mio.id).deleted, 1);
+});
+
+test('credenziali rifiutate: nessuna chiamata finché non si ricollega; altri errori, sempre più di rado', async () => {
+  const d = fakeDav(); const u = nuovo('rifiutato');
+  cal._setFetch(d.fetch); await servizi.caldav.collega(u); await cal.syncUser(u);
+  let chiamate = 0;
+  cal._setFetch(async () => { chiamate++; return res(401, ''); });
+  await cal.syncUser(u);
+  assert.strictEqual(chiamate, 1);
+  assert.match(statusOf(u, 'caldav').error, /Ricollega/);
+  await cal.syncUser(u); await cal.syncUser(u, 'caldav');
+  assert.strictEqual(chiamate, 1);
+  cal._setFetch(d.fetch); await servizi.caldav.collega(u); await cal.syncUser(u);
+  assert.strictEqual(statusOf(u, 'caldav').error, null);
+  cal._setFetch(async () => { chiamate++; return res(500, ''); });
+  await cal.syncUser(u); const n = chiamate;
+  await cal.syncUser(u, null, { auto: true });
+  assert.strictEqual(chiamate, n, 'il giro automatico aspetta');
+  await cal.syncUser(u, 'caldav');
+  assert.ok(chiamate > n, 'chi preme «Sincronizza» prova subito');
+});
+
+test('oltre 500 eventi con lo stesso rev arrivano tutti, anche se il giro si interrompe a metà', async () => {
+  const g = fakeGoogle(); const u = nuovo('tanti');
+  db.applyChanges(u, { events: Array.from({ length: 620 }, (_, i) => ev({ title: 'E' + i })) });
+  db.raw.prepare('UPDATE events SET rev = ? WHERE user_id = ?').run(db.currentRev(), u);
+  let n = 0;
+  cal._setFetch((url, o) => { if (o?.method === 'POST' && ++n === 300) throw new Error('rete'); return g.fetch(url, o); });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  assert.ok(statusOf(u, 'google').error);
+  await cal.syncUser(u);
+  assert.deepStrictEqual([statusOf(u, 'google').error, vivi(g).length, rows(u).length], [null, 620, 620]);
+});
+
+test('progetto archiviato o nel cestino: via le copie nate in Raptor, tornano al ripristino', async () => {
+  const g = fakeGoogle(); cal._setFetch(g.fetch);
+  const u = nuovo('archivio');
+  g.add({ id: 'EST', summary: 'Nato in Google', start: { date: M.addDays(M.today(), 3) }, end: { date: M.addDays(M.today(), 4) } });
+  const pr = { id: 'arch-proj-1', name: 'Cantiere', updated_at: Date.now() };
+  db.applyChanges(u, { projects: [pr] });
+  db.applyChanges(u, { events: [ev({ title: 'Del cantiere', project_id: pr.id })] });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  edit(u, rows(u).find((e) => e.title === 'Nato in Google').id, { project_id: pr.id });
+  await cal.syncUser(u);
+  let t = pr.updated_at;
+  const cambia = async (x) => { db.applyChanges(u, { projects: [{ ...pr, ...x, updated_at: t += 1000 }] }); await cal.syncUser(u); return vivi(g).map((o) => o.summary).sort(); };
+  for (const campo of ['archived_at', 'trashed_at']) {
+    assert.deepStrictEqual(await cambia({ [campo]: Date.now() }), ['Nato in Google'], campo);
+    assert.strictEqual(rows(u).length, 2, 'in Raptor restano');
+    assert.deepStrictEqual(await cambia({}), ['Del cantiere', 'Nato in Google'], campo);
+  }
+  assert.strictEqual(statusOf(u, 'google').error, null);
+});
+
+test('evento condiviso cambiato fuori: il calendario torna alla versione di Raptor, senza giri a vuoto', async () => {
+  const g = fakeGoogle(); cal._setFetch(g.fetch);
+  const capo = nuovo('cond-capo'), u = nuovo('cond-altro');
+  const e = ev({ title: 'Riunione', project_id: 'cond-proj-1' });
+  db.applyChanges(capo, { projects: [{ id: 'cond-proj-1', name: 'Comune', updated_at: Date.now() }] });
+  db.applyChanges(capo, { events: [e] });
+  db.shareProject(capo, 'cond-proj-1', u, 'write');
+  db.setNotifyPrefs(u, { calShared: true });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  const o = vivi(g)[0];
+  Object.assign(o, { summary: 'Cambiata in Google', etag: '"fuori"', updated: new Date(Date.now() + 60000).toISOString(), _t: ++g.tick });
+  await cal.syncUser(u);
+  assert.deepStrictEqual([o.summary, row(e.id).title, statusOf(u, 'google').error], ['Riunione', 'Riunione', null]);
+  g.log.length = 0; await cal.syncUser(u); await cal.syncUser(u);
+  assert.deepStrictEqual(g.log.filter((l) => !l.startsWith('GET')), []);
+});
+
+// ── Ricollegamenti e giri interrotti ─────────────────────────
+const compatta = (d) => d.replace(/-/g, '');
+const fuori = (g, o, p) => Object.assign(o, p, { etag: `"x${++g.seq}"`, changeKey: 'x' + g.seq, updated: new Date(Date.now() + 5000).toISOString(), lastModifiedDateTime: new Date(Date.now() + 5000).toISOString(), _t: ++g.tick });
+const titoli = (u) => rows(u).map((e) => e.title).sort();
+// Una volta della serie `s` spostata al giorno dopo, nel calendario esterno.
+function sposta(p, f, s, d) {
+  if (p === 'google') {
+    const m = vivi(f).find((o) => o.summary === s.title);
+    return f.add({ id: `${m.id}_${compatta(d)}`, recurringEventId: m.id, originalStartTime: { date: d }, summary: 'Spostata', start: { date: M.addDays(d, 1) }, end: { date: M.addDays(d, 2) }, extendedProperties: m.extendedProperties });
+  }
+  const [h, o] = [...f.objs][0];
+  return f.put(h, o.ics.replace('END:VCALENDAR', ['BEGIN:VEVENT', `UID:${s.id}@raptor`, 'DTSTAMP:20261201T000000Z', `RECURRENCE-ID;VALUE=DATE:${compatta(d)}`, `DTSTART;VALUE=DATE:${compatta(M.addDays(d, 1))}`, `DTEND;VALUE=DATE:${compatta(M.addDays(d, 2))}`, 'SUMMARY:Spostata', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n')));
+}
+
+test('modifica esterna non ancora letta: il segno e il ricollegamento non la coprono', async () => {
+  for (const [p, campo] of [['google', 'summary'], ['outlook', 'subject']]) for (const come of ['ricollega', 'versione di prima']) {
+    const g = servizi[p].finto(); cal._setFetch(g.fetch);
+    const u = nuovo(`coperta-${p}-${come.replace(/ /g, '-')}`), a = ev({ title: 'A' });
+    db.applyChanges(u, { events: [a] });
+    await servizi[p].collega(u); await cal.syncUser(u);
+    if (come === 'versione di prima') inAttesa(u, p, { marked: undefined, calendar: undefined });
+    fuori(g, vivi(g)[0], { [campo]: 'A2' });
+    if (come === 'ricollega') await servizi[p].collega(u);
+    await cal.syncUser(u); await cal.syncUser(u);
+    assert.deepStrictEqual([vivi(g)[0][campo], row(a.id).title], ['A2', 'A2'], `${p}, ${come}`);
+  }
+});
+
+test('Google: copia eliminata mentre il collegamento era fermo, non torna', async () => {
+  for (const come of ['ricollega', 'versione di prima']) {
+    const g = fakeGoogle(); cal._setFetch(g.fetch);
+    const u = nuovo('eliminata-' + come.replace(/ /g, '-')), a = ev({ title: 'A' });
+    db.applyChanges(u, { events: [a] });
+    await connectOAuth(u, 'google'); await cal.syncUser(u);
+    Object.assign(vivi(g)[0], { status: 'cancelled', _t: ++g.tick });
+    if (come === 'ricollega') await connectOAuth(u, 'google'); else inAttesa(u, 'google', { marked: undefined, calendar: undefined });
+    await cal.syncUser(u);
+    assert.deepStrictEqual([vivi(g).length, row(a.id).deleted], [0, 1], come);
+  }
+});
+
+test('Google: un limite di frequenza dato con 403 non fa creare doppioni', async () => {
+  // Qui si aspetta davvero: prima si lasciano finire i giri rimasti in coda dai
+  // test precedenti, che scriverebbero nello stesso finto Google.
+  cal._setFetch(async () => res(400, '{}'));
+  await new Promise((r) => setTimeout(r, 200));
+  const g = fakeGoogle(); cal._setFetch(g.fetch); const u = nuovo('limite');
+  db.applyChanges(u, { events: Array.from({ length: 8 }, (_, i) => ev({ title: 'E' + i })) });
+  await connectOAuth(u, 'google'); await cal.syncUser(u); cal.disconnect(u, 'google');
+  let n = 0;
+  cal._setFetch((url, o) => (new URL(url).searchParams.get('privateExtendedProperty')?.startsWith(`raptor=${u}:`) && ++n > 4 && n < 9
+    ? res(403, { error: { message: 'Rate Limit Exceeded', errors: [{ reason: 'rateLimitExceeded' }] } }, { 'retry-after': '0.01' }) : g.fetch(url, o)));
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  assert.match(statusOf(u, 'google').error, /Rate Limit/);
+  await cal.syncUser(u);
+  assert.deepStrictEqual([vivi(g).length, rows(u).length, statusOf(u, 'google').error], [8, 8, null]);
+});
+
+test('serie con una volta spostata fuori: resta dopo un ricollegamento, e dopo archivio e ripristino', async () => {
+  for (const p of ['google', 'caldav']) {
+    const f = servizi[p].finto(); cal._setFetch(f.fetch); const u = nuovo('spostata-' + p);
+    const pr = { id: 'spostata-' + p, name: 'P', updated_at: Date.now() };
+    db.applyChanges(u, { projects: [pr] });
+    const s = ev({ title: 'S', repeat: 'weekly', start_time: null, end_time: null, project_id: pr.id }), d = M.addDays(s.start_date, 7);
+    db.applyChanges(u, { events: [s] });
+    await servizi[p].collega(u); await cal.syncUser(u);
+    sposta(p, f, s, d); await cal.syncUser(u);
+    const prima = () => { assert.deepStrictEqual(titoli(u), ['S', 'Spostata'], p); assert.strictEqual(row(s.id).skip, d, p); assert.strictEqual(statusOf(u, p).error, null); };
+    prima();
+    cal.disconnect(u, p); f.lastPatch = null;
+    await servizi[p].collega(u); await cal.syncUser(u); prima();
+    assert.doesNotMatch(JSON.stringify(f.lastPatch), /EXDATE/, 'la volta spostata non si cancella');
+    db.applyChanges(u, { projects: [{ ...pr, archived_at: Date.now(), updated_at: pr.updated_at + 1000 }] });
+    await cal.syncUser(u);
+    // Eliminando la serie, Google elimina anche le sue volte spostate.
+    if (p === 'google') for (const o of f.events.values()) if (o.recurringEventId) Object.assign(o, { status: 'cancelled', _t: ++f.tick });
+    await cal.syncUser(u); prima();
+    db.applyChanges(u, { projects: [{ ...pr, updated_at: pr.updated_at + 2000 }] });
+    await cal.syncUser(u);
+    inAttesa(u, p, { fullAt: '2020-01-01' }); await cal.syncUser(u); prima();
+    assert.strictEqual(servizi[p].copie(f).length, 2, 'fuori: la serie e la volta spostata');
+  }
+});
+
+test('un giro con le credenziali vecchie non blocca chi ha appena ricollegato, né scrive dopo lo scollegamento', async () => {
+  const d = fakeDav(); const u = nuovo('incrocio');
+  cal._setFetch(d.fetch); await servizi.caldav.collega(u); await cal.syncUser(u);
+  for (const fine of ['ricollega', 'scollega']) {
+    let vai, primo = true; const porta = new Promise((r) => { vai = r; });
+    cal._setFetch(async (url, o) => { if (primo) { primo = false; await porta; return fine === 'ricollega' ? res(401, '') : d.fetch(url, o); } return d.fetch(url, o); });
+    if (fine === 'scollega') d.put('/cal/marco/lavoro/z.ics', ics('BEGIN:VEVENT', 'UID:z', 'DTSTAMP:20261201T000000Z', `DTSTART;VALUE=DATE:${compatta(M.addDays(M.today(), 2))}`, 'SUMMARY:Esterno', 'END:VEVENT'));
+    const giro = cal.syncUser(u);
+    await new Promise((r) => setTimeout(r, 10));
+    if (fine === 'ricollega') await servizi.caldav.collega(u); else cal.disconnect(u, 'caldav');
+    vai(); await giro;
+    if (fine === 'ricollega') { await cal.syncUser(u); assert.deepStrictEqual([statusOf(u, 'caldav').error, stato(u, 'caldav').stopped], [null, undefined]); }
+    else assert.deepStrictEqual([rows(u).length, db.raw.prepare('SELECT count(*) n FROM cal_map WHERE user_id = ?').get(u).n], [0, 0]);
+  }
+});
+
+test('evento condiviso cambiato fuori: torna come in Raptor anche se il giro si interrompe', async () => {
+  const g = fakeGoogle(); cal._setFetch(g.fetch);
+  const capo = nuovo('interr-capo'), u = nuovo('interr-altro'), e = ev({ title: 'Riunione', project_id: 'interr-proj' });
+  db.applyChanges(capo, { projects: [{ id: 'interr-proj', name: 'C', updated_at: Date.now() }] }); db.applyChanges(capo, { events: [e] });
+  db.shareProject(capo, 'interr-proj', u, 'write'); db.setNotifyPrefs(u, { calShared: true });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  fuori(g, vivi(g)[0], { summary: 'Cambiata' });
+  let n = 0;
+  cal._setFetch((url, o) => { if (o?.method === 'PATCH' && !n++) throw new Error('rete'); return g.fetch(url, o); });
+  await cal.syncUser(u); await cal.syncUser(u);
+  assert.deepStrictEqual([n, vivi(g)[0].summary, row(e.id).title], [2, 'Riunione', 'Riunione']);
+});
+
+test('Outlook: serie con un giorno saltato e risposta persa, il giorno si cancella anche lì', async () => {
+  const g = fakeGraph(); cal._setFetch(g.fetch); const u = nuovo('salto-perso');
+  await connectOAuth(u, 'outlook'); await cal.syncUser(u);
+  const s = ev({ title: 'S', repeat: 'weekly' }); s.skip = M.addDays(s.start_date, 7);
+  db.applyChanges(u, { events: [s] });
+  let n = 0;
+  cal._setFetch(async (url, o) => { const r = await g.fetch(url, o); if (o?.method === 'POST' && /\/events$/.test(new URL(url).pathname) && !n++) throw new Error('timeout'); return r; });
+  await cal.syncUser(u); await cal.syncUser(u); await cal.syncUser(u);
+  assert.strictEqual(g.log.filter((l) => l.startsWith('DELETE') && l.endsWith(s.skip)).length, 1);
+  assert.deepStrictEqual([row(s.id).skip, vivi(g).length], [s.skip, 1]);
+});
+
+test('Outlook: cambiando MS_CALENDAR_ID la copia rimasta nel calendario vecchio non si riabbina', async () => {
+  const g = fakeGraph(); const u = nuovo('ms-cal'), a = ev({ title: 'A' });
+  // «nuovo» è un secondo calendario della stessa casella.
+  cal._setFetch(async (url, o) => {
+    const altro = /\/me\/calendars\/nuovo\//.test(url);
+    const r = await g.fetch(url.replace('/me/calendars/nuovo/', '/me/'), o);
+    if (altro && o?.method === 'POST') g.events.get((await r.json()).id).cal = 'nuovo';
+    return r;
+  });
+  db.applyChanges(u, { events: [a] });
+  await connectOAuth(u, 'outlook'); await cal.syncUser(u);
+  process.env.MS_CALENDAR_ID = 'nuovo';
+  try {
+    await cal.syncUser(u);
+    assert.deepStrictEqual(vivi(g).map((o) => o.cal || 'principale'), ['principale', 'nuovo']);
+    assert.strictEqual(row(a.id).deleted, 0);
+  } finally { delete process.env.MS_CALENDAR_ID; }
 });

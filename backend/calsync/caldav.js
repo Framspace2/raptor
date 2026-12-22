@@ -152,7 +152,10 @@ function parseObject(href, ics, etag) {
   const single = (ev, rid) => items.push({ rid, etag, modifiedAt: modOf(ev), cancelled: cancelledOf(ev), series: false, fields: fieldsOf(ev, ev.getFirstPropertyValue('dtstart'), ev.getFirstPropertyValue('dtend')) });
   if (!master) { for (const o of overrides) single(o, `${href}#${tdate(o.getFirstPropertyValue('recurrence-id'))}`); return items; }
   const rrules = master.getAllProperties('rrule');
-  if (!rrules.length && !master.hasProperty('rdate')) { single(master, href); return items; }
+  // Le copie nate in Raptor hanno il suo id nell'UID (newObject).
+  const own = /^(.+)@raptor$/.exec(String(master.getFirstPropertyValue('uid') || ''));
+  const mark = own ? ':' + own[1] : null;
+  if (!rrules.length && !master.hasProperty('rdate')) { single(master, href); items[0].mark = mark; return items; }
   const startT = master.getFirstPropertyValue('dtstart');
   const base = fieldsOf(master, startT, master.getFirstPropertyValue('dtend'));
   const rep = rrules.length === 1 && !master.hasProperty('rdate') ? repeatFromRRule(rrules[0].getFirstValue().toString(), base.start_date) : null;
@@ -164,7 +167,7 @@ function parseObject(href, ics, etag) {
       skip.push(d);
       if (!cancelledOf(o)) single(o, `${href}#${d}`);
     }
-    items.unshift({ rid: href, etag, modifiedAt: modOf(master), cancelled: cancelledOf(master), series: true, skipReplace: true, fields: { ...base, repeat: rep, skip: [...new Set(skip)].sort().join(',') } });
+    items.unshift({ rid: href, etag, mark, modifiedAt: modOf(master), cancelled: cancelledOf(master), series: true, skipReplace: true, fields: { ...base, repeat: rep, skip: [...new Set(skip)].sort().join(',') } });
     return items;
   }
   // Serie complessa: le volte nella finestra, ognuna un evento a sé.
@@ -202,6 +205,7 @@ function newObject(e) {
   lines.push('END:VEVENT', 'END:VCALENDAR');
   return lines.map((l) => (l.length > 74 ? l.match(/.{1,74}/g).join('\r\n ') : l)).join('\r\n') + '\r\n';
 }
+const ownHref = (ctx, eventId) => new URL(encodeURIComponent(eventId) + '.ics', ctx.state.collection).pathname;
 const hrefOf = (rid) => rid.split('#')[0];
 const etagOf = (res) => res.headers.get('etag') || null;
 function rememberEtag(ctx, href, etag) {
@@ -314,7 +318,11 @@ module.exports = {
       now[href] = xdecode(xfirst(r.raw, 'getetag'));
       if (full || old[href] !== now[href]) changed.push(href);
     }
-    for (const href of Object.keys(old)) if (!(href in now)) for (const m of ctx.mapsUnder(href)) ctx.removeMap(m);
+    for (const href of Object.keys(old)) {
+      if (href in now) continue;
+      // L'elenco può essere incompleto: per un evento nato in Raptor si chiede proprio quello.
+      for (const m of ctx.mapsUnder(href)) if (m.origin === 'raptor') await ctx.refresh(m); else ctx.removeMap(m);
+    }
     for (let i = 0; i < changed.length; i += 50) {
       const batch = changed.slice(i, i + 50);
       const res = await dav(ctx, 'REPORT', coll, { depth: 1, body: `<?xml version="1.0" encoding="utf-8"?><c:calendar-multiget ${NS}><d:prop><d:getetag/><c:calendar-data/></d:prop>${batch.map((h) => `<d:href>${xesc(h)}</d:href>`).join('')}</c:calendar-multiget>` });
@@ -338,9 +346,12 @@ module.exports = {
     try { res = await dav(ctx, 'GET', abs(ctx.state.collection, href)); } catch (err) { if (err.status === 404 || err.status === 410) return null; throw err; }
     return parseObject(href, res.text, etagOf(res)).find((x) => x.rid === rid) || null;
   },
+  calendar: (ctx) => ctx.state.collection,
+  // L'indirizzo della copia viene dall'id: basta guardare se c'è già.
+  find: (ctx, eventId) => module.exports.get(ctx, ownHref(ctx, eventId)),
   async create(ctx, e) {
-    const href = new URL(encodeURIComponent(e.id) + '.ics', ctx.state.collection).pathname;
-    const res = await ctx.http(abs(ctx.state.collection, href), { method: 'PUT', body: newObject(e), headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'If-None-Match': '*' } });
+    const href = ownHref(ctx, e.id);
+    const res = await ctx.http(abs(ctx.state.collection, href), { once: true, method: 'PUT', body: newObject(e), headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'If-None-Match': '*' } });
     if (!res.ok) throw new HttpError(res.status, `CalDAV: PUT → HTTP ${res.status}`);
     rememberEtag(ctx, href, etagOf(res) || undefined);
     return { rid: href, etag: etagOf(res) };

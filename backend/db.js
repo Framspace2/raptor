@@ -1197,6 +1197,10 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     for (const u of projectAudience(cur.project_id, true)) if (!still.has(u)) markGone(u, table, row.id, nextRev());
   }
   if (reparent) applyReshare(reparent);
+  // Ripristinato: i calendari esterni devono riavere i suoi eventi.
+  if (table === 'projects' && cur && (cur.archived_at || cur.trashed_at) && !row.archived_at && !row.trashed_at && !row.deleted) {
+    db.prepare('UPDATE events SET rev = ? WHERE project_id = ? AND deleted = 0').run(nextRev(), row.id);
+  }
   if (dropping) dropProject(row.id, row.parent_id, dropping);
   if (table === 'tasks') logActivity(userId, cur, row);
   if (table === 'tasks' && (row.project_id || cur?.project_id)) {
@@ -1475,9 +1479,16 @@ function calendarRows(userId, withAssigned = false) {
 }
 // Per i calendari esterni: eventi da inviare (i propri, e con l'interruttore
 // quelli dei progetti condivisi, che dall'esterno restano in sola lettura).
-const calEventsAfter = (userId, rev) => (calShared(userId)
-  ? db.prepare(`SELECT * FROM events WHERE rev > @r AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev LIMIT 500`).all({ u: userId, r: rev })
-  : db.prepare('SELECT * FROM events WHERE user_id = ? AND rev > ? ORDER BY rev LIMIT 500').all(userId, rev));
+// Circa 500 alla volta, ma mai a metà di un rev: condividere o svuotare un
+// progetto dà lo stesso a tutti i suoi eventi, e chi legge riparte dal rev.
+function calEventsAfter(userId, rev) {
+  const mine = calShared(userId) ? `(user_id = @u OR project_id IN ${MINE_OR_SHARED})` : 'user_id = @u';
+  return db.prepare(`SELECT * FROM events WHERE ${mine} AND rev > @r
+    AND rev <= (SELECT MAX(rev) FROM (SELECT rev FROM events WHERE ${mine} AND rev > @r ORDER BY rev LIMIT 500)) ORDER BY rev`).all({ u: userId, r: rev });
+}
+// Di un progetto archiviato o nel cestino: nei calendari esterni non si mostra, come nel link .ics.
+const hiddenProject = db.prepare('SELECT 1 FROM projects WHERE id = ? AND (archived_at IS NOT NULL OR trashed_at IS NOT NULL)');
+const eventHidden = (e) => !!e?.project_id && !!hiddenProject.get(e.project_id);
 const canSeeEvent = (userId, e) => !!e && (e.user_id === userId || (calShared(userId) && canAccessProject(userId, e.project_id)));
 
 // ── Link di condivisione (senza account) ─────────────────────
@@ -1907,7 +1918,7 @@ module.exports = {
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
   projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairLeft, visibleTaskCount, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
-  listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
+  listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, eventHidden, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
   deleteUser, checkQuota, MAX_PUSH_SUBS, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath, attachmentFilePresent, writeAttachmentFile,
 };
