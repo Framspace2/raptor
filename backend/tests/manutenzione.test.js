@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const Database = require('better-sqlite3');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raptor-manut-'));
 process.env.DB_PATH = path.join(dir, 'raptor.db');
@@ -50,4 +51,29 @@ test('backup: DB e allegati, i tolti restano per BACKUP_KEEP giorni', () => {
   run();
   assert.ok(!fs.existsSync(path.join(out, 'attachments', 'a2.gone')));
   assert.ok(fs.existsSync(path.join(out, 'attachments', 'a1')));
+});
+
+test('backup: con una copia ogni tanto gli allegati restano finché una copia tenuta li cita', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raptor-bk-'));
+  const src = path.join(dir, 'raptor.db'), out = path.join(dir, 'backups'), att = path.join(dir, 'attachments');
+  new Database(src).exec('CREATE TABLE t (x)').close();
+  fs.mkdirSync(att);
+  const run = () => execFileSync(process.execPath, [path.join(__dirname, '..', 'backup.js')], { env: { ...process.env, DB_PATH: src, BACKUP_DIR: out, BACKUP_KEEP: '3' } });
+  fs.writeFileSync(path.join(att, 'a'), 'A');
+  run();
+  fs.rmSync(path.join(att, 'a'));
+  run();
+  const gone = path.join(out, 'attachments', 'a.gone');
+  // Backup settimanale: la prima copia, che cita l'allegato, è di 14 giorni fa; l'allegato è stato tolto 7 giorni fa.
+  const giorni = (n) => new Date(Date.now() - n * 86400000);
+  const nome = (n) => path.join(out, `raptor-${giorni(n).toISOString().replace(/[:T]/g, '-').slice(0, 19)}.db`);
+  const copie = fs.readdirSync(out).filter((f) => f.endsWith('.db')).sort();
+  fs.renameSync(path.join(out, copie[0]), nome(14));
+  fs.renameSync(path.join(out, copie[1]), nome(7.01));
+  fs.utimesSync(gone, giorni(7), giorni(7));
+  run();
+  assert.ok(fs.existsSync(gone), 'la copia di 14 giorni fa lo cita ancora');
+  run(); // KEEP=3: la copia di 14 giorni fa esce
+  run(); // esce anche quella del giorno in cui è stato tolto
+  assert.ok(!fs.existsSync(gone), 'nessuna copia tenuta lo cita più');
 });
