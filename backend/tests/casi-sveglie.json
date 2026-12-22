@@ -1,0 +1,28 @@
+{
+  "nota": "Casi comuni a model.js (tests/sveglie.test.js) e Rules.kt (android/app/src/test). Ore locali; il fuso è Europe/Rome. next null: non suona più.",
+  "next": [
+    { "caso": "più tardi oggi", "time": "07:00", "days": "1234567", "after": "2026-12-10T06:59", "next": "2026-12-10T07:00" },
+    { "caso": "l'istante stesso conta come passato", "time": "07:00", "days": "1234567", "after": "2026-12-10T07:00", "next": "2026-12-11T07:00" },
+    { "caso": "feriali: dal venerdì al lunedì", "time": "07:00", "days": "12345", "after": "2026-12-11T08:00", "next": "2026-12-14T07:00" },
+    { "caso": "domenica è il 7", "time": "09:30", "days": "7", "after": "2026-12-07T00:00", "next": "2026-12-13T09:30" },
+    { "caso": "giorni in disordine", "time": "07:00", "days": "531", "after": "2026-12-08T08:00", "next": "2026-12-09T07:00" },
+    { "caso": "giorni saltati", "time": "07:00", "days": "4", "skip": "2026-12-10,2026-12-17", "after": "2026-12-09T12:00", "next": "2026-12-24T07:00" },
+    { "caso": "capodanno", "time": "00:00", "days": "5", "after": "2026-12-31T23:59", "next": "2027-01-01T00:00" },
+    { "caso": "ora che non esiste (ora legale)", "time": "02:30", "days": "7", "after": "2026-03-28T12:00", "next": "2026-03-29T03:30" },
+    { "caso": "il giorno dopo l'ora legale torna alla sua", "time": "02:30", "days": "1234567", "after": "2026-03-29T04:00", "next": "2026-03-30T02:30" },
+    { "caso": "salta il giorno dell'ora legale e resta alla sua ora", "time": "02:30", "days": "1", "after": "2026-03-28T23:00", "next": "2026-03-30T02:30" },
+    { "caso": "una volta, futura", "time": "07:00", "days": "", "date": "2026-12-24", "after": "2026-12-10T12:00", "next": "2026-12-24T07:00" },
+    { "caso": "una volta, passata", "time": "07:00", "days": "", "date": "2026-12-10", "after": "2026-12-10T12:00", "next": null },
+    { "caso": "una volta, senza data", "time": "07:00", "days": "", "after": "2026-12-10T12:00", "next": null },
+    { "caso": "nessun giorno valido", "time": "07:00", "days": "089", "after": "2026-12-10T12:00", "next": null },
+    { "caso": "ora scritta male", "time": "7:00", "days": "1234567", "after": "2026-12-10T12:00", "next": null }
+  ],
+  "body": [
+    { "time": "07:00", "days": "", "body": "Sveglia delle 07:00 · una volta" },
+    { "time": "07:00", "days": "12345", "body": "Sveglia delle 07:00 · giorni feriali" },
+    { "time": "07:00", "days": "7654321", "body": "Sveglia delle 07:00 · ogni giorno" },
+    { "time": "07:00", "days": "767", "body": "Sveglia delle 07:00 · fine settimana" },
+    { "time": "07:00", "days": "531", "body": "Sveglia delle 07:00 · lun mer ven" },
+    { "time": "07:00", "days": "1a9 3x0", "body": "Sveglia delle 07:00 · lun mer" }
+  ]
+}

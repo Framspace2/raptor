@@ -40,6 +40,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStream
 import java.lang.ref.WeakReference
@@ -366,8 +367,11 @@ class Bridge(activity: MainActivity) {
     private fun ui(block: (MainActivity) -> Unit) { ref.get()?.let { a -> a.runOnUiThread { block(a) } } }
 
     @JavascriptInterface
-    fun setReminders(json: String) {
-        try { Reminders.setAll(ctx, Reminders.parse(json)) } catch (e: Exception) { android.util.Log.w("Raptor", "setReminders", e) }
+    fun setReminders(json: String, dirtyAlarms: String) {
+        try {
+            val dirty = JSONArray(dirtyAlarms)
+            Reminders.setFromUi(ctx, Reminders.parse(json), (0 until dirty.length()).map { dirty.getString(it) }.toSet())
+        } catch (e: Exception) { android.util.Log.w("Raptor", "setReminders", e) }
     }
 
     @JavascriptInterface

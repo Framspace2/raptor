@@ -937,57 +937,46 @@
   // ── Promemoria sull'app Android (AlarmManager) ──────────────
   // Si passa all'app l'elenco completo dei prossimi promemoria: l'app
   // cancella i vecchi e programma questi, anche dopo un riavvio.
+  const DAY = 86400000;
   function scheduleNative() {
     if (!native?.setReminders) return;
     const now = Date.now();
+    // Anche quelli passati da meno di un giorno: se il telefono era spento
+    // l'app li ha ancora in archivio e avvisa adesso, se no li ignora.
     const list = tasks()
-      .filter((t) => t.remind_at && t.remind !== 'none' && t.status !== 'done' && t.remind_at > now - 60000)
-      .sort((a, b) => a.remind_at - b.remind_at)
-      .slice(0, 400)
-      .map((t) => ({ id: t.id, at: t.remind_at, title: t.title || 'Task', body: describe(t), alarm: t.remind === 'alarm' }));
+      .filter((t) => t.remind_at && t.remind !== 'none' && t.status !== 'done')
+      .map((t) => ({ id: t.id, ...M.remindHere(t), title: t.title || 'Task', body: describe(t), alarm: t.remind === 'alarm' }))
+      .filter((r) => r.at > now - DAY);
     // Eventi: le prossime volte (30 giorni), ognuna con il suo id.
     for (const e of events()) {
-      for (const r of M.eventReminders(e, now - 60000, 30, 10)) {
-        list.push({ id: `ev:${e.id}:${r.start}`, at: r.at, title: e.title || 'Evento', body: describeEvent(e, r.start), alarm: e.remind === 'alarm', kind: 'event' });
+      for (const r of M.eventReminders(e, now - DAY, 31, 11)) {
+        list.push({ id: `ev:${e.id}:${r.start}`, at: r.at, title: e.title || 'Evento', body: describeEvent(e, r.start), alarm: e.remind === 'alarm', kind: 'event', local: M.stamp(r.at) });
       }
     }
     // Sveglie: la prossima; dopo che ha suonato l'app calcola da sola la
     // successiva (days, time, skip), anche se l'interfaccia resta chiusa.
     for (const a of alarms()) {
       const at = M.nextAlarm(a, now);
-      if (at) list.push({ id: 'al:' + a.id, at, title: a.label || 'Sveglia', body: `Sveglia delle ${a.time} · ${M.daysLabel(a.days).toLowerCase()}`, alarm: true, kind: 'clock', time: a.time, days: a.days, skip: a.skip || '', snooze: a.snooze || 10 });
+      if (at) list.push({ id: 'al:' + a.id, at, title: a.label || 'Sveglia', body: M.alarmBody(a), alarm: true, kind: 'clock', time: a.time, days: a.days, skip: a.skip || '', snooze: a.snooze || 10, local: M.stamp(at) });
     }
     list.sort((x, y) => x.at - y.at);
-    list.splice(450);
+    // Quelli già passati non tolgono posto ai prossimi.
+    const first = list.findIndex((r) => r.at > now);
+    list.splice((first < 0 ? 0 : first) + 450);
     // Pomodoro in corso: la fine arriva come notifica anche ad app chiusa.
     try {
       const p = JSON.parse(localStorage.getItem('raptor.pomo') || 'null');
       if (p && p.paused == null && p.end > now) list.push({ id: 'pomodoro', at: p.end, title: p.phase === 'work' ? 'Pomodoro finito' : 'Pausa finita', body: p.phase === 'work' ? `25 min su «${p.title}». Pausa di 5 minuti.` : 'Pronto per un altro pomodoro?', alarm: false });
     } catch {}
-    try { native.setReminders(JSON.stringify(list)); } catch (e) { console.warn('setReminders', e); }
+    try { native.setReminders(JSON.stringify(list), JSON.stringify(Object.keys(data.dirty.alarms))); } catch (e) { console.warn('setReminders', e); }
     // Promemoria per luogo: i task aperti con un luogo
     if (native.setPlaces) {
       const places = tasks().filter((t) => t.place && t.status !== 'done' && Number.isFinite(t.place.lat))
         .map((t) => ({ id: t.id, title: t.title || 'Task', name: t.place.name || '', lat: t.place.lat, lng: t.place.lng, radius: t.place.radius || 200, arrive: t.place.on !== 'leave' }));
       try { native.setPlaces(JSON.stringify(places)); } catch (e) { console.warn('setPlaces', e); }
     }
-    // Widget «Oggi»: ritardi e task di oggi, già in ordine
     if (native.setWidget) {
-      const t0 = M.today();
-      const hm = new Date().toTimeString().slice(0, 5);
-      const late = (t) => t.due_date < t0 || (t.due_date === t0 && t.due_time && t.due_time < hm);
-      const items = tasks().filter((t) => t.status !== 'done' && t.due_date && t.due_date <= t0 && (!t.parent_id || t.due_date))
-        .sort((a, b) => (late(b) - late(a)) || (a.due_time || '99').localeCompare(b.due_time || '99') || (a.priority || 9) - (b.priority || 9));
-      const rows = items.map((t) => ({ title: t.title || 'Senza titolo', time: t.due_date < t0 ? '' : t.due_time || '', late: late(t) }));
-      // Gli eventi di oggi non ancora finiti, al loro orario.
-      for (const e of events()) {
-        const o = M.occursOn(e, t0);
-        if (!o || M.eventSpan(e, o.start).end < now) continue;
-        const time = o.first && e.start_time ? e.start_time : '';
-        const i = time ? rows.findIndex((r) => !r.late && (!r.time || r.time > time)) : rows.findIndex((r) => !r.late);
-        rows.splice(i < 0 ? rows.length : i, 0, { title: '◷ ' + (e.title || 'Evento'), time, late: false });
-      }
-      try { native.setWidget(JSON.stringify({ date: t0, count: items.length, items: rows.slice(0, 5) })); } catch (e) { console.warn('setWidget', e); }
+      try { native.setWidget(JSON.stringify({ days: M.widgetDays(tasks(), events(), now) })); } catch (e) { console.warn('setWidget', e); }
     }
   }
 

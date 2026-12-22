@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,10 +48,14 @@ object Widget {
             JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}") ?: "{}")
         } catch (e: Exception) { JSONObject() }
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.ITALY).format(Date())
-        val fresh = data.optString("date") == today
-        val items = if (fresh) data.optJSONArray("items") else null
+        // Un elenco per ognuno dei prossimi giorni: dopo mezzanotte vale quello
+        // nuovo anche se l'app resta chiusa.
+        val days = data.optJSONArray("days") ?: JSONArray().put(data)
+        val day = (0 until days.length()).map { days.getJSONObject(it) }.find { it.optString("date") == today }
+        val fresh = day != null
+        val items = day?.optJSONArray("items")
         val n = items?.length() ?: 0
-        v.setTextViewText(R.id.w_count, if (fresh) data.optInt("count").toString() else "")
+        v.setTextViewText(R.id.w_count, if (day != null) day.optInt("count").toString() else "")
         for ((i, rid) in ROWS.withIndex()) {
             if (i < n) {
                 val it = items!!.getJSONObject(i)

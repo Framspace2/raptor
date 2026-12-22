@@ -35,6 +35,18 @@
     return d.getTime() - (Number(t.remind_offset) || 0) * 60000;
   }
 
+  // Ora locale «2026-12-10T09:00» di un istante.
+  const stamp = (at) => { const d = new Date(at); return `${ymd(d)}T${d.toTimeString().slice(0, 5)}`; };
+  // Quando suona il promemoria di un task su questo dispositivo. remind_at è
+  // calcolato nel fuso di chi ha scritto il task: se è l'ora del task vista da
+  // un altro fuso (differenza a quarti d'ora interi, al più 26 ore) vale la
+  // stessa ora qui, e local la dice. Se no è un posticipo: conta l'istante.
+  function remindHere(t) {
+    const at = computeRemindAt(t);
+    const diff = Math.abs(at - t.remind_at);
+    return at != null && diff % 900000 === 0 && diff <= 26 * 3600000 ? { at, local: stamp(at) } : { at: t.remind_at, local: '' };
+  }
+
   // Ripetizione «ogni N»: every:N:day|week|month|year (es. every:2:week).
   const EVERY = /^every:(\d{1,3}):(day|week|month|year)$/;
   const parseEvery = (r) => { const m = EVERY.exec(r || ''); return m && Number(m[1]) > 0 ? { n: Number(m[1]), unit: m[2] } : null; };
@@ -163,7 +175,7 @@
       return d.getTime() > after ? d.getTime() : null;
     }
     const d = new Date(after); d.setHours(hh, mm, 0, 0);
-    if (d.getTime() <= after) d.setDate(d.getDate() + 1);
+    if (d.getTime() <= after) { d.setDate(d.getDate() + 1); d.setHours(hh, mm, 0, 0); }
     const skip = skipList(a.skip);
     for (let i = 0; i < 60; i++) {
       if (days.includes(String(isoDow(d))) && !skip.includes(ymd(d))) return d.getTime();
@@ -188,6 +200,9 @@
     if (s === '67') return 'Fine settimana';
     return [...s].map((c) => DOW_NAME[c]).join(' ');
   }
+
+  // Testo della notifica; nell'app è anche in Rules.kt (casi comuni: tests/casi-sveglie.json).
+  const alarmBody = (a) => `Sveglia delle ${a.time} · ${daysLabel(a.days).toLowerCase()}`;
 
   const REPEAT_LABEL = { none: 'Non si ripete', daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' };
   const UNIT_LABEL = { day: ['giorno', 'giorni'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], year: ['anno', 'anni'] };
@@ -219,6 +234,30 @@
   // In ritardo: scaduto ieri o prima, oppure oggi con l'ora già passata.
   const isLate = (t, oggi = today(), ora = nowHm()) => t.status !== 'done' && !!t.due_date &&
     (t.due_date < oggi || (t.due_date === oggi && !!t.due_time && t.due_time < ora));
+  // Widget «Oggi» dell'app: ritardi, task ed eventi di oggi e dei giorni dopo,
+  // già in ordine. I giorni dopo servono se l'app resta chiusa oltre mezzanotte.
+  function widgetDays(tasks, events, now = Date.now(), n = 7) {
+    const t0 = ymd(new Date(now));
+    const last = addDays(t0, n - 1);
+    const open = tasks.filter((t) => t.status !== 'done' && t.due_date && t.due_date <= last);
+    return Array.from({ length: n }, (_, k) => {
+      const day = addDays(t0, k);
+      const hm = k ? '00:00' : new Date(now).toTimeString().slice(0, 5);
+      const late = (t) => isLate(t, day, hm);
+      const items = open.filter((t) => t.due_date <= day)
+        .sort((a, b) => (late(b) - late(a)) || (a.due_time || '99').localeCompare(b.due_time || '99') || (a.priority || 9) - (b.priority || 9));
+      const rows = items.map((t) => ({ title: t.title || 'Senza titolo', time: t.due_date < day ? '' : t.due_time || '', late: late(t) }));
+      // Gli eventi del giorno non ancora finiti, al loro orario.
+      for (const e of events) {
+        const o = occursOn(e, day);
+        if (!o || eventSpan(e, o.start).end < now) continue;
+        const time = o.first && e.start_time ? e.start_time : '';
+        const i = time ? rows.findIndex((r) => !r.late && (!r.time || r.time > time)) : rows.findIndex((r) => !r.late);
+        rows.splice(i < 0 ? rows.length : i, 0, { title: '◷ ' + (e.title || 'Evento'), time, late: false });
+      }
+      return { date: day, count: items.length, items: rows.slice(0, 5) };
+    });
+  }
   // Data e ora nella riga del task dell'app (variante B di T7, #45).
   // tono: «late» in ritardo (rosso), «today» oggi (verde), «tomorrow» domani
   // (arancione), «» altrimenti e per i task fatti. giorno: il giorno che la
@@ -241,6 +280,6 @@
   // Restituisce l'id del padre o null.
   const padreDelPiu = (t, padre) => (t && !t.deleted && !padre ? t.id : null);
 
-  return { DEFAULT_TIME, EXTERNAL_ID, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
+  return { DEFAULT_TIME, EXTERNAL_ID, uuid, remindHere, stamp, alarmBody, widgetDays, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
 });

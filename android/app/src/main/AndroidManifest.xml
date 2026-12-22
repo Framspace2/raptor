@@ -49,6 +49,7 @@
 
         <activity
             android:name=".AlarmActivity"
+            android:directBootAware="true"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
@@ -57,8 +58,9 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.Raptor.Alarm" />
 
-        <receiver android:name=".ReminderReceiver" android:exported="false" />
-        <receiver android:name=".ActionReceiver" android:exported="false" />
+        <!-- directBootAware: dopo un riavvio la sveglia suona anche prima del primo sblocco -->
+        <receiver android:name=".ReminderReceiver" android:exported="false" android:directBootAware="true" />
+        <receiver android:name=".ActionReceiver" android:exported="false" android:directBootAware="true" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
         <receiver android:name=".PlaceReceiver" android:exported="false" />
         <receiver android:name=".TodayWidget" android:exported="false" android:label="Raptor · Oggi">
@@ -67,8 +69,9 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today_info" />
         </receiver>
-        <receiver android:name=".BootReceiver" android:exported="true">
+        <receiver android:name=".BootReceiver" android:exported="true" android:directBootAware="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
