@@ -245,6 +245,28 @@ test('Google: nei due sensi, serie con giorni saltati e volte modificate', async
   assert.ok(!rows(u.id).some((e) => e.title === 'Dentista'));
 });
 
+test('Google: la serie passata al proprietario del progetto non blocca il calendario di chi esce', async () => {
+  const g = fakeGoogle();
+  cal._setFetch(g.fetch);
+  const [capo, esce] = ['gcapo', 'gesce'].map((username) => db.createUser({ username, password: 'password123' }).id);
+  db.applyChanges(capo, { projects: [{ id: 'cal-proj-1', name: 'Turni', updated_at: Date.now() }] });
+  db.shareProject(capo, 'cal-proj-1', esce, 'write');
+  const first = M.addDays(M.today(), 1), via = M.addDays(first, 7);
+  const dow = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][M.parseYmd(first).getDay()];
+  g.add({ id: 'GT', summary: 'Turno', start: { date: first }, end: { date: M.addDays(first, 1) }, recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=${dow}`] });
+  await connectOAuth(esce, 'google');
+  await cal.syncUser(esce);
+  const turno = rows(esce).find((e) => e.title === 'Turno');
+  edit(esce, turno.id, { project_id: 'cal-proj-1' });
+  await cal.syncUser(esce);
+  db.unshareProject('cal-proj-1', esce);
+  assert.strictEqual(row(turno.id).user_id, capo);
+  g.add({ id: `GT_${via.replace(/-/g, '')}`, status: 'cancelled', recurringEventId: 'GT', originalStartTime: { date: via } });
+  await cal.syncUser(esce);
+  assert.strictEqual(statusOf(esce, 'google').error, null);
+  assert.strictEqual(row(turno.id).skip, null, 'l’evento del proprietario non cambia');
+});
+
 // ── CalDAV ───────────────────────────────────────────────────
 function fakeDav() {
   const d = { objs: new Map(), log: [], seq: 0, ctag: 1 };

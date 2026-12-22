@@ -550,7 +550,18 @@ function webhookResult(id, ok, status) {
 // Chi ascolta i cambiamenti (server.js manda i webhook): dopo la scrittura.
 let changeHook = null;
 const onChange = (fn) => { changeHook = fn; };
-const emitChange = (ev) => { if (changeHook) { try { changeHook(ev); } catch (e) { console.warn('[webhook]', e.message); } } };
+// Durante una transazione gli avvisi aspettano: partono dopo il commit, e se
+// torna tutto indietro non partono.
+let waiting = null;
+function afterCommit(fn) {
+  if (waiting) return fn();
+  const mine = waiting = [];
+  let out;
+  try { out = fn(); } finally { waiting = null; }
+  mine.forEach(emitChange);
+  return out;
+}
+const emitChange = (ev) => { if (waiting) waiting.push(ev); else if (changeHook) { try { changeHook(ev); } catch (e) { console.warn('[webhook]', e.message); } } };
 
 const listDevices = (userId) => db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE user_id = ? ORDER BY created_at DESC').all(userId);
 const deleteDevice = (userId, id) => db.prepare('DELETE FROM devices WHERE user_id = ? AND id = ?').run(userId, id).changes > 0;
@@ -872,6 +883,57 @@ const markGone = (userId, kind, id, rev) => db.prepare(`INSERT INTO gone (user_i
 // una modifica (sola lettura), così il dispositivo riprende quella giusta.
 const bump = (table, id) => db.prepare(`UPDATE ${table} SET rev = ? WHERE id = ?`).run(nextRev(), id);
 
+// Quello che una persona ha creato in un progetto passa al proprietario: chi
+// esce dal progetto non se lo porta via (docs/adr/0012-chi-lascia-un-progetto.md).
+function handOver(pid, from, owner) {
+  for (const t of ['tasks', 'events']) db.prepare(`UPDATE ${t} SET user_id = ? WHERE project_id = ? AND user_id = ?`).run(owner, pid, from);
+  db.prepare('UPDATE attachments SET user_id = ? WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE project_id = ?)').run(owner, from, pid);
+}
+// Un sottoprogetto di un altro esce dalla madre: il proprietario della madre non
+// è stato tolto, quindi si riprende i suoi task ed eventi, senza progetto.
+function takeBack(pid, userId, audience) {
+  const now = Date.now();
+  const ids = (t) => db.prepare(`SELECT id FROM ${t} WHERE project_id = ? AND user_id = ? AND deleted = 0`).all(pid, userId).map((x) => x.id);
+  const tasks = new Set(ids('tasks')), events = ids('events');
+  // Un sottotask non resta appeso a un padre finito dall'altra parte.
+  for (const c of db.prepare('SELECT id, parent_id FROM tasks WHERE project_id = ? AND parent_id IS NOT NULL').all(pid)) {
+    if (tasks.has(c.id) !== tasks.has(c.parent_id)) db.prepare('UPDATE tasks SET parent_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), c.id);
+  }
+  for (const id of tasks) db.prepare('UPDATE tasks SET project_id = NULL, assignees = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), id);
+  for (const id of events) db.prepare('UPDATE events SET project_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), id);
+  for (const u of audience) {
+    if (u === userId || !getUser(u)) continue;
+    for (const id of tasks) markGone(u, 'tasks', id, nextRev());
+    for (const id of events) markGone(u, 'events', id, nextRev());
+  }
+}
+// Le persone che hanno messo qualcosa in un progetto di un altro.
+const AUTHORS = `SELECT user_id, project_id FROM tasks UNION SELECT user_id, project_id FROM events
+  UNION SELECT a.user_id, t.project_id FROM attachments a JOIN tasks t ON t.id = a.task_id`;
+// All'avvio: chi era già stato tolto da un progetto prima di questa regola.
+function repairLeft() {
+  return db.transaction(() => {
+    const seen = new Map();
+    const sees = (u, pid) => {
+      if (!seen.has(u)) seen.set(u, new Set(db.prepare(`SELECT id FROM projects WHERE id IN ${MINE_OR_SHARED}`).all({ u }).map((r) => r.id)));
+      return seen.get(u).has(pid);
+    };
+    const left = db.prepare(`SELECT x.user_id AS u, x.project_id AS pid, p.user_id AS owner FROM (${AUTHORS}) x
+      JOIN projects p ON p.id = x.project_id AND p.deleted = 0 WHERE x.user_id != p.user_id`).all().filter((x) => !sees(x.u, x.pid));
+    for (const { u, pid, owner } of left) {
+      const r = nextRev();
+      for (const t of ['tasks', 'events']) {
+        for (const x of db.prepare(`SELECT id FROM ${t} WHERE project_id = ? AND user_id = ?`).all(pid, u)) {
+          markGone(u, t, x.id, r);
+          bump(t, x.id);
+        }
+      }
+      handOver(pid, u, owner);
+    }
+    return new Set(left.map((x) => x.u)).size;
+  })();
+}
+
 // Cambia chi vede uno o più progetti (condivisioni, team, utenti eliminati):
 // chi perde l'accesso riceve le righe come «non più visibili», chi lo
 // acquista le riceve tutte al prossimo sync, gli altri il nuovo permesso.
@@ -881,17 +943,22 @@ function reshare(pids, fn) {
   applyReshare(before);
   return out;
 }
-// Chi vede ognuno dei progetti (e dei loro sottoprogetti) adesso.
+// Chi vede ognuno dei progetti (e dei loro sottoprogetti) adesso; in «owners»
+// i proprietari del progetto e delle sue madri.
 function audiencesOf(pids) {
   const all = [...new Set(pids.filter(Boolean).flatMap((p) => [p, ...descendants(p)]))];
-  return new Map(all.map((p) => [p, new Set(projectAudience(p, true))]));
+  const ownerOf = db.prepare('SELECT user_id FROM projects WHERE id = ?');
+  return new Map(all.map((p) => [p, Object.assign(new Set(projectAudience(p, true)), { owners: new Set(ancestors(p, true).map((a) => ownerOf.get(a)?.user_id)) })]));
 }
 function applyReshare(before) {
   const r = nextRev();
   for (const pid of before.keys()) {
     const after = new Set(projectAudience(pid, true));
+    const owner = projectOwner(pid);
     for (const u of before.get(pid)) {
       if (after.has(u) || !getUser(u)) continue;
+      if (owner && before.get(pid).owners.has(u)) takeBack(pid, u, new Set([...before.get(pid), ...after]));
+      if (owner) handOver(pid, u, owner);
       markGone(u, 'projects', pid, r);
       for (const t of db.prepare('SELECT id FROM tasks WHERE project_id = ? AND user_id != ?').all(pid, u)) markGone(u, 'tasks', t.id, r);
       for (const e of db.prepare('SELECT id FROM events WHERE project_id = ? AND user_id != ?').all(pid, u)) markGone(u, 'events', e.id, r);
@@ -973,8 +1040,9 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   } else if (cur) {
     const mine = cur.user_id === userId;
     const r = cur.project_id ? projectRight(userId, cur.project_id) : 0;
-    // Il mio task in un progetto che non vedo più resta mio; in sola lettura no.
-    if (!mine && !r) return denied(false);
+    // In un progetto contano solo i permessi del progetto, anche per chi ha
+    // creato la riga. Se il progetto non c'è più, la riga è di chi l'ha creata.
+    if (!r && (!mine || projectOwner(cur.project_id))) return denied(false);
     if (mine ? r === 1 : r < 2) return denied();
     // Non lo si sposta in un progetto dove non si scrive, o che il proprietario non vede.
     if (row.project_id !== cur.project_id && row.project_id
@@ -1127,7 +1195,7 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null) {
   source = from;
   batch = { cand: new Map(), count: 0 };
-  try { return applyChangesTx(userId, changes, conflicts, notices, rejected, taken); } finally { source = null; batch = null; }
+  try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
 // ── Storico delle modifiche ──────────────────────────────────
@@ -1336,7 +1404,7 @@ function linkView(l) {
 // Scritture dal link: come il proprietario del progetto, col nome del link nello storico.
 function linkWrite(l, { id, title, status }) {
   const owner = projectOwner(l.project_id);
-  return asActor(`${l.name} (link)`, () => {
+  return asActor(`${l.name} (link)`, () => inTx(() => {
     if (id) {
       const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND project_id = ? AND deleted = 0').get(String(id), l.project_id);
       if (!t) throw new Error('Task non trovato');
@@ -1350,7 +1418,7 @@ function linkWrite(l, { id, title, status }) {
     const row = cleanTask({ id: crypto.randomUUID(), title: tt, project_id: l.project_id, position: Date.now() });
     upsert('tasks', TASK_COLS, owner, row);
     return row.id;
-  });
+  }));
 }
 
 const personOf = (id) => { const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(id); return u ? { id, name: u.display_name || u.username, username: u.username } : null; };
@@ -1468,8 +1536,7 @@ function setTeamAdmin(teamId, userId, on) {
 // resta; i suoi task ed eventi nei progetti condivisi passano al proprietario.
 const deleteUser = db.transaction((id) => {
   const owned = db.prepare('SELECT id FROM projects WHERE user_id = ? AND deleted = 0').all(id).map((r) => r.id);
-  const sharedIn = db.prepare(`SELECT DISTINCT project_id AS id FROM tasks WHERE user_id = ? AND project_id IS NOT NULL
-    UNION SELECT DISTINCT project_id FROM events WHERE user_id = ? AND project_id IS NOT NULL`).all(id, id).map((r) => r.id);
+  const sharedIn = db.prepare(`SELECT project_id AS id FROM (${AUTHORS}) WHERE user_id = ? AND project_id IS NOT NULL`).all(id).map((r) => r.id);
   const pids = [...new Set([...owned, ...sharedIn])];
   reshare(pids, () => {
     for (const pid of owned) {
@@ -1484,8 +1551,7 @@ const deleteUser = db.transaction((id) => {
     for (const pid of pids) {
       const owner = projectOwner(pid);
       if (!owner || owner === id) continue;
-      for (const t of ['tasks', 'events']) db.prepare(`UPDATE ${t} SET user_id = ? WHERE project_id = ? AND user_id = ?`).run(owner, pid, id);
-      db.prepare('UPDATE attachments SET user_id = ? WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE project_id = ?)').run(owner, id, pid);
+      handOver(pid, id, owner);
     }
     for (const t of db.prepare("SELECT id, assignees FROM tasks WHERE assignees IS NOT NULL").all()) {
       const a = cleanAssignees(t.assignees);
@@ -1542,27 +1608,29 @@ const getTask = (userId, id) => {
   const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND user_id = ? AND deleted = 0').get(id, userId);
   return t ? stripUser(t) : null;
 };
-// Chi può vedere un task (e i suoi allegati): chi lo possiede.
-// Chi può aggiungere o togliere allegati: chi scrive nel progetto del task.
+// Chi può vedere un task (con commenti e allegati) e chi può modificarlo: in un
+// progetto contano i permessi del progetto, fuori solo chi l'ha creato.
 const canEditTask = (userId, id) => {
   const t = db.prepare('SELECT user_id, project_id FROM tasks WHERE id = ? AND deleted = 0').get(String(id));
   if (!t) return false;
-  const r = t.project_id ? projectRight(userId, t.project_id) : 0;
-  return t.user_id === userId ? r !== 1 : r >= 2;
+  return projectOwner(t.project_id) ? projectRight(userId, t.project_id) >= 2 : t.user_id === userId;
 };
 const canAccessTask = (userId, id) => {
   const t = db.prepare('SELECT user_id, project_id FROM tasks WHERE id = ? AND deleted = 0').get(String(id));
-  return !!t && (t.user_id === userId || canAccessProject(userId, t.project_id));
+  return !!t && (projectOwner(t.project_id) ? canAccessProject(userId, t.project_id) : t.user_id === userId);
 };
-const childrenOf = (userId, id) => db.prepare('SELECT * FROM tasks WHERE user_id = ? AND parent_id = ? AND deleted = 0')
-  .all(userId, id).map(stripUser);
+// Un task che si vede, anche se l'ha creato un altro.
+const visibleTask = (userId, id) => (canAccessTask(userId, id) ? stripUser(db.prepare('SELECT * FROM tasks WHERE id = ?').get(String(id))) : null);
+const childrenOf = (userId, id) => db.prepare(`SELECT * FROM tasks WHERE (user_id = @u OR project_id IN ${MINE_OR_SHARED}) AND parent_id = @id AND deleted = 0`)
+  .all({ u: userId, id }).map(stripUser);
+const inTx = (fn) => afterCommit(() => db.transaction(fn)());
 function patchTask(userId, id, fields, from = null) {
-  const t = getTask(userId, id);
+  const t = visibleTask(userId, id);
   if (!t) return null;
   const next = cleanTask({ ...t, ...fields, id, updated_at: Math.max(Date.now(), t.updated_at + 1) });
   source = from;
-  try { upsert('tasks', TASK_COLS, userId, next); } finally { source = null; }
-  return getTask(userId, id);
+  try { inTx(() => upsert('tasks', TASK_COLS, userId, next)); } finally { source = null; }
+  return visibleTask(userId, id);
 }
 
 // Promemoria da inviare: scaduti, non ancora inviati, task non fatto.
@@ -1698,13 +1766,13 @@ module.exports = {
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, updateUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
-  cleanTask, cleanEvent, cleanAlarm, applyChanges, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, taskCycle, patchTask, dueReminders, markReminded,
+  cleanTask, cleanEvent, cleanAlarm, applyChanges, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, visibleTask, childrenOf, inTx, taskCycle, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
   ancestors, descendants, canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, visibleTaskCount, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
+  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairLeft, visibleTaskCount, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
   listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,

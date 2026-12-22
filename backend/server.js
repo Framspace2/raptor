@@ -760,19 +760,31 @@ app.post('/api/import/todoist', requireAuth, async (req, res) => {
   } catch (e) { res.status(e.status || 502).json({ error: e.message === 'fetch failed' || e.name === 'TimeoutError' ? 'Todoist non raggiungibile dal server' : e.message }); }
 });
 
-// Azioni dalle notifiche (service worker): fatto e posticipa.
+// Azioni dalle notifiche (service worker): fatto e posticipa. Le riceve anche
+// chi non ha creato il task (assegnati, menzioni): basta poterlo modificare.
+function editableTask(req, res) {
+  const t = db.visibleTask(req.user.id, req.params.id);
+  if (!t) res.status(404).json({ error: 'Task non trovato' });
+  else if (!db.canEditTask(req.user.id, t.id)) res.status(403).json({ error: 'Puoi solo leggere questo task' });
+  else return t;
+}
 app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
-  const t = db.getTask(req.user.id, req.params.id);
-  if (!t) return res.status(404).json({ error: 'Task non trovato' });
-  const task = db.patchTask(req.user.id, t.id, nextAfterDone(t), 'notifica');
-  for (const c of childrenAfterDone(t, db.childrenOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c, 'notifica');
+  const t = editableTask(req, res);
+  if (!t) return;
+  const task = db.inTx(() => {
+    const done = db.patchTask(req.user.id, t.id, nextAfterDone(t), 'notifica');
+    for (const c of childrenAfterDone(t, db.childrenOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c, 'notifica');
+    return done;
+  });
   res.json({ task });
 });
 app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
-  const t = db.getTask(req.user.id, req.params.id);
-  if (!t) return res.status(404).json({ error: 'Task non trovato' });
+  const t = editableTask(req, res);
+  if (!t) return;
   const min = Math.max(1, Math.min(24 * 60, Number(req.body?.minutes) || 10));
-  res.json({ task: db.patchTask(req.user.id, t.id, { remind_at: Date.now() + min * 60000, reminded_at: null }, 'notifica') });
+  // Senza promemoria (arrivava la notifica di un commento) se ne accende uno.
+  const remind = t.remind === 'none' ? 'notify' : t.remind;
+  res.json({ task: db.patchTask(req.user.id, t.id, { remind, remind_at: Date.now() + min * 60000, reminded_at: null }, 'notifica') });
 });
 
 // Stessa regola del client (public/js/model.js): un task ricorrente fatto
@@ -912,6 +924,7 @@ function start() {
   usage.start();
   try { db.purgeTrash(); } catch (e) { console.error('[raptor] cestino:', e.message); }
   try { const n = db.repairOrphans(); if (n) console.log(`[raptor] ${n} progetti eliminati: sottoprogetti e task rimasti dentro sistemati`); } catch (e) { console.error('[raptor] riparazione progetti:', e.message); }
+  try { const n = db.repairLeft(); if (n) console.log(`[raptor] persone uscite da un progetto: ${n}; quello che vi avevano creato è passato al proprietario`); } catch (e) { console.error('[raptor] riparazione condivisioni:', e.message); }
   push.init();
   push.startScheduler();
   require('./digest').start(db, mailer, PUBLIC_URL);

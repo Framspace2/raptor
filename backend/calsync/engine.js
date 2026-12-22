@@ -283,11 +283,12 @@ function addSkip(ctx, masterRid, date) {
   const m = ctx.mapByRemote(masterRid);
   if (!m || !m.series) return;
   const cur = q.event.get(m.event_id);
-  if (!cur || cur.deleted) return;
+  if (!cur || cur.deleted || cur.user_id !== ctx.uid) return; // passato ad altri: non è più da aggiornare
   const skip = new Set(cur.skip ? cur.skip.split(',') : []);
   if (skip.has(date)) return;
   skip.add(date);
   const saved = saveRaptor(ctx.uid, cur.id, { skip: [...skip].sort().join(',') });
+  if (!saved) return;
   q.saveMap.run({ ...m, raptor_updated: saved.updated_at, snapshot: JSON.stringify(snapshotOf(saved, 1)) });
 }
 

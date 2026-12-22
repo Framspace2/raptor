@@ -330,8 +330,8 @@ test('progetto condiviso: il membro vede e modifica, poi lo perde', async () => 
   assert.equal(r.json.members.length, 0);
   r = await b('/api/sync', { body: { since } });
   assert.equal(r.json.projects.find((p) => p.id === 'shared-p1').deleted, 1);
-  // il task creato dal collega resta suo
-  assert.ok(!r.json.tasks.some((t) => t.id === 'shared-t3' && t.deleted));
+  // anche il task creato dal collega resta al progetto
+  assert.equal(r.json.tasks.find((t) => t.id === 'shared-t3').deleted, 1);
 });
 
 test('task via email: mittente registrato, oggetto letto come la barra', async () => {
