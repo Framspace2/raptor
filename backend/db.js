@@ -1273,6 +1273,18 @@ function activityFor(userId, { before = null, limit = 200, kind = null, item = n
 const purgeActivity = (now = Date.now()) => db.prepare('DELETE FROM activity_log WHERE at < ?').run(now - 366 * 86400000).changes;
 
 const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clean({ ...x._base, id: x.id }) : null);
+// Un progetto nuovo dentro un altro nuovo: la madre va scritta prima, altrimenti
+// il figlio la cerca e non la trova.
+function mothersFirst(rows) {
+  const byId = new Map(rows.map((p) => [p?.id, p]));
+  const out = new Set();
+  for (const p of rows) {
+    const chain = [];
+    for (let x = p; x && !out.has(x) && !chain.includes(x) && chain.length <= MAX_DEPTH; x = byId.get(x.parent_id)) chain.unshift(x);
+    for (const x of chain) out.add(x);
+  }
+  return [...out];
+}
 const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = [], notices = [], rejected = null, taken = null) => {
   let applied = 0;
   // _base null: per chi la manda la riga è nuova. Se quell'id è già di un altro
@@ -1285,9 +1297,10 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
     }
     if (taken.length) return 0;
   }
+  // Prima i progetti: task ed eventi nuovi possono stare in uno appena creato.
+  for (const p of mothersFirst(projects.slice(0, 5000))) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++;
   for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts, null, rejected)) applied++;
   for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, rejected)) applied++;
-  for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++;
   for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices, rejected)) applied++;
   breakTaskLoops(userId, conflicts);
   return applied;
