@@ -106,6 +106,8 @@ test('chi era già uscito si sistema all’avvio, una volta sola', async () => {
   assert.equal(riga('tasks', 'la-task-1').user_id, anna);
   assert.equal((await sync(B, since)).tasks.find((t) => t.id === 'la-task-1')?.deleted, 1);
   assert.equal(riga('tasks', 'la-task-2').user_id, bruno);
+  const elenco = db.raw.prepare("SELECT value FROM settings WHERE key LIKE 'uscite:%'").all().flatMap((x) => JSON.parse(x.value));
+  assert.deepEqual(elenco, [{ user: bruno, project: 'la-proj-1', owner: anna, tasks: ['la-task-1'], events: [] }]);
 });
 
 test('l’assegnatario completa e posticipa un task creato da altri, sottotask compresi', async () => {
@@ -137,7 +139,9 @@ for (const [nome, fai] of [
 ]) test(`${nome}: il proprietario della madre si riprende i suoi task`, async () => {
   const f = await famiglia(nome.length);
   const since = [(await sync(A)).rev, (await sync(B)).rev];
+  const file = db.addAttachment(bruno, f.ta, { name: 'foto', mime: 'image/png', data: Buffer.from('x') });
   await fai(f);
+  assert.equal(riga('attachments', file.id).user_id, anna);
   const mio = riga('tasks', f.ta);
   assert.deepEqual([mio.user_id, mio.project_id], [anna, null]);
   assert.deepEqual([riga('tasks', f.tb).user_id, riga('tasks', f.tb).project_id], [bruno, f.figlio]);

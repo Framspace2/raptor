@@ -4563,8 +4563,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const reg = await navigator.serviceWorker.ready;
       const sub = await reg.pushManager.getSubscription();
       pushState.subscribed = !!sub && Notification.permission === 'granted';
+      // Il server può averla dimenticata (password cambiata) mentre il browser no.
+      if (pushState.subscribed) await sendPushSub(sub).catch(() => {});
     } catch { pushState.subscribed = false; }
   }
+  const sendPushSub = (sub) => S.api('/api/push/subscribe', { body: { subscription: sub.toJSON(), label: navigator.userAgent.slice(0, 120) } });
   function b64ToBytes(s) {
     const pad = '='.repeat((4 - (s.length % 4)) % 4);
     const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
@@ -4577,8 +4580,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const { key } = await S.api('/api/push/key');
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
-    await S.api('/api/push/subscribe', { body: { subscription: sub.toJSON(), label: navigator.userAgent.slice(0, 120) } });
+    await sendPushSub(sub);
     pushState.subscribed = true;
+  }
+  // Uscendo, il server smette di mandare qui le notifiche di chi esce. Il
+  // browser resta iscritto: al prossimo accesso refreshPush lo ridice.
+  async function forgetPush() {
+    const reg = pushState.supported && await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) await S.api('/api/push/unsubscribe', { body: { endpoint: sub.endpoint } });
   }
   async function disablePush() {
     const reg = await navigator.serviceWorker.ready;
@@ -4867,6 +4877,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           // Prima le ultime modifiche vanno al server: uscendo i dati locali spariscono.
           try { await S.syncAll(); } catch { /* si chiede qui sotto */ }
           if ((S.status().error || S.pending()) && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
+          await forgetPush().catch(() => {});
           await S.api('/api/logout', { body: {} });
           S.resetLocal();
           for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner', 'raptor.copy']) localStorage.removeItem(k);
@@ -4875,7 +4886,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'alarms') return showAlarms();
         if (s === 'syncNow') { await S.sync(); openSettings(); }
         if (s === 'tips') { side.close(); openTips(); }
-        if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) { S.setServer(null); openSettings(); }
+        if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) {
+          // Il server dimentica questo telefono; se non risponde si può revocare dal browser.
+          const revoked = await S.api('/api/logout', { body: {}, timeout: 8000 }).then(() => true, (e) => e.status === 401);
+          if (!revoked) toast('Server non raggiunto: revoca questo telefono da Impostazioni › Collega l’app Android, nel browser');
+          S.setServer(null); openSettings(); }
         if (s === 'pushOn') { await enablePush(); openSettings(); toast('Notifiche attivate'); }
         if (s === 'pushOff') { await disablePush(); openSettings(); }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
@@ -5179,7 +5194,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (ed) editUser(users.find((x) => x.id === Number(ed.dataset.uedit)));
         if (e.target.closest('[data-ueback]')) draw();
         if (e.target.closest('[data-copyinv]')) { await navigator.clipboard.writeText($('#invUrl', body).value); toast('Link copiato'); }
-        if (pw) { const p = prompt('Nuova password (almeno 8 caratteri)'); if (p) { await S.api(`/api/admin/users/${pw.dataset.pw}/password`, { body: { password: p } }); toast('Password cambiata'); } }
+        if (pw) { const p = prompt('Nuova password (almeno 8 caratteri). Browser, app, chiavi API e link del calendario di questo account smettono di funzionare.'); if (p) { await S.api(`/api/admin/users/${pw.dataset.pw}/password`, { body: { password: p } }); toast('Password cambiata, accessi chiusi'); } }
         if (ac) { await S.api(`/api/admin/users/${ac.dataset.active}/active`, { body: { active: ac.dataset.on === '1' } }); draw(); }
         if (inv) { await S.api(`/api/admin/invites/${inv.dataset.invdel}`, { method: 'DELETE' }); draw(); }
         if (del && confirm(`Eliminare ${del.dataset.name}? I suoi task e progetti personali spariscono per sempre. I progetti che condivideva passano a un altro membro. Se vuoi solo bloccarlo, usa Disattiva.`)) {

@@ -474,6 +474,23 @@ function setPassword(id, password) {
   if (!password || String(password).length < 8) throw new Error('La password deve avere almeno 8 caratteri');
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), id);
 }
+// Password cambiata o utente disattivato: chi era entrato prima resta fuori. Via
+// i dispositivi collegati (tranne quello da cui si cambia), le chiavi API, il
+// link .ics e le notifiche push dei browser. Le sessioni stanno in sessions.db:
+// le cancella server.js, e il numero che cambia qui ferma anche quelle che una
+// richiesta già in corso riscrive.
+const accessRev = (id) => Number(getSetting('access:' + id)) || 0;
+const revokeAccess = db.transaction((id, keepDevice = null) => {
+  setSetting('access:' + id, String(accessRev(id) + 1));
+  deleteCalendarToken(id);
+  return {
+    devices: db.prepare('DELETE FROM devices WHERE user_id = ? AND id IS NOT ?').run(id, keepDevice).changes,
+    keys: db.prepare('DELETE FROM api_keys WHERE user_id = ?').run(id).changes,
+    push: db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(id).changes,
+  };
+});
+const deviceAlive = (id) => !!db.prepare('SELECT 1 FROM devices WHERE id = ?').get(id);
+const apiKeyAlive = (id) => !!db.prepare('SELECT 1 FROM api_keys WHERE id = ?').get(id);
 const setUserActive = (id, on) => db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(on ? 1 : 0, id);
 const touchLogin = (id) => db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(Date.now(), id);
 
@@ -899,7 +916,10 @@ function takeBack(pid, userId, audience) {
   for (const c of db.prepare('SELECT id, parent_id FROM tasks WHERE project_id = ? AND parent_id IS NOT NULL').all(pid)) {
     if (tasks.has(c.id) !== tasks.has(c.parent_id)) db.prepare('UPDATE tasks SET parent_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), c.id);
   }
-  for (const id of tasks) db.prepare('UPDATE tasks SET project_id = NULL, assignees = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), id);
+  for (const id of tasks) {
+    db.prepare('UPDATE tasks SET project_id = NULL, assignees = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), id);
+    db.prepare('UPDATE attachments SET user_id = ? WHERE task_id = ?').run(userId, id);
+  }
   for (const id of events) db.prepare('UPDATE events SET project_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), id);
   for (const u of audience) {
     if (u === userId || !getUser(u)) continue;
@@ -920,16 +940,20 @@ function repairLeft() {
     };
     const left = db.prepare(`SELECT x.user_id AS u, x.project_id AS pid, p.user_id AS owner FROM (${AUTHORS}) x
       JOIN projects p ON p.id = x.project_id AND p.deleted = 0 WHERE x.user_id != p.user_id`).all().filter((x) => !sees(x.u, x.pid));
+    const moved = [];
     for (const { u, pid, owner } of left) {
       const r = nextRev();
+      const m = { user: u, project: pid, owner };
       for (const t of ['tasks', 'events']) {
-        for (const x of db.prepare(`SELECT id FROM ${t} WHERE project_id = ? AND user_id = ?`).all(pid, u)) {
-          markGone(u, t, x.id, r);
-          bump(t, x.id);
-        }
+        m[t] = db.prepare(`SELECT id FROM ${t} WHERE project_id = ? AND user_id = ?`).all(pid, u).map((x) => x.id);
+        for (const id of m[t]) { markGone(u, t, id, r); bump(t, id); }
       }
       handOver(pid, u, owner);
+      moved.push(m);
+      console.log(`[raptor] progetto ${pid}: ${m.tasks.length} task e ${m.events.length} eventi dell'utente ${u}, che non lo vede più, passano al proprietario (utente ${owner})`);
     }
+    // Resta l'elenco, per poter rimettere a posto a mano un caso sbagliato.
+    if (moved.length) setSetting(`uscite:${Date.now()}`, JSON.stringify(moved));
     return new Set(left.map((x) => x.u)).size;
   })();
 }
@@ -1763,7 +1787,7 @@ const deletePushSub = (endpoint, userId = null) => userId == null
 
 module.exports = {
   raw: db, MINE_OR_SHARED, isId, personOf, getSetting, setSetting,
-  hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, updateUser, setPassword, setUserActive, touchLogin,
+  hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, updateUser, setPassword, revokeAccess, accessRev, deviceAlive, apiKeyAlive, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
   cleanTask, cleanEvent, cleanAlarm, applyChanges, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, visibleTask, childrenOf, inTx, taskCycle, patchTask, dueReminders, markReminded,

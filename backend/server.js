@@ -105,8 +105,9 @@ app.use('/api/', (req, res, next) => {
 });
 
 app.use(express.json({ limit: '20mb' }));
+const sessions = new SQLiteStore({ db: 'sessions.db', dir: DB_DIR });
 app.use(session({
-  store: new SQLiteStore({ db: 'sessions.db', dir: DB_DIR }),
+  store: sessions,
   secret: SESSION_SECRET,
   name: 'raptor.sid',
   resave: false, saveUninitialized: false, rolling: true,
@@ -132,7 +133,12 @@ app.use('/api/', apiLimiter);
 function currentUser(req) {
   const id = req.session?.userId;
   const u = id && db.getUser(id);
-  return u && u.is_active ? u : null;
+  if (!u || !u.is_active) return null;
+  // Si ricontrolla qui, non solo all'arrivo: una richiesta tenuta aperta non
+  // deve sopravvivere alla revoca (password cambiata nel frattempo).
+  if (req.device) return db.deviceAlive(req.device.id) ? u : null;
+  if (req.apiKey) return db.apiKeyAlive(req.apiKey.id) ? u : null;
+  return (req.session.accessRev || 0) === db.accessRev(u.id) ? u : null;
 }
 function requireAuth(req, res, next) {
   const u = currentUser(req);
@@ -149,6 +155,7 @@ function loginSession(req, user, cb) {
   req.session.regenerate((err) => {
     if (err) return cb(err);
     req.session.userId = user.id;
+    req.session.accessRev = db.accessRev(user.id);
     req.session.save(cb);
   });
 }
@@ -193,7 +200,8 @@ app.post('/api/login', (req, res) => {
 });
 
 app.post('/api/logout', (req, res) => {
-  if (req.device) return res.json({ ok: true });
+  // Dall'app («Scollega il server»): il suo token non vale più.
+  if (req.device) return res.json({ ok: db.deleteDevice(req.device.user_id, req.device.id) });
   req.session.destroy(() => res.json({ ok: true }));
 });
 
@@ -208,10 +216,19 @@ app.put('/api/me/profile', requireAuth, (req, res) => {
   try { res.json({ user: publicUser(db.updateUser(req.user.id, patch)) }); } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// Cambia la password e chiude ogni altro accesso. Chi la cambia per sé resta
+// dentro, con una sessione nuova.
+function changePassword(req, res, user, password) {
+  let revoked;
+  try { db.setPassword(user.id, password); revoked = db.revokeAccess(user.id, user.id === req.user.id ? req.device?.id : null); } catch (e) { return res.status(400).json({ error: e.message }); }
+  revoked.sessions = sessions.destroyUser(user.id);
+  if (user.id !== req.user.id || req.device) return res.json({ ok: true, revoked });
+  loginSession(req, user, (err) => (err ? res.status(500).json({ error: 'Password cambiata: rientra con quella nuova' }) : res.json({ ok: true, revoked })));
+}
 app.post('/api/me/password', requireAuth, (req, res) => {
   if (req.user.source !== 'local') return res.status(400).json({ error: 'La password si cambia sul provider SSO' });
   if (!db.checkPassword(req.body.current, req.user.password_hash)) return res.status(400).json({ error: 'Password attuale errata' });
-  try { db.setPassword(req.user.id, req.body.password); res.json({ ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+  changePassword(req, res, req.user, req.body.password);
 });
 
 app.get('/auth/oidc', async (req, res) => {
@@ -830,12 +847,14 @@ app.post('/api/admin/users/:id/active', requireAuth, requireAdmin, (req, res) =>
   const id = Number(req.params.id);
   if (id === req.user.id) return res.status(400).json({ error: 'Non puoi disattivare te stesso' });
   db.setUserActive(id, !!req.body.active);
+  // Riattivato, rientra con la password: niente accessi di prima.
+  if (!req.body.active) { db.revokeAccess(id); sessions.destroyUser(id); }
   res.json({ ok: true });
 });
 app.post('/api/admin/users/:id/password', requireAuth, requireAdmin, (req, res) => {
   const u = db.getUser(Number(req.params.id));
   if (!u || u.source !== 'local') return res.status(400).json({ error: 'Solo per account locali' });
-  try { db.setPassword(u.id, req.body.password); res.json({ ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+  changePassword(req, res, u, req.body.password);
 });
 
 // Eliminare un utente: i progetti che condivideva passano a un altro membro.
