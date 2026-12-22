@@ -336,9 +336,30 @@ const MIGRATIONS = [
   `ALTER TABLE users ADD COLUMN first_name TEXT;
    ALTER TABLE users ADD COLUMN last_name TEXT;`,
 ];
+// Le migrazioni non tornano indietro: prima si mette da parte il DB com'è, in
+// <file>.schema-<versione di partenza>. Se la copia non riesce non si migra.
+// Si rifà a ogni nuovo tentativo, così contiene le ultime scritture.
+function copyBeforeMigrate(from) {
+  if (!from && !db.prepare('SELECT 1 FROM users LIMIT 1').get()) return; // DB nuovo: niente da salvare
+  const out = `${DB_PATH}.schema-${from}`, tmp = `${out}.tmp`;
+  try {
+    fs.rmSync(tmp, { force: true });
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const copy = new Database(tmp);
+    try {
+      const ok = copy.pragma('integrity_check', { simple: true });
+      if (ok !== 'ok') throw new Error(`copia non integra: ${ok}`);
+    } finally { copy.close(); }
+    fs.renameSync(tmp, out);
+  } catch (e) {
+    throw new Error(`Aggiornamento dello schema fermato: la copia del database in ${out} non è riuscita (${e.message}). Controlla lo spazio libero e i permessi, poi riavvia.`, { cause: e });
+  }
+  console.log(`[db] copia prima dell'aggiornamento dello schema: ${out}`);
+}
 function migrate() {
   const from = db.pragma('user_version', { simple: true });
   if (from > MIGRATIONS.length) throw new Error(`Il database è di una versione di Raptor più nuova (schema ${from}, questa conosce fino a ${MIGRATIONS.length})`);
+  if (from < MIGRATIONS.length) copyBeforeMigrate(from);
   for (let v = from; v < MIGRATIONS.length; v++) {
     db.transaction(() => {
       const step = MIGRATIONS[v];
