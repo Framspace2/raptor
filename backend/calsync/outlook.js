@@ -114,9 +114,11 @@ async function applySkips(ctx, masterId, skip, prevSkip = '') {
   const before = new Set(String(prevSkip || '').split(',').filter(Boolean));
   for (const d of String(skip || '').split(',').filter(Boolean)) {
     if (before.has(d) || d < M.addDays(M.today(), -PAST_DAYS)) continue;
-    const r = await graph(ctx, 'GET', `${evPath(masterId)}/instances?startDateTime=${d}T00:00:00&endDateTime=${M.addDays(d, 1)}T00:00:00&$select=id,start`, null, PREFER);
+    const r = await graph(ctx, 'GET', `${evPath(masterId)}/instances?startDateTime=${d}T00:00:00&endDateTime=${M.addDays(d, 1)}T00:00:00&$select=id,start,type,originalStart,isAllDay`, null, PREFER);
     for (const o of r?.value || []) {
       if (M.ymd(new Date(msOf(o.start))) !== d) continue;
+      // Una volta di un altro giorno, spostata qui a mano: non è quella saltata.
+      if (o.type === 'exception' && o.originalStart && (o.isAllDay ? o.originalStart.slice(0, 10) : M.ymd(new Date(Date.parse(o.originalStart)))) !== d) continue;
       try { await graph(ctx, 'DELETE', evPath(o.id)); } catch (err) { if (err.status !== 404) throw err; }
     }
   }

@@ -96,7 +96,9 @@ const rejected = (err) => err.status >= 400 && err.status < 500 && ![401, 408, 4
 
 // ── Contesto di un collegamento (utente + connettore) ────────
 const tokens = new Map();
-function makeCtx(link) {
+// draft: il token di un collegamento non ancora salvato (saveConnection). Con
+// quello il contesto non scrive niente nel DB e non tocca il token in uso.
+function makeCtx(link, draft = null) {
   const p = providers.get(link.provider);
   const uid = link.user_id;
   const ctx = {
@@ -108,19 +110,21 @@ function makeCtx(link) {
     check() { if (!ctx.live()) throw new Error('Collegamento cambiato durante la sincronizzazione'); },
     secret: unseal(link.secret),
     state: link.state ? JSON.parse(link.state) : {},
-    saveState(patch) { ctx.check(); Object.assign(ctx.state, patch); setLink(uid, p.id, { state: JSON.stringify(ctx.state) }); },
-    saveSecret(patch) { ctx.check(); Object.assign(ctx.secret, patch); ctx.sealed = seal(ctx.secret); setLink(uid, p.id, { secret: ctx.sealed }); },
+    saveState(patch) { ctx.check(); Object.assign(ctx.state, patch); if (!draft) setLink(uid, p.id, { state: JSON.stringify(ctx.state) }); },
+    saveSecret(patch) { ctx.check(); Object.assign(ctx.secret, patch); ctx.sealed = seal(ctx.secret); if (!draft) setLink(uid, p.id, { secret: ctx.sealed }); },
     // Token di accesso OAuth, rinnovato con il refresh token.
     async token() {
       const k = `${uid}:${p.id}`;
-      const c = tokens.get(k);
+      const c = draft ? draft.token : tokens.get(k);
       if (c && c.exp > Date.now() + 60000) return c.access;
       const t = await p.oauth.refresh(ctx.secret.refresh_token, oauthPost);
+      ctx.check(); // ricollegato intanto: questo token è dell'account di prima
       if (t.refresh_token && t.refresh_token !== ctx.secret.refresh_token) ctx.saveSecret({ refresh_token: t.refresh_token });
-      tokens.set(k, { access: t.access_token, exp: Date.now() + (Number(t.expires_in) || 3600) * 1000 });
+      const fresh = tokenOf(t);
+      if (draft) draft.token = fresh; else tokens.set(k, fresh);
       return t.access_token;
     },
-    dropToken() { tokens.delete(`${uid}:${p.id}`); },
+    dropToken() { if (draft) draft.token = null; else tokens.delete(`${uid}:${p.id}`); },
     // Richiesta HTTP con l'autenticazione del connettore e i tentativi su 429/503.
     // Con `once` (le creazioni) un 503 o 504 non si ripete: può essere andata a
     // buon fine lo stesso. Ci pensa il giro dopo, che prima di creare cerca.
@@ -155,6 +159,8 @@ function makeCtx(link) {
   return ctx;
 }
 
+const tokenOf = (t) => ({ access: t.access_token, exp: Date.now() + (Number(t.expires_in) || 3600) * 1000 });
+
 // ── OAuth (codice + PKCE), uguale per Microsoft e Google ─────
 async function oauthPost(url, params) {
   const res = await fetchFn(url, {
@@ -181,7 +187,6 @@ async function finishOAuth(userId, pending, code) {
   const p = providers.get(pending.provider);
   const t = await p.oauth.exchange({ code, redirectUri: pending.redirectUri, verifier: pending.verifier }, oauthPost);
   if (!t.refresh_token) throw new Error('Il servizio non ha dato un refresh token');
-  tokens.set(`${userId}:${p.id}`, { access: t.access_token, exp: Date.now() + (Number(t.expires_in) || 3600) * 1000 });
   return saveConnection(userId, p, { refresh_token: t.refresh_token }, t);
 }
 // Collegamento con utente e password (CalDAV).
@@ -192,17 +197,24 @@ async function connectWithPassword(userId, providerId, input) {
   return saveConnection(userId, p, secret, null, state);
 }
 async function saveConnection(userId, p, secret, tokenResponse, state = {}) {
+  // Prima si chiede di chi è l'account, poi si scrive: se il servizio non
+  // risponde il collegamento di prima resta com'era. Se no gli abbinamenti di un
+  // account resterebbero con le credenziali di un altro, dove le copie non ci
+  // sono, e gli eventi sembrerebbero eliminati.
+  const draft = { token: tokenResponse ? tokenOf(tokenResponse) : null };
+  const asked = makeCtx({ user_id: userId, provider: p.id, secret: seal(secret), state: JSON.stringify(state) }, draft);
+  const account = await p.account(asked, tokenResponse);
+  // Da qui non si aspetta più niente: nessun giro può mettersi in mezzo.
   const prev = q.link.get(userId, p.id);
   const prevState = prev?.state ? JSON.parse(prev.state) : {};
-  q.insLink.run({ user_id: userId, provider: p.id, account: null, secret: seal(secret), state: JSON.stringify(state), created_at: Date.now() });
+  q.insLink.run({ user_id: userId, provider: p.id, account, secret: asked.sealed, state: JSON.stringify(asked.state), created_at: Date.now() });
+  if (draft.token) tokens.set(`${userId}:${p.id}`, draft.token); else tokens.delete(`${userId}:${p.id}`);
   const ctx = makeCtx(q.link.get(userId, p.id));
-  const account = await p.account(ctx, tokenResponse);
   // Un altro account, o un altro calendario: si riparte da zero con gli abbinamenti.
   const before = prevState.calendar || prevState.collection, now = p.calendar(ctx);
   if (prev && ((prev.account && prev.account !== account) || (before && before !== now))) restart(ctx);
   else if (prevState.marked) ctx.saveState({ calendar: before, marked: true });
   if (prevState.parts) ctx.saveState({ parts: prevState.parts });
-  setLink(userId, p.id, { account });
   pauses.delete(`${userId}:${p.id}`);
   kick(userId, 0);
   return account;
@@ -336,6 +348,13 @@ function addSkip(ctx, masterRid, date) {
   skip.add(date);
   const saved = saveRaptor(ctx.uid, cur.id, { skip: [...skip].sort().join(',') });
   if (!saved) return;
+  // Una modifica di Raptor ancora da mandare resta da mandare: fuori è cambiato
+  // solo quel giorno.
+  if (m.raptor_updated === 0) {
+    const out = JSON.parse(m.snapshot || '{}');
+    out.skip = [...new Set([...String(out.skip || '').split(',').filter(Boolean), date])].sort().join(',');
+    return void q.saveMap.run({ ...m, snapshot: JSON.stringify(out) });
+  }
   q.saveMap.run({ ...m, raptor_updated: saved.updated_at, snapshot: JSON.stringify(snapshotOf(saved, 1)) });
 }
 
@@ -407,12 +426,13 @@ async function pushOne(ctx, e) {
   const want = snapshotOf(e, series);
   const before = JSON.parse(m.snapshot || '{}');
   const changed = Object.keys(want).filter((k) => JSON.stringify(want[k]) !== JSON.stringify(before[k]));
-  let etag = m.etag, rid = m.remote_id;
+  let etag = m.etag, rid = m.remote_id, unsent = [];
   if (changed.length) {
     try {
       const r = await p.update(ctx, m, norm(e), changed, before);
       if (r?.etag !== undefined) etag = r.etag;
       if (r?.rid) rid = r.rid;
+      unsent = r?.unsent || [];
     } catch (err) {
       if (err.status === 404 || err.status === 410) return removeLocal(ctx, m); // non c'è più dall'altra parte
       // Modifica rifiutata (es. riunione di un altro): torna la versione esterna.
@@ -421,7 +441,10 @@ async function pushOne(ctx, e) {
     }
   }
   const nowSeries = m.origin === 'raptor' ? (M.isRepeat(e.repeat) ? 1 : 0) : m.series;
-  q.saveMap.run({ ...m, remote_id: rid, etag, raptor_updated: e.updated_at, snapshot: JSON.stringify(snapshotOf(e, nowSeries)), series: nowSeries });
+  const snap = snapshotOf(e, nowSeries);
+  // Giorni saltati che il connettore non ha mandato: fuori non ci sono.
+  if (unsent.length && snap.skip) snap.skip = snap.skip.split(',').filter((d) => !unsent.includes(d)).join(',');
+  q.saveMap.run({ ...m, remote_id: rid, etag, raptor_updated: e.updated_at, snapshot: JSON.stringify(snap), series: nowSeries });
 }
 
 // Copie di eventi condivisi che l'utente non deve più vedere (interruttore
@@ -433,7 +456,8 @@ async function dropUnseen(ctx) {
   // Si annotano in `parts`: fuori non ci sono più, quindi pushOne le può creare.
   const keepParts = (m) => {
     for (const x of ctx.mapsOf('remote')) {
-      if (!x.remote_id.startsWith(m.remote_id + '#') && !x.remote_id.startsWith(m.remote_id + '_')) continue;
+      // «serie#volta» o, in Google, «serie_20270401T080000Z». «serie_R2027…» è un'altra serie.
+      if (!x.remote_id.startsWith(m.remote_id) || !/^(#|_\d{8}(T\d{6}Z?)?$)/.test(x.remote_id.slice(m.remote_id.length))) continue;
       ctx.saveState({ parts: [...new Set([...(ctx.state.parts || []), x.event_id])] });
       q.delMap.run(ctx.uid, ctx.p.id, x.event_id);
       const part = q.event.get(x.event_id);

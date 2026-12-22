@@ -89,8 +89,11 @@ function seriesRepeat(o, f) {
   if (rr.length !== 1 || lines.some((x) => /^(RDATE|EXRULE)/i.test(x))) return null;
   return repeatFromRRule(rr[0], f.start_date);
 }
+// Il segno di Raptor, ma non ereditato: lo portano anche le volte di una serie e
+// la serie nuova che nasce da «questo e i successivi» (id «…_R20270401»).
+const markOn = (o) => (!o.recurringEventId && !/_R\d{8}(T\d{6}Z?)?$/.test(o.id) && o.extendedProperties?.private?.[MARK]) || null;
 const itemOf = (o, ctx, rid = o.id) => ({ rid, etag: o.etag || null, modifiedAt: Date.parse(o.updated) || 0, cancelled: o.status === 'cancelled', series: false, fields: fieldsOf(o, ctx.state.defaultReminder),
-  mark: (!o.recurringEventId && o.extendedProperties?.private?.[MARK]) || null }); // le volte di una serie ereditano il segno
+  mark: markOn(o) });
 
 // Serie complessa: le volte nella finestra diventano eventi a sé.
 async function expand(ctx, o) {
@@ -224,10 +227,10 @@ module.exports = {
   },
   calendar: () => process.env.GOOGLE_CALENDAR_ID || 'primary',
   // Google segnala i limiti di frequenza anche con 403.
-  limited: (status, text) => status === 403 && /"(rateLimitExceeded|userRateLimitExceeded|quotaExceeded)"/.test(text),
+  limited: (status, text) => status === 403 && /"(rateLimitExceeded|userRateLimitExceeded|quotaExceeded|dailyLimitExceeded)"/.test(text),
   async find(ctx, eventId, mark) {
     const j = await api(ctx, 'GET', `${evUrl()}?${new URLSearchParams({ privateExtendedProperty: `${MARK}=${mark}`, singleEvents: 'false', maxResults: '50' })}`);
-    const o = (j.items || []).find((x) => x.status !== 'cancelled' && !x.recurringEventId);
+    const o = (j.items || []).find((x) => x.status !== 'cancelled' && markOn(x));
     return o ? readItem(o, ctx) || itemOf(o, ctx) : null;
   },
   async mark(ctx, m, mark) {
@@ -246,7 +249,7 @@ module.exports = {
     const o = await api(ctx, 'POST', evUrl(), body, { once: true });
     return { rid: o.id, etag: o.etag || null };
   },
-  async update(ctx, m, e, changed) {
+  async update(ctx, m, e, changed, before = {}) {
     const series = !m.remote_id.includes('#') && (m.series || (m.origin === 'raptor' && M.isRepeat(e.repeat)));
     // Le volte modificate a parte non vanno tolte con un EXDATE.
     const keep = new Set();
@@ -254,6 +257,11 @@ module.exports = {
       const mm = /^(.+)_(\d{8})(?:T\d{6}Z?)?$/.exec(x.remote_id);
       if (mm && mm[1] === m.remote_id) keep.add(`${mm[2].slice(0, 4)}-${mm[2].slice(4, 6)}-${mm[2].slice(6, 8)}`);
     }
+    // Più vecchie di quanto si rilegge (pull): se fuori quel giorno non è saltato
+    // può esserci una volta spostata che qui non si conosce. Si lascia stare.
+    const out = new Set(String(before.skip || '').split(','));
+    const unsent = String(e.skip || '').split(',').filter((d) => d && !out.has(d) && d < M.addDays(M.today(), -PAST_DAYS));
+    for (const d of unsent) keep.add(d);
     const want = toGoogle(e, { recurrence: series, keepDates: keep });
     const patch = {};
     const has = (...k) => k.some((x) => changed.includes(x));
@@ -263,9 +271,9 @@ module.exports = {
     if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end });
     if (has('remind', 'remind_offset')) patch.reminders = want.reminders;
     if (series && (has('repeat', 'skip') || patch.start)) patch.recurrence = want.recurrence;
-    if (!Object.keys(patch).length) return {};
+    if (!Object.keys(patch).length) return { unsent };
     const o = await api(ctx, 'PATCH', evUrl(gidOf(m.remote_id)), patch);
-    return { etag: o?.etag || null };
+    return { etag: o?.etag || null, unsent };
   },
   async remove(ctx, m) {
     try { await api(ctx, 'DELETE', evUrl(gidOf(m.remote_id))); } catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }

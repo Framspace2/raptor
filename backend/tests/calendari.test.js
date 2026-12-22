@@ -805,3 +805,108 @@ test('Outlook: cambiando MS_CALENDAR_ID la copia rimasta nel calendario vecchio 
     assert.strictEqual(row(a.id).deleted, 0);
   } finally { delete process.env.MS_CALENDAR_ID; }
 });
+
+test('Outlook: ricollegare con un altro account, con /me che non risponde, non elimina niente', async () => {
+  const A = fakeGraph(), B = fakeGraph(), u = nuovo('altro-account');
+  cal._setFetch(A.fetch);
+  db.applyChanges(u, { events: [ev({ title: 'X' }), ev({ title: 'Y' })] });
+  await connectOAuth(u, 'outlook'); await cal.syncUser(u);
+  const prima = link(u, 'outlook').secret;
+  let ko = true;
+  const f = (url, o) => (new URL(url).pathname === '/v1.0/me' ? (ko ? res(500, '{}') : res(200, { mail: 'altro@example.com' })) : B.fetch(url, o));
+  cal._setFetch(f);
+  await assert.rejects(connectOAuth(u, 'outlook'));
+  assert.strictEqual(link(u, 'outlook').secret, prima, 'resta il collegamento di prima');
+  ko = false;
+  assert.strictEqual(await connectOAuth(u, 'outlook'), 'altro@example.com');
+  await cal.syncUser(u); await cal.syncUser(u);
+  assert.deepStrictEqual(titoli(u), ['X', 'Y']);
+  assert.strictEqual(vivi(B).length, 2);
+});
+
+test('Google: titolo cambiato in Raptor e volta spostata fuori, da scollegato: escono tutti e due', async () => {
+  const g = fakeGoogle(), u = nuovo('due-modifiche');
+  cal._setFetch(g.fetch);
+  const s = ev({ title: 'S', repeat: 'weekly', start_time: null, end_time: null });
+  db.applyChanges(u, { events: [s] });
+  await connectOAuth(u, 'google'); await cal.syncUser(u); cal.disconnect(u, 'google');
+  const giorno = M.addDays(s.start_date, 7);
+  sposta('google', g, s, giorno);
+  db.applyChanges(u, { events: [{ ...row(s.id), title: 'S nuovo', updated_at: Date.now() + 50 }] });
+  await new Promise((r) => setTimeout(r, 80));
+  await connectOAuth(u, 'google'); await cal.syncUser(u); await cal.syncUser(u);
+  assert.strictEqual(vivi(g).find((o) => o.recurrence?.length).summary, 'S nuovo');
+  assert.deepStrictEqual([row(s.id).title, row(s.id).skip], ['S nuovo', giorno]);
+});
+
+test('Google: una volta spostata più vecchia di quanto si rilegge non viene mai cancellata', async () => {
+  const g = fakeGoogle(), u = nuovo('volta-vecchia');
+  // Come Google: con timeMin le volte finite prima non arrivano.
+  cal._setFetch(async (url, o) => {
+    const r = await g.fetch(url, o), min = new URL(url).searchParams.get('timeMin');
+    if (!min) return r;
+    const j = await r.json();
+    return res(200, { ...j, items: j.items.filter((x) => x.recurrence?.length || x.status === 'cancelled' || (x.end.date || x.end.dateTime) > min.slice(0, 10)) });
+  });
+  const s = ev({ title: 'S', repeat: 'weekly', start_date: M.addDays(M.today(), -70), start_time: null, end_time: null });
+  const giorno = M.addDays(s.start_date, 7);
+  db.applyChanges(u, { events: [s] });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  sposta('google', g, s, giorno); await cal.syncUser(u);
+  cal.disconnect(u, 'google'); await connectOAuth(u, 'google'); await cal.syncUser(u);
+  // Neanche dopo, quando si salta un altro giorno.
+  const altro = M.addDays(M.today(), 7 - (70 % 7 || 7) + 7);
+  edit(u, s.id, { skip: [row(s.id).skip, altro].filter(Boolean).sort().join(',') });
+  await cal.syncUser(u);
+  const serie = vivi(g).find((o) => o.recurrence?.length);
+  assert.ok(serie.recurrence.some((l) => l.includes(compatta(altro))), 'il giorno nuovo esce');
+  assert.ok(!serie.recurrence.some((l) => l.includes(compatta(giorno))), 'quello vecchio no');
+});
+
+test('Google: il rinnovo del token dell\'account di prima non vale per quello nuovo', async () => {
+  const A = fakeGoogle(), B = fakeGoogle(), u = nuovo('token-in-volo');
+  let via, ferma = false; const cancello = new Promise((r) => { via = r; });
+  const f = async (url, o) => {
+    if (new URL(url).hostname !== 'oauth2.googleapis.com') return (o.headers.Authorization === 'Bearer A' ? A : B).fetch(url, o);
+    const b = new URLSearchParams(o.body);
+    if (b.get('grant_type') === 'refresh_token') { const w = b.get('refresh_token').slice(1); if (w === 'A' && ferma) await cancello; return res(200, { access_token: w, expires_in: 3600 }); }
+    const w = b.get('code');
+    return res(200, { access_token: w, refresh_token: 'r' + w, expires_in: 3600, id_token: 'x.' + Buffer.from(JSON.stringify({ email: w + '@x' })).toString('base64url') + '.y' });
+  };
+  const collega = (code) => cal.finishOAuth(u, { provider: 'google', verifier: 'v', redirectUri: 'https://x/cb' }, code);
+  db.applyChanges(u, { events: [ev({ title: 'X' })] });
+  cal._setFetch(f); await collega('A'); await cal.syncUser(u);
+  cal._setFetch(f); ferma = true; // il token è scaduto
+  const giro = cal.syncUser(u);
+  await new Promise((r) => setTimeout(r, 10));
+  await collega('B'); via(); await giro;
+  await cal.syncUser(u); await cal.syncUser(u);
+  cal._setFetch(f); await cal.syncUser(u);
+  assert.deepStrictEqual([vivi(B).length, rows(u).length], [1, 1]);
+});
+
+test('Outlook: una volta spostata su un giorno saltato non si elimina', async () => {
+  const g = fakeGraph(), u = nuovo('spostata-li');
+  const s = ev({ title: 'S', repeat: 'weekly' }), d = s.skip = M.addDays(s.start_date, 7);
+  cal._setFetch(async (url, o) => (/\/instances$/.test(new URL(url).pathname)
+    ? res(200, { value: [{ id: 'spostata', type: 'exception', originalStart: `${M.addDays(d, 7)}T09:00:00Z`, start: { dateTime: `${d}T10:00:00`, timeZone: 'Europe/Rome' } }] }) : g.fetch(url, o)));
+  db.applyChanges(u, { events: [s] });
+  await connectOAuth(u, 'outlook'); await cal.syncUser(u);
+  assert.strictEqual(statusOf(u, 'outlook').error, null);
+  assert.deepStrictEqual(g.log.filter((l) => l.startsWith('DELETE')), []);
+});
+
+test('Google: la serie nata da «questo e i successivi» non prende il posto di quella di Raptor', async () => {
+  const g = fakeGoogle(), u = nuovo('divisa'), pr = { id: 'divisa-progetto', name: 'P', updated_at: Date.now() };
+  cal._setFetch(g.fetch);
+  const s = ev({ title: 'S', repeat: 'weekly', start_time: null, end_time: null, project_id: pr.id });
+  db.applyChanges(u, { projects: [pr], events: [s] });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  const m = vivi(g)[0], poi = M.addDays(s.start_date, 70);
+  g.add({ ...m, id: m.id + '_R20270401', summary: 'Seconda parte', start: { date: poi }, end: { date: M.addDays(poi, 1) } });
+  await cal.syncUser(u);
+  db.applyChanges(u, { projects: [{ ...pr, archived_at: Date.now(), updated_at: pr.updated_at + 1000 }] }); await cal.syncUser(u);
+  assert.deepStrictEqual(vivi(g).map((o) => o.summary), ['Seconda parte']);
+  db.applyChanges(u, { projects: [{ ...pr, updated_at: pr.updated_at + 2000 }] }); await cal.syncUser(u); await cal.syncUser(u);
+  assert.deepStrictEqual([vivi(g).map((o) => o.summary).sort(), titoli(u)], [['S', 'Seconda parte'], ['S', 'Seconda parte']]);
+});
