@@ -36,3 +36,15 @@ test('progetto eliminato e suo evento modificato nello stesso invio: l’evento 
   const dopo = riga('events', 'ordine-ev-1');
   assert.deepStrictEqual([dopo.title, dopo.project_id, dopo.deleted], ['Sopralluogo spostato', null, 0]);
 });
+
+test('evento tolto da un progetto che nello stesso invio esce dalla madre condivisa: resta a chi l’ha creato', () => {
+  const capo = db.createUser({ username: 'capo', password: 'password123' }).id;
+  db.applyChanges(capo, { projects: [{ id: 'ordine-m', name: 'M', updated_at: t0 }] });
+  db.applyChanges(capo, { projects: [{ id: 'ordine-f', name: 'F', parent_id: 'ordine-m', updated_at: t0 }] });
+  db.shareProject(capo, 'ordine-m', anna, 'admin');
+  db.applyChanges(anna, { events: [{ id: 'ordine-ev-2', title: 'Mio', project_id: 'ordine-f', start_date: '2027-03-10', updated_at: t0 }] });
+  const e = riga('events', 'ordine-ev-2'), p = riga('projects', 'ordine-f');
+  db.applyChanges(anna, { events: [{ ...e, project_id: null, updated_at: t0 + 1000, _base: e }], projects: [{ ...p, parent_id: null, updated_at: t0 + 2000, _base: p }] });
+  const dopo = riga('events', 'ordine-ev-2');
+  assert.deepStrictEqual([dopo.user_id, dopo.project_id], [anna, null]);
+});

@@ -1297,10 +1297,16 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
     }
     if (taken.length) return 0;
   }
-  // Prima i progetti: task ed eventi nuovi possono stare in uno appena creato.
-  for (const p of mothersFirst(projects.slice(0, 5000))) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++;
+  // Prima i progetti nuovi: gli eventi possono stare in uno appena creato. Quelli
+  // che ci sono già vengono dopo gli eventi: spostandone uno si può perdere
+  // l'accesso, e un evento tolto nello stesso invio passerebbe al proprietario.
+  const sent = mothersFirst(projects.slice(0, 5000)).filter((p) => isId(p?.id));
+  const known = new Set(sent.filter((p) => db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)));
+  const putProject = (p) => { if (upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++; };
+  sent.filter((p) => !known.has(p)).forEach(putProject);
   for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts, null, rejected)) applied++;
   for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, rejected)) applied++;
+  known.forEach(putProject);
   for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices, rejected)) applied++;
   breakTaskLoops(userId, conflicts);
   return applied;
