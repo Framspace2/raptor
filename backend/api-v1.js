@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const Parse = require('./public/js/parse.js');
 const { nextAfterDone, childrenAfterDone, computeRemindAt, today } = require('./public/js/model.js');
 
-module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
+module.exports = function apiV1({ db, requireAuth, notify, comment }) {
   const r = express.Router();
   r.use(requireAuth);
 
@@ -37,7 +37,7 @@ module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
     const notices = [];
     const ok = db.applyChanges(req.user.id, { tasks: [row] }, [], notices) > 0;
     const by = req.user.display_name || req.user.username;
-    for (const n of notices.slice(0, 20)) notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }, baseUrl(req));
+    for (const n of notices.slice(0, 20)) notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id });
     return ok;
   }
   const FIELDS = ['title', 'notes', 'status', 'project_id', 'parent_id', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'labels', 'assignees', 'repeat', 'col'];

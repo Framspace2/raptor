@@ -37,6 +37,7 @@ Indice (`docs/adr/`):
 - [0010 · Aggiornamento automatico del server](docs/adr/0010-aggiornamento-del-server.md): `aggiorna.sh` segue le release, etichetta di versione dell'immagine, nuovo tentativo, ritorno alla versione di prima, release saltate, lock.
 - [0011 · Copia del database prima delle migrazioni](docs/adr/0011-copia-prima-delle-migrazioni.md): `<database>.schema-<N>` fatta da `migrate()`, quando si rifà, cosa succede se non riesce.
 - [0012 · Chi lascia un progetto lascia lì quello che ha creato](docs/adr/0012-chi-lascia-un-progetto.md): permessi su task ed eventi di un progetto, passaggio al proprietario, sync e riparazione all'avvio.
+- [0013 · CalDAV in rete privata solo col consenso di chi gestisce il server](docs/adr/0013-caldav-in-rete-privata.md): `CALDAV_ALLOW_PRIVATE`, controllo di ogni indirizzo e rimando, cosa succede ai collegamenti esistenti.
 
 ## Lavoro su GitHub
 - Prima di aprire un ramo o scrivere codice per l'issue N, leggi con `gh issue view N` l'assegnatario e la riga «Sviluppatore:» nel corpo. Se una delle due indica una persona diversa da te (`gh api user -q .login`), chiedi prima di iniziare. Se l'issue è libera, assegnala a te con `gh issue edit N --add-assignee @me`. (Perché: un'issue aperta e non assegnata è libera, come fissa la mappa #66, e due persone non lavorano sulla stessa issue senza saperlo.)

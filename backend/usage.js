@@ -319,7 +319,9 @@ function recentLog({ level = null, limit = 200 } = {}) {
 // ── Esportazione ─────────────────────────────────────────────
 const cell = (v) => {
   if (v == null) return '';
-  const s = typeof v === 'number' ? String(v).replace('.', ',') : String(v);
+  let s = typeof v === 'number' ? String(v).replace('.', ',') : String(v);
+  // Un testo che comincia così per Excel è una formula: con l'apostrofo resta testo.
+  if (typeof v !== 'number' && /^\s*[=+\-@]|^[\t\r]/.test(s)) s = "'" + s;
   return /[";\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 };
 // CSV col punto e virgola e la virgola decimale: si apre direttamente in Excel italiano.
@@ -384,4 +386,4 @@ async function exportZip(q = {}) {
   return { name: `raptor-statistiche-${from}_${to}${anon ? '-anonime' : ''}.zip`, data: await zip.build(files) };
 }
 
-module.exports = { middleware, start, flush, sample, prune, summary, capacity, recentLog, exportZip, logLine, dayOf, BUCKETS, pctFrom };
+module.exports = { middleware, start, flush, sample, prune, summary, capacity, recentLog, exportZip, logLine, dayOf, BUCKETS, pctFrom, cell };

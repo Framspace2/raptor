@@ -4564,7 +4564,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const sub = await reg.pushManager.getSubscription();
       pushState.subscribed = !!sub && Notification.permission === 'granted';
       // Il server può averla dimenticata (password cambiata) mentre il browser no.
-      if (pushState.subscribed) await sendPushSub(sub).catch(() => {});
+      // Se rifiuta l'iscrizione (400) le notifiche qui non arrivano: si vede spento.
+      if (pushState.subscribed) await sendPushSub(sub).catch((err) => { if (err.status === 400) pushState.subscribed = false; });
     } catch { pushState.subscribed = false; }
   }
   const sendPushSub = (sub) => S.api('/api/push/subscribe', { body: { subscription: sub.toJSON(), label: navigator.userAgent.slice(0, 120) } });

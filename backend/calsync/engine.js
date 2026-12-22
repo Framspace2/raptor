@@ -108,8 +108,10 @@ function unseal(s) {
 }
 
 // ── HTTP ─────────────────────────────────────────────────────
-let fetchFn = (...a) => fetch(...a);
-const _setFetch = (f) => { fetchFn = f; tokens.clear(); };
+// Un connettore può avere la sua (CalDAV); nelle prove si sostituiscono tutte.
+let testFetch = null;
+const fetchFn = (...a) => (testFetch || fetch)(...a);
+const _setFetch = (f) => { testFetch = f; tokens.clear(); };
 
 // ── Contesto di un collegamento (utente + connettore) ────────
 const tokens = new Map();
@@ -136,7 +138,7 @@ function makeCtx(link) {
     // Richiesta HTTP con l'autenticazione del connettore e i tentativi su 429/503.
     async http(url, { method = 'GET', headers = {}, body, timeout = 30000 } = {}) {
       for (let attempt = 0; ; attempt++) {
-        const res = await fetchFn(url, { method, body, signal: AbortSignal.timeout(timeout), headers: { ...(await p.authHeaders(ctx)), ...headers } });
+        const res = await (testFetch || p.fetch || fetch)(url, { method, body, signal: AbortSignal.timeout(timeout), headers: { ...(await p.authHeaders(ctx)), ...headers } });
         if ((res.status === 429 || res.status === 503 || res.status === 504) && attempt < 3) {
           const wait = Math.min(30, Number(res.headers.get('retry-after')) || 2 ** attempt * 2);
           await new Promise((r) => setTimeout(r, wait * 1000));

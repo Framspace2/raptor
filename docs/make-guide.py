@@ -85,7 +85,7 @@ ENV = [
     ("SESSION_SECRET", "Obbligatorio. Segreto delle sessioni (lo genera <code>installa.sh</code>). Cambiarlo disconnette tutti."),
     ("SERVER_IP, SERVER_NAME", "IP e nome DNS del server: entrano nel certificato self-signed."),
     ("RAPTOR_HTTPS_PORT, RAPTOR_HTTP_PORT", "Porte sul server (8443 e 8080)."),
-    ("PUBLIC_URL", "Indirizzo completo con cui si apre Raptor, se diverso da https://host:porta (link nelle mail, calendari, webhook)."),
+    ("PUBLIC_URL", "Indirizzo completo con cui si apre Raptor, se diverso da https://host:porta (calendari, webhook). Con SMTP serve: senza, le mail partono senza link e inviti e conferme non si spediscono."),
     ("TZ", "Fuso orario dei promemoria inviati dal server (Europe/Rome)."),
     ("ORG_NAME", "Nome mostrato nella pagina di accesso."),
     ("TRUST_PROXY", "1 se davanti c'è un reverse proxy che fa HTTPS, altrimenti 0."),
@@ -95,7 +95,10 @@ ENV = [
     ("MAIL_IMAP_*", "Casella da cui leggere i task via email."),
     ("OIDC_*", "Accesso SSO con un provider OIDC esistente."),
     ("MS_*, GOOGLE_*, CALDAV_*", "Calendari esterni in tutte e due le direzioni (facoltativi)."),
-    ("MAX_ATTACHMENT_MB", "Dimensione massima di un allegato (25)."),
+    ("CALDAV_ALLOW_PRIVATE", "true per calendari CalDAV in LAN (es. Nextcloud o un NAS)."),
+    ("MAIL_REQUIRE_AUTH, MAIL_AUTHSERV_ID", "true: task via email solo da mittenti verificati (DMARC, o DKIM del loro dominio). Nome del tuo server di posta in Authentication-Results."),
+    ("MAX_ATTACHMENT_MB, ATTACHMENTS_QUOTA_MB", "Dimensione massima di un allegato (25) e spazio per ogni utente (5000; 0 = senza limite)."),
+    ("PUSH_EXTRA_HOSTS", "Altri servizi push ammessi, oltre a quelli dei browser."),
     ("WEBHOOK_ALLOW_PRIVATE", "true per chiamare webhook in LAN (es. n8n)."),
 ]
 

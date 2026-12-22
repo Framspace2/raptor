@@ -7,7 +7,15 @@
 // eventi a sé); quelle più complesse arrivano una volta per volta.
 const ICAL = require('ical.js');
 const M = require('../public/js/model.js');
+const { guard, safeFetch } = require('../reti');
 const { TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, HttpError, pad } = require('./common');
+
+// L'indirizzo lo scrive l'utente, e il server risponde con altri indirizzi: si
+// controllano tutti (docs/adr/0013-caldav-in-rete-privata.md). L'errore non ha
+// uno `status`: con un 4xx pushChanges salterebbe l'evento invece di riprovare.
+const httpOk = () => process.env.CALDAV_ALLOW_HTTP === 'true';
+const rete = guard(() => process.env.CALDAV_ALLOW_PRIVATE === 'true', 'Il calendario è nella rete interna: chi gestisce Raptor può permetterlo con CALDAV_ALLOW_PRIVATE=true nel file .env');
+const protocol = (u) => { if (u.protocol !== 'https:' && !(u.protocol === 'http:' && httpOk())) throw new Error('Il server CalDAV rimanda a un indirizzo non https://'); };
 
 const PAST_DAYS = 30, FUTURE_DAYS = 400, FULL_EVERY_DAYS = 7;
 const NS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"';
@@ -254,17 +262,25 @@ async function discover(ctx, url) {
   return list.filter((r) => isCal(r.raw) && supportsEvents(r.raw)).map((r) => ({ url: abs(abs(url, home), r.href), name: xdecode(xfirst(r.raw, 'displayname')) || r.href }));
 }
 
+// Un elenco vero, anche vuoto: una pagina qualunque con 200 (un proxy, una
+// manutenzione) sembrerebbe un calendario svuotato e cancellerebbe gli eventi.
+function listing(text) {
+  if (!/<(?:[\w.-]+:)?multistatus[\s/>]/i.test(text)) throw new Error('Risposta del server CalDAV non riconosciuta');
+  return responses(text);
+}
+
 module.exports = {
   id: 'caldav',
   label: 'CalDAV (iCloud, Nextcloud…)',
   hint: 'Un calendario CalDAV: iCloud, Nextcloud, Fastmail, Synology…',
   enabled: () => process.env.CALDAV_ENABLED === 'true',
+  fetch: safeFetch(rete, protocol),
   pollMs: () => Math.max(60, Number(process.env.CALDAV_POLL_SECONDS) || 180) * 1000,
   async authHeaders(ctx) { return { Authorization: 'Basic ' + Buffer.from(`${ctx.secret.username}:${ctx.secret.password}`).toString('base64') }; },
   async connect(input, makeCtx) {
     let url;
     try { url = new URL(String(input?.url || '').trim()); } catch { throw new HttpError(400, 'Indirizzo del server non valido'); }
-    if (url.protocol !== 'https:' && process.env.CALDAV_ALLOW_HTTP !== 'true') throw new HttpError(400, 'Serve un indirizzo https://');
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && httpOk())) throw new HttpError(400, 'Serve un indirizzo https://');
     const secret = { username: String(input.username || '').trim(), password: String(input.password || '') };
     if (!secret.username || !secret.password) throw new HttpError(400, 'Servono utente e password');
     const ctx = makeCtx({ user_id: 0, provider: 'caldav', secret: null, state: null });
@@ -285,10 +301,10 @@ module.exports = {
     const today = M.today();
     const full = !ctx.state.fullAt || ctx.state.fullAt < M.addDays(today, -FULL_EVERY_DAYS);
     // Niente di nuovo? (ctag o sync-token invariati)
-    const top = responses((await propfind(ctx, coll, '<cs:getctag/><d:sync-token/>', 0)).text)[0];
+    const top = listing((await propfind(ctx, coll, '<cs:getctag/><d:sync-token/>', 0)).text)[0];
     const tag = top ? xdecode(xfirst(top.raw, 'getctag') || xfirst(top.raw, 'sync-token') || '') : '';
     if (!full && tag && tag === ctx.state.tag) return;
-    const list = responses((await propfind(ctx, coll, '<d:getetag/><d:resourcetype/>', 1)).text)
+    const list = listing((await propfind(ctx, coll, '<d:getetag/><d:resourcetype/>', 1)).text)
       .filter((r) => r.ok && !/<(?:[\w.-]+:)?collection(?=[\s/>])/i.test(xfirst(r.raw, 'resourcetype') || '') && /\.ics$/i.test(r.href));
     const old = ctx.state.etags || {};
     const now = {};
@@ -302,7 +318,7 @@ module.exports = {
     for (let i = 0; i < changed.length; i += 50) {
       const batch = changed.slice(i, i + 50);
       const res = await dav(ctx, 'REPORT', coll, { depth: 1, body: `<?xml version="1.0" encoding="utf-8"?><c:calendar-multiget ${NS}><d:prop><d:getetag/><c:calendar-data/></d:prop>${batch.map((h) => `<d:href>${xesc(h)}</d:href>`).join('')}</c:calendar-multiget>` });
-      for (const r of responses(res.text)) {
+      for (const r of listing(res.text)) {
         const href = new URL(r.href, coll).pathname;
         const data = xdecode(xfirst(r.raw, 'calendar-data'));
         if (!data) continue;

@@ -165,10 +165,12 @@ function baseUrl(req) {
 }
 
 // Notifica a un utente: push sempre, mail se l'ha attivata per quel tipo.
-function notify(userId, kind, payload, base = PUBLIC_URL) {
+// Il link nella mail è solo PUBLIC_URL: l'indirizzo della richiesta lo sceglie
+// chi la manda (header Host).
+function notify(userId, kind, payload) {
   push.sendToUser(userId, payload).catch(() => {});
   const to = mailer.enabled() && db.mailFor(userId, kind);
-  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: base ? base + '/' : '', org: process.env.ORG_NAME || '' })
+  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: process.env.ORG_NAME || '' })
     .catch((e) => console.warn('[mail] notifica non inviata:', e.message));
 }
 push.setMailer?.((userId, payload) => {
@@ -326,7 +328,7 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const by = req.user.display_name || req.user.username;
   // Non per quelli che tornano da una copia: l'avviso l'avevano già avuto.
   for (const n of req.body.restore ? [] : notices.slice(0, 50)) {
-    notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }, baseUrl(req));
+    notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id });
   }
   // Preferenze dei progetti (preferiti, viste, sottoprogetti): arrivano solo se cambiate.
   const prefs = req.body.prefs && typeof req.body.prefs === 'object' ? db.setProjectPrefs(req.user.id, req.body.prefs) : db.projectPrefs(req.user.id);
@@ -523,7 +525,10 @@ app.post('/api/tasks/:id/attachments', requireAuth, express.raw({ type: () => tr
   let name = 'file';
   try { name = decodeURIComponent(String(req.headers['x-filename'] || 'file')); } catch {}
   name = name.replace(/[\/\\\0\r\n]/g, '_');
-  res.json({ attachment: db.addAttachment(req.user.id, req.params.id, { name, mime: String(req.headers['x-mime'] || ''), data: req.body }) });
+  try { res.json({ attachment: db.addAttachment(req.user.id, req.params.id, { name, mime: String(req.headers['x-mime'] || ''), data: req.body }) }); } catch (e) {
+    if (e.status !== 413) throw e;
+    res.status(413).json({ error: e.message });
+  }
 });
 const INLINE = /^image\/(png|jpe?g|gif|webp)$|^application\/pdf$|^text\/plain$/;
 app.get('/api/attachments/:id', requireAuth, (req, res) => {
@@ -612,9 +617,9 @@ app.post('/api/projects/:id/webhooks/:hid/ping', requireAuth, async (req, res) =
   db.webhookResult(h.id, r.ok, r.status);
   res.json({ ok: r.ok, status: r.status, webhooks: db.listWebhooks(req.params.id) });
 });
-app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, baseUrl: (req) => baseUrl(req), comment: (req, taskId, body) => {
+app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, comment: (req, taskId, body) => {
   const c = db.addComment(req.user.id, taskId, body);
-  commentNotices(taskId, c, req.user.id, baseUrl(req));
+  commentNotices(taskId, c, req.user.id);
   return c;
 } }));
 
@@ -636,17 +641,17 @@ app.post('/api/tasks/:id/comments', requireAuth, (req, res) => {
   if (!db.canEditTask(req.user.id, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
   let c;
   try { c = db.addComment(req.user.id, req.params.id, req.body?.body); } catch (e) { return res.status(400).json({ error: e.message }); }
-  commentNotices(req.params.id, c, req.user.id, baseUrl(req));
+  commentNotices(req.params.id, c, req.user.id);
   res.json({ comment: c, comments: db.listComments(req.params.id) });
 });
 // Chi segue il task sa del commento; chi è citato con @nome lo sa anche se
 // non lo segue, con un avviso suo (preferenza mail «menzioni»).
-function commentNotices(taskId, c, by, base) {
+function commentNotices(taskId, c, by) {
   const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(taskId);
   const title = t?.title || 'Task';
   const tagged = new Set(db.mentioned(taskId, c.body));
-  for (const u of tagged) if (u !== by) notify(u, 'mention', { title: `${c.author} ti ha citato in «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
-  for (const u of db.taskFollowers(taskId)) if (u !== by && !tagged.has(u)) notify(u, 'comment', { title: `${c.author} ha commentato «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
+  for (const u of tagged) if (u !== by) notify(u, 'mention', { title: `${c.author} ti ha citato in «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId });
+  for (const u of db.taskFollowers(taskId)) if (u !== by && !tagged.has(u)) notify(u, 'comment', { title: `${c.author} ha commentato «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId });
 }
 // Un commento lo modifica chi l'ha scritto; lo cancella anche chi gestisce il progetto.
 function commentRight(req) {
@@ -683,10 +688,11 @@ app.put('/api/me/notify', requireAuth, (req, res) => {
 const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: (req) => `e:${req.session?.userId || req.ip}`, message: { error: 'Troppe richieste, riprova tra un\'ora' } });
 app.post('/api/me/email', requireAuth, emailLimiter, async (req, res) => {
   if (!mailer.enabled()) return res.status(400).json({ error: 'Mail non configurata sul server (SMTP_HOST e SMTP_FROM nel file .env)' });
+  if (!PUBLIC_URL) return res.status(400).json({ error: NO_PUBLIC_URL });
   let token;
   try { token = db.requestEmail(req.user.id, req.body?.email); } catch (e) { return res.status(400).json({ error: e.message }); }
   try {
-    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${baseUrl(req)}/email/conferma/${token}`, org: process.env.ORG_NAME || '' });
+    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${PUBLIC_URL}/email/conferma/${token}`, org: process.env.ORG_NAME || '' });
   } catch (e) { return res.status(502).json({ error: 'Mail non partita: ' + e.message }); }
   res.json({ ...db.notifyPrefs(req.user.id), smtp: true });
 });
@@ -741,7 +747,7 @@ app.post('/api/link/tasks/:tid/comments', withLink(true), (req, res) => {
   if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
   try {
     const c = db.addComment(null, req.params.tid, req.body?.body, `${req.link.name} (link)`);
-    commentNotices(req.params.tid, c, null, baseUrl(req));
+    commentNotices(req.params.tid, c, null);
     res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...x }) => x) });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -812,7 +818,7 @@ const { nextAfterDone, childrenAfterDone } = require('./public/js/model.js');
 app.get('/api/push/key', requireAuth, (req, res) => res.json({ key: push.publicKey() }));
 app.post('/api/push/subscribe', requireAuth, (req, res) => {
   const s = req.body?.subscription;
-  if (!s?.endpoint || !/^https:\/\//.test(s.endpoint) || !s.keys?.p256dh || !s.keys?.auth) return res.status(400).json({ error: 'Iscrizione non valida' });
+  if (!s?.endpoint || !push.knownEndpoint(s.endpoint) || !s.keys?.p256dh || !s.keys?.auth) return res.status(400).json({ error: 'Iscrizione non valida' });
   db.savePushSub(req.user.id, s, req.body.label || req.headers['user-agent']);
   res.json({ ok: true });
 });
@@ -867,6 +873,7 @@ app.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 // Inviti: un link valido 7 giorni. Con SMTP configurato parte anche la mail.
+const NO_PUBLIC_URL = 'Mail non inviata: serve PUBLIC_URL nel file .env, per il link';
 const inviteUrl = (req, token) => `${baseUrl(req)}/login.html?invito=${token}`;
 app.get('/api/admin/invites', requireAuth, requireAdmin, (req, res) => res.json({ invites: db.listInvites(), smtp: mailer.enabled() }));
 app.post('/api/admin/invites', requireAuth, requireAdmin, async (req, res) => {
@@ -875,7 +882,8 @@ app.post('/api/admin/invites', requireAuth, requireAdmin, async (req, res) => {
   const url = inviteUrl(req, token);
   let sent = false, error = null;
   const email = String(req.body?.email || '').trim();
-  if (email && mailer.enabled()) {
+  if (email && mailer.enabled() && !PUBLIC_URL) error = NO_PUBLIC_URL;
+  else if (email && mailer.enabled()) {
     try { await mailer.sendInvite(email, { url, by: req.user.display_name || req.user.username, org: process.env.ORG_NAME || '' }); sent = true; } catch (e) { error = e.message; }
   }
   res.json({ url, sent, error, invites: db.listInvites() });
@@ -947,6 +955,7 @@ function start() {
   push.init();
   push.startScheduler();
   require('./digest').start(db, mailer, PUBLIC_URL);
+  if (mailer.enabled() && !PUBLIC_URL) console.warn('[raptor] SMTP attivo senza PUBLIC_URL: le mail partono senza link, e inviti e conferme dell\'indirizzo non si spediscono');
   webhooks.start(db, PUBLIC_URL);
   mail.start();
   calendars.start();

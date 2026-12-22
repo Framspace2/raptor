@@ -25,21 +25,47 @@ function init() {
 
 const publicKey = () => keys?.publicKey;
 
-async function sendToUser(userId, payload) {
-  let sent = 0;
-  for (const s of db.pushSubsFor(userId)) {
-    try {
-      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-        JSON.stringify(payload), { TTL: 6 * 60 * 60, urgency: payload.alarm ? 'high' : 'normal', timeout: 15000 });
-      sent++;
-    } catch (e) {
-      // 404/410: iscrizione scaduta o revocata dal browser
-      if (e.statusCode === 404 || e.statusCode === 410) db.deletePushSub(s.endpoint);
-      else console.warn('[push] invio fallito:', e.statusCode || '', e.message);
-    }
-  }
-  return sent;
+// Il server manda solo ai servizi push dei browser: un indirizzo qualunque
+// sarebbe un modo per fargli chiamare la rete interna. PUSH_EXTRA_HOSTS ne
+// aggiunge altri (es. un servizio proprio), separati da virgole.
+const PUSH_HOSTS = ['fcm.googleapis.com', 'jmt17.google.com', 'push.services.mozilla.com', 'notify.windows.com', 'push.apple.com'];
+function knownEndpoint(endpoint) {
+  let u;
+  try { u = new URL(endpoint); } catch { return false; }
+  if (u.protocol !== 'https:' || u.username || u.password) return false;
+  const extra = (process.env.PUSH_EXTRA_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  // host comprende la porta, se non è 443: vale solo se è scritta anche lì.
+  return [...PUSH_HOSTS, ...extra].some((h) => u.host === h || u.host.endsWith('.' + h));
 }
+
+async function sendOne(s, payload) {
+  if (!knownEndpoint(s.endpoint)) {
+    console.warn('[push] servizio non ammesso, si può aggiungere a PUSH_EXTRA_HOSTS:', URL.canParse(s.endpoint) ? new URL(s.endpoint).host : 'indirizzo non valido');
+    return false;
+  }
+  try {
+    await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+      JSON.stringify(payload), { TTL: 6 * 60 * 60, urgency: payload.alarm ? 'high' : 'normal', timeout: 15000 });
+    return true;
+  } catch (e) {
+    // 404/410: iscrizione scaduta o revocata dal browser
+    if (e.statusCode === 404 || e.statusCode === 410) db.deletePushSub(s.endpoint);
+    else console.warn('[push] invio fallito:', e.statusCode || '', e.message);
+    return false;
+  }
+}
+// Una consegna alla volta per ogni browser, tutti i browser insieme: chi non
+// risponde ritarda solo sé stesso.
+const queues = new Map(); // endpoint → ultima consegna
+function enqueue(s, payload) {
+  const run = () => sendOne(s, payload);
+  const p = (queues.get(s.endpoint) || Promise.resolve()).then(run, run);
+  queues.set(s.endpoint, p);
+  const done = () => { if (queues.get(s.endpoint) === p) queues.delete(s.endpoint); };
+  p.then(done, done);
+  return p;
+}
+const sendToUser = async (userId, payload) => (await Promise.all(db.pushSubsFor(userId).map((s) => enqueue(s, payload)))).filter(Boolean).length;
 
 function describe(t) {
   const parts = [];
@@ -76,11 +102,12 @@ let running = false;
 async function tick() {
   if (running) return;
   running = true;
+  const sending = [];
   try {
     const now = Date.now();
     const from = lastTick;
     lastTick = now;
-    for (const x of dueOthers(from, now)) await sendToUser(x.user, x.payload);
+    for (const x of dueOthers(from, now)) sending.push(sendToUser(x.user, x.payload));
     for (const t of db.dueReminders(now)) {
       db.markReminded(t.id, now);
       if (now - t.remind_at > 24 * 60 * 60 * 1000) continue; // troppo vecchio
@@ -89,7 +116,7 @@ async function tick() {
       try { to = [...new Set([t.user_id, ...JSON.parse(t.assignees || '[]')])].filter((u) => u === t.user_id || db.canAccessProject(u, t.project_id)); } catch {}
       for (const u of to) {
         const payload = { title: t.title || 'Task', body: describe(t), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm' };
-        await sendToUser(u, payload);
+        sending.push(sendToUser(u, payload));
         if (mailHook) try { mailHook(u, payload); } catch {}
       }
     }
@@ -98,6 +125,8 @@ async function tick() {
   } finally {
     running = false;
   }
+  // Il prossimo giro non aspetta le consegne.
+  await Promise.allSettled(sending);
 }
 
 function startScheduler(ms = 15000) {
@@ -110,4 +139,4 @@ function startScheduler(ms = 15000) {
 // Promemoria anche via mail, per chi l'ha attivato (server.js).
 let mailHook = null;
 const setMailer = (fn) => { mailHook = fn; };
-module.exports = { setMailer, init, publicKey, sendToUser, startScheduler, tick, describe, dueOthers };
+module.exports = { setMailer, init, publicKey, sendToUser, startScheduler, tick, describe, dueOthers, knownEndpoint };

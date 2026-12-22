@@ -1674,6 +1674,13 @@ const liveEventsWithReminders = () => db.prepare(`SELECT * FROM events WHERE del
 const ATTACH_DIR = path.join(path.dirname(DB_PATH), 'attachments');
 fs.mkdirSync(ATTACH_DIR, { recursive: true });
 const attachPath = (id) => path.join(ATTACH_DIR, id);
+// Spazio per gli allegati di una persona (chi li carica). 0 = senza limite.
+const quota = () => { const n = Number(process.env.ATTACHMENTS_QUOTA_MB || 5000); return (Number.isFinite(n) && n >= 0 ? n : 5000) * 1024 * 1024; };
+const attachmentsSize = (userId) => db.prepare('SELECT COALESCE(SUM(size), 0) n FROM attachments WHERE user_id = ?').get(userId).n;
+function checkQuota(userId, size) {
+  const max = quota();
+  if (max && attachmentsSize(userId) + size > max) throw Object.assign(new Error(`Spazio per gli allegati esaurito (${Math.round(max / 1048576)} MB a persona): elimina qualche allegato o chiedi all'amministratore. I file dei task eliminati contano ancora per 30 giorni`), { status: 413 });
+}
 function attachmentFilePresent(a) {
   const stat = fs.statSync(attachPath(a.id), { throwIfNoEntry: false });
   return !!stat?.isFile() && stat.size === a.size;
@@ -1692,6 +1699,7 @@ function writeAttachmentFile(id, data) {
 
 // id e at: solo dal ripristino di una copia, che conserva quelli originali.
 const addAttachment = db.transaction((userId, taskId, { name, mime, data, id = crypto.randomUUID(), at = Date.now() }) => {
+  checkQuota(userId, data.length);
   const row = { id, user_id: userId, task_id: taskId, name: str(name, 200) || 'file', mime: str(mime, 120) || 'application/octet-stream', size: data.length, created_at: at };
   db.prepare('INSERT INTO attachments (id, user_id, task_id, name, mime, size, created_at) VALUES (@id, @user_id, @task_id, @name, @mime, @size, @created_at)').run(row);
   writeAttachmentFile(id, data);
@@ -1779,7 +1787,10 @@ function savePushSub(userId, sub, label) {
   db.prepare(`INSERT INTO push_subs (user_id, endpoint, p256dh, auth, label, created_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label`)
     .run(userId, sub.endpoint, sub.keys.p256dh, sub.keys.auth, str(label, 120) || null, Date.now());
+  // Oltre il massimo escono le più vecchie.
+  db.prepare('DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_subs WHERE user_id = ? ORDER BY endpoint = ? DESC, created_at DESC LIMIT ?)').run(userId, userId, sub.endpoint, MAX_PUSH_SUBS);
 }
+const MAX_PUSH_SUBS = 20;
 const pushSubsFor = (userId) => db.prepare('SELECT * FROM push_subs WHERE user_id = ?').all(userId);
 const deletePushSub = (endpoint, userId = null) => userId == null
   ? db.prepare('DELETE FROM push_subs WHERE endpoint = ?').run(endpoint)
@@ -1800,5 +1811,5 @@ module.exports = {
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
   listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
-  deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath, attachmentFilePresent, writeAttachmentFile,
+  deleteUser, checkQuota, MAX_PUSH_SUBS, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath, attachmentFilePresent, writeAttachmentFile,
 };

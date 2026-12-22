@@ -1,49 +1,15 @@
 // Invio dei webhook: POST JSON firmato (X-Raptor-Signature: sha256=HMAC del
 // corpo con il segreto del webhook), 5 secondi al massimo, nessun redirect.
-// Contro gli abusi (SSRF): l'indirizzo viene risolto e controllato al momento
-// della connessione; loopback, link-local (169.254.x, metadati del cloud),
-// multicast e indirizzi non instradabili sono sempre vietati, le reti private
-// (10.x, 192.168.x, …) solo con WEBHOOK_ALLOW_PRIVATE=true (es. n8n in casa).
+// Contro gli abusi (SSRF) vale il controllo di reti.js; le reti private solo con
+// WEBHOOK_ALLOW_PRIVATE=true (es. n8n in casa).
 const http = require('http');
 const https = require('https');
-const dns = require('dns');
-const net = require('net');
 const crypto = require('crypto');
+const { ipKind, guard } = require('./reti');
 
 const TIMEOUT = 5000;
 
-function ipKind(ip) {
-  let a = ip;
-  if (net.isIPv6(a)) {
-    const low = a.toLowerCase();
-    const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(low);
-    if (m) a = m[1];
-    else {
-      if (low === '::1' || low === '::') return 'blocked';
-      if (/^fe[89ab]/.test(low) || /^ff/.test(low)) return 'blocked';   // link-local, multicast
-      if (/^f[cd]/.test(low)) return 'private';                          // ULA
-      return 'public';
-    }
-  }
-  const p = a.split('.').map(Number);
-  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return 'blocked';
-  if (p[0] === 127 || p[0] === 0 || (p[0] === 169 && p[1] === 254) || p[0] >= 224 || (p[0] === 100 && p[1] >= 64 && p[1] <= 127)) return 'blocked';
-  if (p[0] === 10 || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168)) return 'private';
-  return 'public';
-}
-const allowed = (ip) => { const k = ipKind(ip); return k === 'public' || (k === 'private' && process.env.WEBHOOK_ALLOW_PRIVATE === 'true'); };
-
-// lookup che rifiuta gli indirizzi vietati: vale anche contro il DNS rebinding,
-// perché è l'indirizzo usato davvero per la connessione.
-function safeLookup(host, opts, cb) {
-  dns.lookup(host, { ...opts, all: true }, (err, list) => {
-    if (err) return cb(err);
-    const ok = list.filter((x) => allowed(x.address));
-    if (!ok.length) return cb(new Error('indirizzo non permesso'));
-    if (opts && opts.all) return cb(null, ok);
-    cb(null, ok[0].address, ok[0].family);
-  });
-}
+const rete = guard(() => process.env.WEBHOOK_ALLOW_PRIVATE === 'true');
 
 const sign = (secret, body) => 'sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex');
 
@@ -51,11 +17,11 @@ function post(url, secret, event, payload) {
   return new Promise((resolve) => {
     let u;
     try { u = new URL(url); } catch { return resolve({ ok: false, status: 'indirizzo non valido' }); }
-    if (net.isIP(u.hostname.replace(/^\[|\]$/g, '')) && !allowed(u.hostname.replace(/^\[|\]$/g, ''))) return resolve({ ok: false, status: 'indirizzo non permesso' });
+    try { rete.literal(u); } catch (e) { return resolve({ ok: false, status: e.message }); }
     const body = JSON.stringify(payload);
     const lib = u.protocol === 'https:' ? https : http;
     const req = lib.request(u, {
-      method: 'POST', lookup: safeLookup, timeout: TIMEOUT, agent: false,
+      method: 'POST', lookup: rete.lookup, timeout: TIMEOUT, agent: false,
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'User-Agent': 'Raptor-Webhook/1',
         'X-Raptor-Event': event, 'X-Raptor-Delivery': crypto.randomUUID(), 'X-Raptor-Signature': sign(secret, body) },
     }, (res) => {
