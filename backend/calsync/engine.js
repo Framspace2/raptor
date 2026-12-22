@@ -26,32 +26,7 @@ const providers = new Map();
 const register = (p) => providers.set(p.id, p);
 const enabledProviders = () => [...providers.values()].filter((p) => p.enabled());
 
-db.raw.exec(`CREATE TABLE IF NOT EXISTS cal_links (
-  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  provider    TEXT NOT NULL,
-  account     TEXT,
-  secret      TEXT,
-  state       TEXT,
-  raptor_rev  INTEGER NOT NULL DEFAULT 0,
-  last_sync   INTEGER,
-  last_error  TEXT,
-  created_at  INTEGER NOT NULL,
-  PRIMARY KEY (user_id, provider)
-);
-CREATE TABLE IF NOT EXISTS cal_map (
-  user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  provider       TEXT NOT NULL,
-  event_id       TEXT NOT NULL,
-  remote_id      TEXT NOT NULL,
-  origin         TEXT NOT NULL,
-  etag           TEXT,
-  raptor_updated INTEGER,
-  snapshot       TEXT,
-  series         INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (user_id, provider, event_id)
-);
-CREATE INDEX IF NOT EXISTS cal_map_remote ON cal_map(user_id, provider, remote_id);
-CREATE INDEX IF NOT EXISTS cal_map_event ON cal_map(user_id, event_id);`);
+// Le tabelle cal_links e cal_map nascono in db.js, con le altre.
 
 const q = {
   link: db.raw.prepare('SELECT * FROM cal_links WHERE user_id = ? AND provider = ?'),

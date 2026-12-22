@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const Board = require('./public/js/board.js');
+const Model = require('./public/js/model.js');
 const Plan = require('./public/js/plan.js');
 const Activity = require('./public/js/activity.js');
 const Parse = require('./public/js/parse.js');
@@ -318,6 +319,81 @@ CREATE TABLE IF NOT EXISTS templates (
   created_at INTEGER NOT NULL
 );`);
 
+// Da qui a MIGRATIONS: elenchi chiusi, di quando lo schema non passava tutto
+// dalle migrazioni. Non si aggiunge più niente: colonne e tabelle nuove vanno
+// in MIGRATIONS, che gira dopo e trova quindi tutto lo schema (#181).
+// Gestione dei progetti: descrizione, stato (plan, run, pause, done) e data
+// obiettivo come Linear; archiviato (nascosto, si ripristina) e nel cestino
+// (si svuota da solo dopo 30 giorni). users.project_prefs: preferiti, vista
+// iniziale, sottoprogetti chiusi o esclusi; sono di ogni persona, anche nei
+// progetti condivisi. Colonne aggiunte «se mancano».
+for (const [table, col, def] of [['projects', 'description', 'TEXT'], ['projects', 'status', 'TEXT'], ['projects', 'target_date', 'TEXT'],
+  ['projects', 'archived_at', 'INTEGER'], ['projects', 'trashed_at', 'INTEGER'], ['users', 'project_prefs', 'TEXT']]) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+// Calendari esterni (calsync/engine.js).
+db.exec(`CREATE TABLE IF NOT EXISTS cal_links (
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider    TEXT NOT NULL,
+  account     TEXT,
+  secret      TEXT,
+  state       TEXT,
+  raptor_rev  INTEGER NOT NULL DEFAULT 0,
+  last_sync   INTEGER,
+  last_error  TEXT,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (user_id, provider)
+);
+CREATE TABLE IF NOT EXISTS cal_map (
+  user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider       TEXT NOT NULL,
+  event_id       TEXT NOT NULL,
+  remote_id      TEXT NOT NULL,
+  origin         TEXT NOT NULL,
+  etag           TEXT,
+  raptor_updated INTEGER,
+  snapshot       TEXT,
+  series         INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, provider, event_id)
+);
+CREATE INDEX IF NOT EXISTS cal_map_remote ON cal_map(user_id, provider, remote_id);
+CREATE INDEX IF NOT EXISTS cal_map_event ON cal_map(user_id, event_id);`);
+// Statistiche di utilizzo e messaggi del server (usage.js).
+db.exec(`
+CREATE TABLE IF NOT EXISTS usage_daily (
+  day     TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  client  TEXT NOT NULL,
+  route   TEXT NOT NULL,
+  n       INTEGER NOT NULL DEFAULT 0,
+  e4      INTEGER NOT NULL DEFAULT 0,
+  e5      INTEGER NOT NULL DEFAULT 0,
+  ms      REAL NOT NULL DEFAULT 0,
+  ms_max  REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, user_id, client, route)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS usage_latency (
+  day    TEXT NOT NULL,
+  route  TEXT NOT NULL,
+  bucket INTEGER NOT NULL,
+  n      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, route, bucket)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS usage_samples (
+  at        INTEGER PRIMARY KEY,
+  rss_mb    REAL, heap_mb REAL, cpu_pct REAL,
+  loop_p99  REAL, loop_max REAL,
+  req_min   REAL, users    INTEGER,
+  db_mb     REAL, wal_mb   REAL
+);
+CREATE TABLE IF NOT EXISTS server_log (
+  id      INTEGER PRIMARY KEY,
+  at      INTEGER NOT NULL,
+  level   TEXT NOT NULL,
+  message TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS server_log_at ON server_log(at);`);
+
 // ── Versione dello schema ────────────────────────────────────
 // Le modifiche nuove allo schema vanno qui, una per versione, in fondo alla
 // lista: ognuna parte una volta sola (PRAGMA user_version dice a che punto è
@@ -382,16 +458,6 @@ function migrate() {
   console.log(`[db] schema aggiornato dalla versione ${from} alla ${MIGRATIONS.length}`);
 }
 migrate();
-// Gestione dei progetti: descrizione, stato (plan, run, pause, done) e data
-// obiettivo come Linear; archiviato (nascosto, si ripristina) e nel cestino
-// (si svuota da solo dopo 30 giorni). users.project_prefs: preferiti, vista
-// iniziale, sottoprogetti chiusi o esclusi; sono di ogni persona, anche nei
-// progetti condivisi. Colonne aggiunte «se mancano»: non dipendono dal
-// numero di versione dello schema.
-for (const [table, col, def] of [['projects', 'description', 'TEXT'], ['projects', 'status', 'TEXT'], ['projects', 'target_date', 'TEXT'],
-  ['projects', 'archived_at', 'INTEGER'], ['projects', 'trashed_at', 'INTEGER'], ['users', 'project_prefs', 'TEXT']]) {
-  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
-}
 // Statistiche per il pianificatore delle query: leggero, solo se servono.
 db.pragma('optimize=0x10002');
 
@@ -700,7 +766,7 @@ function cleanProject(p) {
 
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 function cleanEvent(e) {
-  const start = date(e.start_date) || date(e.end_date) || new Date().toISOString().slice(0, 10);
+  const start = date(e.start_date) || date(e.end_date) || Model.today();
   let end = date(e.end_date);
   if (!end || end < start) end = null;
   const st = time(e.start_time);
@@ -1002,6 +1068,7 @@ function applyReshare(before) {
 // quello che ha cambiato solo un altro dispositivo resta. Se entrambi hanno
 // cambiato lo stesso campo vince la modifica più recente, e il client riceve
 // il conflitto per poter scegliere l'altra.
+const REMIND_KEYS = ['due_date', 'due_time', 'remind', 'remind_offset'];
 const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'position']);
 const same = (a, b) => (a ?? null) === (b ?? null) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // Un orologio avanti di ore non deve bloccare la riga per tutti gli altri.
@@ -1023,6 +1090,15 @@ function merge3(table, cols, cur, row, base, out) {
   // Cancellato altrove mentre qui lo si modificava: resta cancellato, ma lo si dice.
   if (cur.deleted && !row.deleted && same(base.deleted, 0) && mineTouched && !out.some((x) => x.id === row.id && x.field === 'deleted')) {
     out.push({ kind: table, id: row.id, field: 'deleted', mine: 0, theirs: 1, kept: 'theirs' });
+  }
+  // Il promemoria segue data e ora del risultato: se vengono in parte da qui e
+  // in parte da un altro dispositivo, nessuno dei due l'aveva calcolato giusto.
+  if (table === 'tasks') {
+    const [asMine, asTheirs] = [row, cur].map((x) => REMIND_KEYS.every((c) => same(merged[c], x[c])));
+    if (!asMine && !asTheirs) Object.assign(merged, { remind_at: Model.computeRemindAt(merged), reminded_at: null });
+    // Con la stessa ora (sveglia al posto della notifica) resta com'è: potrebbe
+    // essere un rinvio, o un avviso già partito.
+    else if (asMine !== asTheirs && Model.computeRemindAt(row) !== Model.computeRemindAt(cur)) for (const c of ['remind_at', 'reminded_at']) merged[c] = (asMine ? row : cur)[c];
   }
   merged.updated_at = Math.max(row.updated_at, cur.updated_at) + 1;
   return merged;
@@ -1589,6 +1665,9 @@ const deleteUser = db.transaction((id) => {
         db.prepare('UPDATE team_members SET is_admin = 1 WHERE team_id = ? AND user_id = (SELECT user_id FROM team_members WHERE team_id = ? ORDER BY added_at LIMIT 1)').run(tm.team_id, tm.team_id);
       }
     }
+    // I file caricati su task di altri restano, a chi ha il task.
+    db.prepare(`UPDATE attachments SET user_id = (SELECT t.user_id FROM tasks t WHERE t.id = attachments.task_id)
+      WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE user_id != ?)`).run(id, id);
     const files = db.prepare('SELECT id FROM attachments WHERE user_id = ?').all(id);
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
     for (const f of files) fs.rmSync(attachPath(f.id), { force: true });
