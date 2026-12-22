@@ -163,7 +163,10 @@ class MainActivity : ComponentActivity() {
         }
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                loader.shouldInterceptRequest(request.url)
+                loader.shouldInterceptRequest(request.url)?.apply {
+                    // RaptorNative si vede da ogni frame: la pagina non ne può incorporare nessuno (#197).
+                    responseHeaders = responseHeaders.orEmpty() + ("Content-Security-Policy" to "frame-src 'none'; object-src 'none'; base-uri 'self'")
+                }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (request.url.host == "appassets.androidplatform.net") return false
