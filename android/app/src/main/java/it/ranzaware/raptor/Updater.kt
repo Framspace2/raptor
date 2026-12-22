@@ -23,7 +23,9 @@ import java.security.MessageDigest
  * l'APK firmato: la debug ha una firma diversa a ogni build.
  */
 object Updater {
-    private const val RELEASES = "https://api.github.com/repos/ranzaWARE/raptor/releases?per_page=30"
+    private const val RELEASES = "https://api.github.com/repos/ranzaWARE/raptor/releases"
+    private const val PER_PAGE = 100
+    private const val MAX_PAGES = 10
     private const val TAG_PREFIX = "android-v"
     private const val APK = "raptor.apk"
     private const val EVERY = 6 * 3600_000L
@@ -151,7 +153,44 @@ object Updater {
 
     /** La release Android più recente con raptor.apk. */
     fun latest(): Release? {
-        val c = URL(RELEASES).openConnection() as HttpURLConnection
+        var best: Release? = null
+        val notes = mutableListOf<ReleaseNotes>()
+        // Le release del server stanno nello stesso elenco e possono riempire
+        // le prime pagine: si va avanti fino a una android-v* già superata.
+        for (page in 1..MAX_PAGES) {
+            val list = try { releases(page) } catch (e: Exception) {
+                if (best == null) throw e
+                break // basta quella già trovata
+            }
+            var reachedInstalled = false
+            for (i in 0 until list.length()) {
+                val r = list.getJSONObject(i)
+                val tag = r.optString("tag_name")
+                if (r.optBoolean("draft") || r.optBoolean("prerelease") || !tag.startsWith(TAG_PREFIX)) continue
+                val version = tag.removePrefix(TAG_PREFIX)
+                if (newer(version, BuildConfig.VERSION_NAME) <= 0) { reachedInstalled = true; continue }
+                notes.add(ReleaseNotes(version, cleanNotes((r.opt("body") as? String).orEmpty())))
+                val assets = r.optJSONArray("assets") ?: continue
+                for (j in 0 until assets.length()) {
+                    val a = assets.getJSONObject(j)
+                    if (a.optString("name") != APK) continue
+                    val digest = a.optString("digest").takeIf { it.startsWith("sha256:") }?.substring(7)
+                    val rel = Release(
+                        version, a.getString("browser_download_url"), a.optLong("size"), digest, emptyList()
+                    )
+                    if (best == null || newer(rel.version, best.version) > 0) best = rel
+                }
+            }
+            if (reachedInstalled || list.length() < PER_PAGE) break
+        }
+        return best?.let { rel ->
+            rel.copy(notes = notes.filter { newer(it.version, rel.version) <= 0 }
+                .sortedWith { a, b -> newer(b.version, a.version) })
+        }
+    }
+
+    private fun releases(page: Int): JSONArray {
+        val c = URL("$RELEASES?per_page=$PER_PAGE&page=$page").openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 15_000
         c.setRequestProperty("Accept", "application/vnd.github+json")
@@ -160,31 +199,7 @@ object Updater {
             if (c.responseCode != 200) error("HTTP ${c.responseCode}")
             c.inputStream.bufferedReader().use { it.readText() }
         } finally { c.disconnect() }
-        val list = JSONArray(body)
-        var best: Release? = null
-        val notes = mutableListOf<ReleaseNotes>()
-        for (i in 0 until list.length()) {
-            val r = list.getJSONObject(i)
-            val tag = r.optString("tag_name")
-            if (r.optBoolean("draft") || r.optBoolean("prerelease") || !tag.startsWith(TAG_PREFIX)) continue
-            val version = tag.removePrefix(TAG_PREFIX)
-            if (newer(version, BuildConfig.VERSION_NAME) <= 0) continue
-            notes.add(ReleaseNotes(version, cleanNotes((r.opt("body") as? String).orEmpty())))
-            val assets = r.optJSONArray("assets") ?: continue
-            for (j in 0 until assets.length()) {
-                val a = assets.getJSONObject(j)
-                if (a.optString("name") != APK) continue
-                val digest = a.optString("digest").takeIf { it.startsWith("sha256:") }?.substring(7)
-                val rel = Release(
-                    version, a.getString("browser_download_url"), a.optLong("size"), digest, emptyList()
-                )
-                if (best == null || newer(rel.version, best.version) > 0) best = rel
-            }
-        }
-        return best?.let { rel ->
-            rel.copy(notes = notes.filter { newer(it.version, rel.version) <= 0 }
-                .sortedWith { a, b -> newer(b.version, a.version) })
-        }
+        return JSONArray(body)
     }
 
     private fun cleanNotes(notes: String): String = notes.lineSequence().filterNot { line ->
