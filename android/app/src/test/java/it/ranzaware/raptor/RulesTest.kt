@@ -122,4 +122,21 @@ class RulesTest {
         assertEquals("", i.local)
         assertEquals(i.copy(local = "2026-12-10T09:00"), Reminders.Item.from(i.copy(local = "2026-12-10T09:00").toJson()))
     }
+
+    @Test
+    fun `una sveglia spostata di mezz'ora dopo aver suonato suona ancora`() {
+        val rang = clock("2026-12-10T07:00")
+        val n = ms("2026-12-10T07:05")
+        val p = Rules.plan(listOf(clock("2026-12-11T07:00")), listOf(clock("2026-12-10T07:30")), n, rome, listOf(rang))
+        assertEquals("2026-12-10T07:30", p.later[0].local)
+    }
+
+    @Test
+    fun `una volta sola, con l'elenco nuovo arrivato un attimo dopo l'ora`() {
+        val once = clock("2026-12-10T07:00").copy(days = "")
+        val p = Rules.plan(listOf(once), emptyList(), once.at + 200, rome)
+        assertEquals(listOf(once), p.missed)
+        assertEquals(0, Rules.plan(listOf(once), emptyList(), once.at + 200, rome, off = setOf(once.id)).missed.size)
+        assertEquals(0, Rules.plan(emptyList(), emptyList(), once.at + 200, rome, listOf(once)).missed.size)
+    }
 }

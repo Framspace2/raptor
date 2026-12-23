@@ -23,6 +23,8 @@ object Rules {
     const val RING_MS = 10 * 60_000L
     /** Due volte di una sveglia più vicine di così sono la stessa, con l'orologio corretto. */
     private const val SAME_MS = 60 * 60_000L
+    /** Quanto può tardare Android a consegnare una sveglia già scattata. */
+    private const val DELIVERY_MS = 60_000L
 
     /** Istante di un'ora locale «2026-12-10T09:00» nel fuso dato, o null. */
     fun instant(local: String, zone: ZoneId): Long? = try {
@@ -92,7 +94,8 @@ object Rules {
                 // Quella volta c'è ancora, con l'ora, i giorni e i salti di adesso?
                 if (old != null && old.at <= now && old.at > now - MISSED_MS && following(old.at - 1) == old.at) missed += old
                 var at = following(now)
-                if (at != null && done != null && kotlin.math.abs(at - done.at) < SAME_MS) at = following(at)
+                // Spostata di mezz'ora dopo aver suonato, invece, è un'altra: suona.
+                if (at != null && done != null && done.time == i.time && kotlin.math.abs(at - done.at) < SAME_MS) at = following(at)
                 at?.let { later += i.copy(at = it, local = stamp(it, zone)) }
             } else {
                 if (done != null && i.local.isNotEmpty() && i.local == done.local) continue
@@ -100,6 +103,10 @@ object Rules {
                 else if (old != null && old.at <= now && old.at > now - MISSED_MS && !i.isTransient) missed += old
             }
         }
+        // «Una volta» appena scattata, mentre arriva un elenco nuovo che non l'ha
+        // più perché l'ora è passata: è ancora in archivio, quindi deve suonare.
+        val ids = all.map { it.id }.toSet()
+        missed += waiting.values.filter { it.kind == "clock" && !it.repeats && !it.isSnoozed && it.id !in ids && it.id !in off && it.at <= now && it.at > now - DELIVERY_MS }
         return Plan(later, missed)
     }
 
