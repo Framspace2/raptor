@@ -1,6 +1,6 @@
 {
   "name": "raptor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Raptor — task self-hosted con elenco, Kanban, calendario e promemoria",
   "main": "server.js",
   "private": true,
