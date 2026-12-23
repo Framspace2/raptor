@@ -724,6 +724,74 @@ function ancestors(pid, withDeleted = false) {
   }
   return out;
 }
+// Sottotask senza giri: risalendo i padri da parentId non si deve incontrare
+// il task stesso. Si guardano anche i task cancellati (possono tornare) e il
+// visto ferma la salita se nel DB c'è già un giro.
+const parentOfTask = db.prepare('SELECT parent_id FROM tasks WHERE id = ?');
+function taskCycle(id, parentId) {
+  const seen = new Set();
+  for (let cur = parentId; cur && !seen.has(cur); cur = parentOfTask.get(cur)?.parent_id) {
+    if (cur === id) return true;
+    seen.add(cur);
+  }
+  return false;
+}
+// In un invio (applyChanges) conta lo stato finale, non l'ordine delle righe:
+// i padri si scrivono come arrivano e alla fine una sola passata cerca i giri
+// che passano per un task il cui padre è cambiato in questo invio (candidato).
+// Ogni task si visita una volta sola, quindi il costo è lineare anche con
+// alberi profondi e migliaia di righe. Un giro si rompe riportando al padre di
+// prima il candidato scritto per ultimo; se così nasce un altro giro, quel
+// task resta senza padre. I giri già nel DB senza candidati non si toccano.
+// Lo imposta applyChanges per la durata dell'invio; upsert, se c'è, non
+// controlla i giri ma segna i candidati. cand: id → { was: padre prima
+// dell'invio, order: quando è stato scritto l'ultima volta }.
+let batch = null;
+function batchParentWritten(id, was, now) {
+  const known = batch.cand.get(id);
+  const before = known ? known.was : was ?? null;
+  if ((now ?? null) !== before) batch.cand.set(id, { was: before, order: ++batch.count });
+  else batch.cand.delete(id);
+}
+// Giri raggiungibili dagli id di starts: per ognuno, gli id dei task del giro.
+// ON_PATH: sulla salita in corso (ritrovarlo vuol dire giro); DONE: già visto.
+const ON_PATH = 1, DONE = 2;
+function taskLoops(starts) {
+  const state = new Map(), loops = [];
+  for (const s of starts) {
+    const path = [];
+    let cur = s;
+    while (cur && !state.has(cur)) { state.set(cur, ON_PATH); path.push(cur); cur = parentOfTask.get(cur)?.parent_id; }
+    if (cur && state.get(cur) === ON_PATH) loops.push(path.slice(path.indexOf(cur)));
+    for (const n of path) state.set(n, DONE);
+  }
+  return loops;
+}
+function breakTaskLoops(userId, conflicts) {
+  const { cand } = batch;
+  const setParent = (id, v) => {
+    const before = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+    db.prepare('UPDATE tasks SET parent_id = ?, rev = ? WHERE id = ?').run(v, nextRev(), id);
+    logAll(userId, before.user_id, 'tasks', before, { ...before, parent_id: v });
+    if (before.project_id) emitChange({ event: 'task.updated', project_id: before.project_id, task_id: id, by: actor || personOf(userId)?.name || null });
+    const c = conflicts.find((x) => x.kind === 'tasks' && x.id === id && x.field === 'parent_id');
+    // Già in conflitto dall'unione campo per campo: ora resta il valore del server.
+    if (c) Object.assign(c, { theirs: v, kept: 'theirs' });
+    else conflicts.push({ kind: 'tasks', id, field: 'parent_id', mine: before.parent_id, theirs: v, kept: 'theirs' });
+  };
+  const reverted = [];
+  for (const loop of taskLoops(cand.keys())) {
+    const last = loop.filter((id) => cand.has(id)).sort((a, b) => cand.get(b).order - cand.get(a).order)[0];
+    if (!last) continue;
+    setParent(last, cand.get(last).was);
+    reverted.push(last);
+  }
+  const back = new Set(reverted);
+  for (const loop of taskLoops(reverted)) {
+    const id = loop.find((x) => back.has(x));
+    if (id) setParent(id, null);
+  }
+}
 function descendants(pid) {
   return db.prepare(`WITH RECURSIVE d(id, n) AS (SELECT id, 0 FROM projects WHERE parent_id = ? UNION SELECT c.id, d.n + 1 FROM projects c JOIN d ON c.parent_id = d.id WHERE d.n < 10)
     SELECT DISTINCT id FROM d`).all(pid).map((r) => r.id);
@@ -887,6 +955,9 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   }
   // Si assegna solo a chi vede il progetto.
   if (table === 'tasks') {
+    // Padre che renderebbe il task antenato di se stesso: resta quello di prima.
+    // In un invio decide invece la passata finale (breakTaskLoops).
+    if (!batch && row.parent_id && row.parent_id !== cur?.parent_id && taskCycle(row.id, row.parent_id)) row.parent_id = cur ? cur.parent_id : null;
     const who = new Set(projectAudience(row.project_id));
     const a = cleanAssignees(row.assignees).filter((u) => who.has(u));
     row.assignees = a.length ? JSON.stringify(a) : null;
@@ -916,6 +987,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     ON CONFLICT(id) DO UPDATE SET rev = excluded.rev, ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}`)
     .run(row.id, userId, nextRev(), ...cols.map((c) => row[c]));
   logAll(userId, cur ? cur.user_id : userId, table, cur, row);
+  if (table === 'tasks' && batch) batchParentWritten(row.id, cur ? cur.parent_id : null, row.parent_id);
   // Spostato fuori da un progetto condiviso: chi non lo vede più lo deve sapere.
   if ((table === 'tasks' || table === 'events') && cur && cur.project_id && cur.project_id !== row.project_id) {
     const still = new Set([cur.user_id, ...projectAudience(row.project_id)]);
@@ -1004,11 +1076,13 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
   for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, rejected)) applied++;
   for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++;
   for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices, rejected)) applied++;
+  breakTaskLoops(userId, conflicts);
   return applied;
 });
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null) {
   source = from;
-  try { return applyChangesTx(userId, changes, conflicts, notices, rejected); } finally { source = null; }
+  batch = { cand: new Map(), count: 0 };
+  try { return applyChangesTx(userId, changes, conflicts, notices, rejected); } finally { source = null; batch = null; }
 }
 
 // ── Storico delle modifiche ──────────────────────────────────
@@ -1579,7 +1653,7 @@ module.exports = {
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, updateUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
-  cleanTask, cleanEvent, cleanAlarm, applyChanges, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
+  cleanTask, cleanEvent, cleanAlarm, applyChanges, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, taskCycle, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
   ancestors, descendants, canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
   projectOwner, projectMembers, projectTeams, cleanRole,

@@ -213,11 +213,16 @@
     }
     return { found: cur, missing: [] };
   }
+  // Solo lettere e cifre: «Casa (prova)» e «Casa_prova», «L'orto» e «Lorto» coincidono (è ciò che scrive il menu #).
+  // Vale solo se ne combacia uno: con «Casa (prova)» e «Casa-prova» non si sceglie a caso.
+  const soloLettere = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, '');
+  const unicoPerLettere = (name, list, nome) => { const h = list.filter((x) => soloLettere(nome(x)) === soloLettere(name)); return h.length === 1 ? h[0] : null; };
   function findProject(name, projects) {
     const key = fold(name).replace(/[_\-.]+/g, ' ').trim();
     const norm = (p) => fold(p.name).trim();
     return projects.find((p) => norm(p) === key) ||
       projects.find((p) => norm(p).replace(/\s+/g, '') === key.replace(/\s+/g, '')) ||
+      unicoPerLettere(name, projects, (p) => p.name) ||
       (key.length >= 3 ? projects.find((p) => norm(p).startsWith(key)) : null) || null;
   }
 
@@ -307,9 +312,10 @@
         continue;
       }
       if (k === 'label') {
-        const key = fold(f.v.label);
-        if (labels.some((l) => fold(l.name) === key)) continue;
-        labels.push({ f, name: (opts.labels || []).find((x) => fold(x) === key) || f.v.label });
+        // Prima il nome dell'etichetta esistente, poi i doppioni su quel nome (*ab *a-b è una sola).
+        const name = (opts.labels || []).find((x) => fold(x) === fold(f.v.label)) || unicoPerLettere(f.v.label, opts.labels || [], (x) => x) || f.v.label;
+        if (labels.some((l) => fold(l.name) === fold(name))) continue;
+        labels.push({ f, name });
         taken.push(f);
         continue;
       }

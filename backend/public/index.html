@@ -12,6 +12,10 @@
 <link rel="stylesheet" href="css/app.css">
 <script>
   (function () {
+    // Nell'app Android (c'è il ponte nativo) la classe app su <html>, prima
+    // del primo paint: le regole solo per l'app stanno sotto html.app
+    // (#90, regole in T5 #43).
+    if (window.RaptorNative) document.documentElement.classList.add('app');
     var t = localStorage.getItem('raptor.theme') || 'auto';
     if (t === 'auto') t = (window.RaptorNative && RaptorNative.isNight ? RaptorNative.isNight() : matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
     document.documentElement.dataset.theme = t;
@@ -51,7 +55,7 @@
         <button class="iconBtn" id="btnSettings" aria-label="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="dot" id="settingsDot" hidden></span></button>
       </div>
     </div>
-    <div class="search" id="searchBox"><label class="sr" for="q">Cerca nei task</label><input id="q" type="search" placeholder="Cerca: parole, #progetto, !1, ritardo, oggi…" autocomplete="off"><div class="filters" id="filters" role="group" aria-label="Filtri"></div></div>
+    <div class="search" id="searchBox"><label class="sr" for="q">Cerca nei task</label><div class="searchRow"><input id="q" type="search" placeholder="Cerca: parole, #progetto, !1, ritardo, oggi…" autocomplete="off"><button type="button" class="iconBtn searchClose" data-act="search" aria-label="Chiudi ricerca"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><div class="filters" id="filters" role="group" aria-label="Filtri"></div></div>
     <div id="headMain"></div>
   </header>
 
@@ -63,7 +67,7 @@
     <div class="selBar" id="selBar" hidden role="toolbar" aria-label="Azioni sui task selezionati"></div>
     <form class="composer" id="composer" autocomplete="off">
       <label class="sr" for="quick">Nuovo task</label>
-      <input id="quick" class="qInput" placeholder="Scrivi un task: domani alle 9 chiama Mario" maxlength="500" enterkeyhint="send" autocomplete="off">
+      <span class="qCampo"><span class="qSpecchio" id="qSpecchio" aria-hidden="true"></span><input id="quick" class="qInput" placeholder="Scrivi un task: domani alle 9 chiama Mario" maxlength="500" enterkeyhint="send" autocomplete="off"></span>
       <button type="button" class="qBtn" id="qMic" aria-label="Detta il task" hidden><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button type="button" class="qBtn" id="qMore" aria-label="Apri con tutti i dettagli"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M4 12h16M4 17h7"/><circle cx="18" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button>
       <button type="submit" class="plus" id="qAdd" aria-label="Aggiungi"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -75,6 +79,7 @@
     <button data-tab="prossimi"><span class="bar"></span><span class="lbl">Prossimi</span><span class="n" id="nProssimi"></span></button>
     <button data-tab="sveglie"><span class="bar"></span><span class="lbl">Sveglie</span><span class="n" id="nSveglie"></span></button>
     <button data-tab="progetti"><span class="bar"></span><span class="lbl">Progetti</span><span class="n" id="nProgetti"></span></button>
+    <button data-tab="naviga"><span class="bar"></span><span class="lbl">Naviga</span><span class="dot" id="navDot" hidden><span class="sr">, Impostazioni da controllare</span></span></button>
   </nav>
   <aside class="calPane" id="calPane" aria-label="Calendario del mese"></aside>
 </div>
@@ -84,6 +89,13 @@
 <dialog class="sheet" id="taskSheet" aria-labelledby="taskSheetTitle">
   <form class="sheetIn" id="taskForm" method="dialog">
     <div class="grab"></div>
+    <!-- Foglio del task, solo nell'app sotto i 1280px (#97, T9 #47): maniglia,
+         percorso del progetto e ⋯ in alto, spunta accanto al titolo, righe e
+         chip degli attributi sotto. I campi qui sotto entrano nelle righe. -->
+    <div class="fgTop" id="fgTop" hidden>
+      <div class="grab"></div>
+      <div class="fgBar"><button type="button" class="fgCrumb" id="fgCrumb"></button><button type="button" class="iconBtn" id="fgMenu" aria-label="Altre azioni"></button></div>
+    </div>
     <div class="sheetHead">
       <h2 id="taskSheetTitle">Nuovo task</h2>
       <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -96,9 +108,11 @@
     </div>
     <label class="sr" for="fTitle">Titolo</label>
     <div class="titleRow">
+      <button type="button" class="check sq" id="fgCheck" hidden></button>
       <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 chiama Mario #lavoro" required maxlength="500" autocomplete="off" enterkeyhint="done">
       <button type="button" class="iconBtn mic" id="fMic" aria-label="Detta il task" hidden><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
     </div>
+    <div class="fgAttr" id="fgAttr" hidden></div>
     <div class="parsed" id="fParsed" aria-live="polite" hidden></div>
     <div class="quick" id="fQuick" role="group" aria-label="Cambia">
       <button type="button" data-more="when" aria-expanded="false">Data</button>
@@ -231,16 +245,45 @@
   </form>
 </dialog>
 
+<!-- Aggiunta rapida, solo nell'app sotto i 1280px (#96, T8 #46): all'apertura
+     il #composer entra in #qaCampo e alla chiusura torna nella barra. Sta
+     prima di #sideSheet: Indietro chiude l'ultimo dialog aperto nel DOM, e i
+     menu dei chip si aprono in #sideSheet. -->
+<dialog class="sheet" id="qaSheet" aria-label="Aggiunta rapida">
+  <div class="sheetIn">
+    <div class="grab"></div>
+    <div class="qaMenu" id="qaMenu" role="group" hidden></div>
+    <div class="qaCampo" id="qaCampo"></div>
+    <div class="qaChips" id="qaChips"></div>
+    <div class="qaChiedi" id="qaChiedi" role="alert" hidden><span>Vuoi chiudere? Il testo scritto andrà perso</span><button type="button" class="btn sm" data-qa="continua">Continua</button><button type="button" class="btn sm danger" data-qa="chiudi">Chiudi</button></div>
+  </div>
+</dialog>
+
 <dialog class="sheet" id="sideSheet" aria-labelledby="sideSheetTitle">
   <div class="sheetIn" id="sideBody"></div>
 </dialog>
 
+<dialog class="sheet" id="spiegSheet" aria-labelledby="spiegTitle">
+  <div class="sheetIn">
+    <div class="grab"></div>
+    <div class="sheetHead">
+      <h2 id="spiegTitle"></h2>
+      <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="spiegBody"></div>
+  </div>
+</dialog>
+
 <script src="js/model.js"></script>
+<script src="js/calendario.js"></script>
 <script src="js/board.js"></script>
 <script src="js/templates.js"></script>
 <script src="js/plan.js"></script>
 <script src="js/store.js"></script>
 <script src="js/parse.js"></script>
+<script src="js/gesto.js"></script>
+<script src="js/barra.js"></script>
+<script src="js/foglio.js"></script>
 <script src="js/activity.js"></script>
 <script src="js/bulk.js"></script>
 <script src="js/importer.js"></script>

@@ -84,3 +84,15 @@ test('registro: azioni e campi cambiati', () => {
   assert.match(csv, /"Tit; ""x"""/);
   assert.match(csv, /data: 10 dic 2026 → 11 dic 2026/);
 });
+
+test('registro: progetto vuoto, «In arrivo» solo se ctx lo chiede (#92)', () => {
+  const c = { f: 'project_id', from: 'L', to: null };
+  const progetto = (id) => (id === 'L' ? 'Lavoro' : 'altro');
+  assert.equal(A.changeText(c, { project: progetto, noProject: () => 'In arrivo' }), 'progetto: Lavoro → In arrivo');
+  assert.equal(A.changeText(c, { project: progetto }), 'progetto: Lavoro → —');
+  assert.equal(A.changeText(c, { project: progetto, noProject: () => null }), 'progetto: Lavoro → —');
+  assert.equal(A.value('project_id', '', { noProject: () => 'In arrivo' }), 'In arrivo');
+  assert.equal(A.value('parent_id', null, { noProject: () => 'In arrivo' }), '—');
+  const csv = A.toCsv([{ at: Date.now(), kind: 'tasks', action: 'updated', title: 'T', item_id: 'x', changes: [c] }], { project: progetto, noProject: () => 'In arrivo' });
+  assert.match(csv, /progetto: Lavoro → In arrivo/);
+});

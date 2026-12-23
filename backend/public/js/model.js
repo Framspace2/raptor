@@ -13,6 +13,7 @@
   const parseYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
   const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
   const today = () => ymd(new Date());
+  const nowHm = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
   function uuid() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
@@ -201,6 +202,45 @@
   const PRIORITY_COLOR = { 1: '#d64545', 2: '#d98c00', 3: '#2f6f9f' };
   const OFFSETS = [[0, "All'ora"], [10, '10 min prima'], [30, '30 min prima'], [60, '1 ora prima'], [1440, '1 giorno prima']];
 
-  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
+  // ── Data di un task ─────────────────────────────────────────
+  const GIORNI_B = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+  const MESI_B = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+  // «Oggi», «Domani», «Ieri», nei prossimi giorni «mer 16», poi «3 gen»
+  // (con l'anno se non è quello di oggi).
+  function relDate(s, oggi = today()) {
+    if (s === oggi) return 'Oggi';
+    if (s === addDays(oggi, 1)) return 'Domani';
+    if (s === addDays(oggi, -1)) return 'Ieri';
+    const d = parseYmd(s);
+    const diff = daysBetween(oggi, s);
+    if (diff > 1 && diff < 7) return GIORNI_B[d.getDay()] + ' ' + d.getDate();
+    return `${d.getDate()} ${MESI_B[d.getMonth()]}${d.getFullYear() !== parseYmd(oggi).getFullYear() ? ' ' + d.getFullYear() : ''}`;
+  }
+  // In ritardo: scaduto ieri o prima, oppure oggi con l'ora già passata.
+  const isLate = (t, oggi = today(), ora = nowHm()) => t.status !== 'done' && !!t.due_date &&
+    (t.due_date < oggi || (t.due_date === oggi && !!t.due_time && t.due_time < ora));
+  // Data e ora nella riga del task dell'app (variante B di T7, #45).
+  // tono: «late» in ritardo (rosso), «today» oggi (verde), «tomorrow» domani
+  // (arancione), «» altrimenti e per i task fatti. giorno: il giorno che la
+  // vista mostra già (Oggi in Oggi, il giorno del gruppo in Prossimi): per un
+  // task di quel giorno resta solo l'ora, e senza ora non c'è niente da dire.
+  // null se non c'è niente da mostrare.
+  function dataRiga(t, { giorno = null, oggi = today(), ora = nowHm() } = {}) {
+    if (!t.due_date) return null;
+    const tono = isLate(t, oggi, ora) ? 'late' : t.status === 'done' ? ''
+      : t.due_date === oggi ? 'today' : t.due_date === addDays(oggi, 1) ? 'tomorrow' : '';
+    const soloOra = t.due_date === giorno;
+    const testo = soloOra ? t.due_time || '' : relDate(t.due_date, oggi) + (t.due_time ? ' ' + t.due_time : '');
+    return testo ? { testo, tono, soloOra } : null;
+  }
+  // Il + dell'Aggiunta rapida lasciato su un task: il task nuovo diventa suo
+  // sottotask, ma un sottotask non ne riceve (un solo livello finché A2, #68,
+  // non decide i livelli). padre: il padre di t come lo vede l'app (S.parent,
+  // null se cancellato o assente), così un orfano vale come principale.
+  // Un task fatto può fare da padre, come nel pannello del task.
+  // Restituisce l'id del padre o null.
+  const padreDelPiu = (t, padre) => (t && !t.deleted && !padre ? t.id : null);
+
+  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
 });

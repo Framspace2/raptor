@@ -25,4 +25,4 @@ mkdir -p /app/backups
 echo "$BACKUP_CRON DB_PATH=${DB_PATH} BACKUP_DIR=/app/backups BACKUP_KEEP=${BACKUP_KEEP:-30} node /app/backup.js >> /app/backups/backup.log 2>&1" | crontab -
 crond -b 2>/dev/null || true
 
-exec node server.js
+exec node "$@" server.js
