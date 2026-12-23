@@ -15,6 +15,9 @@
   const today = () => ymd(new Date());
   const nowHm = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
+  // Id di un evento nato in un calendario esterno (eventIdFor in calsync/engine.js).
+  const EXTERNAL_ID = /^[a-z]{2}-[A-Za-z0-9_-]{40}$/;
+
   function uuid() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
     const b = new Uint8Array(16);
@@ -111,11 +114,8 @@
   function eventDays(e, from, to) {
     const len = daysBetween(e.start_date, evEnd(e));
     const days = [];
-    for (const s of eventStarts(e, addDays(from, -len), to)) {
-      for (let i = 0; i <= len; i++) {
-        const d = addDays(s, i);
-        if (d >= from && d <= to) days.push({ date: d, start: s, first: i === 0, last: i === len });
-      }
+    for (const s of eventStarts(e, daysBetween(e.start_date, from) <= len ? e.start_date : addDays(from, -len), to)) {
+      for (let i = Math.max(0, daysBetween(s, from)), end = Math.min(len, daysBetween(s, to)); i <= end; i++) days.push({ date: addDays(s, i), start: s, first: i === 0, last: i === len });
     }
     return days;
   }
@@ -241,6 +241,6 @@
   // Restituisce l'id del padre o null.
   const padreDelPiu = (t, padre) => (t && !t.deleted && !padre ? t.id : null);
 
-  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
+  return { DEFAULT_TIME, EXTERNAL_ID, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
 });

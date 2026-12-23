@@ -10,12 +10,37 @@
   const SERVER_KEY = 'raptor.server';
   const native = window.RaptorNative || null;
   const isApp = !!native;
+  // Browser condiviso: di chi sono i dati in memoria. Se in un'altra scheda esce, o entra
+  // un'altra persona, da qui non si salva e non si manda più nulla, e si ricarica la pagina.
+  const OWNER_KEY = 'raptor.owner';
+  let owner = isApp ? null : localStorage.getItem(OWNER_KEY);
+  const stale = () => owner !== null && localStorage.getItem(OWNER_KEY) !== owner;
+  // Un ricaricamento alla volta: ripeterlo mentre è in corso può far cadere la scheda in
+  // Chrome. Se dopo mezzo minuto la pagina è ancora qui (annullato), si può riprovare.
+  let reloadedAt = -Infinity;
+  const reload = () => {
+    if (performance.now() - reloadedAt < 30000) return;
+    reloadedAt = performance.now();
+    location.reload();
+  };
+  const checkOwner = () => {
+    if (!stale()) return;
+    reload();
+    throw new Error('In questo browser è cambiato l\'account: ricarico la pagina');
+  };
+  if (!isApp) window.addEventListener('storage', () => { if (stale()) reload(); });
 
   const KINDS = ['tasks', 'projects', 'events', 'alarms'];
   const emptyKinds = () => Object.fromEntries(KINDS.map((k) => [k, {}]));
   let data = load();
-  const listeners = new Set();
+  const listeners = new Set(), movers = new Set();
   let syncTimer = null, syncing = null;
+  // Cambia a ogni collegamento o scollegamento: riconosce le risposte e i
+  // ripristini iniziati col server di prima.
+  let link = 0;
+  // Collegamento finito, anche se la memoria piena non lascia togliere il segno.
+  let linked = false;
+  const unlinked = () => new Error('Il server è stato scollegato');
   let status = { online: navigator.onLine, lastSync: data.lastSync || 0, error: null };
 
   function load() {
@@ -43,6 +68,7 @@
   // si sincronizza lo stesso; l'interfaccia avvisa una volta.
   let storageFull = false;
   function persist() {
+    if (stale()) return;
     try { localStorage.setItem(KEY, JSON.stringify(data)); storageFull = false; } catch (e) {
       console.warn('persist', e);
       if (!storageFull) { storageFull = true; window.dispatchEvent(new Event('raptor-storage-full')); }
@@ -53,20 +79,48 @@
     if (!isApp) return { url: '', token: null };
     try { return JSON.parse(localStorage.getItem(SERVER_KEY) || 'null'); } catch { return null; }
   }
+  // linking: collegamento non ancora finito. Finché c'è, prima di ogni invio si
+  // chiede al server quali id si possono usare (vedi relink). Sta accanto
+  // all'indirizzo: non si è mai collegati con tutto in coda e senza il segno.
   function setServer(cfg) {
-    if (cfg) localStorage.setItem(SERVER_KEY, JSON.stringify(cfg));
-    else localStorage.removeItem(SERVER_KEY);
-    tellNativeServer();
+    const old = server(), write = (s) => localStorage.setItem(SERVER_KEY, JSON.stringify({ ...s, linking: 1 }));
+    if (old && !old.linking) {
+      // home: il server e la persona dell'ultimo collegamento finito. shared:
+      // di chi e con chi sono i progetti condivisi; un altro server li dà tutti miei.
+      if (data.me) {
+        const shared = Object.values(data.projects).filter((p) => p.people?.length > 1 || p.owner || !owns(p)).map(({ id, role, owner, people, was }) => [id, { role, owner, people, ...(was && { was }) }]);
+        data.home = { url: old.url, me: data.me, shared: Object.fromEntries(shared) };
+        persist();
+      }
+      // Se l'app si chiude prima della fine, si riparte da qui col controllo. A memoria
+      // piena si va avanti lo stesso: scollegare deve riuscire.
+      try { write(old); } catch {}
+    }
+    // Si torna lì, e il server di mezzo li aveva presi come solo miei.
+    if (cfg && cfg.url === data.home?.url) for (const id in data.home.shared) {
+      const p = data.projects[id];
+      if (p?.role === 'owner' && !p.owner) Object.assign(p, data.home.shared[id]);
+    }
     // Cambiando server si riparte da zero col pull, tenendo i task locali
     // come modifiche da inviare.
+    link++;
+    syncing = null;
+    linked = false;
     data.since = 0;
+    delete data.again;
     for (const k of KINDS) for (const id in data[k]) data.dirty[k][id] = 1;
     persist();
+    if (cfg) write(cfg);
+    else localStorage.removeItem(SERVER_KEY);
+    tellNativeServer();
     emit();
   }
   const hasServer = () => !!server();
 
+  // network: il server non è stato raggiunto (diverso da un suo rifiuto).
+  const unreachable = (e) => Object.assign(new Error(e.name === 'AbortError' ? 'Il server non risponde' : 'Server non raggiungibile', { cause: e }), { network: true });
   async function api(path, opts = {}) {
+    checkOwner();
     const s = server();
     if (!s) throw new Error('Nessun server collegato');
     const headers = { ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
@@ -82,10 +136,10 @@
         credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal,
       });
     } catch (e) {
-      // network: il server non è stato raggiunto (diverso da un suo rifiuto).
-      throw Object.assign(e.name === 'AbortError' ? new Error('Il server non risponde') : e, { network: true });
+      throw unreachable(e);
     } finally { clearTimeout(timer); }
     const json = await res.json().catch(() => ({}));
+    checkOwner(); // può essere cambiato mentre si aspettava
     if (res.status === 401 && !isApp && !path.startsWith('/api/login')) { location.href = '/login.html'; throw new Error('Sessione scaduta'); }
     if (!res.ok) throw Object.assign(new Error(json.error || `Errore ${res.status}`), { status: res.status });
     return json;
@@ -93,6 +147,7 @@
 
   // Richiesta senza JSON (allegati): stessa autenticazione di api().
   async function fetchRaw(path, opts = {}) {
+    checkOwner();
     const s = server();
     if (!s) throw new Error('Nessun server collegato');
     const headers = { ...(opts.headers || {}) };
@@ -105,9 +160,11 @@
     try {
       res = await fetch(s.url + path, { method: opts.method || 'GET', headers, body: opts.body, cache: opts.cache, credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal });
     } catch (e) {
-      throw e.name === 'AbortError' ? new Error('Il server non risponde') : e;
+      throw unreachable(e);
     } finally { clearTimeout(timer); }
     if (!res.ok) { const j = await res.json().catch(() => ({})); throw Object.assign(new Error(j.error || `Errore ${res.status}`), { status: res.status }); }
+    // La rete può cadere anche mentre si legge la risposta.
+    for (const read of ['blob', 'json']) { const get = res[read].bind(res); res[read] = () => get().catch((e) => { throw e.name === 'SyntaxError' ? e : unreachable(e); }); }
     return res;
   }
 
@@ -129,14 +186,21 @@
   const children = (id) => tasks().filter((t) => t.parent_id === id).sort((a, b) => a.position - b.position);
 
   // ── Scrittura ───────────────────────────────────────────────
-  function touch(kind, row, flush = true) {
+  // La riga da cui si è partiti. 1: la base è la riga stessa, ripristinata
+  // senza server e non più toccata (una copia intera raddoppierebbe lo spazio).
+  const baseOf = (kind, id) => (data.base[kind][id] === 1 ? data[kind][id] : data.base[kind][id]);
+  // Nella coda (dirty) 1 è una modifica normale, 2 una riga della copia (copy)
+  // che nessuno ha più toccato: il server le tratta con regole diverse.
+  function touch(kind, row, flush = true, copy = false) {
     const prev = data[kind][row.id];
     // Prima modifica dopo l'ultimo sync: si ricorda com'era, per l'unione sul server.
     if (!data.dirty[kind][row.id]) data.base[kind][row.id] = prev ? { ...prev } : null;
+    // _copy: quella base viene da una copia, non da un server.
+    else if (data.base[kind][row.id] === 1) data.base[kind][row.id] = { ...prev, _copy: 1 };
     row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
     if (!hasServer()) logLocal(kind, prev, row, flush);
     data[kind][row.id] = row;
-    data.dirty[kind][row.id] = 1;
+    data.dirty[kind][row.id] = copy ? 2 : 1;
     if (flush) changed();
     return row;
   }
@@ -177,9 +241,13 @@
   // rifiuterebbe comunque). L'app mostra un avviso.
   let onDenied = null;
   const canEdit = (pid) => { const p = pid && data.projects[pid]; return !p || p.deleted || p.role !== 'read'; };
-  const deny = (row) => { if (onDenied) onDenied(); return row; };
+  const deny = (row, gone) => { if (onDenied) onDenied(gone); return row; };
+  // Di quello che non si vede più resta solo un avviso (vedi isRow): scrivendoci sopra
+  // diventerebbe un'eliminazione con tutti i campi, che poi partirebbe.
+  const vanished = (kind, prev) => !!prev && !isRow(kind, prev);
   function saveTask(fields) {
     const prev = fields.id ? data.tasks[fields.id] : null;
+    if (vanished('tasks', prev)) return deny({ ...prev, ...fields }, true);
     if (prev && !canEdit(prev.project_id)) return deny(prev);
     // Nuovo in un progetto in sola lettura: lo si tiene, senza progetto.
     if (!prev && fields.project_id && !canEdit(fields.project_id)) { deny(); fields = { ...fields, project_id: null }; }
@@ -245,6 +313,7 @@
   }
   function saveProject(fields) {
     const prev = fields.id ? data.projects[fields.id] : null;
+    if (vanished('projects', prev)) return deny({ ...prev, ...fields }, true);
     const pos = allProjects().reduce((m, p) => Math.max(m, p.position), 0) + 1;
     return touch('projects', { id: M.uuid(), name: '', color: '#2f6f9f', position: pos, deleted: 0, ...(prev || {}), ...fields });
   }
@@ -348,6 +417,7 @@
   const alarm = (id) => data.alarms[id] || null;
   function saveEvent(fields) {
     const prev = fields.id ? data.events[fields.id] : null;
+    if (vanished('events', prev)) return deny({ ...prev, ...fields }, true);
     if (prev && !canEdit(prev.project_id)) return deny(prev);
     if (fields.project_id && !canEdit(fields.project_id)) { deny(); fields = { ...fields, project_id: prev ? prev.project_id || null : null }; }
     const e = { id: M.uuid(), title: '', notes: '', location: '', start_date: M.today(), start_time: null, end_date: null, end_time: null,
@@ -413,22 +483,40 @@
 
   // Righe già pronte, come le ha preparate il ripristino: niente regole di
   // saveTask, che sposterebbero date e sottotask. Torna quando sono al sicuro
-  // (sul server, se c'è).
-  async function putRows(rows, { prefs, local } = {}) {
+  // (sul server, se c'è). from: il collegamento per cui sono state preparate.
+  // prefsAt: di quando sono le preferenze della copia.
+  // bases: le righe come stavano sul server prima del controllo degli id. Una
+  // che lì non c'era parte come nuova, anche se nel frattempo è arrivata qui ed
+  // è stata toccata.
+  // Un avviso di «non più visibile» ha solo l'id: non è una riga.
+  const isRow = (kind, r) => kind === 'alarms' || !r.deleted || 'project_id' in r || 'color' in r;
+  async function putRows(rows, { prefs, prefsAt, local, link: from = link, bases } = {}) {
+    if (from !== link) throw unlinked();
     const connected = hasServer();
     const before = data, log = connected ? null : readLog();
-    if (connected) {
-      // L'indicazione per gli avvisi resta finché la coda non è partita.
-      data.restoring = 1;
-    } else {
+    if (!connected) {
       const copyKinds = (from) => Object.fromEntries(KINDS.map((k) => [k, { ...from[k] }]));
       data = { ...before, ...copyKinds(before), dirty: copyKinds(before.dirty), base: copyKinds(before.base) };
       localLog = [...log];
     }
 
     try {
-      for (const kind of KINDS) for (const row of rows[kind] || []) touch(kind, { ...row }, connected);
-      if (prefs) setPrefs((p) => Object.assign(p, cleanPrefs(prefs)), connected);
+      for (const kind of KINDS) for (const row of rows[kind] || []) {
+        const prev = before[kind][row.id], added = !connected && !(prev && isRow(kind, prev)), fresh = !data.dirty[kind][row.id];
+        // was non viene dal server: resta finché il progetto non torna mio (vedi sync).
+        const was = data[kind][row.id]?.was && { was: 1 };
+        touch(kind, { ...row, ...was }, connected, connected);
+        if (connected && bases && (fresh || !bases[kind][row.id])) data.base[kind][row.id] = bases[kind][row.id] ? { ...bases[kind][row.id], ...was } : null;
+        // Senza server non si sa se altrove è già cambiata: al collegamento
+        // conta solo quello che si modifica da qui in poi.
+        if (added) data.base[kind][row.id] = 1;
+      }
+      if (prefs) {
+        setPrefs((p) => Object.assign(p, cleanPrefs(prefs)), connected);
+        // Lo stesso per le preferenze: valgono da quando è stata fatta la copia,
+        // o dall'ultima modifica fatta qui se è più recente.
+        if (!connected) data.prefs.updated_at = Math.max(before.prefsDirty ? before.prefs.updated_at : 0, Math.min(Number(prefsAt) || 1, Date.now()));
+      }
       if (connected) return syncAll();
 
       const values = { ...local };
@@ -440,21 +528,236 @@
       if (connected) throw error;
       data = before;
       localLog = log;
-      throw new Error('Su questo dispositivo non c\'è abbastanza spazio per tutta la copia: non è stato cambiato nulla. Collega un server e riprova', { cause: error });
+      throw Object.assign(new Error('Su questo dispositivo non c\'è abbastanza spazio per tutta la copia: non è stato cambiato nulla. Collega un server e riprova', { cause: error }), { unchanged: true });
     }
     emit();
     scheduleNative();
   }
+  // Righe di questo dispositivo che il server ha perso o ha più vecchie: tornano in
+  // coda come modifiche normali, con la loro data. bases: come stanno sul server.
+  // links: id che ora sono di un altro → quelli nuovi. Chi li cita si corregge; la
+  // riga cambia id se quello nuovo qui non c'è già (vedi moveIds).
+  // Restituisce se degli id sono cambiati.
+  function resend(rows, bases, links = {}) {
+    const moves = {};
+    for (const kind in links) for (const id in links[kind]) {
+      if (data[kind][id] && !data[kind][links[kind][id]]) (moves[kind] = moves[kind] || Object.create(null))[id] = links[kind][id];
+    }
+    const moved = Object.keys(moves).length > 0, to = (kind, x) => (links[kind] && links[kind][x]) || x;
+    if (KINDS.some((k) => Object.keys(links[k] || {}).length)) {
+      for (const kind of KINDS) {
+        const late = new Set((rows[kind] || []).map((r) => r.id));
+        for (const id in data[kind]) {
+          const row = data[kind][id];
+          if (row.deleted || (bases[kind][id] && !late.has(to(kind, id)))) continue;
+          if (row.project_id) row.project_id = to('projects', row.project_id);
+          if (row.parent_id) row.parent_id = to(kind, row.parent_id);
+          if (Array.isArray(row.deps)) row.deps = row.deps.map((x) => to('tasks', x));
+        }
+      }
+      if (moved) moveIds(moves);
+    }
+    for (const kind of KINDS) for (const { id } of rows[kind] || []) {
+      if (!data[kind][id]) continue;
+      if (!data.dirty[kind][id] || !bases[kind][id]) data.base[kind][id] = bases[kind][id] ? { ...bases[kind][id] } : null;
+      data.dirty[kind][id] = data.dirty[kind][id] || 1;
+    }
+    persist();
+    return moved;
+  }
+  const queued = () => KINDS.some((k) => Object.keys(data.dirty[k]).length);
+  // C'è ancora qualcosa da mandare o da rileggere.
+  const pending = () => !!data.prefsDirty || data.again != null || queued();
   // Manda tutto quello che manca e riprende il resto; se non ci riesce, errore.
+  // rejected: righe della copia rifiutate. moved: gli id cambiati nell'attesa,
+  // { vecchio: nuovo }; chi ne aveva uno da parte lo traduce prima di usarlo.
   async function syncAll() {
-    if (!hasServer()) return;
-    const rejected = [];
-    do {
-      const batch = await sync();
-      if (status.error) throw new Error(status.error);
-      if (batch) rejected.push(...batch);
-    } while (data.prefsDirty || KINDS.some((k) => Object.keys(data.dirty[k]).length));
-    return rejected;
+    if (!hasServer()) return { rejected: [], moved: {} };
+    const from = link, rejected = [], moved = {};
+    const off = onMove((ids) => {
+      for (const id in moved) if (ids[moved[id]]) moved[id] = ids[moved[id]];
+      Object.assign(moved, ids);
+    });
+    try {
+      do {
+        const batch = await sync();
+        if (link !== from) throw unlinked();
+        if (status.error) throw new Error(status.error);
+        if (batch) rejected.push(...batch);
+      } while (pending());
+    } finally { off(); }
+    return { rejected, moved };
+  }
+  const onMove = (fn) => { movers.add(fn); return () => movers.delete(fn); };
+  // Un id nuovo, della stessa forma di quello che sostituisce.
+  const newId = (id) => (M.EXTERNAL_ID.test(id) ? id.slice(0, 3) + (M.uuid() + M.uuid()).replace(/-/g, '').slice(0, 40) : M.uuid());
+  // Cambia l'id a righe in coda. moves: { tipo: { vecchio: nuovo } }.
+  // Chi conserva un id fuori da data lo aggiorna (onMove), e una riga mai
+  // arrivata non si sovrascrive con quella ricevuta (sync).
+  function moveIds(moves) {
+    // I tocchi già fatti sulle notifiche valgono per l'id di prima.
+    takeNativeActions();
+    const all = Object.assign({}, ...Object.values(moves));
+    const to = (kind, id) => (moves[kind] && moves[kind][id]) || id;
+    for (const kind in moves) for (const id in moves[kind]) {
+      const next = moves[kind][id];
+      // Lo stesso oggetto: chi tiene aperta la riga la segue da solo.
+      data[kind][id].id = next;
+      for (const rows of [data[kind], data.base[kind], data.dirty[kind]]) if (id in rows) { rows[next] = rows[id]; delete rows[id]; }
+    }
+    // I riferimenti cambiano solo nelle righe in coda: in una già allineata
+    // quell'id può essere la riga di un altro, ricevuta dal server.
+    const deps = (list) => (Array.isArray(list) ? list.map((x) => to('tasks', x)) : list);
+    for (const kind of KINDS) for (const id in data.dirty[kind]) for (const row of [data[kind][id], data.base[kind][id]]) {
+      if (!row || typeof row !== 'object') continue;
+      row.id = id;
+      if (row.project_id) row.project_id = to('projects', row.project_id);
+      if (row.parent_id) row.parent_id = to(kind, row.parent_id);
+      if (row.deps) row.deps = deps(row.deps);
+    }
+    // Le dipendenze sono l'unico riferimento che può partire prima di ciò che
+    // cita: un mio task già arrivato si corregge, come modifica normale.
+    for (const t of allTasks()) {
+      const p = t.project_id && data.projects[t.project_id];
+      if (data.dirty.tasks[t.id] || (p && !owns(p)) || !Array.isArray(t.deps) || !t.deps.some((x) => to('tasks', x) !== x)) continue;
+      touch('tasks', { ...t, deps: deps(t.deps) }, false);
+    }
+    const p = data.prefs, swap = (x) => to('projects', x);
+    if ([...p.fav, ...p.closed, ...p.nosubs, ...Object.keys(p.views)].some((x) => swap(x) !== x)) {
+      const change = (q) => { for (const k of ['fav', 'closed', 'nosubs']) q[k] = q[k].map(swap); q.views = Object.fromEntries(Object.entries(q.views).map(([x, v]) => [swap(x), v])); };
+      // Già da inviare: tengono la loro data. Altrimenti il server ha ancora l'id di prima.
+      if (data.prefsDirty) change(p); else setPrefs(change, false);
+    }
+    for (const c of data.conflicts) c.id = to(c.kind, c.id);
+    persist();
+    for (const fn of movers) try { fn(all); } catch (e) { console.error(e); }
+    emit();
+    scheduleNative();
+  }
+  // Prima di mandare qualcosa a un server appena collegato: di chi è lì ogni id del
+  // telefono. Lo decide /api/backup/check; qui si cambiano gli id, si toglie quello
+  // che non è più accessibile, e si stacca dai progetti che ora leggerebbe qualcun
+  // altro. Si può ripetere. Restituisce le righe che sul server non ci sono, per
+  // tipo, o null se non si può mandare.
+  async function relink(from) {
+    const { url } = server(), there = data.home?.url === url, all = Object.values(data.projects);
+    const rows = (k) => Object.values(data[k]).filter((r) => isRow(k, r));
+    // Un progetto di un altro: nome utente del proprietario e, se il server è quello
+    // di prima, il suo numero, che resta anche se cambia nome.
+    const owner = (p) => {
+      const first = p.people?.[0];
+      if (first && first.name === p.owner) return [first.username, ...(there ? [first.id] : [])];
+      return typeof p.theirs === 'string' ? [p.theirs] : [];
+    };
+    const inside = (k) => rows(k).map((r) => [r.id, r.project_id || null]);
+    let here, view = null;
+    try {
+      // was: progetti che erano miei e ora sono di un altro. Serve sapere cosa ci vede già.
+      if (all.some((p) => p.was)) view = await api('/api/sync?since=0', { timeout: 120000 });
+      here = await api('/api/backup/check', { timeout: 120000, body: {
+        link: 1, user: null, people: [], comments: [], attachments: [],
+        projects: rows('projects').map((p) => (p.theirs || p.owner || !owns(p) ? [p.id, 0, ...owner(p)] : [p.id, 1])),
+        tasks: inside('tasks'), events: inside('events'), alarms: rows('alarms').map((a) => a.id),
+      } });
+      // Un 200 può venire da altro, come la pagina d'accesso di un Wi-Fi.
+      if (!here?.ids || (view && !view.tasks)) throw new Error('Il server non ha risposto come previsto');
+    } catch (e) {
+      if (link !== from) return null;
+      if (e.status === 404) return {}; // server di prima: gli id restano questi
+      status = { ...status, error: e.message, online: navigator.onLine };
+      emit();
+      return null;
+    }
+    if (link !== from) return null;
+
+    const { ids, vacant = {}, seen = {} } = here, same = there && data.home.me === here.me;
+    const moves = Object.fromEntries(KINDS.map((k) => [k, Object.create(null)]));
+    const kept = new Set(), gone = new Set(), loose = new Set();
+    let hidden = 0, copies = 0;
+    // Era mio (was) il progetto, o uno di quelli che lo contengono.
+    const lost = (pid) => { for (let p = data.projects[pid], n = 0; p && n < 10; p = data.projects[p.parent_id], n++) if (p.was) return true; return false; };
+    // Arrivati da un server, di un'altra persona: non diventano copie mie.
+    const foreign = new Set(all.filter((p) => !owns(p) && !p.theirs && !lost(p.id)).map((p) => p.id));
+    // La riga viene da un server, non da una copia né da questo telefono.
+    const arrived = (k, id) => { const b = data.base[k][id]; return b !== null && b !== 1 && !b?._copy; };
+    const drop = (k, id) => { gone.add(id); for (const x of [data[k], data.base[k], data.dirty[k]]) delete x[id]; };
+    const copy = (k, id, to) => {
+      moves[k][id] = to && !data[k][to] ? to : newId(id);
+      delete data[k][id].was;
+      copies++;
+    };
+    // Stesso account: un task o un evento di un altro, che era con me nel progetto,
+    // resta quello anche se è stato spostato. Se il progetto era solo mio, la riga
+    // era mia, e quell'id nel frattempo l'ha preso un altro. In un progetto altrui
+    // resta solo se lo vedo ancora.
+    const still = (k, id, pid) => {
+      if (!same || !pid || pid in moves.projects || foreign.has(id) || lost(pid) || !arrived(k, id)) return false;
+      const people = data.projects[pid]?.people || [];
+      return people.length > 1 && (id in seen ? people.some((u) => u.id === seen[id]) : !foreign.has(pid));
+    };
+    const equal = (a, b) => Object.keys(a).every((f) => f === 'updated_at' || JSON.stringify(a[f] ?? null) === JSON.stringify(b[f] ?? null));
+
+    // Prima i progetti, dalle madri: i task seguono quello che succede a loro.
+    for (const k of KINDS.slice().sort((a, b) => (b === 'projects') - (a === 'projects'))) {
+      const box = k === 'projects' ? 'parent_id' : 'project_id', list = k === 'alarms' || !view ? null : new Map(view[k].map((r) => [r.id, r]));
+      const order = Object.keys(data[k]);
+      if (k === 'projects') { const depth = new Map(order.map((id) => [id, projectDepth(id)])); order.sort((a, b) => depth.get(a) - depth.get(b)); }
+      for (const id of order) {
+        const row = data[k][id], pid = row[box];
+        if (id in ids) {
+          if (still(k, id, pid)) { kept.add(id); continue; }
+          if (foreign.has(k === 'projects' ? id : pid)) { if (!row.deleted) hidden++; drop(k, id); continue; }
+          if (row.deleted) { drop(k, id); continue; }
+          copy(k, id, ids[id]);
+        }
+        if (!list || row.deleted || !lost(pid) || pid in moves.projects || (vacant.projects?.includes(pid) && !(pid in ids))) continue;
+        // In un progetto che era mio: resta lì solo quello che c'è già, com'è. Se invece sul
+        // server quell'id è libero, il progetto parte come nuovo e lì non legge nessun altro.
+        // Una riga cambiata qui (con una base) non basta che là sia più recente: si unirebbero.
+        const there = list.get(id);
+        if (there && !there.deleted && !(id in moves[k])) {
+          if (there[box] === pid && ((there.updated_at >= row.updated_at && !data.base[k][id]) || equal(there, row))) continue;
+          copy(k, id);
+        }
+        row[box] = null;
+        loose.add(id);
+      }
+    }
+    // Righe mie rimaste in un progetto, o sotto un task, che si è tolto: si staccano.
+    // Per quelle già arrivate decide il server, salvo che quel posto ora lo veda
+    // con un altro proprietario.
+    const leave = (k, row, f) => { if (gone.has(row[f]) && (!arrived(k, row.id) || row[f] in seen)) { row[f] = null; loose.add(row.id); } };
+    for (const p of Object.values(data.projects)) leave('projects', p, 'parent_id');
+    for (const k of ['tasks', 'events']) for (const r of Object.values(data[k])) leave(k, r, 'project_id');
+    for (const t of Object.values(data.tasks)) {
+      leave('tasks', t, 'parent_id');
+      // Un sottotask seguirebbe il padre.
+      if (loose.has(t.id) && t.parent_id && (data.tasks[t.parent_id]?.project_id || null) !== (t.project_id || null)) t.parent_id = null;
+    }
+    // Sul server non c'è nessuna riga con quell'id: parte come nuova, e se intanto
+    // lo prende un altro non gli si scrive sopra (vedi taken in sync). Vale per questo
+    // invio: la base salvata serve se si torna al server di prima. Può essere già
+    // partita in un tentativo di prima: torna in coda.
+    const fresh = Object.fromEntries(KINDS.map((k) => [k, new Set()]));
+    for (const k of KINDS) for (const id of vacant[k] || []) {
+      if (!data[k][id] || kept.has(id)) continue;
+      fresh[k].add(moves[k][id] || id);
+      if (!data[k][id].deleted) data.dirty[k][id] = data.dirty[k][id] || 1;
+    }
+    // Le righe del server con gli id di prima possono essere già passate, saltate
+    // perché qui c'erano le mie: si rilegge tutto.
+    if ((copies || gone.size) && data.since) data.again = 0;
+    if (hidden) data.lost = { ...data.lost, hidden: (data.lost?.hidden || 0) + hidden };
+    if (copies) data.lost = { ...data.lost, copies: (data.lost?.copies || 0) + copies };
+    if (copies) moveIds(moves);
+    return fresh;
+  }
+  // Cosa è successo alle righe collegando un server, in numeri: deleted, righe della
+  // copia già eliminate lì; hidden, tolte da qui; copies, salvate con un altro id. Si dice una volta.
+  function takeLost() {
+    const lost = data.lost || null;
+    if (lost) { delete data.lost; persist(); }
+    return lost;
   }
 
   // ── Sincronizzazione ────────────────────────────────────────
@@ -470,38 +773,85 @@
   async function sync() {
     if (!hasServer()) return;
     if (syncing) return syncing;
+    const from = link;
     syncing = (async () => {
-      const sent = emptyKinds();
-      const body = { since: data.since || 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) };
+      const fresh = server().linking && !linked ? await relink(from) : {};
+      if (!fresh) {
+        if (link === from) syncing = null;
+        return;
+      }
+      // Un avviso di «non più visibile» (vedi isRow) non è un'eliminazione: non si manda.
+      // Si tolgono tutti insieme, o un task tornato visibile sembrerebbe senza il suo progetto.
+      for (const k of KINDS) for (const id in data.dirty[k]) {
+        if (data[k][id] && !isRow(k, data[k][id])) { delete data.dirty[k][id]; delete data.base[k][id]; }
+      }
+      const sent = emptyKinds(), copied = emptyKinds();
+      // Una riga ricevuta e saltata perché era in coda: a coda vuota si rilegge da lì.
+      const again = data.again != null && !queued();
+      const body = { since: again ? data.again : data.since || 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) };
       const prefsSent = data.prefsDirty ? data.prefs.updated_at : null;
       if (prefsSent) body.prefs = data.prefs;
-      if (data.restoring) body.restore = 1;
-      let size = 0, more = false;
+      let size = 0, more = false, restore = null;
       // Prima i progetti, in ordine di profondità. Gli eventi sono elaborati
       // dal server prima dei progetti della stessa richiesta.
       // I progetti eliminati per ultimi, in una richiesta a parte: il server tocca
       // i task che vi trova ancora, e quelli spostati altrove devono essere già arrivati.
-      for (const [kind, gone] of [...['projects', ...KINDS.filter((k) => k !== 'projects')].map((k) => [k, false]), ['projects', true]]) {
+      // I task senza padre prima dei sottotask: se padre e figlio si scambiano, il
+      // server deve sapere che il figlio è libero prima di metterci sotto l'altro.
+      // A parità di livello prima le righe della copia: le regole del ripristino
+      // valgono per una richiesta intera, che finisce dove cambia il tipo di riga.
+      queue: for (const [kind, gone] of [...['projects', ...KINDS.filter((k) => k !== 'projects')].map((k) => [k, false]), ['projects', true]]) {
         const ids = Object.keys(data.dirty[kind]).filter((id) => kind !== 'projects' || !!data.projects[id]?.deleted === gone);
-        if (gone && (more || size)) { more ||= ids.length > 0; break; }
-        if (kind !== 'projects' && body.projects.length) { more ||= ids.length > 0; continue; }
-        if (kind === 'projects') ids.sort((a, b) => projectDepth(a) - projectDepth(b));
+        if (gone && (more || size)) { more = more || ids.length > 0; break; }
+        if (kind !== 'projects' && body.projects.length) { more = more || ids.length > 0; continue; }
+        const level = (id) => (kind === 'projects' ? projectDepth(id) : kind === 'tasks' && data.tasks[id]?.parent_id ? 1 : 0);
+        ids.sort((a, b) => level(a) - level(b) || data.dirty[kind][b] - data.dirty[kind][a]);
         for (const id of ids) {
           const row = data[kind][id];
           if (!row) { delete data.dirty[kind][id]; continue; }
-          const base = data.base[kind][id], out = base ? { ...row, _base: base } : row;
+          const copy = data.dirty[kind][id] === 2;
+          if (restore !== null && copy !== restore) { more = true; break queue; }
+          const isNew = fresh[kind]?.has(id), base = isNew ? null : baseOf(kind, id);
+          // Senza una riga di partenza (_base null) è nuova: il server non la mette
+          // sopra quella di un altro. Se la voce manca del tutto, non si dice nulla.
+          const out = isNew || id in data.base[kind] ? { ...row, _base: base || null } : row;
           const entrySize = JSON.stringify(out).length + 1;
           if ((size && size + entrySize > MAX_SEND) || body[kind].length >= MAX_ROWS[kind]) { more = true; break; }
           size += entrySize;
+          restore = copy;
           body[kind].push(out);
           sent[kind][id] = row.updated_at;
+          if (base && (data.base[kind][id] === 1 || base._copy) && !row.deleted && !base.deleted) copied[kind][id] = 1;
         }
       }
+      if (restore) body.restore = 1;
       try {
         const res = await api('/api/sync', { body });
+        // Nel frattempo il server è cambiato: questa risposta non riguarda più la coda.
+        if (link !== from) return;
+        // Id già di un altro: il server non ha scritto nulla di questo invio. Con
+        // gli id nuovi si rimanda tutto com'è, e si rilegge dall'inizio: la riga
+        // dell'altro può essere già arrivata qui, sotto la mia.
+        if (res.taken?.length) {
+          const moves = {}, used = new Set();
+          for (const { kind, id, to } of res.taken) {
+            if (!(id in sent[kind]) || !data[kind][id]) continue;
+            const next = to && !data[kind][to] && !used.has(to) ? to : newId(id);
+            used.add(next);
+            moves[kind] = moves[kind] || Object.create(null);
+            moves[kind][id] = next;
+          }
+          data.again = 0;
+          status = { ...status, error: null, online: true };
+          moveIds(moves);
+          clearTimeout(syncTimer);
+          syncTimer = setTimeout(sync, 0);
+          return;
+        }
+        if (again) delete data.again;
         for (const { kind, id } of res.rejected || []) {
           if (!(id in sent[kind]) || data[kind][id]?.updated_at !== sent[kind][id]) continue;
-          const before = data.base[kind][id];
+          const before = baseOf(kind, id);
           if (before) data[kind][id] = before;
           else delete data[kind][id];
           delete data.dirty[kind][id];
@@ -512,10 +862,25 @@
           for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) { delete data.dirty[kind][id]; delete data.base[kind][id]; }
           for (const row of res[kind] || []) {
             const local = data[kind][row.id];
-            // Cambiata qui e non ancora partita: andrà con la sua base, e le
-            // due modifiche le unisce il server.
-            if (local && data.dirty[kind][row.id] && data.base[kind][row.id] && !(row.id in sent[kind])) continue;
-            if (local && data.dirty[kind][row.id] && local.updated_at > row.updated_at) continue;
+            // Toccata qui quando non si vedeva: non c'è niente da unire, vale quella che arriva.
+            if (vanished(kind, local)) { delete data.dirty[kind][row.id]; delete data.base[kind][row.id]; }
+            // Cambiata qui e non ancora partita: andrà con la sua base (null se
+            // è nata qui), e le due modifiche le unisce il server.
+            const waiting = (row.id in data.base[kind] || fresh[kind]?.has(row.id)) && !(row.id in sent[kind]);
+            if (local && data.dirty[kind][row.id] && (waiting || local.updated_at > row.updated_at)) {
+              // Con una base basta l'invio: il server unisce e rimanda la riga giusta.
+              // Si rilegge se una base non c'è, se qui non è più visibile, e per i
+              // progetti, che portano anche ruolo e persone.
+              if (kind === 'projects' || row.deleted || !data.base[kind][row.id]) data.again = Math.min(data.again ?? Infinity, body.since);
+              continue;
+            }
+            // L'unione lascia eliminata una riga della copia senza segnalare un conflitto.
+            if (row.deleted && row.id in copied[kind] && !(res.conflicts || []).some((c) => c.kind === kind && c.id === row.id && c.field === 'deleted')) {
+              data.lost = { ...data.lost, deleted: (data.lost?.deleted || 0) + 1 };
+            }
+            // was: era mio e ora è di un altro. Il ripristino non gli manda quello che
+            // è rimasto solo qui. owner: la riga era già di un altro.
+            if (kind === 'projects' && row.role !== 'owner' && (local?.was || (local?.role === 'owner' && !local.owner && !row.deleted))) row.was = 1;
             data[kind][row.id] = row;
           }
         }
@@ -529,19 +894,25 @@
         if (prefsSent && data.prefs.updated_at === prefsSent) data.prefsDirty = 0;
         if (res.prefs && !data.prefsDirty && (res.prefs.updated_at || 0) >= (data.prefs.updated_at || 0)) data.prefs = cleanPrefs(res.prefs);
         data.lastSync = Date.now();
-        if (data.restoring && !KINDS.some((k) => Object.keys(data.dirty[k]).length)) delete data.restoring;
         dropOldTombstones();
         status = { ...status, lastSync: data.lastSync, error: null, online: true };
         persist();
+        const { linking, ...cfg } = server();
+        if (linking && !queued()) {
+          linked = true;
+          // Sul disco c'è ancora la coda di prima: riaprendo l'app si ricontrolla.
+          if (!storageFull) localStorage.setItem(SERVER_KEY, JSON.stringify(cfg));
+        }
         emit();
         scheduleNative();
-        if (more) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 0); }
+        if (more || (data.again != null && !queued())) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 0); }
         return res.rejected;
       } catch (e) {
+        if (link !== from) return;
         status = { ...status, error: e.message, online: navigator.onLine };
         emit();
       } finally {
-        syncing = null;
+        if (link === from) syncing = null;
       }
     })();
     return syncing;
@@ -663,7 +1034,7 @@
 
   window.RaptorStore = {
     isApp, native, api, fetchRaw, server, setServer, hasServer, sync, start, status: () => status,
-    conflicts: () => (data.conflicts || []).filter((c) => data[c.kind]?.[c.id]),
+    conflicts: () => (data.conflicts || []).filter((c) => data[c.kind]?.[c.id] && !vanished(c.kind, data[c.kind][c.id])),
     // Conflitto: tieni il valore rimasto (keep) o metti l'altro.
     resolveConflict(c, useOther) {
       data.conflicts = data.conflicts.filter((x) => x !== c && !(x.kind === c.kind && x.id === c.id && x.field === c.field));
@@ -672,7 +1043,9 @@
         const row = data[c.kind][c.id];
         let val = v;
         if (c.field === 'deps' && typeof v === 'string') { try { val = JSON.parse(v); } catch { val = []; } }
-        if (row) touch(c.kind, { ...row, [c.field]: val });
+        // L'elenco può essere rimasto aperto da prima.
+        if (vanished(c.kind, row)) deny(row, true);
+        else if (row) touch(c.kind, { ...row, [c.field]: val });
       }
       persist(); emit();
     },
@@ -680,9 +1053,16 @@
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
     tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
     allTasks, allProjects, archivedProjects, trashedProjects, family, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
-    prefs, setPrefs, snapshot: () => data, putRows, putBackupLocal, syncAll,
+    prefs, setPrefs, snapshot: () => data, putRows, resend, putBackupLocal, syncAll, pending, takeLost, link: () => link,
     takeNativeActions, scheduleNative, activity,
-    onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }, onMove,
     resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },
+    // Chi è entrato in questo browser. Se in memoria c'erano i dati di un altro, si rileggono.
+    setOwner(id) {
+      if (owner === id) return;
+      owner = id;
+      data = load();
+      emit();
+    },
   };
 })();

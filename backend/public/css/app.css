@@ -265,6 +265,7 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .offs .chip{ min-height: 40px; }
 .hint{ margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); background: var(--surface-sunken); border-radius: var(--auror-r); padding: 10px 12px; }
 .hint.warn, .setRow small .warn{ color: var(--warn); }
+.copia .hint{ overflow-wrap: anywhere; }
 .btns{ display: flex; gap: 10px; }
 .btn{ min-height: 48px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface-raised); font-size: 15px; font-weight: 600; padding: 0 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .btn.primary{ background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); font-weight: 700; }
@@ -433,6 +434,7 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .file .fname{ flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 0; display: flex; flex-direction: column; }
 .file .fname b{ font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file .fname small{ color: var(--text-muted); font-size: 12px; }
+.fileBtn:focus-within{ box-shadow: var(--focus-ring); }
 .fileBtn{ cursor: pointer; display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; }
 .viewer{ position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; }
 .viewer img{ max-width: 100%; max-height: 80vh; border-radius: 8px; }
@@ -1229,6 +1231,7 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
   /* Descrizioni brevi nelle Impostazioni: una riga, troncata */
   html.app .setRow .txt{ min-width:0; }
   html.app .setRow .txt small{ display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  html.app .copia .setRow .txt small{ white-space:normal; overflow:visible; }
   /* Il «?» accanto a #sideSheetTitle sta nella riga flex .sheetHead fra titolo e X */
   html.app .sheetHead .spiegBtn{ margin: 0 4px; }
 }

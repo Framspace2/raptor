@@ -324,6 +324,8 @@ async function pushOne(ctx, e) {
   }
   if (!m) {
     if (q.isCopy.get(uid, e.id)) return; // copia da un altro calendario
+    // Nato in un calendario esterno (eventIdFor) e tornato da una copia: là c'è già.
+    if (M.EXTERNAL_ID.test(e.id) && e.user_id === uid) return;
     // Eventi vecchi già passati non si copiano al primo collegamento.
     if (!M.isRepeat(e.repeat) && M.evEnd(e) < M.addDays(M.today(), -PAST_DAYS)) return;
     const series = M.isRepeat(e.repeat) ? 1 : 0;

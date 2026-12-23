@@ -938,7 +938,10 @@
   }
   // Sposta senza il messaggio automatico: chi chiama dice tutto in un messaggio.
   let shiftMute = false, lastShift = null;
-  S.onDenied(() => toast('Progetto condiviso in sola lettura: non puoi modificarlo'));
+  // gone: non si vede più. Si dice a fine gesto: il pannello da cui si salvava è chiuso
+  // (dentro, il messaggio sparirebbe con lui), e il suo «salvato» non resta a schermo.
+  S.onDenied((gone) => (gone ? queueMicrotask(() => toast('Non hai più accesso a questo elemento: la modifica non è stata salvata'))
+    : toast('Progetto condiviso in sola lettura: non puoi modificarlo')));
   S.onShift((moved, before, origin) => {
     lastShift = { moved, before, origin };
     if (shiftMute) return;
@@ -2267,12 +2270,15 @@
   }
   function openColEdit(pid, cid, fresh = false) {
     const body = $('#sideBody');
+    // Ogni salvataggio dà una riga nuova; l'id si legge da lì, un sync può cambiarlo.
+    let p = S.project(pid);
+    if (!p) return;
     // «Assegna a» scelto ma nessuna persona ancora: la regola non c'è, la scelta resta qui.
     let colMode = null;
     const assignMode = (r) => colMode ?? (!r.assign ? '' : !r.assign.to.length ? 'none' : r.assign.add ? 'add' : 'set');
     const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur ?? '') === v ? 'selected' : ''}>${l}</option>`).join('');
     const draw = () => {
-      const b = boardOf(pid);
+      const b = boardOf(p.id);
       const i = b ? b.cols.findIndex((c) => c.id === cid) : -1;
       if (i < 0) return side.close();
       const c = b.cols[i], r = c.rules;
@@ -2286,8 +2292,8 @@
           <label class="field"><span>Priorità</span><select class="inp" name="priority">${opt([['', 'Non cambiare'], ['1', 'Alta'], ['2', 'Media'], ['3', 'Bassa'], ['0', 'Nessuna']], r.priority)}</select></label>
         </div>
         <label class="field"><span>Avviso</span><select class="inp" name="remind">${opt([['', 'Non cambiare'], ['notify', 'Notifica'], ['alarm', 'Sveglia'], ['none', 'Nessuno']], r.remind)}</select></label>
-        ${people(pid).length > 1 ? `<label class="field"><span>Assegna</span><select class="inp" name="assignMode">${opt([['', 'Non cambiare'], ['set', 'Assegna solo a…'], ['add', 'Aggiungi agli assegnati…'], ['none', 'Togli tutti gli assegnati']], assignMode(r))}</select></label>
-        <div class="chips wrap" id="colWho" ${['set', 'add'].includes(assignMode(r)) ? '' : 'hidden'}>${people(pid).map((x) => `<button type="button" class="chip" data-cwho="${x.id}" aria-pressed="${!!r.assign?.to.includes(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.name)}</button>`).join('')}</div>` : ''}
+        ${people(p.id).length > 1 ? `<label class="field"><span>Assegna</span><select class="inp" name="assignMode">${opt([['', 'Non cambiare'], ['set', 'Assegna solo a…'], ['add', 'Aggiungi agli assegnati…'], ['none', 'Togli tutti gli assegnati']], assignMode(r))}</select></label>
+        <div class="chips wrap" id="colWho" ${['set', 'add'].includes(assignMode(r)) ? '' : 'hidden'}>${people(p.id).map((x) => `<button type="button" class="chip" data-cwho="${x.id}" aria-pressed="${!!r.assign?.to.includes(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.name)}</button>`).join('')}</div>` : ''}
         <div class="grid2">
           <label class="field"><span>Metti le etichette</span><input class="inp" name="labelsAdd" maxlength="300" list="labelList" placeholder="urgente, cliente" value="${esc((r.labels?.add || []).join(', '))}" autocomplete="off"></label>
           <label class="field"><span>Togli le etichette</span><input class="inp" name="labelsRemove" maxlength="300" placeholder="da rivedere" value="${esc((r.labels?.remove || []).join(', '))}" autocomplete="off"></label>
@@ -2302,9 +2308,9 @@
       </form>`;
     };
     const update = (fn) => {
-      const b = boardOf(pid);
+      const b = boardOf(p.id);
       const c = b && b.cols.find((x) => x.id === cid);
-      if (c) { fn(c, b); saveBoard(pid, b); }
+      if (c) { fn(c, b); p = saveBoard(p.id, b); }
     };
     const setRule = (c, k, v) => { if (v === '' || v === false) delete c.rules[k]; else c.rules[k] = v; };
     const apply = (el) => update((c) => {
@@ -2354,7 +2360,7 @@
       const st = e.target.closest('[data-cst]');
       if (st) {
         // Cambia lo stato della colonna: i task che ci sono la seguono.
-        const inside = tasksInCol(pid, cid);
+        const inside = tasksInCol(p.id, cid);
         update((c) => { c.status = st.dataset.cst; });
         for (const t of inside) {
           if (t.status === st.dataset.cst) S.saveTask({ id: t.id, col: cid });
@@ -2369,13 +2375,13 @@
         return draw();
       }
       if (e.target.closest('[data-cdel]')) {
-        const b = boardOf(pid);
+        const b = boardOf(p.id);
         const c = b && b.cols.find((x) => x.id === cid);
         if (!c || b.cols.length < 2) return;
-        const n = tasksInCol(pid, cid).length;
+        const n = tasksInCol(p.id, cid).length;
         if (n && !confirm(`Eliminare la colonna «${c.name}»? I suoi ${n} task vanno nella prima colonna con lo stesso stato.`)) return;
         b.cols = b.cols.filter((x) => x !== c);
-        saveBoard(pid, b);
+        saveBoard(p.id, b);
         side.close();
         toast(`Colonna «${c.name}» eliminata`);
       }
@@ -3693,7 +3699,9 @@
       const b = e.target.closest('[data-dch]');
       if (!b) return;
       side.close();
-      if (ui.tab === 'progetto' && fam.has(ui.project)) go('progetti');
+      // Si leggono adesso: a pannello aperto un sync può cambiare gli id.
+      const pid = p.id, fam = S.family(pid);
+      if (ui.tab === 'progetto' && fam.includes(ui.project)) go('progetti');
       if (b.dataset.dch === 'trash') {
         S.trashProject(pid, true);
         return toast(`Nel cestino: «${p.name}»`, 'Annulla', () => S.trashProject(pid, false));
@@ -3770,18 +3778,18 @@
     if (!p) return null;
     const m = S.manages(p), own = S.owns(p), fav = isFav(pid);
     return tidy([
-      { key: 'edit', label: m ? 'Modifica progetto…' : 'Impostazioni progetto…', icon: 'edit', run: () => openProjectSettings(pid) },
-      ...(canWriteP(p) && depthOf(pid) < 4 ? [{ key: 'sub', label: 'Nuovo sottoprogetto', icon: 'sub', run: () => openProjectForm(null, { parent: pid }) }] : []),
-      { key: 'fav', label: fav ? 'Togli dai preferiti' : 'Aggiungi ai preferiti', icon: fav ? 'starF' : 'star', run: () => toggleFav(pid) },
-      ...(hasKids(pid) ? [{ key: 'subs', label: 'Con i task dei sottoprogetti', icon: 'subs', checked: withSubs(pid), run: () => togglePref('nosubs', pid) }] : []),
-      ...(S.hasServer() ? [{ key: 'share', label: m ? 'Condividi…' : 'Persone…', icon: 'people', run: () => openProjectSettings(pid, 'people') }] : []),
+      { key: 'edit', label: m ? 'Modifica progetto…' : 'Impostazioni progetto…', icon: 'edit', run: () => openProjectSettings(p.id) },
+      ...(canWriteP(p) && depthOf(pid) < 4 ? [{ key: 'sub', label: 'Nuovo sottoprogetto', icon: 'sub', run: () => openProjectForm(null, { parent: p.id }) }] : []),
+      { key: 'fav', label: fav ? 'Togli dai preferiti' : 'Aggiungi ai preferiti', icon: fav ? 'starF' : 'star', run: () => toggleFav(p.id) },
+      ...(hasKids(pid) ? [{ key: 'subs', label: 'Con i task dei sottoprogetti', icon: 'subs', checked: withSubs(pid), run: () => togglePref('nosubs', p.id) }] : []),
+      ...(S.hasServer() ? [{ key: 'share', label: m ? 'Condividi…' : 'Persone…', icon: 'people', run: () => openProjectSettings(p.id, 'people') }] : []),
       { sep: 1 },
-      { key: 'dup', label: 'Duplica', icon: 'copy', run: () => duplicate(pid) },
-      ...(S.hasServer() ? [{ key: 'tpl', label: 'Salva come modello…', icon: 'tpl', run: () => saveAsTemplate(pid) }] : []),
+      { key: 'dup', label: 'Duplica', icon: 'copy', run: () => duplicate(p.id) },
+      ...(S.hasServer() ? [{ key: 'tpl', label: 'Salva come modello…', icon: 'tpl', run: () => saveAsTemplate(p.id) }] : []),
       { sep: 1 },
-      ...(m ? [{ key: 'arch', label: 'Archivia', icon: 'archive', run: () => archiveWithUndo(pid) }] : []),
-      ...(own ? [{ key: 'del', label: 'Elimina…', icon: 'trash', danger: true, run: () => openDeleteProject(pid) }]
-        : S.hasServer() ? [{ key: 'leave', label: 'Lascia il progetto', icon: 'exit', danger: true, run: () => leaveProject(pid) }] : []),
+      ...(m ? [{ key: 'arch', label: 'Archivia', icon: 'archive', run: () => archiveWithUndo(p.id) }] : []),
+      ...(own ? [{ key: 'del', label: 'Elimina…', icon: 'trash', danger: true, run: () => openDeleteProject(p.id) }]
+        : S.hasServer() ? [{ key: 'leave', label: 'Lascia il progetto', icon: 'exit', danger: true, run: () => leaveProject(p.id) }] : []),
     ]);
   }
   // Dal ⋯: sul PC il menu sotto il pulsante, al tocco il foglio dal basso.
@@ -3811,7 +3819,7 @@
       const key = b.dataset.pq || b.dataset.pa;
       const it = items.find((x) => x.key === key) || rest.find((x) => x.key === key);
       if (!it) return;
-      if (key === 'fav' || key === 'subs') { it.run(); return openProjectSheet(pid); }
+      if (key === 'fav' || key === 'subs') { it.run(); return openProjectSheet(p.id); }
       if (!['edit', 'share', 'sub', 'del', 'tpl'].includes(key)) side.close();
       it.run();
     };
@@ -4244,7 +4252,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const shared = confirm('Renderlo visibile a tutti gli utenti di questo Raptor?\n\nOK: a tutti · Annulla: solo a te');
     const fam = S.tasks().filter((t) => t.project_id === pid);
     const data = T.fromProject(p, fam, M.today(), name.trim());
-    try { await S.sync(); await S.api('/api/templates', { body: { data, shared } }); toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`); } catch (err) { toast(err.message); }
+    try { await S.syncAll(); await S.api('/api/templates', { body: { data, shared } }); toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`); } catch (err) { toast(err.message); }
   }
 
   // Condividi un progetto (come Vikunja): con persone o team dello stesso
@@ -4256,11 +4264,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const p = S.project(pid);
     if (!p) return;
     body.onchange = null; body.oninput = null;
-    const enc = encodeURIComponent(pid);
+    let enc;
     const draw = async () => {
       let info, users = [], teams = [], links = [], hooks = [];
       try {
-        await S.sync();
+        // Prima dell'invio l'id può ancora cambiare; dopo, il progetto è sul server.
+        await S.syncAll();
+        enc = encodeURIComponent(p.id);
         info = await S.api(`/api/projects/${enc}/members`);
         if (!info.canManage && tab !== 'people') tab = 'people';
         if (info.canManage) {
@@ -4343,7 +4353,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onclick = async (e) => {
       const pt = e.target.closest('[data-ptab]');
-      if (pt) { if (pt.dataset.ptab === 'general') return openProjectForm(pid); tab = pt.dataset.ptab; return draw(); }
+      if (pt) { if (pt.dataset.ptab === 'general') return openProjectForm(p.id); tab = pt.dataset.ptab; return draw(); }
       if (e.target.closest('[data-copylink]')) { try { await navigator.clipboard.writeText($('#linkUrl', body).value); toast('Link copiato'); } catch { $('#linkUrl', body).select(); } return; }
       const hp = e.target.closest('[data-hping]'), ho = e.target.closest('[data-hon]'), hd = e.target.closest('[data-hdel]');
       try {
@@ -4357,7 +4367,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (tm) { try { await S.api(`/api/projects/${enc}/teams/${tm.dataset.unteam}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } return; }
       const u = e.target.closest('[data-unshare]');
       if (!u) return;
-      if (Number(u.dataset.unshare) === (S.me() || ui.user?.id)) return leaveProject(pid);
+      if (Number(u.dataset.unshare) === (S.me() || ui.user?.id)) return leaveProject(p.id);
       try { await S.api(`/api/projects/${enc}/members/${u.dataset.unshare}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); }
     };
     body.innerHTML = projSheetHead(p, tab) + '<p class="hint">Un attimo…</p>';
@@ -4787,8 +4797,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
 
     html += grp('I tuoi dati');
     { const c = copyState();
-      html += `<div class="setRow"><div class="txt"><b>Esporta i miei dati</b><small>Task, progetti, eventi, sveglie${S.hasServer() ? ', commenti e allegati' : ''} in un file da conservare. ${c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : 'Nessuna copia fatta da qui.'}</small></div><button class="btn sm" data-s="export">Esporta</button></div>
-      <div class="setRow"><div class="txt"><b>Ripristina da una copia</b><small>Prima vedi cosa cambierà. Non elimina nulla.</small></div><button class="btn sm" data-s="restore">Ripristina</button></div>`; }
+      html += `<div class="setRow"><div class="txt"><b>Esporta i miei dati</b><small>${appNav() ? '' : `Task, progetti, eventi, sveglie${S.hasServer() ? ', commenti e allegati' : ''} in un file da conservare. `}${c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : 'Nessuna copia fatta da qui.'}</small></div><button class="btn sm" data-s="export">Esporta</button></div>
+      <div class="setRow"><div class="txt"><b>Ripristina da una copia</b><small>${appNav() ? 'Prima vedi cosa cambierà.' : 'Prima vedi cosa cambierà. Non elimina nulla.'}</small></div><button class="btn sm" data-s="restore">Ripristina</button></div>`; }
     html += grp('Sistema');
     if (!appNav()) html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
@@ -4821,8 +4831,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       try {
         if (s === 'logout') {
           // Prima le ultime modifiche vanno al server: uscendo i dati locali spariscono.
-          await S.sync();
-          if (S.status().error && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
+          try { await S.syncAll(); } catch { /* si chiede qui sotto */ }
+          if ((S.status().error || S.pending()) && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
           await S.api('/api/logout', { body: {} });
           S.resetLocal();
           for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner', 'raptor.copy']) localStorage.removeItem(k);
@@ -5423,10 +5433,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#fComment').value.trim();
     if (!body || !editing || sendingComment) return;
     sendingComment = true;
+    // Durante l'attesa si può aprire un altro task: il commento resta di questo,
+    // anche se il sync gli ha cambiato id.
+    let id = editing.id;
     try {
-      await S.sync();
-      await S.api(`/api/tasks/${encodeURIComponent(editing.id)}/comments`, { body: { body } });
-      $('#fComment').value = '';
+      const { moved } = await S.syncAll();
+      id = moved[id] || id;
+      await S.api(`/api/tasks/${encodeURIComponent(id)}/comments`, { body: { body } });
+      // Quello scritto nel frattempo non si cancella.
+      if (editing?.id === id && $('#fComment').value.trim() === body) $('#fComment').value = '';
       paintMention();
       paintTalk();
     } catch (err) { toast(err.message); }
@@ -5475,10 +5490,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const files = [...e.target.files];
     e.target.value = '';
     if (!editing || !files.length) return;
-    const id = editing.id;
+    let id = editing.id;
     try {
       keepForm();
-      await S.sync();
+      const { moved } = await S.syncAll();
+      id = moved[id] || id;
       for (const f of files) {
         if (f.size > 25 * 1048576) { toast(`${f.name}: troppo grande (max 25 MB)`); continue; }
         await S.fetchRaw(`/api/tasks/${encodeURIComponent(id)}/attachments`, { method: 'POST', body: f,
@@ -5579,7 +5595,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // fino a quando non ripetere l'invito.
   const Backup = window.RaptorBackup;
   function copyState() { try { return JSON.parse(localStorage.getItem('raptor.copy') || '{}') || {}; } catch { return {}; } }
-  const setCopyState = (x) => localStorage.setItem('raptor.copy', JSON.stringify({ ...copyState(), ...x }));
+  // A memoria piena non si salva: la copia appena fatta è riuscita lo stesso.
+  const setCopyState = (x) => { try { localStorage.setItem('raptor.copy', JSON.stringify({ ...copyState(), ...x })); } catch (e) { console.warn('setCopyState', e); } };
   // Il prossimo aggiornamento cambia la forma dei dati e non si torna indietro:
   // in Oggi si invita a farne una copia, finché non c'è.
   function copyHtml() {
@@ -5623,6 +5640,19 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Una copia o un ripristino alla volta, anche se si chiude e riapre il pannello.
   let copyBusy = false;
   const many = (n, one, more) => `${n.toLocaleString('it-IT')} ${n === 1 ? one : more}`;
+  // Cosa è cambiato, collegando un server, nei dati che erano sul telefono. Si dice
+  // una volta, a invio finito, e fuori dal giro degli ascoltatori: alert() blocca.
+  function sayLost() {
+    const lost = !S.pending() && S.takeLost();
+    if (!lost) return;
+    const text = [
+      lost.deleted && many(lost.deleted, 'elemento della copia era stato eliminato sul server: resta eliminato.', 'elementi della copia erano stati eliminati sul server: restano eliminati.'),
+      lost.hidden && many(lost.hidden, 'elemento di un progetto condiviso non è più accessibile con questo account: l\'ho tolto dal telefono.', 'elementi di progetti condivisi non sono più accessibili con questo account: li ho tolti dal telefono.'),
+      lost.copies && many(lost.copies, 'elemento è stato salvato come copia nuova: sul server l\'originale è di un\'altra persona o sta in un altro posto.', 'elementi sono stati salvati come copie nuove: sul server gli originali sono di un\'altra persona o stanno in un altro posto.'),
+    ].filter(Boolean).join('\n');
+    setTimeout(() => alert(text), 0);
+  }
+  const keptText = (n) => many(n, 'elemento più recente resta solo su questo dispositivo: non hai il permesso di salvarlo sul server.', 'elementi più recenti restano solo su questo dispositivo: non hai il permesso di salvarli sul server.');
   const savedDetails = (p) => [
     p.localCounts.searches && many(p.localCounts.searches, 'ricerca salvata', 'ricerche salvate'),
     p.localCounts.places && many(p.localCounts.places, 'luogo salvato', 'luoghi salvati'),
@@ -5632,7 +5662,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     const srv = S.hasServer();
-    body.innerHTML = head('Esporta i miei dati') + `<div class="setList">
+    body.innerHTML = head('Esporta i miei dati', openSettings) + `<div class="setList copia">
       <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti, eventi, sveglie${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
       <p class="hint">Nel file non ci sono password, chiavi o collegamenti ad altri servizi, ma i tuoi dati sono leggibili da chi lo apre: conservalo in un posto sicuro.</p>
       <div class="btns"><button type="button" class="btn" data-exp="back">Indietro</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
@@ -5653,7 +5683,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (await saveFile(r.name, r.blob)) {
           setCopyState({ at: Date.now(), complete: r.complete });
           const c = r.counts;
-          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')} e ${many(c.attachments, 'allegato', 'allegati')}` : srv ? ', senza commenti e allegati' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
+          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')}, ${many(c.attachments, 'allegato', 'allegati')} e ${many(c.templates, 'modello', 'modelli')}` : srv ? ', senza commenti, allegati e modelli' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
           render();
         } else out('Esportazione annullata: nessun file salvato.');
       } catch (err) {
@@ -5671,15 +5701,19 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null;
     // Nell'app il selettore di Android oscura gli .zip che altre app hanno
     // salvato con un altro tipo: si può scegliere qualsiasi file.
-    body.innerHTML = head('Ripristina da una copia') + `<div class="setList">
+    body.innerHTML = head('Ripristina da una copia', openSettings) + `<div class="setList copia">
       <div class="setRow"><div class="txt"><b>File della copia</b><small>Il file raptor-….zip esportato da Raptor.</small></div>
-        <label class="btn sm primary fileBtn"><input type="file" id="resFile" ${S.isApp ? '' : 'accept=".zip,application/zip"'} hidden>Scegli file</label></div>
+        <label class="btn sm primary fileBtn"><input type="file" id="resFile" ${S.isApp ? '' : 'accept=".zip,application/zip"'} class="sr">Scegli file</label></div>
       <p class="hint" id="resOut" role="status" hidden></p><div class="setList" id="resPrev"></div>
       <div class="btns"><button type="button" class="btn" data-res="back">Indietro</button></div></div>`;
     const out = (msg, warn = false) => { const o = $('#resOut', body); if (!o) return; o.hidden = !msg; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
     let doc = null, chk = null;
     const LINES = [['projects', 'Progetti'], ['tasks', 'Task'], ['events', 'Eventi'], ['alarms', 'Sveglie']];
     const overwrite = () => !!$('#resOver', body)?.checked;
+    // Una copia parziale: gli allegati che mancano, se il file li elenca.
+    const partial = ({ missing: m }) => (m.length
+      ? `Questa copia è parziale: ${m.length === 1 ? 'manca un allegato' : `mancano ${m.length.toLocaleString('it-IT')} allegati`} (${m.slice(0, 5).map((a) => esc(a.name || 'senza nome')).join(', ')}${m.length > 5 ? ` e altri ${(m.length - 5).toLocaleString('it-IT')}` : ''}).`
+      : 'Questa copia è parziale. Possono mancare commenti, allegati o altri dati del server.');
     function draw(over) {
       const p = chk.preview(over);
       const tot = (k) => LINES.reduce((n, [x]) => n + p.stats[x][k], 0);
@@ -5691,12 +5725,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         p.templates.length && many(p.templates.length, 'modello', 'modelli'),
         ...savedDetails(p),
       ].filter(Boolean);
-      const todo = tot('add') + extra.length + (over ? tot('change') : 0);
+      const todo = tot('add') + extra.length + p.resent + (over ? tot('change') : 0);
       $('#resPrev', body).innerHTML = `${LINES.map(([k, l]) => line(l, p.stats[k])).join('')}
         ${extra.length ? `<div class="setRow"><div class="txt"><b>Altri dati da ripristinare</b><small>${extra.join(' · ')}</small></div></div>` : ''}
+        ${p.resent ? `<p class="hint">${many(p.resent, 'elemento qui è più recente che sul server: lo rimando.', 'elementi qui sono più recenti che sul server: li rimando.')}</p>` : ''}
+        ${p.kept ? `<p class="hint warn">${keptText(p.kept)}</p>` : ''}
         ${p.left ? `<p class="hint warn">Nella copia ci sono anche commenti, allegati o modelli (${p.left}): hanno bisogno di un server. Se ne colleghi uno, ripeti il ripristino con lo stesso file.</p>` : ''}
-        ${doc.complete ? '' : '<p class="hint warn">Questa copia è parziale. Possono mancare commenti, allegati o altri dati del server.</p>'}
-        ${over || tot('change') || p.prefsOverwrite ? `<label class="chkRow"><input type="checkbox" id="resOver" ${over ? 'checked' : ''}> Riporta anche gli elementi diversi a com'erano nella copia. Le modifiche fatte dopo si perdono.</label>` : ''}
+        ${doc.complete ? '' : `<p class="hint warn">${partial(doc)}</p>`}
+        ${over || tot('change') || p.prefsOverwrite ? `<label class="chkRow"><input type="checkbox" id="resOver" ${over ? 'checked' : ''}> Riporta anche gli elementi diversi a com'erano nella copia. Le modifiche fatte dopo si perdono${p.others ? ', anche quelle degli altri nei progetti condivisi' : ''}.</label>` : ''}
         <p class="hint">Quello che non è nella copia resta dov'è: il ripristino non elimina nulla. Gli elementi eliminati dopo la copia tornano.</p>
         <div class="btns"><button type="button" class="btn primary" data-res="go" ${todo ? '' : 'disabled'}>${todo ? 'Ripristina' : 'Niente da ripristinare'}</button></div>`;
     }
@@ -5735,14 +5771,25 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           over && sum('change') && `${many(sum('change'), 'riportato', 'riportati')} alla copia`,
           r.comments && many(r.comments, 'commento', 'commenti'),
           r.attachments && many(r.attachments, 'allegato', 'allegati'),
+          r.templates && many(r.templates, 'modello', 'modelli'),
           ...savedDetails(r),
         ].filter(Boolean);
+        const more = [
+          r.copied && many(r.copied, 'elemento è stato salvato come copia nuova: sul server l\'originale è di un\'altra persona.', 'elementi sono stati salvati come copie nuove: sul server gli originali sono di un\'altra persona.'),
+          r.resent && many(r.resent, 'elemento più recente è stato rimandato al server.', 'elementi più recenti sono stati rimandati al server.'),
+          r.kept && keptText(r.kept),
+        ].filter(Boolean);
         const title = r.failed.length ? 'Ripristino parziale' : 'Ripristino finito';
-        $('#resPrev', body)?.replaceChildren();
-        out(`${title}${done.length ? ' · ' + done.join(', ') : ''}.${r.failed.length ? ' Non riusciti: ' + r.failed.join('; ') : ''}`, !!r.failed.length);
+        const prev = $('#resPrev', body);
+        if (prev) prev.innerHTML = '';
+        out(`${title}${done.length ? ' · ' + done.join(', ') : ''}.${more.map((x) => ' ' + x).join('')}${r.failed.length ? ' Non riusciti: ' + r.failed.join('; ') : ''}`, !!r.failed.length);
         toast(title);
         render();
-      } catch (err) { out(`${err.message}. Il ripristino non è completo: ripetilo con lo stesso file, quello che c'è già non si raddoppia.`, true); }
+      } catch (err) {
+        out(`${err.message}.${err.unchanged ? '' : ' Il ripristino non è completo: ripetilo con lo stesso file, quello che c\'è già non si raddoppia.'}`, true);
+        // Il messaggio non si vede: pannello chiuso, o passato ad altro.
+        if (!side.open || !$('#resOut', body)) toast('Ripristino non riuscito');
+      }
       copyBusy = false;
       for (const x of $$('button, input', body)) x.disabled = false;
     };
@@ -6832,6 +6879,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Evento (kind 'event'): niente «fatto», posticipa qui nella pagina o Ok.
   // Un'altra sveglia mentre la prima è a schermo: aspetta il suo turno.
   const alarmQueue = [];
+  let alarmNow = null;
   const alarmKey = (t) => `${t.kind || 'task'}:${t.id}`;
   function showAlarm(t) {
     if (!t) return;
@@ -6840,6 +6888,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (shown.dataset.key !== alarmKey(t) && !alarmQueue.some((x) => alarmKey(x) === alarmKey(t))) alarmQueue.push(t);
       return;
     }
+    alarmNow = t;
     const ev = t.kind === 'event';
     const snooze = t.snooze || 10;
     const el = document.createElement('div');
@@ -6853,7 +6902,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     beep();
     const iv = setInterval(beep, 1500);
     const stop = setTimeout(() => close(), 5 * 60 * 1000);
-    function close() { clearInterval(iv); clearTimeout(stop); el.remove(); showAlarm(alarmQueue.shift()); }
+    function close() { clearInterval(iv); clearTimeout(stop); el.remove(); alarmNow = null; showAlarm(alarmQueue.shift()); }
     el.addEventListener('click', (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (!a) return;
@@ -6874,6 +6923,49 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (m.type === 'sync') S.sync();
   });
 
+  // ── Id cambiati dal sync ────────────────────────────────────
+  // Una riga mai arrivata sul server può prendere un id nuovo (moveIds in
+  // store.js). Qui lo prende tutto quello che ne tiene uno fuori dai dati: un
+  // salvataggio con l'id di prima finirebbe su un'altra riga. moved: { vecchio: nuovo }.
+  function followIds(moved) {
+    const at = (id) => (Object.prototype.hasOwnProperty.call(moved, id) ? moved[id] : id);
+    const follow = (o) => { if (o) for (const k of ['id', 'project_id', 'parent_id', 'project_parent_id', 'project']) if (o[k]) o[k] = at(o[k]); };
+    // Task aperto e Foglio; base e parsed: il progetto di un task nuovo.
+    for (const o of [editing, fg.ist, fg.prima, base, parsed]) follow(o);
+    // Commenti e allegati mostrati possono essere della riga che ha quell'id.
+    if (editing && Object.values(moved).includes(editing.id)) { $('#fTalk').innerHTML = ''; $('#fFiles').innerHTML = ''; }
+    // Aggiunta rapida, gesti in corso, sveglie a schermo.
+    for (const o of [qaScelte, qaInizio, qaScelte.progMenu, drag, gd, sw, pd, alarmNow, ...alarmQueue]) follow(o);
+    if (alarmNow) $('.alarmOverlay').dataset.key = alarmKey(alarmNow);
+    if (lp) { clearTimeout(lp.t); lp = null; }
+    const picked = [...sel];
+    sel.clear();
+    for (const id of picked) sel.add(at(id));
+    cmdTask = at(cmdTask);
+    if (at(ui.project) !== ui.project) { ui.project = at(ui.project); save('raptor.openProject', ui.project); }
+    const pomo = pomoGet();
+    if (pomo && at(pomo.id) !== pomo.id) pomoStore({ ...pomo, id: at(pomo.id) });
+    // I pannelli aperti, e la pagina se un gesto ne rimanda il ridisegno.
+    for (const el of document.body.querySelectorAll('*')) for (const a of [...el.attributes]) {
+      const pre = a.value.startsWith('proj:') ? 'proj:' : '', id = a.value.slice(pre.length);
+      if (at(id) !== id) el.setAttribute(a.name, pre + at(id));
+    }
+    // «Modifica come testo»: ogni riga finisce con l'inizio del suo id tra graffe.
+    const text = side.open && $('#bkText');
+    if (text) {
+      text.value = text.value.replace(/\{([A-Za-z0-9_-]{4,64})\}(?=\s*$)/gm, (all, k) => {
+        const old = Object.keys(moved).filter((id) => id.startsWith(k));
+        return old.length === 1 ? `{${moved[old[0]]}}` : all;
+      });
+      $('#bkDel').dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    // Menu e Snackbar con un'azione hanno l'id chiuso dentro, e durano poco.
+    closeCtx();
+    for (const el of $$('.toast')) if ($('button', el)) el.remove();
+    if (cmdk.open) paintCmd();
+  }
+  S.onMove(followIds);
+
   // ── Avvio ───────────────────────────────────────────────────
   window.addEventListener('raptor-storage-full', () => toast(S.hasServer() ? 'Spazio del browser pieno: le modifiche si salvano sul server ma non qui' : 'Spazio pieno su questo telefono: le ultime modifiche non sono salvate'));
   async function boot() {
@@ -6882,7 +6974,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const whoami = async () => {
         const { user } = await S.api('/api/me');
         ui.user = user;
-        if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.removeItem('raptor.copy'); localStorage.setItem('raptor.owner', String(user.id)); }
+        if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.copy']) localStorage.removeItem(k); localStorage.setItem('raptor.owner', String(user.id)); }
+        S.setOwner(String(user.id));
       };
       try { await whoami(); } catch (e) {
         // Server non raggiungibile ma su questo browser c'è già un accesso: si
@@ -6924,6 +7017,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     }
     S.onChange(render);
     S.onChange(schedulePull);
+    S.onChange(sayLost);
+    sayLost();
     schedulePull();
     startSync();
     render();

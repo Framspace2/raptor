@@ -819,6 +819,7 @@ function directRight(userId, pid) {
   return r;
 }
 // Chi vede i task di un progetto: il proprietario, i membri e i membri dei team.
+// Il primo è il proprietario del progetto (lo usa exportSnapshot in backup.js).
 function projectAudience(pid, withDeleted = false) {
   if (!pid) return [];
   const chain = ancestors(pid, withDeleted);
@@ -947,6 +948,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
       && (projectRight(userId, row.project_id) < 2 || (!mine && !projectAudience(row.project_id).includes(cur.user_id)))) {
       if (rejected) return denied();
       row.project_id = cur.project_id;
+      resend = true;
     }
   } else if (row.project_id && projectRight(userId, row.project_id) < 2) {
     // Durante il ripristino non spostare di nascosto un elemento rimasto senza permessi.
@@ -1070,8 +1072,18 @@ function activityFor(userId, { before = null, limit = 200, kind = null, item = n
 const purgeActivity = (now = Date.now()) => db.prepare('DELETE FROM activity_log WHERE at < ?').run(now - 366 * 86400000).changes;
 
 const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clean({ ...x._base, id: x.id }) : null);
-const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = [], notices = [], rejected = null) => {
+const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = [], notices = [], rejected = null, taken = null) => {
   let applied = 0;
+  // _base null: per chi la manda la riga è nuova. Se quell'id è già di un altro
+  // non si scrive nulla di tutto l'invio: le altre righe possono citarla (il
+  // progetto, la madre) e finirebbero dalla parte sbagliata.
+  if (taken) {
+    for (const [kind, rows, max] of [['projects', projects, 5000], ['tasks', tasks, 20000], ['events', events, 20000], ['alarms', alarms, 500]]) {
+      const other = db.prepare(`SELECT 1 FROM ${kind} WHERE id = ? AND user_id != ?`);
+      for (const r of (Array.isArray(rows) ? rows : []).slice(0, max)) if (r?._base === null && isId(r.id) && other.get(r.id, userId)) taken.push({ kind, id: r.id });
+    }
+    if (taken.length) return 0;
+  }
   for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts, null, rejected)) applied++;
   for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, rejected)) applied++;
   for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++;
@@ -1079,10 +1091,10 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
   breakTaskLoops(userId, conflicts);
   return applied;
 });
-function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null) {
+function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null) {
   source = from;
   batch = { cand: new Map(), count: 0 };
-  try { return applyChangesTx(userId, changes, conflicts, notices, rejected); } finally { source = null; batch = null; }
+  try { return applyChangesTx(userId, changes, conflicts, notices, rejected, taken); } finally { source = null; batch = null; }
 }
 
 // ── Storico delle modifiche ──────────────────────────────────

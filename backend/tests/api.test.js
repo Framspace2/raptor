@@ -110,6 +110,25 @@ test('token del dispositivo: login, sync con Bearer e CORS per l\'app', async ()
   assert.equal(r.status, 401);
 });
 
+test('CORS per l\'app: ammesse tutte le intestazioni che l\'interfaccia manda, e solo dalla sua origine', async () => {
+  // Dal codice dell'interfaccia: una nuova che manca nel server si vede qui, non nella WebView.
+  const js = path.join(__dirname, '../public/js'), sent = new Set();
+  for (const f of fs.readdirSync(js)) {
+    const src = fs.readFileSync(path.join(js, f), 'utf8');
+    for (const m of src.matchAll(/'([A-Z][A-Za-z]*(?:-[A-Z][A-Za-z]*)+)'\s*:|headers\.([A-Z]\w*) =/g)) sent.add((m[1] || m[2]).toLowerCase());
+  }
+  for (const h of ['authorization', 'content-type', 'x-filename']) assert.ok(sent.has(h), `${h} non trovata: la ricerca non legge più il codice`);
+  const ask = (origin) => fetch(base + '/api/tasks/un-task-1/attachments', { method: 'OPTIONS',
+    headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': [...sent].sort().join(',') } });
+  let r = await ask('https://appassets.androidplatform.net');
+  assert.equal(r.status, 204);
+  assert.equal(r.headers.get('access-control-allow-origin'), 'https://appassets.androidplatform.net');
+  const allowed = r.headers.get('access-control-allow-headers').toLowerCase().split(/\s*,\s*/);
+  assert.deepEqual([...sent].filter((h) => !allowed.includes(h)), []);
+  r = await ask('https://altro.esempio');
+  assert.deepEqual([...r.headers.keys()].filter((h) => h.startsWith('access-control-')), []);
+});
+
 test('promemoria: lo scheduler segna inviato e non ripete; spostarlo lo riarma', async () => {
   const c = client();
   await c('/api/login', { body: { username: 'marco', password: 'password-lunga' } });

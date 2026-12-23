@@ -49,8 +49,8 @@ async function backend(t, dir, role) {
   }};
 }
 
-function device({ url, token }) {
-  const mem = new Map([['raptor.server', JSON.stringify({ url, token })]]);
+function device(server) {
+  const mem = new Map(server ? [['raptor.server', JSON.stringify({ url: server.url, token: server.token })]] : []);
   const localStorage = { getItem: (key) => mem.get(key) ?? null, setItem: (key, value) => mem.set(key, value), removeItem: (key) => mem.delete(key) };
   const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorNative: {}, dispatchEvent() {}, addEventListener() {} };
   vm.runInNewContext(store, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, location: {}, console, queueMicrotask, Event, URLSearchParams, setTimeout, clearTimeout, fetch, AbortController, crypto });
@@ -122,4 +122,28 @@ test('la copia viaggia fra due server indipendenti e rimappa le persone', { time
   assert.equal(comments.get('Nota della collega').user_id, null);
   assert.equal(comments.get('Nota della collega').author, 'bea (dal backup)');
   for (const { body, created_at } of doc.comments) assert.equal(comments.get(body).created_at, created_at);
+});
+
+// Con il limite di richieste di serie. Quando si supera, il ripristino aspetta
+// che il minuto finisca: i due casi girano insieme, ognuno col suo server.
+test('molti allegati di fila, col limite di richieste di serie', { timeout: 150000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raptor-limite-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(process.env.API_RATE_PER_MIN, undefined, 'preparazione: il limite è quello di serie');
+  const real = globalThis.fetch, calls = [];
+  t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = (url, opts) => { calls.push([String(url), Date.now()]); return real(url, opts); };
+  // Nel secondo caso il limite cade sui modelli, non su un allegato.
+  await Promise.all([[597, 0], [590, 20]].map(([files, models]) => t.test(`${files} allegati e ${models} modelli`, async (t) => {
+    const target = await backend(t, path.join(dir, String(files)), 'target'), A = device(), T = device(target);
+    const task = A.saveTask({ title: 'Con tanti file' }), doc = await B.read((await B.exportAll(A)).blob);
+    doc.attachments = Array.from({ length: files }, (_, i) => ({ id: `allegato-${i}`, task_id: task.id, name: `${i}.txt`, mime: 'text/plain', size: 1, created_at: 1, file: async () => new Blob(['x']) }));
+    doc.templates = Array.from({ length: models }, (_, i) => ({ name: `Modello ${i}`, tasks: [{ title: 'x' }] }));
+    const r = await B.restore(T, doc);
+    const at = calls.filter(([url]) => url.startsWith(target.url)).map(([, ms]) => ms), minute = at.filter((ms) => ms - at[0] < 60000).length;
+    t.diagnostic(`${minute} richieste nel primo minuto`);
+    assert.ok(minute > 600, `${minute} richieste: il limite non è stato raggiunto, la prova non vale`);
+    assert.deepEqual([r.attachments, r.failed], [files, []]);
+    assert.equal((await T.api('/api/templates')).templates.filter((x) => x.mine).length, models);
+  })));
 });

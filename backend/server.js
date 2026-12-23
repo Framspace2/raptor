@@ -14,6 +14,7 @@ const push = require('./push');
 const calendars = require('./calsync');
 const mailer = require('./mailer');
 const usage = require('./usage');
+const { version } = require('./package.json');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -76,7 +77,7 @@ app.use('/api/', (req, res, next) => {
   res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
   if (req.method !== 'OPTIONS') return next();
   res.set({ 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' });
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Mime, X-Filename', 'Access-Control-Max-Age': '600' });
   res.sendStatus(204);
 });
 app.use('/api/', (req, res, next) => {
@@ -297,9 +298,12 @@ app.get('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
 });
 app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const since = Number(req.body.since) || 0;
-  const conflicts = [], notices = [];
+  const conflicts = [], notices = [], taken = [];
   const rejected = req.body.restore ? [] : null;
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices, req.device ? req.device.name : 'browser', rejected);
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken);
+  // Righe nuove con un id già di un altro: non è stato scritto nulla. Il
+  // dispositivo dà loro un altro id e rimanda tutto.
+  if (taken.length) return res.json({ taken: userBackup.substitute(req.user.id, taken) });
   if (Array.isArray(req.body.events) && req.body.events.length) calendars.kick(req.user.id);
   // Task assegnato a qualcuno: gli arriva una notifica (e la mail, se l'ha chiesta).
   const by = req.user.display_name || req.user.username;
@@ -527,11 +531,26 @@ app.delete('/api/attachments/:id', requireAuth, (req, res) => {
 // Il file lo fa e lo legge il dispositivo (public/js/backup.js): qui c'è
 // quello che sta solo sul server. Le righe passano dal sync, con i suoi permessi.
 const userBackup = require('./user-backup')(db);
-app.get('/api/backup', requireAuth, fullSyncSlot, (req, res) => res.json({
-  rev: db.currentRev(), user: { id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username },
-  ...userBackup.extras(req.user.id),
-}));
-app.post('/api/backup/check', requireAuth, (req, res) => res.json(userBackup.check(req.user.id, req.body || {})));
+// seen: fin dove è arrivato il dispositivo. changed: per lui c'è dell'altro, e
+// quello che ha non corrisponde a commenti e allegati (le scritture che non
+// vede non contano).
+app.get('/api/backup', requireAuth, fullSyncSlot, (req, res) => {
+  const news = db.changesSince(req.user.id, Number(req.query.seen) || 0);
+  res.json({
+    rev: news.rev, changed: ['projects', 'tasks', 'events', 'alarms'].some((k) => news[k].length > 0),
+    user: { id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username },
+    version, // va nel file: il browser da solo non la sa
+    ...userBackup.extras(req.user.id),
+  });
+});
+const CHECK_MAX = 100000;
+app.post('/api/backup/check', requireAuth, (req, res) => {
+  const body = req.body || {};
+  if (['projects', 'tasks', 'events', 'alarms', 'people', 'comments', 'attachments'].some((k) => body[k]?.length > CHECK_MAX)) {
+    return res.status(413).json({ error: 'La copia ha più di 100.000 elementi di un tipo: non si può controllare in una volta' });
+  }
+  res.json(userBackup.check(req.user.id, body));
+});
 app.post('/api/backup/comments', requireAuth, (req, res) => res.json(userBackup.restoreComments(req.user.id, req.body?.comments)));
 app.post('/api/backup/attachments/:id', requireAuth, express.raw({ type: () => true, limit: MAX_ATTACH }), (req, res) => {
   const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
