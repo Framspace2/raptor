@@ -290,6 +290,11 @@ function applyIncoming(ctx, eventId, item, m) {
   // Giorni saltati ancora da mandare fuori (vedi adopt): restano da mandare.
   const pending = isSeries && origin === 'raptor' && m?.raptor_updated === 0;
   if (pending) snapshot.skip = JSON.parse(m.snapshot).skip || '';
+  // Giorni saltati in Raptor e mai mandati (vedi pushOne): fuori non ci sono.
+  else if (isSeries && m?.snapshot && snapshot.skip) {
+    const out = new Set([JSON.parse(m.snapshot).skip, series && item.fields.skip].filter(Boolean).join(',').split(','));
+    snapshot.skip = snapshot.skip.split(',').filter((d) => out.has(d)).join(',');
+  }
   q.saveMap.run({ user_id: uid, provider: p.id, event_id: eventId, remote_id: item.rid, origin, etag: item.etag || null,
     raptor_updated: pending ? 0 : saved.updated_at, snapshot: JSON.stringify(snapshot), series: isSeries });
 }
@@ -350,12 +355,10 @@ function addSkip(ctx, masterRid, date) {
   if (!saved) return;
   // Una modifica di Raptor ancora da mandare resta da mandare: fuori è cambiato
   // solo quel giorno.
-  if (m.raptor_updated === 0) {
-    const out = JSON.parse(m.snapshot || '{}');
-    out.skip = [...new Set([...String(out.skip || '').split(',').filter(Boolean), date])].sort().join(',');
-    return void q.saveMap.run({ ...m, snapshot: JSON.stringify(out) });
-  }
-  q.saveMap.run({ ...m, raptor_updated: saved.updated_at, snapshot: JSON.stringify(snapshotOf(saved, 1)) });
+  const out = m.snapshot ? JSON.parse(m.snapshot) : snapshotOf(saved, 1);
+  out.skip = [...new Set([...String(out.skip || '').split(',').filter(Boolean), date])].sort().join(',');
+  const sent = m.raptor_updated === cur.updated_at;
+  q.saveMap.run({ ...m, raptor_updated: sent ? saved.updated_at : m.raptor_updated, snapshot: JSON.stringify(out) });
 }
 
 async function refresh(ctx, m) {

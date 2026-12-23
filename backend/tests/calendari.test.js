@@ -910,3 +910,45 @@ test('Google: la serie nata da «questo e i successivi» non prende il posto di 
   db.applyChanges(u, { projects: [{ ...pr, updated_at: pr.updated_at + 2000 }] }); await cal.syncUser(u); await cal.syncUser(u);
   assert.deepStrictEqual([vivi(g).map((o) => o.summary).sort(), titoli(u)], [['S', 'Seconda parte'], ['S', 'Seconda parte']]);
 });
+
+for (const caso of ['titolo-fuori', 'altra-volta-spostata']) test(`Google: la volta spostata da più di 30 giorni resta anche dopo una modifica fuori (${caso})`, async () => {
+  const g = fakeGoogle(), u = nuovo('rev-' + caso);
+  cal._setFetch(async (url, o) => {
+    const r = await g.fetch(url, o), min = new URL(url).searchParams.get('timeMin');
+    if (!min) return r;
+    const j = await r.json();
+    return res(200, { ...j, items: j.items.filter((x) => x.recurrence?.length || x.status === 'cancelled' || (x.end.date || x.end.dateTime) > min.slice(0, 10)) });
+  });
+  const s = ev({ title: 'S', repeat: 'weekly', start_date: M.addDays(M.today(), -70), start_time: null, end_time: null });
+  const giorno = M.addDays(s.start_date, 7);
+  db.applyChanges(u, { events: [s] });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  sposta('google', g, s, giorno); await cal.syncUser(u);
+  cal.disconnect(u, 'google'); await connectOAuth(u, 'google'); await cal.syncUser(u);
+  const serie = () => vivi(g).find((o) => o.recurrence?.length);
+  if (caso === 'titolo-fuori') { const o = serie(); g.add({ ...o, summary: 'Nuovo', etag: 'zz', updated: new Date(Date.now() + 1000).toISOString() }); }
+  else sposta('google', g, s, M.addDays(s.start_date, 77));
+  await new Promise((r) => setTimeout(r, 20));
+  await cal.syncUser(u);
+  edit(u, s.id, { skip: [row(s.id).skip, M.addDays(s.start_date, 84)].filter(Boolean).sort().join(','), updated_at: Date.now() + 5000 });
+  await cal.syncUser(u);
+  assert.ok(!serie().recurrence.some((l) => l.includes(compatta(giorno))), 'EXDATE sulla volta vecchia');
+});
+
+test('una modifica fatta in Raptor durante la lettura parte, anche se fuori è cambiato un giorno della serie', async () => {
+  const g = fakeGoogle(), u = nuovo('rev-lettura');
+  cal._setFetch(g.fetch);
+  const s = ev({ title: 'S', repeat: 'weekly', start_time: null, end_time: null });
+  db.applyChanges(u, { events: [s] });
+  await connectOAuth(u, 'google'); await cal.syncUser(u);
+  sposta('google', g, s, M.addDays(s.start_date, 7));
+  let fatto = false;
+  cal._setFetch(async (url, o) => {
+    const r = await g.fetch(url, o);
+    if (!fatto && /\/events\?/.test(url) && /syncToken|timeMin/.test(url)) { fatto = true; edit(u, s.id, { title: 'S nuovo', updated_at: Date.now() + 50 }); }
+    return r;
+  });
+  await cal.syncUser(u); await cal.syncUser(u); await cal.syncUser(u);
+  assert.ok(fatto);
+  assert.strictEqual(vivi(g).find((o) => o.recurrence?.length).summary, row(s.id).title);
+});
