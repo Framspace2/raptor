@@ -4746,8 +4746,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     $('#btnSettings').setAttribute('aria-label', version ? 'Impostazioni, aggiornamento disponibile' : 'Impostazioni');
     const banner = $('#updateBanner');
     if (banner) {
-      banner.classList.toggle('hasUpdate', !!version);
-      $('b', banner).textContent = version ? 'Aggiornamento disponibile' : 'Controlla aggiornamenti';
+      banner.hidden = !version;
       $('.updateVersion', banner).textContent = version ? `Raptor ${version} è disponibile` : '';
     }
   }
@@ -4763,8 +4762,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // nell'app); dentro un foglio già aperto restano un foglio.
     if (!side.open) sidePath = true;
     let html = head('Impostazioni') + '<div class="setList">';
+    const canUpdate = S.native?.canUpdate?.();
 
-    if (S.native?.canUpdate?.() && S.native?.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="checkUpdate">
+    if (canUpdate && S.native.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="checkUpdate" hidden>
       <span class="updateBannerIcon" aria-hidden="true">${ic('clock')}</span><span class="txt"><b>Aggiornamento disponibile</b><small class="updateVersion"></small></span><span aria-hidden="true">›</span></button>`;
     html += grp('Account');
     // Account / server
@@ -4853,7 +4853,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       html += `<div class="setRow"><div class="txt"><b>Esporta i miei dati</b><small>${appNav() ? '' : `Task, progetti, eventi, sveglie${S.hasServer() ? ', commenti e allegati' : ''} in un file da conservare. `}${c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : 'Nessuna copia fatta da qui.'}</small></div><button class="btn sm" data-s="export">Esporta</button></div>
       <div class="setRow"><div class="txt"><b>Ripristina da una copia</b><small>${appNav() ? 'Prima vedi cosa cambierà.' : 'Prima vedi cosa cambierà. Non elimina nulla.'}</small></div><button class="btn sm" data-s="restore">Ripristina</button></div>`; }
     html += grp('Sistema');
-    if (S.native?.canUpdate?.() && S.native?.automaticUpdates) {
+    const versionRow = `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div>
+      ${canUpdate && S.native.checkUpdate ? '<button class="btn sm" data-s="checkUpdate">Controlla aggiornamenti</button>' : ''}</div>`;
+    if (canUpdate) html += versionRow;
+    if (canUpdate && S.native.automaticUpdates) {
       const automatic = S.native.automaticUpdates();
       html += `<div class="setRow"><div class="txt"><b>Aggiornamenti automatici</b><small>Controlla all’apertura dell’app.</small></div>
         <div class="seg" role="group" aria-label="Aggiornamenti automatici" id="automaticUpdates">
@@ -4864,7 +4867,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!appNav()) html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Statistiche e log</b><small>Chi usa Raptor e quanto, tempi ed errori del server, se la configurazione basta. Si scarica tutto in CSV.</small></div><button class="btn sm" data-s="usage">Apri</button></div>`;
-    html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
+    if (!canUpdate) html += versionRow;
     html += '</div>';
     body.innerHTML = html;
     updateStatus();

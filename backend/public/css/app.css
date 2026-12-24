@@ -1551,6 +1551,3 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .updateBanner .txt { flex: 1; }
 .updateBanner small { display: block; margin-top: 3px; }
 .updateBannerIcon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: #111827; background: #f5a000; }
-.updateBanner:not(.hasUpdate) { background: transparent; border-color: var(--border-soft); }
-.updateBanner:not(.hasUpdate) .updateBannerIcon { background: transparent; color: inherit; }
-.updateBanner:not(.hasUpdate) .updateVersion { display: none; }
