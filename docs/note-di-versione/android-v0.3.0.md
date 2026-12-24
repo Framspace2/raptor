@@ -10,6 +10,7 @@ Ora gli aggiornamenti li decidi tu: Raptor ti mostra le novità e aspetta che to
 ### Correzioni
 - fix(android): il controllo non resta più bloccato su «Aggiornamento in corso…»
 - fix(android): la versione nuova si trova anche quando ci sono molte release del server
+- fix(sync): una modifica fatta durante un invio non si perde più
 
 Scarica `raptor.apk` qui sotto e installalo sul telefono: Raptor ti avviserà quando sarà disponibile un aggiornamento.
 
