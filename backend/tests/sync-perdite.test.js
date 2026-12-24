@@ -345,3 +345,32 @@ test('sessione scaduta con modifiche in coda ed entra un altro: si chiede prima 
   const again = tab(mem, who); await again.enter(); await again.syncAll();
   assert.deepEqual([again.page.asked.length, again.tasks().length, mine(bea)], [1, 0, []]);
 });
+
+for (const how of ['il ramo sta solo senza il più profondo', 'il ramo esce da quello eliminato']) test(`senza rete, elimino un sottoprogetto profondo e sposto il ramo: lo spostamento resta (S7: ${how})`, async () => {
+  const uid = newcomer(), S = device(uid), p = (name, parent) => S.saveProject({ name, parent_id: parent?.id || null });
+  // Destinazione a tre livelli; il ramo ne ha tre, e senza l'ultimo due: 3 + 2 = 5.
+  const a = p('A'), b = p('B', a), c = p('C', b), r = p('R'), s = p('S', r), d = p('D', s);
+  const task = S.saveTask({ title: 'In D', project_id: d.id }), out = S.saveTask({ title: 'Salvato', project_id: d.id });
+  await S.syncAll(); await pause();
+  const [gone, moved] = how.startsWith('il ramo sta') ? [d, r] : [r, s];
+  if (gone === r) S.saveProject({ id: s.id, parent_id: b.id }); // prima esce, poi si elimina la madre
+  else S.saveTask({ id: out.id, project_id: a.id });
+  S.destroyProject(gone.id);
+  if (gone === d) S.saveProject({ id: r.id, parent_id: c.id });
+  await S.syncAll();
+  const to = gone === d ? c.id : b.id;
+  assert.deepEqual([row('projects', moved.id).parent_id, S.project(moved.id).parent_id, row('projects', gone.id).deleted, row('projects', moved.id).deleted], [to, to, 1, 0]);
+  assert.deepEqual([row('tasks', task.id).deleted, row('tasks', out.id).deleted], [gone === d ? 1 : 0, 0]);
+});
+
+test('un progetto in eliminazione che non è mio non allarga il limite dei livelli', async () => {
+  const anna = newcomer(), bea = newcomer(), A = device(anna), B = device(bea);
+  const p = (S, name, parent) => S.saveProject({ name, parent_id: parent?.id || null });
+  const r = p(A, 'R'); await A.syncAll(); db.shareProject(anna, r.id, bea, 'write'); await B.syncAll();
+  const d = p(B, 'D', B.project(r.id)); await B.syncAll(); await A.syncAll();
+  let deep = null; for (let i = 0; i < 4; i++) deep = p(A, 'L' + i, deep);
+  await A.syncAll();
+  const now = Date.now() + 1000;
+  db.applyChanges(anna, { projects: [{ ...A.project(r.id), parent_id: deep.id, updated_at: now }], deleting: [d.id] });
+  assert.equal(row('projects', r.id).parent_id, null);
+});

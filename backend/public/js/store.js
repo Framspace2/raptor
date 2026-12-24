@@ -940,6 +940,9 @@
         }
       }
       if (restore) body.restore = 1;
+      // I progetti da eliminare partono dopo: per il limite dei livelli è come se non
+      // ci fossero già più, o lo spostamento del ramo che li conteneva verrebbe annullato.
+      if (body.projects.length) body.deleting = Object.keys(data.dirty.projects).filter((id) => data.projects[id]?.deleted && !(id in sent.projects));
       // Si segna prima di partire, e sul disco: l'app può chiudersi mentre aspetta.
       let noted = false;
       for (const k of KINDS) for (const id in sent[k]) if (id in data.base[k]) { rememberTry(k, id); noted = true; }

@@ -327,7 +327,7 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const since = Number(req.body.since) || 0;
   const conflicts = [], notices = [], taken = [];
   const rejected = req.body.restore ? [] : null;
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken);
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [], deleting: req.body.deleting }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken);
   // Righe nuove con un id già di un altro: non è stato scritto nulla. Il
   // dispositivo dà loro un altro id e rimanda tutto.
   if (taken.length) return res.json({ taken: userBackup.substitute(req.user.id, taken) });

@@ -1173,7 +1173,9 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     // Madre: si mette dentro un progetto dove si scrive, senza giri e al massimo a 5 livelli.
     if (row.parent_id && row.parent_id !== cur?.parent_id) {
       const chain = ancestors(row.parent_id);
-      const depth = chain.length + 1 + Math.max(0, ...descendants(row.id).map((d) => ancestors(d).indexOf(row.id)));
+      // Quelli che il dispositivo eliminerà subito dopo (batch.deleting) non contano, con ciò che contengono.
+      const below = (d) => { const up = ancestors(d), n = up.indexOf(row.id); return up.slice(0, Math.max(n, 0)).some((x) => batch?.deleting.has(x)) ? 0 : n; };
+      const depth = chain.length + 1 + Math.max(0, ...descendants(row.id).map(below));
       if (projectRight(userId, row.parent_id) < 2 || chain.includes(row.id) || depth > MAX_DEPTH) {
         if (rejected) return denied();
         row.parent_id = cur?.parent_id || null;
@@ -1359,7 +1361,7 @@ function mothersFirst(rows) {
   }
   return [...out];
 }
-const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = [], notices = [], rejected = null, taken = null) => {
+const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [], deleting = [] }, conflicts = [], notices = [], rejected = null, taken = null) => {
   let applied = 0;
   // _base null: per chi la manda la riga è nuova. Se quell'id è già di un altro
   // non si scrive nulla di tutto l'invio: le altre righe possono citarla (il
@@ -1371,6 +1373,8 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
     }
     if (taken.length) return 0;
   }
+  // Solo i propri: gli altri non si possono eliminare.
+  for (const id of (Array.isArray(deleting) ? deleting : []).slice(0, 5000)) if (isId(id) && projectOwner(id) === userId) batch.deleting.add(id);
   // Prima i progetti nuovi: gli eventi possono stare in uno appena creato. Quelli
   // che ci sono già vengono dopo gli eventi: spostandone uno si può perdere
   // l'accesso, e un evento tolto nello stesso invio passerebbe al proprietario.
@@ -1390,7 +1394,7 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
 });
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null) {
   source = from;
-  batch = { cand: new Map(), count: 0, revive: [] };
+  batch = { cand: new Map(), count: 0, revive: [], deleting: new Set() };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
