@@ -62,3 +62,17 @@ test('se la copia non riesce lo schema non si tocca', () => {
   assert.match(r.stderr, /copia/i);
   assert.equal(schema(file), 1);
 });
+
+test('se una voce fallisce si annullano anche quelle già riuscite', () => {
+  const file = vecchio();
+  // Dallo schema 0 la voce 1 riesce (crea gli indici) e la 2 no: le sue colonne ci sono già.
+  const db = new Database(file);
+  db.exec('DROP INDEX tasks_project_rev; ALTER TABLE users ADD COLUMN first_name TEXT; PRAGMA user_version = 0');
+  db.close();
+  const r = apri(file);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /fermato alla versione 2 .*resta allo schema 0/);
+  assert.equal(schema(file), 0);
+  assert.equal(leggi(file, (d) => d.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'tasks_project_rev'").get().n), 0);
+  assert.deepEqual(utenti(file), ['anna']);
+});

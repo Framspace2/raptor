@@ -63,8 +63,11 @@ giro; vale "esito" "$ESITO" 1; sano; vale "versione" "$(gira)" v0.1.2; vale "ute
 P=$(c); giro; vale "scartata, non ritenta" "$ESITO $(c)" "0 $P"
 echo "Migrazione che fallisce dopo una riuscita"; cp "$T/db.js" "$R/backend/db.js"; migra "'CREATE TABLE prova_uno (x)'"; migra "'QUESTO NON È SQL'"; release v0.1.5
 giro; vale "esito" "$ESITO" 1; sano; vale "versione" "$(gira)" v0.1.2; vale "schema" "$(schema)" "$BASE"; vale "utenti" "$(utenti)" 2
-vale "database tolto, tenuto da parte" "$(docker compose exec -T raptor sh -c 'ls /app/data/raptor.db.scartato-v0.1.5')" /app/data/raptor.db.scartato-v0.1.5
-echo "Secondo fallimento: le scritture nuove restano"; utente carla; release v0.1.6; giro; sano; vale "schema" "$(schema)" "$BASE"; vale "utenti" "$(utenti)" 3
+vale "database mai toccato" "$(docker compose exec -T raptor sh -c 'ls /app/data/ | grep -c scartato-v0.1.5 || true')" 0
+echo "Migrazione riuscita, poi l'avvio si rompe: torna la copia, con le scritture nuove"; utente carla
+cp "$T/db.js" "$R/backend/db.js"; migra "'CREATE TABLE prova_uno (x)'"; echo 'throw new Error("rotto");' >>"$R/backend/db.js"; release v0.1.6
+giro; vale "esito" "$ESITO" 1; sano; vale "versione" "$(gira)" v0.1.2; vale "schema" "$(schema)" "$BASE"; vale "utenti" "$(utenti)" 3
+vale "database tolto, tenuto da parte" "$(docker compose exec -T raptor sh -c 'ls /app/data/raptor.db.scartato-v0.1.6')" /app/data/raptor.db.scartato-v0.1.6
 echo "Migrazione buona"; cp "$T/db.js" "$R/backend/db.js"; migra "'CREATE TABLE prova_uno (x)'"; release v0.1.7; giro; vale "esito" "$ESITO" 0; vale "versione" "$(gira)" v0.1.7; vale "schema" "$(schema)" $((BASE + 1)); vale "utenti" "$(utenti)" 3
 PRIMA=v0.1.7; cp "$R/backend/db.js" "$T/db.js"
 echo "Immagine che non apre il database"; echo 'RUN rm -rf /app/node_modules/better-sqlite3/build' >>"$R/backend/Dockerfile"; release v0.1.8

@@ -321,7 +321,8 @@ CREATE TABLE IF NOT EXISTS templates (
 // ── Versione dello schema ────────────────────────────────────
 // Le modifiche nuove allo schema vanno qui, una per versione, in fondo alla
 // lista: ognuna parte una volta sola (PRAGMA user_version dice a che punto è
-// il file) e dentro una transazione, così un errore non lascia il DB a metà.
+// il file). Quelle da fare girano in una transazione sola: un errore annulla
+// tutto e il DB resta allo schema di partenza (ADR 0011).
 // Le colonne aggiunte sopra con «se manca» restano come sono.
 const MIGRATIONS = [
   // 1: indici per il sync e i permessi. Il sync chiede «righe con rev > N,
@@ -360,14 +361,21 @@ function migrate() {
   const from = db.pragma('user_version', { simple: true });
   if (from > MIGRATIONS.length) throw new Error(`Il database è di una versione di Raptor più nuova (schema ${from}, questa conosce fino a ${MIGRATIONS.length})`);
   if (from < MIGRATIONS.length) copyBeforeMigrate(from);
-  for (let v = from; v < MIGRATIONS.length; v++) {
-    db.transaction(() => {
+  if (from === MIGRATIONS.length) return;
+  // Tutte le voci in una transazione sola: se una fallisce il DB resta allo
+  // schema di partenza e la versione di prima lo apre ancora.
+  db.transaction(() => {
+    for (let v = from; v < MIGRATIONS.length; v++) {
       const step = MIGRATIONS[v];
-      if (typeof step === 'function') step(db); else db.exec(step);
-      db.pragma(`user_version = ${v + 1}`);
-    })();
-    console.log(`[db] schema aggiornato alla versione ${v + 1}`);
-  }
+      try {
+        if (typeof step === 'function') step(db); else db.exec(step);
+      } catch (e) {
+        throw new Error(`Aggiornamento dello schema fermato alla versione ${v + 1} (${e.message}): il database resta allo schema ${from}.`, { cause: e });
+      }
+    }
+    db.pragma(`user_version = ${MIGRATIONS.length}`);
+  })();
+  console.log(`[db] schema aggiornato dalla versione ${from} alla ${MIGRATIONS.length}`);
 }
 migrate();
 // Gestione dei progetti: descrizione, stato (plan, run, pause, done) e data
