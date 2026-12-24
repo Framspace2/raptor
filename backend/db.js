@@ -1305,7 +1305,8 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
   // che ci sono già vengono dopo gli eventi: spostandone uno si può perdere
   // l'accesso, e un evento tolto nello stesso invio passerebbe al proprietario.
   const sent = mothersFirst(projects.slice(0, 5000)).filter((p) => isId(p?.id));
-  const known = new Set(sent.filter((p) => db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)));
+  // Uno eliminato che torna conta come nuovo: può essere la madre di uno nuovo.
+  const known = new Set(sent.filter((p) => { const cur = db.prepare('SELECT deleted FROM projects WHERE id = ?').get(p.id); return cur && (!cur.deleted || p.deleted); }));
   const putProject = (p) => { if (upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++; };
   sent.filter((p) => !known.has(p)).forEach(putProject);
   for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts, null, rejected)) applied++;

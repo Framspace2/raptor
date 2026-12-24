@@ -2042,17 +2042,24 @@ test('era di un altro ed è passato a un terzo: una copia mia, dichiarata', asyn
   }
 });
 
-test('mio task in un progetto altrui che non vedo più: resta quello', async () => {
-  const bea = newcomer('bea'), { hall } = neighbour(bea), S = device(bea);
+// Chi esce da un progetto lascia lì quello che ha creato (ADR 0012).
+test('mio task in un progetto altrui da cui sono uscita: resta al proprietario, e dalla copia ne torna uno mio', async () => {
+  const bea = newcomer('bea'), { bob, hall } = neighbour(bea), S = device(bea);
   await S.syncAll();
   const t = S.saveTask({ title: 'Mio', project_id: hall }), e = S.saveEvent({ title: 'Mio', project_id: hall });
   await S.syncAll();
-  db.unshareProject(hall, bea);
   const doc = await B.read((await B.exportAll(S)).blob);
-  assert.deepEqual([doc.projects.length, doc.tasks.length, doc.events.length], [0, 1, 1]);
-  assert.deepEqual((await B.check(S, doc)).here.ids, {});
-  assert.deepEqual((await B.restore(S, doc)).failed, []);
-  assert.deepEqual([live(S, 'tasks').map((x) => x.id), live(S, 'events').map((x) => x.id)], [[t.id], [e.id]]);
+  db.unshareProject(hall, bea);
+  await S.syncAll();
+  const after = await B.read((await B.exportAll(S)).blob), his = () => [inDb('tasks', t.id), inDb('events', e.id)], before = his();
+  assert.deepEqual([after.projects.length, after.tasks.length, after.events.length], [0, 0, 0]);
+  assert.deepEqual(before.map((x) => x.user_id), [bob, bob]);
+  for (let turn = 1; turn <= 2; turn++) {
+    assert.deepEqual((await B.restore(S, doc, { overwrite: true })).failed, []);
+    const X = await fresh(bea);
+    for (const kind of ['tasks', 'events']) assert.deepEqual(live(X, kind).map((x) => [x.title, [t.id, e.id].includes(x.id)]), [['Mio', false]], `giro ${turn}`);
+    assert.deepEqual(his(), before, `giro ${turn}: quelli di Bob restano com'erano`);
+  }
 });
 
 const ROLES = [['admin', ''], ['write', ', condiviso in scrittura']];
@@ -2934,7 +2941,7 @@ for (const what in NEWS) for (const overwrite of [false, true]) test(`gli id del
 
 for (const kind of ['task', 'evento', 'sottotask']) for (const from of ['un mio progetto', 'nessun progetto', 'un progetto di un altro ancora']) {
   if (kind === 'sottotask' && from !== 'un mio progetto') continue;
-  test(`${kind} spostato in un progetto altrui che non vedo più, nella copia in ${from}: con «Riporta» torna dove dice la copia`, async () => {
+  test(`${kind} spostato in un progetto altrui che non vedo più, nella copia in ${from}: ne torna uno mio dove dice la copia, e quello resta com'è`, async () => {
     const bea = newcomer('bea'), { bob, hall } = neighbour(bea), S = device(bea), table = kind === 'evento' ? 'events' : 'tasks', his = crypto.randomUUID();
     writes(bob, { tasks: [{ id: his, project_id: hall }] });
     await S.syncAll();
@@ -2947,11 +2954,12 @@ for (const kind of ['task', 'evento', 'sottotask']) for (const from of ['un mio 
     await S.syncAll();
     assert.equal(inDb(table, x.id).project_id, hall, 'preparazione');
     db.unshareProject(hall, bea);
-    assert.equal((await B.restore(S, doc)).failed.length, 0);
-    assert.deepEqual([inDb(table, x.id).title, inDb(table, x.id).project_id], ['Ripulito', hall], 'senza «Riporta» resta com\'è');
-    for (let turn = 1; turn <= 2; turn++) {
-      const r = await B.restore(S, doc, { overwrite: true });
-      assert.deepStrictEqual([inDb(table, x.id).title, inDb(table, x.id).project_id, inDb(table, x.id).parent_id || null, r.failed], ['Riservato titolo', home, null, []], `giro ${turn}`);
+    const before = { ...inDb(table, x.id) };
+    assert.deepEqual([before.user_id, before.title, before.project_id], [bob, 'Ripulito', hall], 'preparazione: uscendo passa a Bob');
+    for (const overwrite of [false, true, true]) {
+      const r = await B.restore(S, doc, { overwrite }), X = await fresh(bea);
+      assert.deepStrictEqual([r.failed, live(X, table).filter((y) => y.title !== 'Di Bob').map((y) => [y.title, y.project_id, y.parent_id || null, y.id === x.id])], [[], [['Riservato titolo', home, null, false]]]);
+      assert.deepEqual({ ...inDb(table, x.id) }, before);
       assert.deepEqual(await secrets(bob), []);
     }
   });
@@ -3962,8 +3970,8 @@ for (const who of ['lui', 'io']) test(`stesso account, task di Bob spostato fra 
   assert.deepStrictEqual([db.listComments(t.id).length, db.listAttachments(t.id).length, rowsOf(anna, bob)[1].length, S.takeLost()], [1, 1, 1, null]);
 });
 
-test('stesso account, mio task in un progetto altrui che non vedo più: resta uno, con lo stesso id', async () => {
-  const bea = newcomer('bea'), { hall } = neighbour(bea), S = device(bea);
+test('stesso account, mio task in un progetto altrui da cui mi tolgono mentre ero scollegata: resta al proprietario, e l\'app lo dice', async () => {
+  const bea = newcomer('bea'), { bob, hall } = neighbour(bea), S = device(bea);
   await S.syncAll();
   const t = S.saveTask({ title: 'Mio', project_id: hall });
   await S.syncAll();
@@ -3973,8 +3981,8 @@ test('stesso account, mio task in un progetto altrui che non vedo più: resta un
   db.unshareProject(hall, bea);
   connect(S, bea);
   await S.syncAll();
-  for (const X of [S, await fresh(bea)]) assert.deepEqual(live(X, 'tasks').map((r) => [r.id, r.notes]), [[t.id, 'Scritte da scollegata']]);
-  assert.deepEqual([rowsOf(bea)[1].length, inDb('tasks', t.id).project_id], [1, hall]);
+  for (const X of [S, await fresh(bea)]) assert.deepEqual(live(X, 'tasks'), []);
+  assert.deepEqual([inDb('tasks', t.id).user_id, inDb('tasks', t.id).notes, S.takeLost()], [bob, '', { hidden: 2 }]);
 });
 
 // Un progetto che era mio e sul server ora è di un altro (was, o non ancora
