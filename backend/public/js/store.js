@@ -83,6 +83,7 @@
   // chiede al server quali id si possono usare (vedi relink). Sta accanto
   // all'indirizzo: non si è mai collegati con tutto in coda e senza il segno.
   function setServer(cfg) {
+    let known = false; // le righe già allineate sono come le ha il server che si lascia
     const old = server(), write = (s) => localStorage.setItem(SERVER_KEY, JSON.stringify({ ...s, linking: 1 }));
     if (old && !old.linking) {
       // home: il server e la persona dell'ultimo collegamento finito. shared:
@@ -90,6 +91,7 @@
       if (data.me) {
         const shared = Object.values(data.projects).filter((p) => p.people?.length > 1 || p.owner || !owns(p)).map(({ id, role, owner, people, was }) => [id, { role, owner, people, ...(was && { was }) }]);
         data.home = { url: old.url, me: data.me, shared: Object.fromEntries(shared) };
+        known = true;
         persist();
       }
       // Se l'app si chiude prima della fine, si riparte da qui col controllo. A memoria
@@ -108,7 +110,10 @@
     linked = false;
     data.since = 0;
     delete data.again;
-    for (const k of KINDS) for (const id in data[k]) data.dirty[k][id] = 1;
+    for (const k of KINDS) for (const id in data[k]) {
+      if (known && !data.dirty[k][id] && isRow(k, data[k][id])) data.base[k][id] = 2;
+      data.dirty[k][id] = 1;
+    }
     persist();
     if (cfg) write(cfg);
     else localStorage.removeItem(SERVER_KEY);
@@ -195,7 +200,8 @@
   // ── Scrittura ───────────────────────────────────────────────
   // La riga da cui si è partiti. 1: la base è la riga stessa, ripristinata
   // senza server e non più toccata (una copia intera raddoppierebbe lo spazio).
-  const baseOf = (kind, id) => (data.base[kind][id] === 1 ? data[kind][id] : data.base[kind][id]);
+  // 2: lo stesso per una riga uguale a quella del server da cui ci si è scollegati (home).
+  const baseOf = (kind, id) => (typeof data.base[kind][id] === 'number' ? data[kind][id] : data.base[kind][id]);
   // Partita senza sapere com'è finita (rete caduta, risposta persa): il server può
   // avere già una di queste versioni, e la modifica dopo parte da lì (ADR 0018).
   // tries: { tipo: { id: [versione, …] } }; di ogni versione solo i campi diversi dalla
@@ -220,6 +226,8 @@
     if (!data.dirty[kind][row.id]) { settle(kind, row.id); data.base[kind][row.id] = prev ? { ...prev } : null; }
     // _copy: quella base viene da una copia, non da un server.
     else if (data.base[kind][row.id] === 1) data.base[kind][row.id] = { ...prev, _copy: 1 };
+    // _off: quella base vale solo per il server di home (vedi relink).
+    else if (data.base[kind][row.id] === 2) data.base[kind][row.id] = { ...prev, _off: 1 };
     row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
     if (!hasServer()) logLocal(kind, prev, row, flush);
     data[kind][row.id] = row;
@@ -682,6 +690,9 @@
   // altro. Si può ripetere. Restituisce le righe che sul server non ci sono, per
   // tipo, o null se non si può mandare.
   async function relink(from) {
+    // Un altro server o un altro account: le righe com'erano su quello di prima non
+    // dicono cosa è cambiato qui, e vale la più recente.
+    const forgetHome = () => { for (const k of KINDS) for (const id in data.base[k]) if (data.base[k][id] === 2 || data.base[k][id]?._off) { delete data.base[k][id]; delete data.tries[k][id]; } };
     const { url } = server(), there = data.home?.url === url, all = Object.values(data.projects);
     const rows = (k) => Object.values(data[k]).filter((r) => isRow(k, r));
     // Un progetto di un altro: nome utente del proprietario e, se il server è quello
@@ -705,7 +716,10 @@
       if (!here?.ids || (view && !view.tasks)) throw notRaptor();
     } catch (e) {
       if (link !== from) return null;
-      if (e.status === 404) return {}; // server di prima: gli id restano questi
+      if (e.status === 404) { // server di prima: gli id restano questi
+        if (!there) forgetHome();
+        return {};
+      }
       status = { ...status, error: e.message, online: navigator.onLine };
       emit();
       return null;
@@ -713,6 +727,7 @@
     if (link !== from) return null;
 
     const { ids, vacant = {}, seen = {} } = here, same = there && data.home.me === here.me;
+    if (!same) forgetHome();
     const moves = Object.fromEntries(KINDS.map((k) => [k, Object.create(null)]));
     const kept = new Set(), gone = new Set(), loose = new Set();
     let hidden = 0, copies = 0;
@@ -758,7 +773,7 @@
         // Una riga cambiata qui (con una base) non basta che là sia più recente: si unirebbero.
         const there = list.get(id);
         if (there && !there.deleted && !(id in moves[k])) {
-          if (there[box] === pid && ((there.updated_at >= row.updated_at && !data.base[k][id]) || equal(there, row))) continue;
+          if (there[box] === pid && ((there.updated_at >= row.updated_at && (data.base[k][id] || 2) === 2) || equal(there, row))) continue;
           copy(k, id);
         }
         row[box] = null;

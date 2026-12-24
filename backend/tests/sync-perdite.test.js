@@ -191,3 +191,39 @@ test('il tempo massimo di un invio cresce con quello che si manda, e comprende l
   const F = device(uid); await F.sync();
   assert.ok(Math.max(...F.net.timers) >= 120000);
 });
+
+const LINK = (uid) => ({ url: base, token: db.createDevice(uid, 'telefono') });
+// Un telefono già collegato una volta: setServer ricorda da dove vengono le righe.
+async function linked(fields) {
+  const x = await pair(fields), S = device(null);
+  S.setServer(LINK(x.uid)); await S.syncAll(); await pause();
+  return { ...x, S };
+}
+for (const how of ['scollegando', 'passando a un codice nuovo']) test(`${how}: le modifiche fatte intanto si uniscono campo per campo (#209)`, async () => {
+  const { uid, A, S, id } = await linked();
+  const other = A.saveTask({ title: 'Solo di A' }).id;
+  await A.syncAll(); await S.syncAll();
+  if (how === 'scollegando') S.setServer(null); else S.setServer(LINK(uid));
+  await pause(); A.saveTask({ id, title: 'Titolo di A' }); A.deleteTask(other); await A.syncAll();
+  await pause(); S.saveTask({ id, notes: 'Scritta da scollegato' });
+  if (how === 'scollegando') S.setServer(LINK(uid));
+  await S.syncAll();
+  assert.deepEqual([row('tasks', id).title, row('tasks', id).notes, row('tasks', other).deleted], ['Titolo di A', 'Scritta da scollegato', 1]);
+  assert.equal(S.task(id).title, 'Titolo di A');
+  // La più recente è quella dell'altro: la nota resta lo stesso.
+  S.setServer(null); await pause(); S.saveTask({ id, notes: 'Seconda nota' });
+  await pause(); await A.syncAll(); A.saveTask({ id, title: 'Titolo 2' }); await A.syncAll();
+  S.setServer(LINK(uid)); await S.syncAll();
+  assert.deepEqual([row('tasks', id).title, row('tasks', id).notes, S.conflicts().length], ['Titolo 2', 'Seconda nota', 0]);
+});
+
+test('collegando un altro account la base di prima non conta', async () => {
+  const { S, id } = await linked();
+  S.setServer(null); S.saveTask({ id, notes: 'Mia' });
+  assert.equal(S.snapshot().base.tasks[id].notes, 'v5');
+  S.setServer(LINK(newcomer())); await S.syncAll();
+  const copy = S.tasks().find((t) => t.title === 'Titolo');
+  assert.notEqual(copy.id, id);
+  assert.equal(row('tasks', copy.id).notes, 'Mia');
+  assert.equal(row('tasks', id).notes, 'v5');
+});
