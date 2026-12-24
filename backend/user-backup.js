@@ -110,6 +110,7 @@ module.exports = (db) => {
   //   absent: righe che qui non ci sono (o sono eliminate), per tipo
   //   people: id delle persone nella copia → id qui (stesso nome utente)
   //   comments, attachments: id di quelli che mancano
+  //   edited: id dei commenti che qui sono stati modificati dopo la copia
   //   templates: i modelli che ho già
   // link: un telefono si collega (relink in store.js). In più:
   //   vacant: righe il cui id da usare qui non ha nessuna riga, per tipo
@@ -152,7 +153,14 @@ module.exports = (db) => {
       const task = to(x[1]), { row } = task ? spot(userId, get, x[0], task) : {};
       return !row || !ok(row);
     }).map((x) => x[0]);
-    return { me: userId, ids, people, absent, ...(body.link && { vacant, seen }), comments: lacking(body.comments, getter('comments')), attachments: lacking(body.attachments, db.getAttachment, db.attachmentFilePresent),
+    const comment = getter('comments');
+    // Un commento: [id, task, ultima modifica nella copia].
+    const edited = list(body.comments).filter((x) => {
+      if (!Array.isArray(x) || !db.isId(x[0]) || !db.isId(x[1]) || !(x[2] > 0)) return false;
+      const task = to(x[1]), { row } = task ? spot(userId, comment, x[0], task) : {};
+      return !!row && row.updated_at > x[2] && db.canAccessTask(userId, task);
+    }).map((x) => x[0]);
+    return { me: userId, ids, people, absent, edited, ...(body.link && { vacant, seen }), comments: lacking(body.comments, getter('comments')), attachments: lacking(body.attachments, db.getAttachment, db.attachmentFilePresent),
       templates: db.listTemplates(userId).filter((t) => t.mine).map((t) => JSON.stringify(t.data)) };
   }
 

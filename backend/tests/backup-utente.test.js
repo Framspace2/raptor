@@ -87,6 +87,7 @@ function shape(S) {
     if ('parent_id' in o) o.parent_id = name(k, o.parent_id);
     if (o.deps) o.deps = o.deps.map((x) => name('tasks', x));
     delete o.assignees; // gli id delle persone cambiano da un account all'altro
+    delete o.reminded_at; // un promemoria già passato torna come già inviato
     return o;
   }).sort((a, b) => ((a.title ?? a.name ?? a.label) < (b.title ?? b.name ?? b.label) ? -1 : 1));
   return out;

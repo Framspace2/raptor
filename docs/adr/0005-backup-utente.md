@@ -51,7 +51,7 @@ Il file di una copia si rilegge mesi dopo, su un altro server, su un telefono o 
 - Il file non è cifrato: l'interfaccia lo dice prima di esportare.
 
 Limiti del ripristino:
-- Un commento che c'è già non si tocca: se è stato modificato dopo la copia, resta com'è ora.
+- Un commento che c'è già non si tocca: se è stato modificato dopo la copia, resta com'è ora, e l'esito lo conta (`edited` nella risposta di `/check`).
 - Le persone si riconoscono dal nome utente. Chi l'ha cambiato non si riconosce, e i suoi progetti si duplicano: un nome dismesso non va riassegnato. Se il file non dice di chi era un progetto altrui, nasce una copia.
 - Un elemento resta di chi l'ha creato sul server, anche dopo averlo riportato alla copia.
 - Se durante l'invio il dispositivo deve creare un id casuale, ripetendo il ripristino quella riga può raddoppiare.

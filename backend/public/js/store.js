@@ -223,6 +223,8 @@
     const d = A && A.diff(kind, prev, row);
     if (!d) return;
     const log = readLog();
+    // Un ripristino (flush false) scrive migliaia di voci: non prende il posto di quelle già qui.
+    if (!flush && log.length >= 3000) return;
     log.push({ id: (log.length ? log[log.length - 1].id : 0) + 1, at: Date.now(), ...d, source: isApp ? 'telefono' : 'browser' });
     if (log.length > 3000) log.splice(0, log.length - 3000);
     if (!flush || logQueued) return;
@@ -607,8 +609,12 @@
   // Chi conserva un id fuori da data lo aggiorna (onMove), e una riga mai
   // arrivata non si sovrascrive con quella ricevuta (sync).
   function moveIds(moves) {
-    // I tocchi già fatti sulle notifiche valgono per l'id di prima.
+    // I tocchi già fatti sulle notifiche valgono per l'id di prima; quelli su una
+    // notifica ancora a schermo si traducono (data.moved), per qualche giorno.
     takeNativeActions();
+    const recent = Object.entries(data.moved || {}).filter(([, m]) => m.at > Date.now() - 3 * DAY)
+      .map(([id, m]) => [id, { ...m, to: moves.tasks?.[m.to] || m.to }]);
+    data.moved = Object.fromEntries([...recent, ...Object.entries(moves.tasks || {}).map(([id, to]) => [id, { to, at: Date.now() }])]);
     const all = Object.assign({}, ...Object.values(moves));
     const to = (kind, id) => (moves[kind] && moves[kind][id]) || id;
     for (const kind in moves) for (const id in moves[kind]) {
@@ -1002,9 +1008,10 @@
     let actions = [];
     try { actions = JSON.parse(native.takeActions() || '[]'); } catch {}
     for (const a of actions) {
-      const t = data.tasks[a.id];
-      if (!t) continue;
-      if (a.type === 'done' && t.status !== 'done') toggleDone(a.id);
+      const moved = data.moved?.[a.id], id = moved && moved.at > Date.now() - 3 * DAY && data.tasks[moved.to] ? moved.to : a.id;
+      const t = data.tasks[id];
+      if (!t || t.deleted) continue;
+      if (a.type === 'done' && t.status !== 'done') toggleDone(id);
       if (a.type === 'snooze' && a.at) touch('tasks', { ...t, remind_at: a.at, reminded_at: null });
     }
   }
