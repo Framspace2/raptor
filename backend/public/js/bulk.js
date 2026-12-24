@@ -3,7 +3,7 @@
 //   [ ] Chiama Mario | 2026-12-11 alle 09:00 #Lavoro !1 {3f9a2b1c}
 //   [x] Preventivo stampante | 2026-12-09 {77c0d1e2}
 //     Sottotask nuovo domani
-//   Nuovo task venerdì alle 10 #Casa
+//   Nuovo task venerdì alle 10 #Casa /Fatture
 //
 // - Una riga senza {id} è un task nuovo e si legge come la barra in basso.
 // - Con «|» il titolo è quello a sinistra, così com'è; a destra data, ora,
@@ -11,21 +11,26 @@
 //   si toglie: cancellare «#Lavoro» toglie il progetto.
 // - Una riga con {id} senza «|» cambia solo quello che riconosce.
 // - [x] fatto, [~] in corso, [ ] da fare; senza parentesi lo stato non cambia.
-// - Le righe rientrate (2 spazi o Tab) sono sottotask della riga sopra.
+// - «/Sezione» (una sezione attiva del progetto) vale sulle righe nuove e su
+//   quelle con {id} senza «|»; con «|» la sezione dei task già scritti non si
+//   tocca, e i sottotask non ne hanno.
+// - Ogni rientro (2 spazi o Tab) è un livello di sottotask sotto la riga
+//   sopra, fino a 4; un rientro in più si aggancia al livello valido più fondo.
 // - Righe vuote e righe che iniziano con // non contano.
 // Condiviso da browser, app Android e test (Node).
 (function (root, factory) {
-  const m = factory();
-  if (typeof module === 'object' && module.exports) module.exports = m;
+  const node = typeof module === 'object' && module.exports;
+  const m = factory(node ? require('./model.js') : root.RaptorModel);
+  if (node) module.exports = m;
   else root.RaptorBulk = m;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (M) {
   const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const loose = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, '');
   const REPEAT_TEXT = { daily: 'ogni giorno', weekdays: 'giorni feriali', weekly: 'ogni settimana', monthly: 'ogni mese', yearly: 'ogni anno' };
   const UNIT_TEXT = { day: ['giorno', 'giorni'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], year: ['anno', 'anni'] };
   const STATUS_MARK = { todo: '[ ]', doing: '[~]', done: '[x]' };
   // I campi che la riga descrive; il resto (note, luogo, dipendenze…) non si tocca.
-  const FIELDS = ['title', 'status', 'due_date', 'due_time', 'repeat', 'remind', 'remind_offset', 'priority', 'project_id'];
+  const FIELDS = ['title', 'status', 'due_date', 'due_time', 'repeat', 'remind', 'remind_offset', 'priority', 'project_id', 'section_id'];
 
   function repeatText(r) {
     if (!r || r === 'none') return '';
@@ -75,17 +80,17 @@
     const pname = (id) => projects.find((p) => p.id === id)?.name || '';
     const seen = new Set();
     const ordered = [];
-    for (const t of tasks) {
-      if (seen.has(t.id) || (t.parent_id && tasks.some((p) => p.id === t.parent_id))) continue;
-      seen.add(t.id); ordered.push([t, 0]);
+    const add = (t, lvl) => {
+      seen.add(t.id); ordered.push([t, lvl]);
       const kids = opts.children ? opts.children(t.id) : tasks.filter((c) => c.parent_id === t.id);
-      for (const c of kids) if (!seen.has(c.id)) { seen.add(c.id); ordered.push([c, 1]); }
-    }
+      for (const c of kids) if (!seen.has(c.id)) add(c, lvl + 1);
+    };
+    for (const t of tasks) if (!seen.has(t.id) && !(t.parent_id && tasks.some((p) => p.id === t.parent_id))) add(t, 0);
     for (const t of tasks) if (!seen.has(t.id)) { seen.add(t.id); ordered.push([t, 0]); }
     const ids = shortIds(ordered.map(([t]) => t));
     return ordered.map(([t, lvl]) => {
       const a = lvl ? attrs({ ...t, project_id: null }) : attrs(t, pname(t.project_id));
-      return `${lvl ? '  ' : ''}${STATUS_MARK[t.status] || '[ ]'} ${String(t.title || '').replace(/\s*\n\s*/g, ' ')} |${a ? ' ' + a : ''} {${ids.get(t.id)}}`;
+      return `${'  '.repeat(lvl)}${STATUS_MARK[t.status] || '[ ]'} ${String(t.title || '').replace(/\s*\n\s*/g, ' ')} |${a ? ' ' + a : ''} {${ids.get(t.id)}}`;
     }).join('\n') + (ordered.length ? '\n' : '');
   }
 
@@ -98,7 +103,8 @@
 
   /**
    * text: il testo scritto. opts.tasks: i task che erano nel testo (per gli id);
-   * opts.projects; opts.parse: RaptorParse.parse; opts.now; opts.places.
+   * opts.projects; opts.parse: RaptorParse.parse; opts.now; opts.places;
+   * opts.sections e opts.project_id (quello delle righe nuove): per «/sezione».
    * Torna { items, removed, counts }. Ogni item:
    *   { n, type: 'new'|'edit'|'same'|'error', id, task, fields, changes, parent, error }
    * parent: indice dell'item padre (per i sottotask nuovi).
@@ -107,18 +113,25 @@
     const parse = opts.parse;
     const projects = opts.projects || [];
     const editSet = opts.tasks || [];
-    const popts = { projects, newProjects: true, now: opts.now, places: opts.places || [] };
+    const base = { projects, newProjects: true, now: opts.now, places: opts.places || [] };
     const items = [];
     const used = new Set();
-    let lastTop = null;
+    const stack = [];   // l'ultima riga di ogni livello
     const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
     lines.forEach((raw, idx) => {
       const n = idx + 1;
       if (!raw.trim() || /^\s*\/\//.test(raw)) return;
-      const indent = /^(?: {2,}|\t)/.test(raw);
+      const lead = /^[\t ]*/.exec(raw)[0];
+      const units = lead.split('\t').length - 1 + Math.floor(lead.replace(/\t/g, '').length / 2);
+      const indent = units > 0;
       let line = raw.trim().replace(/^[-*•]\s+(?=\S)/, '');
       const it = { n, text: raw, type: 'new', fields: {}, changes: [], indent };
       items.push(it);
+      // Anche una riga in errore tiene il suo livello: chi sta sotto non
+      // finisce sotto un altro padre.
+      const lvl = Math.min(units, stack.length, M.MAX_LEVEL);
+      stack.length = lvl;
+      stack.push(it);
       // Stato
       const sm = /^\[( |x|X|~|\/)\]\s*/.exec(line);
       if (sm) { it.fields.status = sm[1] === ' ' ? 'todo' : /[xX]/.test(sm[1]) ? 'done' : 'doing'; line = line.slice(sm[0].length); }
@@ -133,6 +146,9 @@
         it.type = 'edit'; it.id = found[0].id; it.task = found[0];
       }
       const pipe = line.lastIndexOf('|');
+      // «/sezione»: righe nuove, o con id senza «|»; mai sui sottotask.
+      const secOk = lvl === 0 && !(it.task && it.task.parent_id) && (it.type === 'new' || pipe < 0);
+      const popts = secOk ? { ...base, sections: opts.sections || [], project_id: it.task ? it.task.project_id : opts.project_id || null } : base;
       let r;
       if (pipe >= 0) {
         const title = line.slice(0, pipe).trim();
@@ -143,6 +159,7 @@
         if (!title) { it.type = 'error'; it.error = 'Manca il titolo'; return; }
         Object.assign(it.fields, { title, due_date: r.due_date, due_time: r.due_date ? r.due_time : null, repeat: r.repeat, remind: r.remind, remind_offset: r.remind !== 'none' ? r.remind_offset : 0, priority: r.priority || 0 });
         setProject(it, r, projects);
+        if (r.section_id) it.fields.section_id = r.section_id;
       } else {
         r = parse(line, popts);
         if (!r.title) { it.type = 'error'; it.error = 'Manca il titolo'; return; }
@@ -156,9 +173,11 @@
         if (it.type === 'new' || tk.has('priority')) it.fields.priority = r.priority || 0;
         if (tk.has('project')) setProject(it, r, projects);
         if (r.place && it.type === 'new') it.fields.place = r.place;
+        if (r.section_id) it.fields.section_id = r.section_id;
       }
       if (it.type === 'new') {
-        if (indent && lastTop) it.parent = lastTop;
+        if (lvl && stack[lvl - 1].type === 'error') { it.type = 'error'; it.error = 'Il task padre ha un errore'; return; }
+        if (lvl) it.parent = stack[lvl - 1];
         if (it.fields.remind && it.fields.remind !== 'none' && !it.fields.due_date) it.fields.due_date = r.due_date;
       } else {
         // Sottotask: il progetto è quello del padre.
@@ -171,7 +190,6 @@
         if (it.fields.project_name && !it.fields.project_id) it.changes.push({ f: 'project_id', from: it.task.project_id, to: it.fields.project_name, isNew: true });
         if (!it.changes.length) it.type = 'same';
       }
-      if (!indent) lastTop = it;
     });
     const removed = editSet.filter((t) => !used.has(t.id) && !items.some((i) => i.type === 'error' && i.task?.id === t.id));
     const counts = { new: 0, edit: 0, same: 0, error: 0 };

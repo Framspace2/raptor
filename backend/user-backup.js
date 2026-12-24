@@ -2,6 +2,7 @@
 // storico e modelli. Il file .zip lo fa il dispositivo (public/js/backup.js).
 const crypto = require('crypto');
 const { EXTERNAL_ID } = require('./public/js/model.js');
+const { FORMAT } = require('./public/js/backup.js');
 const FROM_BACKUP = ' (dal backup)';
 
 module.exports = (db) => {
@@ -85,8 +86,11 @@ module.exports = (db) => {
     const once = (map, k, fn) => { if (!map.has(k)) map.set(k, fn(k)); return map.get(k); };
     // projectRight e non canAccessProject: un progetto eliminato dal
     // proprietario resta tra le condivisioni, ma non ci si scrive più.
-    const sees = (kind, cur) => cur.user_id === userId || (kind !== 'alarms' && once(rights, kind === 'projects' ? cur.id : cur.project_id, (p) => db.projectRight(userId, p)) > 0);
+    // Una sezione è del proprietario del progetto, anche se eliminato, non di chi l'ha creata.
+    const ownerOf = (kind, cur) => (kind === 'sections' ? projectRow(cur.project_id)?.user_id ?? cur.user_id : cur.user_id);
+    const sees = (kind, cur) => ownerOf(kind, cur) === userId || (kind !== 'alarms' && once(rights, kind === 'projects' ? cur.id : cur.project_id, (p) => db.projectRight(userId, p)) > 0);
     const to = (id) => (id in ids ? ids[id] : id);
+    const projectRow = getter('projects');
     function place(kind, get, id, was, pid, used) {
       const cur = get(id);
       // Già ripristinata sotto un altro id, e l'originale non c'è più: resta quella.
@@ -96,7 +100,7 @@ module.exports = (db) => {
       }
       if (!cur) return id;
       const stays = kind !== 'projects' && projects.has(pid) && cur.project_id === to(pid);
-      const owner = (stays && once(owners, cur.project_id, db.projectOwner)) || cur.user_id;
+      const owner = (stays && once(owners, cur.project_id, db.projectOwner)) || ownerOf(kind, cur);
       if (owner === userId || (owner === was.owner && sees(kind, cur))) return id;
       return firstFree(userId, get, id, used);
     }
@@ -105,6 +109,7 @@ module.exports = (db) => {
 
   // Cosa c'è già, prima di ripristinare. Non scrive nulla, e la risposta non
   // cambia per effetto del ripristino che ha guidato: si può sempre rifare.
+  //   format: il formato che questo server sa ricevere
   //   ids: id della copia → id da usare qui, solo quelli diversi; null se non
   //        c'è un posto
   //   absent: righe che qui non ci sono (o sono eliminate), per tipo
@@ -124,11 +129,11 @@ module.exports = (db) => {
     const author = { owner: personHere(body.user?.username) };
     // Il numero vale se qui il nome non c'è più. Se dicono due persone diverse, nessuna.
     const ownerHere = (name, uid) => { const u = personHere(name); return !Number.isInteger(uid) || u === uid ? u : u === undefined ? uid : undefined; };
-    // Progetti: [id, 1 dell'autore | 0 di altri, nome utente del proprietario, suo numero]. Task ed eventi: [id, progetto].
+    // Progetti: [id, 1 dell'autore | 0 di altri, nome utente del proprietario, suo numero]. Sezioni, task ed eventi: [id, progetto].
     // Servono a riconoscere la riga, mai a dare un permesso: quello lo dice sees.
     const projects = new Map(asked('projects').map(([id, mine, name, uid]) => [id, mine === 0 ? { theirs: true, owner: ownerHere(name, uid) } : author]));
     const { ids, to, sees, place } = placer(userId, projects, !!body.link);
-    for (const kind of ['projects', 'tasks', 'events', 'alarms']) {
+    for (const kind of ['projects', 'sections', 'tasks', 'events', 'alarms']) {
       const rows = kind === 'projects' ? projects : new Map(asked(kind)), used = new Set(rows.keys()), get = getter(kind);
       absent[kind] = []; vacant[kind] = [];
       for (const [id, x] of rows) {
@@ -164,7 +169,7 @@ module.exports = (db) => {
       const task = to(x[1]), { row } = task ? spot(userId, comment, x[0], task) : {};
       return !!row && row.updated_at > x[2] && db.canAccessTask(userId, task);
     }).map((x) => x[0]);
-    return { me: userId, ids, people, absent, edited, ...(body.link && { vacant, seen }), comments: lacking(body.comments, getter('comments')), attachments: lacking(body.attachments, db.getAttachment, db.attachmentFilePresent),
+    return { format: FORMAT, me: userId, ids, people, absent, edited, ...(body.link && { vacant, seen }), comments: lacking(body.comments, getter('comments')), attachments: lacking(body.attachments, db.getAttachment, db.attachmentFilePresent),
       templates: db.listTemplates(userId).filter((t) => t.mine).map((t) => JSON.stringify(t.data)) };
   }
 
@@ -208,5 +213,5 @@ module.exports = (db) => {
     return { added: 1 };
   }
 
-  return { extras, check, substitute, restoreComments, restoreAttachment };
+  return { FORMAT, extras, check, substitute, restoreComments, restoreAttachment };
 };

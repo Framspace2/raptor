@@ -33,7 +33,11 @@ In Raptor di solito lo è una scelta che:
 Un indice, una colonna aggiunta, un ritocco dell'interfaccia o una dipendenza solo di sviluppo non chiedono un ADR. (Perché: server e app si aggiornano da soli in momenti diversi, quindi un APK vecchio parla con un server nuovo e viceversa, e i dati già salvati non si riscrivono a posteriori.)
 
 Indice (`docs/adr/`):
-- [0005 · Copia dei propri dati](docs/adr/0005-backup-utente.md): formato del file, ripristino, e righe nuove in `/api/sync` (`_base: null`, `taken`).
+- [0001 · Sottotask fino a 4 livelli](docs/adr/0001-sottotask-a-quattro-livelli.md): limite, cascate, riparazione dei dati salvati, `DELETE /api/v1` a cascata, convivenza con APK e server vecchi, stato «compresso» per utente.
+- [0002 · In arrivo come progetto vero](docs/adr/0002-in-arrivo-come-progetto.md): una riga `inbox_project` per utente, regole, migrazione 5, convivenza con APK e server vecchi, API v1, import da Todoist.
+- [0003 · Sezioni e colonne Kanban come un'unica entità](docs/adr/0003-sezioni-e-colonne-kanban.md): tabella `sections` e `tasks.section_id`, migrazione 6 da `board`/`col`, taglio netto, sync, API v1 e webhook con `section_id`, eliminazione a cascata di sezione e progetto, compressione per utente (migrazione 7), convivenza con APK e server vecchi.
+- [0004 · Ordine manuale dei Task](docs/adr/0004-ordine-manuale.md): `tasks.position` per il progetto, migrazione 8 (`task_order`, `view_sort`) per l'ordine personale e la scelta per vista, regola d'inserimento, annuncio `order: 1` nel sync, `position` in API v1, import in Manuale, convivenza con APK e server vecchi.
+- [0005 · Copia dei propri dati](docs/adr/0005-backup-utente.md): file `.zip` e `format` (oggi 2), lettura del formato 1, `SCHEMA`, anteprima, ripristino, `/api/backup`, righe nuove in `/api/sync` (`_base: null`, `taken`), convivenza con APK e server vecchi.
 - [0010 · Aggiornamento automatico del server](docs/adr/0010-aggiornamento-del-server.md): `aggiorna.sh` segue le release, etichetta di versione dell'immagine, nuovo tentativo, ritorno alla versione di prima, release saltate, lock.
 - [0011 · Copia del database prima delle migrazioni](docs/adr/0011-copia-prima-delle-migrazioni.md): `<database>.schema-<N>` fatta da `migrate()`, quando si rifà, cosa succede se non riesce.
 - [0012 · Chi lascia un progetto lascia lì quello che ha creato](docs/adr/0012-chi-lascia-un-progetto.md): permessi su task ed eventi di un progetto, passaggio al proprietario, sync e riparazione all'avvio.
@@ -42,6 +46,9 @@ Indice (`docs/adr/`):
 - [0016 · Eliminare un utente non cancella i progetti che vedono altri](docs/adr/0016-eredita-dei-progetti.md): chi eredita progetti e sottoprogetti, righe rimaste senza progetto riparate all'avvio.
 - [0017 · Se il server rifiuta di eliminare un progetto, ne riporta i contenuti](docs/adr/0017-eliminazioni-rifiutate.md): che cosa torna quando un'app elimina il progetto di un altro, con quali limiti.
 - [0018 · Modifiche senza esito nel sync](docs/adr/0018-modifiche-senza-esito-nel-sync.md): `tries` e `_sent` dopo una risposta persa, `deleting` e `denied` in `/api/sync`, più schede e `X-Raptor-User`, server riportato a un Backup (`told_rev`, `restored:<utente>`, `seen`).
+
+## Standard
+- [Dati e sync](docs/standards/data.md): leggilo prima di cambiare `sync()`, i lotti o una cancellazione a cascata.
 
 ## Lavoro su GitHub
 - Prima di aprire un ramo o scrivere codice per l'issue N, leggi con `gh issue view N` l'assegnatario e la riga «Sviluppatore:» nel corpo. Se una delle due indica una persona diversa da te (`gh api user -q .login`), chiedi prima di iniziare. Se l'issue è libera, assegnala a te con `gh issue edit N --add-assignee @me`. (Perché: un'issue aperta e non assegnata è libera, come fissa la mappa #66, e due persone non lavorano sulla stessa issue senza saperlo.)

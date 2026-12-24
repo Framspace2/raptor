@@ -6,7 +6,6 @@
 (function () {
   const S = window.RaptorStore;
   const M = window.RaptorModel;
-  const B = window.RaptorBoard;
   const PL = window.RaptorPlan;
   const RC = window.RaptorCalendario;
   const G = window.RaptorGesto;
@@ -29,6 +28,7 @@
   const GIORNI_B = M.GIORNI_B;
   const STATUS = { todo: 'Da fare', doing: 'In corso', done: 'Fatto' };
   const NO_PROJECT = '#8a93a0';
+  const NO_SEC = 'none'; // «Senza sezione» nel Kanban: non è una sezione vera
 
   const IC = {
     alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.01"/>',
@@ -66,17 +66,17 @@
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     gantt: '<path d="M4 4v16h16"/><path d="M7 7h6M10 11h7M8 15h5"/>',
+    // Naviga nella pagina della barra: tre righe.
+    browse: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    // Maniglia per riordinare: sei puntini.
+    grip: '<circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
-    grip: '<circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/>',
     star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
     starF: '<path fill="currentColor" d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
     archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
-    inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5 5h14l2 8v6H3v-6z"/>',
     tpl: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11"/>',
     exit: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
-    // Naviga nella pagina della barra: tre righe.
-    browse: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
@@ -101,7 +101,7 @@
   const ui = {
     showNoDate: localStorage.getItem('raptor.noDate') === '1',
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
-    project: localStorage.getItem('raptor.openProject') || null,   // id, o 'none' per i task senza progetto
+    project: localStorage.getItem('raptor.openProject') || null,   // id; 'none' (salvato da versioni vecchie) vale In arrivo
     projView: ['list', 'gantt'].includes(localStorage.getItem('raptor.projView')) ? localStorage.getItem('raptor.projView') : 'kanban',
     swim: localStorage.getItem('raptor.swim') === 'on',
     gZoom: localStorage.getItem('raptor.gZoom') === 'week' ? 'week' : 'day',
@@ -173,9 +173,8 @@
     }
     return kidIndex.get(id) || [];
   }
-  const prio = (t) => t.priority || 9;
-  const byDue = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') ||
-    (a.due_time || '99').localeCompare(b.due_time || '99') || prio(a) - prio(b) || a.position - b.position;
+  // Data, ora, priorità, poi la posizione: l'ordine automatico di model.js.
+  const byDue = M.byAuto;
   const color = (t) => S.project(t.project_id)?.color || NO_PROJECT;
   // Testo bianco o scuro sopra un colore pieno: vince quello che contrasta di più.
   const inkOn = (hex) => {
@@ -192,16 +191,23 @@
     const t0 = M.today();
     return t.deadline < t0 ? 'late' : t.deadline <= M.addDays(t0, 3) ? 'soon' : 'ok';
   }
+  // 'none' resta solo col server vecchio, che non manda l'In arrivo: i task senza progetto.
   // Dentro un progetto si vedono anche i task dei sottoprogetti, salvo che
   // la persona l'abbia tolto (preferenza «nosubs»).
   const inProject = (t, id) => (id === 'none' ? !S.project(t.project_id) : withSubs(id) ? famOf(id).has(t.project_id) : t.project_id === id);
+  // La chiave di In arrivo per inProject e per aprirlo.
+  const inboxKey = () => S.inbox()?.id || 'none';
+  // Chiave della vista per l'Ordinamento (F1): una per progetto (Elenco e Kanban, anche In arrivo).
+  const projKey = (id) => 'project:' + id;
 
   function today() {
     const t0 = M.today();
     const o = open();
     const late = o.filter(isLate).sort(byDue);
-    const todayAll = o.filter((t) => t.due_date === t0 && !isLate(t)).sort(byDue);
-    const next = todayAll.find((t) => t.due_time) || null;
+    // Gli In ritardo restano per data (non si riordinano a mano); gli altri seguono l'Ordinamento di Oggi (F1).
+    const todayAll = S.sorted('today', o.filter((t) => t.due_date === t0 && !isLate(t)));
+    // In Manuale niente «Adesso»: l'ordine a mano vince sull'ora.
+    const next = S.sortMode('today') === 'manual' ? null : todayAll.find((t) => t.due_time) || null;
     const rest = todayAll.filter((t) => t !== next);
     const done = S.tasks().filter((t) => t.status === 'done' && listed(t) && t.completed_at && M.ymd(new Date(t.completed_at)) === t0)
       .sort((a, b) => b.completed_at - a.completed_at);
@@ -226,7 +232,7 @@
   }
   // Progetti in ordine ad albero, con la profondità e il percorso «Madre › Figlio».
   function projTree() {
-    const all = S.projects();
+    const all = S.projects().filter((p) => !M.isInbox(p));
     const ids = new Set(all.map((p) => p.id));
     const kids = (id) => all.filter((p) => (p.parent_id && ids.has(p.parent_id) ? p.parent_id : null) === id);
     const out = [];
@@ -360,16 +366,37 @@
     const prio = t.priority && appNav() ? `, priorità ${M.PRIORITY_LABEL[t.priority].toLowerCase()}` : '';
     return `<button class="check sq${t.priority ? ' pr' + t.priority : ''}" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}${prio}">${checkSvg}</button>`;
   }
+  // Albero dei sottotask (A3, #118): su PC in ogni vista, sul telefono solo
+  // in progetto e In arrivo (altrove resta il contatore). Aperti di serie;
+  // comprimere è personale (store). I figli completati non compaiono.
+  const treeOn = () => desk() || ui.tab === 'progetto';
+  // Righe di primo livello della vista: un sottotask che è già una riga
+  // propria (ha una data, vista per data) non si annida anche sotto il padre.
+  // `tops` si raccoglie nel primo disegno; se ne emerge un doppione, render()
+  // ridisegna con `skipNest` pieno.
+  let refocusTwisty = null, refocusOpen = null, refocusSec = null;
+  let tops = new Set(), nested = new Set(), skipNest = new Set();
   function rowHtml(t, opts) {
     const done = t.status === 'done';
-    return `<div class="row ${done ? 'done' : ''} ${prioCls(t)}" style="--c:${esc(color(t))}">
-      ${spunta(t)}
+    const lvl = (opts && opts.lvl) || 0;
+    if (!lvl) tops.add(t.id);
+    const seen = (opts && opts.seen) || new Set();
+    // Niente oltre M.MAX_LEVEL livelli sotto la riga di partenza né id già visitati (dati locali con un giro).
+    const kids = treeOn() && lvl < M.MAX_LEVEL ? kidsOf(t.id).filter((k) => k.status !== 'done' && !seen.has(k.id) && k.id !== t.id && !skipNest.has(k.id)) : [];
+    const chiuso = S.isCollapsed(t.id);
+    const tw = kids.length ? `<button type="button" class="twisty" data-twisty="${t.id}" aria-expanded="${!chiuso}" aria-label="${chiuso ? 'Mostra' : 'Nascondi'} i sottotask di ${esc(t.title || 'Senza titolo')}">${ic('right')}</button>` : '';
+    // I sottotask seguono l'Ordinamento della vista «task:<padre>» (F1).
+    const aperti = kids.length && !chiuso ? S.sorted('task:' + t.id, kids) : [];
+    for (const k of aperti) nested.add(k.id);
+    const path = new Set(seen).add(t.id);
+    return `<div class="row ${done ? 'done' : ''} ${prioCls(t)}${tw ? ' hasTwisty' : ''}" style="--c:${esc(color(t))}${lvl ? `;--lvl:${lvl}` : ''}">
+      ${tw}${spunta(t)}
       <button class="open" data-open="${t.id}" data-drag="${t.id}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { ...opts, riga: appNav() })}</button>${quickBtn(t, opts)}
-    </div>`;
+    </div>` + (aperti.length ? `<div class="subtree" role="group" aria-label="Sottotask di ${esc(t.title || 'Senza titolo')}">${aperti.map((k) => rowHtml(k, { ...opts, project: false, quick: null, date: true, lvl: lvl + 1, seen: path })).join('')}</div>` : '');
   }
   const section = (label, items, opts = {}) => items.length ? `<section>
       <h2 class="secTitle ${opts.cls || ''}"><i></i>${label}${opts.count === false ? '' : ' · ' + items.length}${opts.action || ''}</h2>
-      <div class="rows">${items.map((t) => rowHtml(t, typeof opts.meta === 'function' ? opts.meta(t) : opts.meta)).join('')}</div></section>` : '';
+      <div class="rows"${opts.order ? ` data-order="${opts.order}" data-day="${opts.day}"${opts.lead ? ` data-lead="${opts.lead}"` : ''}` : ''}>${items.map((t) => rowHtml(t, typeof opts.meta === 'function' ? opts.meta(t) : opts.meta)).join('')}</div></section>` : '';
   function doneSection(items) {
     if (!items.length) return '';
     return `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">${'Fatti oggi'} · ${items.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2>
@@ -395,7 +422,7 @@
           <button class="check" data-toggle="${t.id}" aria-pressed="false" aria-label="Segna come fatto: ${esc(t.title)}">${checkSvg}</button>
         </div></section>`;
     }
-    html += section(d.next || d.late.length ? 'Poi oggi' : 'Oggi', d.rest, { cls: 'amber', meta: { date: false, quick: 'tomorrow' } });
+    html += section(d.next || d.late.length ? 'Poi oggi' : 'Oggi', d.rest, { cls: 'amber', meta: { date: false, quick: 'tomorrow' }, order: 'today', day: M.today(), lead: d.next?.id });
     // Scadenze vicine o passate dei task non già in elenco oggi.
     const shown = new Set([...d.late, ...d.todayAll].map((t) => t.id));
     const dls = open().filter((t) => !shown.has(t.id) && ['late', 'soon'].includes(dlState(t))).sort((a, b) => a.deadline.localeCompare(b.deadline));
@@ -429,10 +456,13 @@
     let html = '<div class="list">';
     if (ui.sel) {
       const all = S.tasks().filter((t) => t.due_date === ui.sel);
-      const items = [...all.filter((t) => t.status !== 'done').sort(byDue), ...all.filter((t) => t.status === 'done')];
+      // Oggi e i giorni dopo seguono l'Ordinamento della loro vista (F1); i giorni passati restano per ora e priorità.
+      const key = ui.sel === t0 ? 'today' : ui.sel > t0 ? 'upcoming' : null;
+      const todo = all.filter((t) => t.status !== 'done' && !(key === 'today' && isLate(t)));
+      const items = [...(key ? S.sorted(key, todo) : todo.sort(byDue)), ...all.filter((t) => t.status !== 'done' && !todo.includes(t)).sort(byDue), ...all.filter((t) => t.status === 'done')];
       const evs = eventsOn(ui.sel);
       html += `<section><h2 class="secTitle amber"><i></i>${esc(dayLabel(ui.sel))}${ui.sel === t0 ? ' · oggi' : ''}<button class="secAct" data-act="allDays">Tutti i giorni</button></h2>
-        <div class="rows">${evs.map(eventRowHtml).join('')}${items.map((t) => rowHtml(t, { date: false })).join('') || (evs.length ? '' : `<div class="free">${rap('dorme')}<span>Giorno libero</span></div>`)}
+        <div class="rows"${key ? ` data-order="${key}" data-day="${ui.sel}"` : ''}>${evs.map(eventRowHtml).join('')}${items.map((t) => rowHtml(t, { date: false })).join('') || (evs.length ? '' : `<div class="free">${rap('dorme')}<span>Giorno libero</span></div>`)}
         <div class="addRow"><button class="addCol" data-new-date="${ui.sel}">+ Task</button><button class="addCol" data-new-ev="${ui.sel}">+ Evento</button></div></div></section>`;
       return html + '</div>';
     }
@@ -440,9 +470,9 @@
     // Gli eventi entrano nell'agenda dei prossimi 60 giorni.
     const days = [...new Set([...future.map((t) => t.due_date), ...eventDaysIn(M.addDays(t0, 1), M.addDays(t0, 60))])].sort();
     for (const d of days) {
-      const evs = eventsOn(d), ts = future.filter((t) => t.due_date === d);
+      const evs = eventsOn(d), ts = S.sorted('upcoming', future.filter((t) => t.due_date === d));
       html += `<section><h2 class="secTitle ${d === M.addDays(t0, 1) ? 'amber' : ''}"><i></i>${esc(dayLabel(d))}</h2>
-        <div class="rows">${evs.map(eventRowHtml).join('')}${ts.map((t) => rowHtml(t, { date: false })).join('')}</div></section>`;
+        <div class="rows" data-order="upcoming" data-day="${d}">${evs.map(eventRowHtml).join('')}${ts.map((t) => rowHtml(t, { date: false })).join('')}</div></section>`;
     }
     html += section('Senza data', open().filter((t) => !t.due_date).sort(byDue), { cls: 'muted' });
     if (!days.length && !open().some((t) => !t.due_date)) html += emptyHtml('aspetta', 'Niente in arrivo', 'Tocca + e scrivi come parli: «venerdì alle 9 riunione».');
@@ -768,8 +798,10 @@
 
   // ── Progetti ────────────────────────────────────────────────
   function projectList() {
+    const box = S.inbox();
     const list = projTree().map(({ p, depth, path }) => ({ id: p.id, name: p.name, color: p.color, depth, path }));
-    if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: noProjectName('Senza progetto'), color: NO_PROJECT });
+    if (box) list.unshift({ id: box.id, name: box.name, color: box.color || NO_PROJECT });
+    else if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: noProjectName('Senza progetto'), color: NO_PROJECT });
     return list;
   }
   // Elenco dei progetti: righe compatte in una card. Preferiti in cima,
@@ -820,7 +852,9 @@
     const loose = open().filter((t) => !S.project(t.project_id) && !isSub(t)).length;
     const nArch = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at).length;
     const nTrash = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at).length;
+    const box = S.inbox();
     let html = '<div class="list projList">';
+    if (box && !reo) html += `<section><div class="pcardList"><div class="prow inbox" data-prow="none"><span class="ptw" aria-hidden="true"></span><button class="pmain" data-proj="${esc(box.id)}">${ic('inbox', 'pin')}<span class="ptxt"><b>${esc(box.name)}</b><small>I task appena scritti, da smistare</small></span><span class="pnum">${open().filter((t) => t.project_id === box.id && !isSub(t)).length}</span></button><span class="pmore" aria-hidden="true"></span></div></div></section>`;
     if (loose && !reo) html += `<section><div class="pcardList"><div class="prow inbox" data-prow="none"><span class="ptw" aria-hidden="true"></span><button class="pmain" data-proj="none">${ic('inbox', 'pin')}<span class="ptxt"><b>Senza progetto</b><small>Task che non stanno in un progetto</small></span><span class="pnum">${loose}</span></button><span class="pmore" aria-hidden="true"></span></div></div></section>`;
     if (favs.length && !reo) html += `<section><h2 class="secTitle amber"><i></i>Preferiti</h2><div class="pcardList">${favs.map((p) => projRowHtml(p, { fav: true })).join('')}</div></section>`;
     if (tree.length) {
@@ -836,6 +870,7 @@
     return html + '</div>';
   }
   function currentProject() {
+    if (ui.project === 'none' && S.inbox()) ui.project = S.inbox().id;
     if (ui.project === 'none') return { id: 'none', name: noProjectName('Senza progetto'), color: NO_PROJECT };
     return S.project(ui.project);
   }
@@ -844,14 +879,19 @@
     const mine = S.tasks().filter((t) => inProject(t, p.id) && !isSub(t));
     if (ui.projView === 'gantt') return renderGantt(mine);
     if (ui.projView === 'kanban') {
-      // Colonne del progetto (modificabili); «Senza progetto» ha quelle di base.
+      // Sezioni del progetto, con in testa «Senza sezione» (task senza sezione,
+      // o progetto a 0 sezioni).
       const real = S.project(p.id);
-      const list = B.cols(real);
-      const by = new Map(list.map((c) => [c.id, []]));
-      for (const t of mine) { const c = B.colOf(t, list); if (c) by.get(c.id).push(t); }
+      const list = real ? S.sections(real.id) : [];
+      const by = new Map([[NO_SEC, []], ...list.map((c) => [c.id, []])]);
+      for (const t of mine) (by.get(t.section_id) || by.get(NO_SEC)).push(t);
+      const cols = [...(by.get(NO_SEC).length || !list.length ? [{ id: NO_SEC, name: 'Senza sezione', config: { limit: 0, pull: '', rules: {} } }] : []), ...list];
+      const st = (c) => c.config.rules.status || 'todo';
       // Task di un sottoprogetto (madre con i sottoprogetti): col suo nome.
       const card = (t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${t.id}" data-drag="${t.id}">
             <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: t.project_id !== p.id })}</button>`;
+      const itemsOf = (all, max) => [...S.sorted(projKey(p.id), all.filter((t) => t.status !== 'done')), ...all.filter((t) => t.status === 'done').sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, max)];
+      const nOf = (c, all) => (st(c) === 'done' ? all.length : all.filter((t) => t.status !== 'done').length);
       // Corsie per persona: una riga per chi è nel progetto, più «Nessuno».
       // Un task assegnato a due persone sta in entrambe le corsie.
       const ps = people(p.id);
@@ -861,41 +901,56 @@
         return `<div class="lanes">${lanes.map((l) => {
           const n = mine.filter((t) => t.status !== 'done' && inLane(t, l)).length;
           return `<section class="lane" aria-label="${esc(l.name)}"><h2 class="laneHead">${l.id ? `<span class="av">${esc(initials(l.name))}</span>` : ''}<span>${esc(l.name)}${l.id === S.me() ? ' (tu)' : ''}</span><small>${n === 1 ? "1 aperto" : n + " aperti"}</small></h2>
-          <div class="board">${list.map((c) => {
+          <div class="board">${cols.map((c) => {
             const all = by.get(c.id).filter((t) => inLane(t, l));
-            const items = c.status === 'done' ? all.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 10) : all.sort(byDue);
-            return `<div class="col" data-drop="col:${esc(c.id)}:${l.id}"><div class="colHead"><h3><i class="st-${c.status}"></i><span class="cn">${esc(c.name)}</span></h3><span class="count">${all.length}</span></div>
-              ${items.map(card).join('')}<button class="addCol" data-new-col="${esc(c.id)}" data-new-lane="${l.id}" aria-label="Aggiungi in ${esc(c.name)} per ${esc(l.name)}">+</button></div>`;
+            return `<div class="col" data-drop="col:${esc(c.id)}:${l.id}"><div class="colHead"><h3><i class="st-${st(c)}"></i><span class="cn">${esc(c.name)}</span></h3><span class="count">${nOf(c, all)}</span></div>
+              ${itemsOf(all, 10).map(card).join('')}<button class="addCol" data-new-col="${esc(c.id)}" data-new-lane="${l.id}" aria-label="Aggiungi in ${esc(c.name)} per ${esc(l.name)}">+</button></div>`;
           }).join('')}</div></section>`;
         }).join('')}</div>`;
       }
-      return `<div class="board">${list.map((c) => {
+      return `<div class="board">${cols.map((c) => {
         const all = by.get(c.id);
-        const items = c.status === 'done' ? all.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 30) : all.sort(byDue);
-        const auto = B.describe(c, peopleNames(p.id));
-        const full = c.limit && all.length > c.limit;
+        const n = nOf(c, all);
+        const auto = c.id === NO_SEC ? [] : M.describeRules(c, peopleNames(p.id));
+        const lim = c.config.limit;
+        const full = lim && n > lim;
         return `<section class="col" data-drop="col:${esc(c.id)}" aria-label="${esc(c.name)}">
-          <div class="colHead"><h2><i class="st-${c.status}"></i><span class="cn">${esc(c.name)}</span></h2>
-            <span class="count ${full ? 'full' : ''}" title="${c.limit ? `Limite: ${c.limit}` : ''}">${all.length}${c.limit ? '/' + c.limit : ''}</span>
-            ${real ? `<button class="colEdit" data-coledit="${esc(c.id)}" aria-label="Modifica colonna ${esc(c.name)}">${ic('more')}</button>` : ''}</div>
+          <div class="colHead"><h2><i class="st-${st(c)}"></i><span class="cn">${esc(c.name)}</span></h2>
+            <span class="count ${full ? 'full' : ''}" title="${lim ? `Limite: ${lim}` : ''}">${n}${lim ? '/' + lim : ''}</span>
+            ${real && c.id !== NO_SEC && !readOnly(real.id) ? `<button class="colEdit" data-secmenu="${esc(c.id)}" aria-label="Altre azioni: sezione ${esc(c.name)}">${ic('more')}</button>` : ''}</div>
           ${auto.length ? `<button class="colAuto" data-coledit="${esc(c.id)}" aria-label="Regole di ${esc(c.name)}">${ic('bolt')}<span>${esc(cap(auto.join(', ')))}</span></button>` : ''}
-          ${items.map(card).join('')}
+          ${itemsOf(all, 30).map(card).join('')}
           <button class="addCol" data-new-col="${esc(c.id)}">+ Aggiungi</button>
         </section>`;
-      }).join('')}${real && list.length < B.MAX_COLS ? '<button class="colNew" data-act="colNew">+ Colonna</button>' : ''}</div>`;
+      }).join('')}${real && !readOnly(real.id) ? '<button class="colNew" data-act="colNew">+ Sezione</button>' : ''}</div>`;
     }
-    const o = mine.filter((t) => t.status !== 'done'), t0 = M.today();
-    const done = mine.filter((t) => t.status === 'done').sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 50);
-    let html = '<div class="list">';
-    const pm = (t) => ({ project: t.project_id !== p.id });
-    html += section('In ritardo', o.filter(isLate).sort(byDue), { cls: 'late', meta: pm });
-    html += section('Oggi', o.filter((t) => t.due_date === t0 && !isLate(t)).sort(byDue), { cls: 'amber', meta: (t) => ({ date: false, ...pm(t) }) });
-    html += section('Prossimi giorni', o.filter((t) => t.due_date > t0).sort(byDue), { meta: pm });
-    html += section('Senza data', o.filter((t) => !t.due_date).sort(byDue), { cls: 'muted', meta: pm });
-    if (!o.length) html += emptyHtml('dorme', 'Niente da fare', 'Tocca + per un task: finisce in questo progetto.');
+    // Elenco a sezioni (B4): niente gruppi per data (la data resta sulla riga, rossa
+    // se scaduta). In cima i task senza sezione, senza intestazione; poi le sezioni
+    // nel loro ordine, anche vuote. «Fatti · N» in fondo: aperto, ogni completato
+    // (anche un sottotask, A3) scende in fondo alla sezione della sua radice.
+    const real = S.project(p.id);
+    const ro = !real || readOnly(real.id);
+    const list = real ? S.sections(real.id) : [];
+    const o = S.sorted(projKey(p.id), mine.filter((t) => t.status !== 'done'));
+    const done = M.doneList(S.tasks().filter((t) => inProject(t, p.id)));
+    const doneAll = S.tasks().filter((t) => inProject(t, p.id) && t.status === 'done').length;
+    const groups = M.listGroups(list, o, ui.showDone ? done : [], (t) => { const r = S.ancestors(t.id).pop() || t; return r.project_id === p.id ? r.section_id : null; });
+    const meta = (t) => ({ project: t.project_id !== p.id });
+    const rowsOf = (g, sid) => `<div class="rows" data-sec="${esc(sid)}">${[...g.open, ...g.done].map((t) => rowHtml(t, meta(t))).join('')}</div>`;
+    const addTask = (sid, name) => (ro ? '' : `<button type="button" class="secAdd" data-secadd="${esc(sid)}"${name ? ` aria-label="Aggiungi task in ${esc(name)}"` : ''}>${ic('plus')}Aggiungi task</button>`);
+    let html = '<div class="list plist">';
+    if (!o.length && !list.length) html += emptyHtml('dorme', 'Niente da fare', 'Tocca + per un task: finisce in questo progetto.');
+    html += `<section class="psec" data-sec="${NO_SEC}" data-drop="col:${NO_SEC}" aria-label="Senza sezione">${rowsOf(groups[0], NO_SEC)}${list.length ? addTask(NO_SEC) : ''}</section>`;
+    for (const g of groups.slice(1)) {
+      const x = g.section, shut = S.sectionCollapsed(x.id);
+      html += `<section class="psec${shut ? ' shut' : ''}" data-sec="${esc(x.id)}" data-drop="col:${esc(x.id)}" aria-label="${esc(x.name)}">
+        <h2 class="secHead"${ro ? '' : ` data-secdrag="${esc(x.id)}"`}><button type="button" class="secTw" data-sectw="${esc(x.id)}" aria-expanded="${!shut}">${ic('right')}<span class="secName">${esc(x.name)}</span><span class="secN">${g.open.length}<span class="sr"> ${g.open.length === 1 ? 'task aperto' : 'task aperti'}</span></span></button>${ro ? '' : `<button type="button" class="secMore" data-secmenu="${esc(x.id)}" aria-label="Altre azioni: sezione ${esc(x.name)}">${ic('more')}</button>`}</h2>
+        ${shut ? '' : rowsOf(g, x.id) + addTask(x.id, x.name)}</section>`;
+    }
+    const arch = real ? S.archivedSections(real.id).length : 0;
+    if (real && (!ro || arch)) html += `<div class="secFoot">${ro ? '' : '<button type="button" class="addCol secNew" data-act="secNew">+ Aggiungi sezione</button>'}${arch ? `<button type="button" class="secAct" data-act="secArchived">Sezioni archiviate · ${arch}</button>` : ''}</div>`;
     if (done.length) {
-      html += `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">Fatti · ${done.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2>
-        ${ui.showDone ? `<div class="rows">${done.map((t) => rowHtml(t, pm(t))).join('')}</div>` : ''}</section>`;
+      html += `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">Fatti · ${doneAll > done.length ? done.length + '+' : done.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2></section>`;
     }
     return html + '</div>';
   }
@@ -1220,9 +1275,9 @@
     const has = (p) => navbar.pulsanti.includes(p);
     const cur = !appNav() ? (ui.tab === 'progetto' ? 'progetti' : ui.tab)
       : has('cerca') && $('#searchBox').classList.contains('on') ? 'cerca'
-      : has('inarrivo') && ui.tab === 'progetto' && ui.project === 'none' ? 'inarrivo'
+      : has('inarrivo') && ui.tab === 'progetto' && ui.project === inboxKey() ? 'inarrivo'
       : has('filtri') && ['filtri', 'filtro'].includes(ui.tab) ? 'filtri'
-      : ['progetto', 'progetti', 'filtri', 'filtro'].includes(ui.tab) ? 'naviga' : ui.tab;
+      : ['progetti', 'progetto', 'filtri', 'filtro'].includes(ui.tab) ? 'naviga' : ui.tab;
     for (const b of $$('.tabs button')) b.setAttribute('aria-current', (b.dataset.nav || b.dataset.tab) === cur ? 'page' : 'false');
   }
   function renderRail() {
@@ -1231,17 +1286,17 @@
     const item = (tab, label, n) => `<button data-tab="${tab}" aria-current="${navTab === tab ? 'page' : 'false'}">${label}${n ? `<span class="n">${n}</span>` : ''}</button>`;
     // Dentro un progetto la barra porta le sue viste; si torna indietro dal
     // segno, da Esc o dalla colonna dei progetti.
-    $('#deskNav').innerHTML = ui.tab === 'progetto'
+    $('#deskNav').innerHTML = (ui.tab === 'progetto'
       ? [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']].map(([v, l]) => `<button data-projview="${v}" aria-current="${ui.projView === v ? 'page' : 'false'}">${l}</button>`).join('')
       : item('oggi', 'Oggi', d.late.length + d.todayAll.length)
         + item('prossimi', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)
-        + item('progetti', 'Progetti', 0);
+        + item('progetti', 'Progetti', 0)) + sortBtn('dsSort');
     const proj = ui.tab === 'progetto' && projectList().find((p) => p.id === ui.project);
     $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' })[ui.tab] || '';
     // Dentro un progetto, accanto al nome: preferito e menu del progetto.
-    $('#deskPageAct').innerHTML = proj && proj.id !== 'none'
+    $('#deskPageAct').innerHTML = proj && proj.id !== 'none' && !M.isInbox(proj)
       ? `<button class="hIco ${isFav(proj.id) ? 'on' : ''}" data-pfav="${esc(proj.id)}" aria-pressed="${isFav(proj.id)}" title="${isFav(proj.id) ? 'Togli dai preferiti' : 'Aggiungi ai preferiti'}" aria-label="Preferito">${ic(isFav(proj.id) ? 'starF' : 'star')}</button><button class="hIco" data-pmore="${esc(proj.id)}" title="Menu del progetto" aria-label="Menu del progetto">${ic('more')}</button>` : '';
-    // Barra dei progetti: Senza progetto, preferiti, l'albero (i sottoprogetti
+    // Barra dei progetti: In arrivo, preferiti, l'albero (i sottoprogetti
     // si chiudono con la freccia), archiviati e cestino. Ogni progetto si
     // trascina (ordine o dentro un altro), con il tasto destro ha il suo menu.
     const projItem = (p, depth, fav) => {
@@ -1255,13 +1310,13 @@
         + `<i class="pdot" style="background:${esc(p.color)}"></i><span class="nm">${esc(p.name)}</span>${shared ? ic('people', 'psh') : ''}<span class="n">${n || ''}</span>`
         + `<span class="pmore" data-pmore="${esc(p.id)}" role="button" aria-label="Menu di ${esc(p.name)}">${ic('more')}</span></button>`;
     };
-    const tree = projTree();
+    const tree = projTree(), box = S.inbox();
     const live = new Set(tree.map((x) => x.p.id));
     const favs = S.prefs().fav.filter((id) => live.has(id)).map((id) => S.project(id));
     const loose = open().filter((t) => !S.project(t.project_id) && !isSub(t)).length;
     const nArch = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at).length;
     const nTrash = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at).length;
-    $('#rail').innerHTML = (loose ? `<button class="railItem proj inbox" data-proj="none" data-drop="proj:" aria-current="${ui.tab === 'progetto' && ui.project === 'none' ? 'page' : 'false'}">${ic('inbox')}<span class="nm">Senza progetto</span><span class="n">${loose}</span></button>` : '')
+    $('#rail').innerHTML = (box ? `<button class="railItem proj inbox" data-proj="${esc(box.id)}" data-drop="proj:${esc(box.id)}" aria-current="${ui.tab === 'progetto' && ui.project === box.id ? 'page' : 'false'}">${ic('inbox')}<span class="nm">${esc(box.name)}</span><span class="n">${open().filter((t) => t.project_id === box.id && !isSub(t)).length || ''}</span></button>` : '') + (loose ? `<button class="railItem proj inbox" data-proj="none" data-drop="proj:" aria-current="${ui.tab === 'progetto' && ui.project === 'none' ? 'page' : 'false'}">${ic('inbox')}<span class="nm">Senza progetto</span><span class="n">${loose}</span></button>` : '')
       + (favs.length ? `<div class="railSec"><span>Preferiti</span></div><div class="railProj">${favs.map((p) => projItem(p, 0, true)).join('')}</div>` : '')
       + `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="newProject" aria-label="Nuovo progetto" title="Nuovo progetto">${ic('plus')}</button></div>
       <div class="railProj">${tree.filter((x) => !underClosed(x.p)).map((x) => projItem(x.p, x.depth, false)).join('') || '<p class="railHint">Nessun progetto</p>'}</div>`
@@ -1384,20 +1439,18 @@
   const NAV_FILTERS = [...QUICK.filter(([k]) => k !== 'oggi'), ['miei', 'Assegnati a me']];
   const navItem = (icon, label, attrs, n = '') => `<button class="navItem" ${attrs}>${icon}<span class="grow">${esc(label)}</span>${n !== '' ? `<span class="n">${n}</span>` : ''}</button>`;
   function renderNaviga() {
-    const inbox = open().filter((t) => inProject(t, 'none') && !isSub(t)).length;
-    // Preferiti in cima (come nella pagina Progetti); «Tutti i progetti» apre
-    // la pagina con archivio, cestino e riordino. Pressione lunga: menu del progetto.
-    const nArch = S.archivedProjects().length;
-    const favs = S.projects().filter((p) => isFav(p.id)).map((p) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name,
-      `data-proj="${esc(p.id)}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
+    const inbox = open().filter((t) => inProject(t, inboxKey()) && !isSub(t)).length;
+    const nArch = S.archivedProjects().length, nTrash = S.trashedProjects().length;
+    const favs = S.prefs().fav.map((id) => S.project(id)).filter(Boolean).map((p) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name, `data-proj="${esc(p.id)}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
     const projs = projTree().map(({ p, depth }) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name,
       `data-proj="${esc(p.id)}" style="--d:${depth}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
     return `<div class="list navPage">
       <div class="navGroup">${navItem(ic('search'), 'Cerca', 'data-act="search"')}${navItem(ic('inbox'), 'In arrivo', 'data-act="inbox"', inbox)}${navItem(ic('tag'), 'Filtri ed etichette', 'data-act="navFilters"')}</div>
       <section><h2 class="secTitle"><i></i>Report</h2><div class="navGroup">${navItem(ic('chart'), 'La tua settimana', 'data-act="stats"')}${navItem(ic('clock'), 'Registro attività', 'data-act="activity"')}${navItem(ic('people'), 'Carico di lavoro', 'data-act="workloadAll"')}</div></section>
-      ${favs ? `<section><h2 class="secTitle"><i></i>Preferiti</h2><div class="navGroup">${favs}</div></section>` : ''}
-      <section><h2 class="secTitle"><i></i>I miei progetti</h2><div class="navGroup">${projs || '<p class="hint">Nessun progetto</p>'}${navItem(ic('folder'), 'Tutti i progetti', 'data-act="projects"', nArch ? `${nArch} archiviati` : '')}</div>
+      ${favs ? `<section><h2 class="secTitle amber"><i></i>Preferiti</h2><div class="navGroup">${favs}</div></section>` : ''}
+      <section><h2 class="secTitle"><i></i>I miei progetti</h2><div class="navGroup">${projs || '<p class="hint">Nessun progetto</p>'}</div>
         <div class="projAdd"><button class="addCol" data-act="newProject">+ Nuovo progetto</button><button class="addCol" data-act="templates">${ic('copy')}Da un modello</button></div></section>
+      ${nArch || nTrash ? `<div class="navGroup">${nArch ? navItem(ic('archive'), 'Progetti archiviati', 'data-act="archive"', nArch) : ''}${nTrash ? navItem(ic('trash'), 'Cestino dei progetti', 'data-act="trash"', nTrash) : ''}</div>` : ''}
       <div class="navGroup">${navItem(ic('copy'), 'Modelli', 'data-act="templates"')}${navItem(ic('notes'), 'Guida', 'data-act="guide"')}${navItem(ic('hand'), 'Gesti e scorciatoie', 'data-act="tips"')}</div></div>`;
   }
   function renderFiltri() {
@@ -1450,6 +1503,26 @@
   const PROJ_VIEWS = [['list', 'Elenco'], ['kanban', 'Kanban'], ['gantt', 'Gantt']];
   const viewBtn = () => `<button class="iconBtn" data-act="viewMenu" aria-label="Vista: ${PROJ_VIEWS.find(([v]) => v === ui.projView)?.[1] || 'Elenco'}">${ic('view')}</button>`;
   const moreBtn = () => `<button class="iconBtn" data-act="listMenu" aria-label="Altre azioni">${ic('more')}</button>`;
+  // «Ordinamento: Automatico / Manuale» della vista aperta (F1): chiave della
+  // vista o null dove non c'è (Gantt, ricerca, filtri). Con un server che non
+  // conosce l'ordine manuale (S.manualSupported) il menu non c'è: resterebbe solo Automatico.
+  const SORT_LABEL = { auto: 'Automatico', manual: 'Manuale' };
+  function viewKey() {
+    if (ui.q || !S.manualSupported()) return null;
+    if (ui.tab === 'oggi') return 'today';
+    if (ui.tab === 'prossimi') return 'upcoming';
+    if (ui.tab === 'progetto' && ui.projView !== 'gantt' && M.isViewKey(projKey(ui.project))) return projKey(ui.project);
+    return null;
+  }
+  const sortItem = (key) => ({ label: 'Ordinamento', sub: SORT_LABEL[S.sortMode(key)], run: () => sortSheet(key) });
+  // Tornando ad Automatico le posizioni restano: rimettendo Manuale riappare l'ordine a mano.
+  function sortSheet(key) {
+    const cur = S.sortMode(key);
+    pickSheet('Ordinamento', [['auto', 'Data, ora e priorità'], ['manual', 'L\'ordine in cui trascini i task']]
+      .filter(([m]) => m === 'auto' || S.manualSupported())
+      .map(([m, d]) => ({ label: SORT_LABEL[m], sub: cur === m ? 'In uso' : d, run: () => S.setSort(key, m) })));
+  }
+  const sortBtn = (cls) => { const k = viewKey(); return k ? `<button class="${cls}" data-act="sortMenu">Ordinamento: ${SORT_LABEL[S.sortMode(k)]}</button>` : ''; };
   const searchBtn = () => `<button class="iconBtn" data-act="search" aria-label="Cerca" aria-expanded="${$('#searchBox').classList.contains('on')}">${ic('search')}</button>`;
   const backIconBtn = () => `<button class="iconBtn hBack" data-act="back" aria-label="Indietro">${ic('left')}</button>`;
   function headHtml() {
@@ -1458,35 +1531,33 @@
       const p = currentProject();
       const mom = p.parent_id && S.project(p.parent_id);
       const kids = S.projects().filter((x) => x.parent_id === p.id);
-      const real = p.id !== 'none';
       const people = p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : '';
       const swim = ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : '';
+      const real = p.id !== 'none' && !M.isInbox(p);
+      // Sul telefono preferito e menu stanno accanto al titolo (sul PC nell'header, nell'app nel ⋯).
+      const acts = real ? `<span class="hActs"><button class="iconBtn ${isFav(p.id) ? 'on' : ''}" data-pfav="${esc(p.id)}" aria-pressed="${isFav(p.id)}" aria-label="Preferito">${ic(isFav(p.id) ? 'starF' : 'star')}</button><button class="iconBtn" data-pmore="${esc(p.id)}" aria-label="Menu del progetto">${ic('more')}</button></span>` : '';
       const left = p.target_date ? Math.round((M.parseYmd(p.target_date) - M.parseYmd(M.today())) / 86400000) : null;
       const info = real && (p.status || p.target_date) ? `<div class="pInfo">${p.status ? `<span class="pBad st-${esc(p.status)}">${PSTATUS[p.status]}</span>` : ''}${p.target_date ? `<span class="${left < 0 && p.status !== 'done' ? 'late' : ''}">${ic('flag')}Obiettivo: ${esc(relDate(p.target_date).toLowerCase())}${left > 1 ? ` · tra ${left} giorni` : left < -1 && p.status !== 'done' ? ` · ${-left} giorni fa` : ''}</span>` : ''}</div>` : '';
-      if (appNav()) {
-        // Nell'app il menu del progetto (preferito, condividi, archivia…) sta in ⋯ (listMenu).
-        return `<div class="hRow"><div class="hLeft">${backIconBtn()}<h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div><div class="hActs">${people}${viewBtn()}${searchBtn()}${moreBtn()}</div></div>
-          ${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
-          ${real && p.description ? `<p class="pDesc">${esc(p.description)}</p>` : ''}${info}
-          ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
-          ${swim ? `<div class="hRow2">${swim}</div>` : ''}`;
-      }
-      // Sul telefono preferito e menu stanno accanto al titolo (sul PC nell'header).
-      const acts = real ? `<span class="hActs"><button class="iconBtn ${isFav(p.id) ? 'on' : ''}" data-pfav="${esc(p.id)}" aria-pressed="${isFav(p.id)}" aria-label="Preferito">${ic(isFav(p.id) ? 'starF' : 'star')}</button><button class="iconBtn" data-pmore="${esc(p.id)}" aria-label="Menu del progetto">${ic('more')}</button></span>` : '';
-      return `${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
-        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${people}${acts}</div>
-        ${real && p.description ? `<p class="pDesc">${esc(p.description)}</p>` : ''}${info}
+      const crumb = mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : '';
+      const about = `${real && p.description ? `<p class="pDesc">${esc(p.description)}</p>` : ''}${info}
         ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}
           ${canWriteP(p) && depthOf(p.id) < 4 ? `<button class="chip dashed" data-act="newSub">${ic('plus')}Sottoprogetto</button>` : ''}
-          <button class="chip subsTgl" data-psubs="${esc(p.id)}" aria-pressed="${withSubs(p.id)}" title="Mostra qui anche i task dei sottoprogetti">${withSubs(p.id) ? ic('check') : ''}Con i sottoprogetti</button></div>` : ''}
-        <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${swim}</div>`;
+          <button class="chip subsTgl" data-psubs="${esc(p.id)}" aria-pressed="${withSubs(p.id)}" title="Mostra qui anche i task dei sottoprogetti">${withSubs(p.id) ? ic('check') : ''}Con i sottoprogetti</button></div>` : ''}`;
+      if (appNav()) {
+        return `<div class="hRow"><div class="hLeft">${backIconBtn()}<h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div><div class="hActs">${people}${viewBtn()}${searchBtn()}${moreBtn()}</div></div>
+          ${crumb}${about}${swim ? `<div class="hRow2">${swim}</div>` : ''}`;
+      }
+      return `${crumb}
+        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${people}${acts}</div>
+        ${about}
+        <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${swim}${desk() ? '' : sortBtn('btn sm')}</div>`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
     const d = ui.tab === 'oggi' && !desk() ? today() : null;
     if (appNav()) {
       const left = ui.tab === 'oggi' ? `<div class="hTitle"><h1>Oggi</h1><div class="hSub">${esc(cap(longDate(M.today())))}</div></div>`
         : ui.tab === 'sveglie' ? `<div class="hTitle"><h1>Sveglie</h1><div class="hSub">${esc(alarmsKick())}</div></div>`
-        : ['filtri', 'filtro', 'progetti'].includes(ui.tab) ? `<div class="hLeft">${backIconBtn()}<h1>${heading}</h1></div>`
+        : ui.tab === 'filtri' || ui.tab === 'filtro' ? `<div class="hLeft">${backIconBtn()}<h1>${heading}</h1></div>`
         : `<h1>${heading}</h1>`;
       const acts = ui.tab === 'oggi' || ui.tab === 'prossimi' ? `${searchBtn()}${moreBtn()}`
         : ui.tab === 'naviga' ? `${searchBtn()}<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>`
@@ -1503,6 +1574,8 @@
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     if (d && d.late.length + d.todayAll.length) right = residentHtml();
     let h = `<div class="hRow"><h1>${heading}</h1>${right}</div>`;
+    // Sotto i 1280px fuori dall'app; sul PC largo l'Ordinamento sta nella barra in alto (renderRail).
+    if (viewKey() && !desk()) h += `<div class="hRow2">${sortBtn('btn sm')}</div>`;
     if (d) h += progressHtml(d);
     if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
@@ -1528,7 +1601,7 @@
     const txt = ui.tab === 'oggi' ? cap(longDate(M.today()))
       : ui.tab === 'prossimi' ? (ui.cal === 'month' && !desk() ? 'Il calendario' : 'I prossimi 7 giorni')
       : ui.tab === 'sveglie' ? alarmsKick()
-      : `${S.projects().length} progetti · ${open().length} task aperti`;
+      : `${projTree().length} progetti · ${open().length} task aperti`;
     return `<i class="amber"></i>${esc(txt)}`;
   }
 
@@ -1539,7 +1612,7 @@
   // Lista tirata giù per sincronizzare (#93): neanche allora si ridisegna.
   const tira = { on: false };
   function render() {
-    if ((sw.row && sw.on) || drag.active || gd.on || tira.on || piu.on || calApp.drag) { renderLater = true; return; }
+    if ((sw.row && sw.on) || drag.active || sd.on || gd.on || tira.on || piu.on || calApp.drag) { renderLater = true; return; }
     clearTimeout(calApp.timer);
     calApp.timer = null;
     renderLater = false;
@@ -1551,12 +1624,13 @@
     if (ui.tab === 'sveglie' && desk()) ui.tab = 'oggi';
     // Naviga c'è solo nell'app sotto i 1280px: lì prende il posto di Progetti.
     if (!appNav() && ['naviga', 'filtri', 'filtro'].includes(ui.tab)) ui.tab = 'progetti';
+    if (appNav() && ui.tab === 'progetti' && !ui.reorder) ui.tab = 'naviga';
     if (sheet.open && editing) { paintSubs(); paintDeps(); }
     $('#kick').innerHTML = kickHtml();
     $('#headMain').innerHTML = ui.q ? '' : headHtml();
     const main = $('#main');
     const scroll = main.scrollTop;
-    main.innerHTML = conflictBarHtml() + (ui.q ? renderSearch()
+    const vista = () => ui.q ? renderSearch()
       : ui.tab === 'prossimi' ? renderProssimi()
       : ui.tab === 'sveglie' ? renderSveglie()
       : ui.tab === 'progetti' ? renderProgetti()
@@ -1564,8 +1638,16 @@
       : ui.tab === 'filtri' ? renderFiltri()
       : ui.tab === 'filtro' ? renderFiltro()
       : ui.tab === 'progetto' ? boardBarHtml() + renderProgetto()
-      : renderOggi()) + syncHtml();
+      : renderOggi();
+    tops = new Set(); nested = new Set(); skipNest = new Set();
+    let corpo = vista();
+    skipNest = new Set([...nested].filter((id) => tops.has(id)));
+    if (skipNest.size) corpo = vista();
+    main.innerHTML = conflictBarHtml() + corpo + syncHtml();
     main.scrollTop = scroll;
+    if (refocusTwisty) { $(`#main [data-twisty="${refocusTwisty}"]`)?.focus(); refocusTwisty = null; }
+    if (refocusOpen) { $(`#main [data-open="${refocusOpen}"]`)?.focus(); refocusOpen = null; }
+    if (refocusSec) { $(`#main [data-sectw="${refocusSec}"]`)?.focus(); refocusSec = null; }
     paintTabs();
     paintNavCur();
     const d = today(), t0 = M.today();
@@ -1573,8 +1655,8 @@
     const setN = (id, v) => { const el = $('#' + id); if (el) el.textContent = v(); };
     setN('nOggi', () => d.late.length + d.todayAll.length);
     setN('nProssimi', () => open().filter((t) => t.due_date && t.due_date > t0).length);
-    setN('nProgetti', () => S.projects().length);
-    setN('nInArrivo', () => open().filter((t) => inProject(t, 'none') && !isSub(t)).length);
+    setN('nProgetti', () => projTree().length);
+    setN('nInArrivo', () => open().filter((t) => inProject(t, inboxKey()) && !isSub(t)).length);
     setN('nSveglie', () => { const na = nextAlarmOverall(); return na ? na.a.time : '–'; });
     const p = ui.tab === 'progetto' ? currentProject() : null;
     // Nell'Aggiunta rapida un segnaposto breve, senza testo d'aiuto (#96).
@@ -1601,10 +1683,10 @@
     return 'Notification' in window && Notification.permission === 'default';
   }
 
+  // Ogni progetto ricorda la sua vista (anche sugli altri dispositivi).
   function setProjView(v) {
     ui.projView = v;
     save('raptor.projView', v);
-    // Ogni progetto ricorda la sua vista (anche sugli altri dispositivi).
     if (ui.tab === 'progetto' && S.project(ui.project) && S.prefs().views[ui.project] !== v) S.setPrefs((pf) => { pf.views[ui.project] = v; });
     render();
   }
@@ -1636,7 +1718,8 @@
     const before = S.task(id);
     buzz(8);
     if (before && before.status !== 'done') roar();
-    const kids = S.children(id).map((k) => ({ id: k.id, status: k.status }));
+    // Annulla rimette com'erano discendenti (chiusi o riaperti con lui) e antenati (riaperti).
+    const kids = [...S.descendants(id), ...S.ancestors(id)].map((k) => ({ id: k.id, status: k.status }));
     const r = S.toggleDone(id);
     maybeUndo(r, kids, before && before.status);
   }
@@ -1647,7 +1730,7 @@
     // Selezione multipla: con task selezionati (o Ctrl/⌘) un tocco seleziona.
     const pk = e.target.closest('#main [data-open], #main [data-toggle]');
     if (pk && (sel.size || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
-    const t = e.target.closest('[data-pmore],[data-ptw],[data-pfav],[data-psubs],[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-date],[data-new-col],[data-coledit]');
+    const t = e.target.closest('[data-pmore],[data-ptw],[data-pfav],[data-psubs],[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-twisty],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-date],[data-new-col],[data-coledit],[data-sectw],[data-secmenu],[data-secadd]');
     if (!t || t.closest('dialog') || t.closest('#intro') || t.closest('.ctx')) return;
     if (t.dataset.pmore) { e.preventDefault(); return projectMenuFrom(t, t.dataset.pmore, e); }
     if (t.dataset.ptw) { e.preventDefault(); togglePref('closed', t.dataset.ptw); return; }
@@ -1657,6 +1740,7 @@
     if (t.dataset.newEv) return openEvent(null, { start_date: t.dataset.newEv, end_date: t.dataset.newEv });
     if (t.dataset.openAlarm) return openAlarm(S.alarm(t.dataset.openAlarm), {}, t.dataset.alDay);
     if (t.dataset.quick) { const [k, id] = t.dataset.quick.split(':'); return quickDate(id, k); }
+    if (t.dataset.twisty) { refocusTwisty = t.dataset.twisty; return S.setCollapsed(refocusTwisty, !S.isCollapsed(refocusTwisty)); }
     if (t.dataset.toggle) return toggle(t.dataset.toggle);
     if (t.dataset.open) return openTask(S.task(t.dataset.open));
     // Nell'app un pulsante della barra, tranne Cerca, chiude la ricerca anche senza testo.
@@ -1680,11 +1764,19 @@
     if (t.dataset.cal) { ui.cal = t.dataset.cal; save('raptor.cal', ui.cal); if (ui.cal === 'week' && ui.sel && (ui.sel <= M.today() || ui.sel > M.addDays(M.today(), 7))) ui.sel = null; return render(); }
     if (t.dataset.projview) return setProjView(t.dataset.projview);
     if (t.dataset.newCol) {
-      const c = B.cols(S.project(ui.project)).find((x) => x.id === t.dataset.newCol);
+      const c = t.dataset.newCol === NO_SEC ? null : S.section(t.dataset.newCol);
       const lane = Number(t.dataset.newLane);
-      return openTask(null, { status: c ? c.status : 'todo', col: t.dataset.newCol, assignees: lane ? [lane] : [] });
+      return openTask(null, { status: (c && c.config.rules.status !== 'done' && c.config.rules.status) || 'todo', section: c ? c.id : null, assignees: lane ? [lane] : [] });
     }
     if (t.dataset.coledit) return openColEdit(ui.project, t.dataset.coledit);
+    // Sezioni nell'Elenco (B4): comprimere è personale e vale anche in sola lettura.
+    if (t.dataset.sectw) { refocusSec = t.dataset.sectw; return S.setSectionCollapsed(refocusSec, !S.sectionCollapsed(refocusSec)); }
+    if (t.dataset.secmenu) return sectionMenu(ui.project, t.dataset.secmenu);
+    if (t.dataset.secadd) {
+      const sec = t.dataset.secadd === NO_SEC ? null : t.dataset.secadd;
+      if (appNav()) return apriAggiunta({ ...composeDefaults(), ...(sec ? { section_id: sec } : {}) });
+      return openTask(null, { ...composeDefaults(), section: sec });
+    }
     if (t.dataset.newDate) return openTask(null, { due_date: t.dataset.newDate });
     const a = t.dataset.act;
     if (a === 'toggleDone') { ui.showDone = !ui.showDone; render(); }
@@ -1697,26 +1789,30 @@
     if (a === 'gDay' || a === 'gWeek') { ui.gZoom = a === 'gWeek' ? 'week' : 'day'; save('raptor.gZoom', ui.gZoom); render(); }
     if (a === 'gDone') { ui.gDone = !ui.gDone; render(); }
     if (a === 'back') go(parentTab());
-    if (a === 'newProject') openProjectForm(null);
-    if (a === 'newSub') openProjectForm(null, { parent: ui.project });
-    if (a === 'archive') openArchive();
-    if (a === 'trash') openTrash();
-    if (a === 'reorder') { ui.reorder = !ui.reorder; render(); }
-    if (a === 'inbox') go('progetto', { project: 'none' });
+    if (a === 'inbox') go('progetto', { project: inboxKey() });
     if (a === 'navFilters') go('filtri');
     if (a === 'filtro') go('filtro', { filter: t.dataset.k });
     if (a === 'activity') openActivity();
     if (a === 'workloadAll') openWorkload();
     if (a === 'guide') openGuide();
     if (a === 'tips') openTips();
-    if (a === 'projects') go('progetti');
+    if (a === 'newProject') openProjectForm(null);
+    if (a === 'newSub') openProjectForm(null, { parent: ui.project });
+    if (a === 'archive') openArchive();
+    if (a === 'trash') openTrash();
+    if (a === 'reorder') { ui.reorder = !ui.reorder; render(); }
     if (a === 'cmd') openCmd();
     if (a === 'listMenu') {
-      // In un progetto vero c'è anche il suo menu (preferito, condividi, archivia…).
-      const proj = ui.tab === 'progetto' && ui.project !== 'none' && S.project(ui.project);
-      pickSheet('Altre azioni', [...(proj ? [{ label: 'Progetto: preferito, persone, archivia…', run: () => openProjectSheet(proj.id) }] : []), { label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore }]);
+      const pid = ui.tab === 'progetto' && S.project(ui.project) ? ui.project : null;
+      // In Oggi e Prossimi l'Ordinamento sta qui; nel progetto sta in «Vista».
+      const k = pid ? null : viewKey();
+      pickSheet('Altre azioni', [...(k ? [sortItem(k)] : []), { label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore },
+        ...(projectItems(pid) ? [{ label: 'Menu del progetto', run: () => openProjectSheet(pid) }] : []),
+        ...(pid && !readOnly(pid) ? [{ label: 'Aggiungi sezione', run: () => addColumn(pid) }] : []),
+        ...(pid && S.archivedSections(pid).length ? [{ label: 'Sezioni archiviate', sub: String(S.archivedSections(pid).length), run: () => openArchivedSections(pid) }] : [])]);
     }
-    if (a === 'viewMenu') pickSheet('Vista', PROJ_VIEWS.map(([v, l]) => ({ label: l, sub: ui.projView === v ? 'In uso' : '', run: () => setProjView(v) })));
+    if (a === 'viewMenu') pickSheet('Vista', [...PROJ_VIEWS.map(([v, l]) => ({ label: l, sub: ui.projView === v ? 'In uso' : '', run: () => setProjView(v) })), ...(viewKey() ? [sortItem(viewKey())] : [])]);
+    if (a === 'sortMenu' && viewKey()) sortSheet(viewKey());
     if (a === 'settings') openSettings();
     if (a === 'search') $('#btnSearch').click();
     if (a === 'conflicts') openConflicts();
@@ -1730,7 +1826,8 @@
       ui.pane = { y: d.getFullYear(), m: d.getMonth() };
       renderPane();
     }
-    if (a === 'colNew') addColumn(ui.project);
+    if (a === 'colNew' || a === 'secNew') addColumn(ui.project);
+    if (a === 'secArchived') openArchivedSections(ui.project);
     if (a === 'compose') newItem();
     if (a === 'intro') playIntro();
     if (a === 'stats') openStats();
@@ -1767,7 +1864,13 @@
   // Si scrive lì: sopra compaiono i pezzi capiti (tocca per lasciarli nel
   // titolo), Invio aggiunge. Il pulsante dei dettagli apre il pannello.
   let qKeep = [];
-  const qParse = () => P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me(), labels: allLabels() });
+  // «/sezione»: del progetto scritto con #, o di quello da cui si aggiunge (o l'In arrivo); non per i sottotask.
+  const qContesto = () => (qa.open ? qaScelte : composeDefaults());
+  const qParse = () => {
+    const d = qContesto(), sec = qa.open ? qaScelte.secMenu : null;
+    return P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me(), labels: allLabels(),
+      sections: d.parent_id ? [] : S.allSections(), project_id: d.project_id || S.inbox()?.id || null, createSections: sec?.nuovo ? [sec.nuovo] : [] });
+  };
   function paintQuick() {
     const text = $('#quick').value;
     const box = $('#qParsed');
@@ -1780,11 +1883,28 @@
     box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
       `<span class="ptitle">${esc(r.title)}</span>`;
   }
+  // Il punto dove è stato lasciato il + (d.place, F1) vale ancora per il task
+  // scritto (f: giorno, padre, progetto e sezione finali)? Data, #progetto o padre
+  // scritti nel testo possono portarlo altrove: allora entra con la regola.
+  function placeValid(d, f) {
+    const k = d.place?.key;
+    // Server che non conosce l'ordine manuale, o nessun punto: niente.
+    if (!k || !S.manualSupported()) return false;
+    // Oggi: solo se il task resta per oggi.
+    if (k === 'today') return f.due_date === M.today();
+    // Prossimi: solo se resta nel giorno dove è stato lasciato.
+    if (k === 'upcoming') return f.due_date === d.due_date;
+    // Sottotask: solo se resta figlio di quel padre.
+    if (k.startsWith('task:')) return k === 'task:' + (f.parent_id || '');
+    // Progetto: radice dello stesso progetto e della stessa sezione.
+    if (k.startsWith('project:')) return !f.parent_id && k === projKey(f.project_id) && (f.section_id || null) === (d.section_id || null);
+    return true;
+  }
   function quickSave() {
     const text = $('#quick').value.trim();
     if (!text) return qa.open ? $('#quick').focus() : openTask(null, composeDefaults());
     if (quickOther(text)) return;
-    const r = qParse();
+    let r = qParse();
     if (!r.title) { paintQuick(); return $('#quick').focus(); }
     // Nell'Aggiunta rapida valgono anche le scelte dei chip e il padre del + trascinato.
     const d = qa.open ? qaScelte : composeDefaults();
@@ -1800,6 +1920,19 @@
       project_id = r.project_id || d.project_id || null;
       if (!r.project_id && r.project_name) project_id = createProjectPath(r);
     }
+    // Sezione: quella scritta con «/» (o scelta dal menu), solo se è del progetto del task; «+ Aggiungi sezione» la crea qui.
+    // Senza «/» vale la sezione da cui si aggiunge («+ Aggiungi task» o il + lasciato in una sezione).
+    let section_id = null, senzaPosto = false;
+    if (!par && project_id) {
+      const ms = qa.open ? qaMenuSezione(r) : null;
+      if (ms?.nuovo && r.section_missing) {
+        const x = S.saveSection({ project_id, name: ms.nuovo, config: {} });
+        // Sezione che non si può creare (20 già attive): «/nome» resta nel titolo.
+        if (x) section_id = x.id; else { senzaPosto = true; qaScelte.secMenu = null; r = qParse(); }
+      } else if (ms?.id && S.section(ms.id)) section_id = ms.id;
+      else section_id = r.section_id || (r.tokens.some((t) => t.kind === 'section') ? null : d.section_id) || null;
+      if (section_id && S.section(section_id)?.project_id !== project_id) section_id = null;
+    }
     const g = qa.open ? qaGiorno(r, d) : { due: r.due_date || d.due_date || null, ora: r.due_time };
     let due = g.due;
     const remind = r.remind !== 'none' ? r.remind : d.remind || 'none';
@@ -1809,15 +1942,25 @@
     const ps = people(project_id).map((x) => x.id);
     const assignees = (r.assignees || []).filter((id) => ps.includes(id));
     if (r.assignees?.length > assignees.length) setTimeout(() => toast(project_id ? 'Si assegna solo a chi è nel progetto' : 'Per assegnare scegli un progetto condiviso (#progetto)'), 2600);
-    const saved = S.saveTask({ title: r.title, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: d.deadline || null, status: d.status || 'todo',
-      repeat: r.repeat, priority: r.priority || d.priority || 0, remind, remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null, assignees, labels: r.labels || [] });
-    // Dopo l'invio l'Aggiunta rapida resta aperta e vuota, con le scelte dell'apertura.
+    // Dal + lasciato sulla linea del livello: subito dopo il fratello sopra (d.after).
+    // Con l'ordine manuale (F1) il task nasce nel punto della lista dove è stato lasciato il + (d.place): S.placeNew.
+    const pl = placeValid(d, { due_date: due, parent_id: par ? par.id : null, project_id, section_id }) ? d.place : null;
+    const pos = !pl && 'after' in d ? M.positionAfter(par ? par.id : null, d.after, S.tasks(), { projectId: project_id }) : null;
+    const fields = { title: r.title, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: d.deadline || null, status: d.status || 'todo',
+      repeat: r.repeat, priority: r.priority || d.priority || 0, remind, remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null, assignees, labels: r.labels || [],
+      ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
+    const saved = pl ? S.placeNew(pl.key, pl.ids, pl.index, fields) : S.saveTask(fields);
+    // Dopo l'invio l'Aggiunta rapida resta aperta e vuota, con le scelte dell'apertura;
+    // dalla linea, il task seguente va dopo quello appena aggiunto.
+    if (qa.open && 'after' in qaInizio) qaInizio.after = saved.id;
+    if (qa.open && pl && qaInizio.place) qaInizio.place = { ...pl, ids: [...pl.ids.slice(0, pl.index), saved.id, ...pl.ids.slice(pl.index)], index: pl.index + 1 };
     if (qa.open) qaScelte = { ...qaInizio };
     $('#quick').value = ''; qKeep = []; paintQuick();
     const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`;
     if (qa.open) { $('#quick').focus(); toast(msg, 'Mostra', () => qaMostra(saved.id)); }
     else toast(msg, 'Apri', () => openTask(S.task(saved.id)));
     // Con l'Aggiunta rapida ancora aperta, «Apri» la chiude prima, come «Mostra».
+    if (senzaPosto) setTimeout(() => toast(`Al massimo ${M.SECTION_MAX} sezioni per progetto`), 2600);
     if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => (qa.open ? qaMostra(saved.id) : openTask(S.task(saved.id)))), 2600);
     return saved;
   }
@@ -1915,11 +2058,24 @@
     const m = qaScelte.progMenu;
     return m && r?.tokens.some((t) => t.kind === 'project' && t.text === m.tok) ? m : null;
   }
-  // # (progetti) o * (etichette) appena prima del cursore: il menu sopra il campo.
+  // Sezione scelta dal menu / (esistente o da creare): vale finché la sua parola resta nel testo.
+  function qaMenuSezione(r) {
+    const m = qaScelte.secMenu;
+    return m && r?.tokens.some((t) => t.kind === 'section' && t.text === m.tok) ? m : null;
+  }
+  // Il progetto di destinazione per il menu /: scelto col menu #, scritto con #, o quello di contesto (o l'In arrivo).
+  function qaProgettoSezioni() {
+    const r = qParse(), mp = qaMenuProgetto(r);
+    if (mp) return mp.id || null;
+    if (r.project_id) return r.project_id;
+    if (r.project_name) return null;
+    return qaScelte.project_id || S.inbox()?.id || null;
+  }
+  // # (progetti), * (etichette) o / (sezioni) appena prima del cursore: il menu sopra il campo.
   function qaParola() {
     const q = $('#quick');
     const prima = q.value.slice(0, q.selectionStart ?? q.value.length);
-    const m = /(?:^|\s)([#*])([^\s#*]*)$/.exec(prima);
+    const m = /(?:^|\s)([#*/])([^\s#*/]*)$/.exec(prima);
     return m ? { segno: m[1], cerca: m[2], da: prima.length - m[2].length - 1, a: prima.length } : null;
   }
   function paintQaMenu() {
@@ -1927,6 +2083,7 @@
     box.innerHTML = '';
     box.hidden = !w;
     if (!w) return;
+    if (w.segno === '/') return paintQaSezioni(box, w);
     const progetti = w.segno === '#';
     const k = fold(w.cerca).replace(/\s+/g, '');
     const nomi = progetti ? S.projects().map((p) => ({ nome: p.name, colore: p.color, id: p.id })) : allLabels().map((l) => ({ nome: l, colore: labelColor(l) }));
@@ -1935,6 +2092,21 @@
     box.setAttribute('aria-label', progetti ? 'Progetti' : 'Etichette');
     box.innerHTML = trovati.map((x) => `<button type="button" data-qa-nome="${esc(x.nome)}"${x.id ? ` data-qa-id="${esc(x.id)}"` : ''}><i class="pdot" style="background:${esc(x.colore)}"></i>${esc(x.nome)}</button>`).join('')
       + (w.cerca && !nomi.some((x) => fold(x.nome) === fold(w.cerca)) ? `<button type="button" data-qa-nome="${esc(w.cerca)}" data-qa-nuovo>${ic('plus')}Aggiungi ${progetti ? 'progetto' : 'etichetta'} «${esc(w.cerca)}»</button>` : '');
+    box.hidden = !box.innerHTML;
+  }
+  // Menu /: le sezioni attive del progetto di destinazione filtrate, e «+ Aggiungi sezione» se ce n'è posto.
+  // Senza un progetto con sezioni (o su un sottotask) il menu non c'è: «/…» resta testo.
+  function paintQaSezioni(box, w) {
+    const d = qaScelte, pid = d.parent_id ? null : qaProgettoSezioni();
+    const nuovoProg = !d.parent_id && !pid && qParse().project_name;
+    if (!pid && !nuovoProg) { box.hidden = true; return; }
+    const k = fold(w.cerca).replace(/[\s_]+/g, '');
+    const nomi = pid ? S.sections(pid) : [];
+    const trovati = nomi.filter((x) => fold(x.name).replace(/\s+/g, '').includes(k)).slice(0, 6);
+    const posto = !pid || M.canAddSection(S.allSections(), pid);
+    box.setAttribute('aria-label', 'Sezioni');
+    box.innerHTML = trovati.map((x) => `<button type="button" data-qa-nome="${esc(x.name)}" data-qa-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')
+      + (w.cerca && posto && !nomi.some((x) => fold(x.name) === fold(w.cerca.replace(/_/g, ' '))) ? `<button type="button" data-qa-nome="${esc(w.cerca.replace(/_/g, ' '))}" data-qa-nuovo>${ic('plus')}Aggiungi sezione «${esc(w.cerca.replace(/_/g, ' '))}»</button>` : '');
     box.hidden = !box.innerHTML;
   }
   // Scelta dal menu: la parola diventa #Nome (o *nome) come la legge il parser,
@@ -1946,6 +2118,7 @@
     const q = $('#quick'), nome = b.dataset.qaNome;
     const ins = w.segno + nome.trim().replace(/\s+/g, '_').replace(w.segno === '#' ? /[^\p{L}\p{N}_\-.]/gu : /[^\p{L}\p{N}_\-]/gu, '') + ' ';
     if (w.segno === '#') qaScelte.progMenu = b.dataset.qaId ? { tok: ins.trim(), id: b.dataset.qaId } : { tok: ins.trim(), nuovo: nome.replace(/_+/g, ' ').trim() };
+    if (w.segno === '/') qaScelte.secMenu = b.dataset.qaId ? { tok: ins.trim(), id: b.dataset.qaId } : { tok: ins.trim(), nuovo: nome.replace(/_+/g, ' ').trim() };
     const dopo = q.value.slice(w.a).replace(/^\S*\s*/, '');
     q.value = q.value.slice(0, w.da) + ins + dopo;
     q.focus();
@@ -2058,10 +2231,11 @@
   // Pressione lunga sul + (solo nell'app sotto i 1280px, non in Sveglie): il +
   // si trascina. Lasciato su un giorno della striscia di Prossimi il task nuovo
   // prende quella data; su un task ne diventa sottotask (M.padreDelPiu: non su
-  // un sottotask); altrove è come un tocco. Il clic che segue il rilascio non
+  // un task a L4); in progetto e In arrivo segue invece la linea del livello e
+  // il task nasce lì, fino a L4 (A3, #119); altrove è come un tocco. Il clic che segue il rilascio non
   // riapre il foglio.
   const fab = $('.fab');
-  const piu = { timer: null, on: false, x: 0, y: 0, su: null, ingoia: false };
+  const piu = { timer: null, on: false, x: 0, y: 0, su: null, ingoia: false, line: null, spot: null };
   function piuSotto(x, y) {
     fab.style.visibility = 'hidden';
     const el = document.elementFromPoint(x, y);
@@ -2070,7 +2244,7 @@
   }
   fab.addEventListener('pointerdown', (e) => {
     if (!appNav() || ui.tab === 'sveglie' || e.button > 0) return;
-    Object.assign(piu, { x: e.clientX, y: e.clientY, on: false, su: null });
+    Object.assign(piu, { x: e.clientX, y: e.clientY, on: false, su: null, line: null, spot: null });
     fab.setPointerCapture(e.pointerId);
     clearTimeout(piu.timer);
     piu.timer = setTimeout(() => { piu.on = true; fab.classList.add('trascina'); buzz(15); }, 350);
@@ -2078,7 +2252,31 @@
   fab.addEventListener('pointermove', (e) => {
     if (!piu.on) { if (Math.hypot(e.clientX - piu.x, e.clientY - piu.y) > 10) clearTimeout(piu.timer); return; }
     fab.style.transform = `translate(${(e.clientX - piu.x) / zoom()}px, ${(e.clientY - piu.y) / zoom()}px)`;
-    const t = piuSotto(e.clientX, e.clientY);
+    // In progetto e In arrivo il + porta la linea del livello (A3, #119): il
+    // livello cresce verso destra, una fascia ogni 48px dal bordo della sezione.
+    if (levelOn()) {
+      fab.style.visibility = 'hidden';
+      const box = document.elementFromPoint(e.clientX, e.clientY)?.closest('#main .rows');
+      fab.style.visibility = '';
+      if (box && box !== piu.line?.box) piu.line = { box, items: lineRows(box, null), id: null, tasks: S.tasks() };
+      const prev = piu.spot;
+      piu.spot = piu.line ? lineAt(piu.line, e.clientY, Math.floor((e.clientX - piu.line.box.getBoundingClientRect().left) / (48 * zoom()))) : null;
+      if (!piu.spot) lineEl.hidden = true;
+      else if (!prev || prev.lvl !== piu.spot.lvl || prev.above !== piu.spot.above) buzz(5);
+    }
+    let t = levelOn() ? null : piuSotto(e.clientX, e.clientY);
+    // Oggi e Prossimi (F1): fra due righe di un giorno il + porta la linea e il task
+    // nasce lì, con quel giorno; al centro di una riga resta il sottotask.
+    piu.dspot = null;
+    if (!levelOn() && (ui.tab === 'oggi' || ui.tab === 'prossimi') && S.manualSupported()) {
+      fab.style.visibility = 'hidden';
+      const box = dayBox(document.elementFromPoint(e.clientX, e.clientY));
+      fab.style.visibility = '';
+      const r = t && t.parentElement === box ? t.getBoundingClientRect() : null;
+      const mid = r && e.clientY > r.top + r.height * 0.3 && e.clientY < r.bottom - r.height * 0.3;
+      if (box && !mid) { piu.dspot = rowSpot(box, e.clientY, null); t = null; }
+      else lineEl.hidden = true;
+    }
     if (t !== piu.su) { piu.su?.classList.remove('piuSu'); t?.classList.add('piuSu'); piu.su = t; if (t) buzz(5); }
     const main = $('#main'), m = main.getBoundingClientRect();
     if (e.clientY > m.bottom - 50) main.scrollTop += 12;
@@ -2089,14 +2287,31 @@
     if (!piu.on) return;
     const t = piu.su;
     const def = composeDefaults();
-    if (t?.dataset.day) def.due_date = t.dataset.day;
+    if (piu.spot) {
+      // Sulla linea: il task nuovo nasce al livello indicato, subito dopo il fratello sopra;
+      // a livello 0 nella sezione della linea (B4).
+      const s = M.lineSpot(piu.spot.above, piu.spot.lvl, S.tasks());
+      def.parent_id = s.parent_id;
+      def.after = s.after;
+      const sec = piu.line?.box.dataset.sec;
+      if (!s.parent_id && sec && sec !== NO_SEC) def.section_id = sec;
+      // Ordine manuale (F1): il task nasce in quel punto della lista, e la vista passa a Manuale.
+      if (piu.line?.box && !readOnly(currentProject()?.id)) {
+        const g = rowGroup(s.parent_id, piu.line.box);
+        if (g) def.place = { key: g.key, ids: g.ids, index: s.after ? (g.ids.indexOf(s.after) + 1 || g.ids.length) : 0 };
+      }
+    } else if (piu.dspot) {
+      def.due_date = piu.dspot.day;
+      def.place = { key: piu.dspot.key, ids: piu.dspot.ids, index: piu.dspot.index };
+    } else if (t?.dataset.day) def.due_date = t.dataset.day;
     else if (t) {
       const tk = S.task($('[data-open]', t)?.dataset.open);
-      const id = M.padreDelPiu(tk, S.parent(tk));
+      const id = M.padreDelPiu(tk, S.task);
       if (id) { def.parent_id = id; delete def.due_date; }
     }
     t?.classList.remove('piuSu');
-    Object.assign(piu, { on: false, su: null, ingoia: true });
+    lineEl.hidden = true;
+    Object.assign(piu, { on: false, su: null, ingoia: true, line: null, spot: null, dspot: null });
     setTimeout(() => { piu.ingoia = false; }, 400);
     fab.classList.remove('trascina');
     fab.style.transform = '';
@@ -2138,7 +2353,9 @@
     const h = new Date().getHours();
     const who = (ui.user?.displayName || S.server?.()?.user || '').split(/\s+/)[0];
     const hello = (h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera') + (who ? ', ' + who : '');
-    const line = n ? `${n} task per oggi${d.next ? ' · il prossimo alle ' + d.next.due_time : ''}` : 'Oggi niente in programma';
+    // Il prossimo con un'ora anche in Manuale, dove la card «Adesso» non c'è.
+    const nx = d.todayAll.filter((t) => t.due_time).sort(byDue)[0];
+    const line = n ? `${n} task per oggi${nx ? ' · il prossimo alle ' + nx.due_time : ''}` : 'Oggi niente in programma';
     return `<span class="kicker"><i class="amber"></i>Raptor</span><b>${esc(hello)}</b><span>${esc(line)}</span>`;
   }
   function playIntro() {
@@ -2176,11 +2393,64 @@
   });
   const introOn = () => localStorage.getItem('raptor.intro') !== 'off' && document.documentElement.dataset.theme !== 'eink' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // ── Rientro e uscita dei sottotask (A3, #119) ──────────────
+  // Le regole (chi sta sotto chi, dove va chi esce, limite contando il ramo)
+  // sono in model.js; qui si salva con Annulla. L'ordine della vista non cambia.
+  const titolo = (t) => t.title || 'Senza titolo';
+  function moveLevel(p, msg) {
+    const t = p && S.task(p.id);
+    if (!t) return false;
+    const prev = { id: t.id, parent_id: t.parent_id ?? null, position: t.position };
+    S.saveTask(p);
+    buzz(10);
+    toast(msg, 'Annulla', () => S.saveTask(prev));
+    return true;
+  }
+  function outdent(id) {
+    const t = S.task(id), par = t && S.parent(t);
+    if (!par || readOnly(t.project_id)) return false;
+    return moveLevel(M.outdentPatch(id, S.tasks()), `Fuori da «${titolo(par)}»: ${titolo(t)}`);
+  }
+  function nestUnder(id, parentId) {
+    const t = S.task(id), par = S.task(parentId);
+    if (!t || !par || readOnly(t.project_id)) return false;
+    return moveLevel(M.nestPatch(id, parentId, S.tasks()), `Sotto «${titolo(par)}»: ${titolo(t)}`);
+  }
+  // Voci del menu del task, in ogni vista. before() prepara (il Foglio salva e si chiude).
+  function levelMenuItems(t, before = () => {}) {
+    const x = t && S.task(t.id);
+    if (!x || readOnly(x.project_id)) return [];
+    const out = [];
+    if (M.nestTargets(x.id, S.tasks()).length) out.push({ label: 'Sposta sotto un task…', icon: 'subs', run: () => { before(); nestPicker(x.id); } });
+    if (S.parent(x)) out.push({ label: 'Porta su di un livello', icon: 'left', run: () => { before(); outdent(x.id); } });
+    return out;
+  }
+  // Rientro e uscita col trascinamento e da tastiera: solo in progetto e In arrivo, nell'elenco.
+  const levelOn = () => ui.tab === 'progetto' && ui.projView === 'list' && !ui.q;
+  // Ctrl+] (dir 1): sotto il task sopra, cioè la riga precedente allo stesso
+  // livello (il ramo aperto di quella si salta). Ctrl+[ (dir -1): esce.
+  function levelKey(id, dir) {
+    refocusOpen = id;
+    if (dir < 0) { if (!outdent(id)) refocusOpen = null; return; }
+    let r = $(`#main [data-open="${id}"]`)?.closest('.row')?.previousElementSibling;
+    while (r && !r.classList.contains('row')) r = r.previousElementSibling;
+    const above = r && $('[data-open]', r)?.dataset.open;
+    if (above && nestUnder(id, above)) return;
+    refocusOpen = null;
+    if (above && !readOnly(S.task(id)?.project_id)) toast(`Al massimo ${M.MAX_LEVEL} livelli di sottotask`);
+  }
+  // Solo i padri dello stesso progetto sotto cui il task e il suo ramo restano entro L4.
+  function nestPicker(id) {
+    pickSheet('Sposta sotto un task', M.nestTargets(id, S.tasks()).map(({ t: p }) => ({
+      label: titolo(p), sub: S.ancestors(p.id).reverse().map(titolo).join(' › '), run: () => nestUnder(id, p.id) })));
+  }
+
   // ── Trascinamento (Kanban → stato, calendario → giorno) ─────
   // Con il mouse parte dopo pochi pixel; col dito dopo una pressione lunga,
   // così lo scorrimento della pagina resta normale.
   const drag = { el: null, id: null, ghost: null, active: false, timer: null, x: 0, y: 0, over: null, justDropped: false };
   const gd = { el: null, on: false };   // trascinamento sul Gantt
+  const sd = { el: null, id: null, on: false, timer: null, x: 0, y: 0, pointerType: '', at: null };   // sezioni nell'Elenco
   document.addEventListener('pointerdown', (e) => {
     const el = e.target.closest('[data-drag]');
     if (!el || e.button > 0) return;
@@ -2206,10 +2476,11 @@
       const id = drag.id;
       // Pressione lunga senza spostarsi: seleziona il task.
       const still = drag.pointerType !== 'mouse' && drag.moved < 16;
+      const L = drag.line, spot = L && L.spot, D = drag.dl, K = drag.kb;
       endDrag();
       drag.justDropped = true;
       setTimeout(() => { drag.justDropped = false; }, 80);
-      if (target) { buzz(12); dropOn(id, target.dataset.drop); } else if (still) pick(id, true);
+      if (target) { buzz(12); dropOn(id, target.dataset.drop, K); } else if (spot && !still) lineDrop(id, spot, L); else if (D && D.spot && !still) dayDrop(id, D); else if (still) pick(id, true);
     } else cancelDrag();
   });
   document.addEventListener('pointercancel', () => { if (drag.el) { drag.active ? endDrag() : cancelDrag(); } });
@@ -2227,6 +2498,19 @@
     document.body.appendChild(g);
     drag.ghost = g;
     drag.el.classList.add('dragging');
+    // In progetto e In arrivo, nell'elenco, la riga porta la linea del livello (A3, #119).
+    const row = levelOn() && drag.el.closest('#main .rows .row'), t = S.task(drag.id);
+    drag.line = row && t && t.status !== 'done' && !readOnly(t.project_id) ? lineStart(row, t, x) : null;
+    // Oggi e Prossimi (F1): una riga di primo livello si riordina nel suo giorno o va in un altro.
+    const r0 = drag.el.closest('#main .row'), b0 = r0?.parentElement;
+    drag.dl = (ui.tab === 'oggi' || ui.tab === 'prossimi') && !ui.q && t && t.status !== 'done' && b0?.classList.contains('rows') && S.manualSupported()
+      ? { from: b0.dataset.order ? { key: b0.dataset.order, ...boxIds(b0) } : null, spot: null } : null;
+    if (drag.dl?.from) drag.dl.from.index = drag.dl.from.ids.indexOf(t.id);
+    // Kanban (F1): la colonna di partenza, per Annulla; la linea dice dove entra fra le card.
+    // Nelle corsie no: ogni corsia mostra solo una parte della sezione, e lì si cambia persona.
+    const col0 = ui.tab === 'progetto' && ui.projView === 'kanban' && !ui.q && t && t.status !== 'done' && !readOnly(t.project_id) && S.manualSupported() ? drag.el.closest('#main section.col[data-drop]') : null;
+    drag.kb = col0 && M.isViewKey(projKey(ui.project)) ? { from: { key: projKey(ui.project), ...cardIds(col0, null) }, spot: null } : null;
+    if (drag.kb) drag.kb.from.index = drag.kb.from.ids.indexOf(t.id);
     buzz(15);
     moveDrag(x, y);
   }
@@ -2234,8 +2518,29 @@
     drag.ghost.style.left = x / zoom() - 20 + 'px';
     drag.ghost.style.top = y / zoom() - 20 + 'px';
     drag.moved = Math.max(drag.moved || 0, Math.hypot(x - drag.x, y - drag.y));
-    const under = document.elementFromPoint(x, y)?.closest('[data-drop]') || null;
+    let under = document.elementFromPoint(x, y)?.closest('[data-drop]') || null;
+    // Nell'Elenco la sezione del task non è un bersaglio: lì vale la linea del livello.
+    // Con l'ordine manuale (F1) la linea passa anche nelle altre sezioni aperte (e torna in
+    // quella di partenza): il task entra in quel punto. Una sezione compressa resta un bersaglio.
+    const altra = drag.line && under && under.classList.contains('psec') && S.manualSupported() ? $(':scope > .rows', under) : null;
+    if (altra) {
+      if (altra !== drag.line.box) Object.assign(drag.line, { box: altra, items: lineRows(altra, drag.line.row) });
+      under = null;
+    }
+    if (under && under.classList.contains('psec') && under.contains(drag.el)) under = null;
     if (under !== drag.over) { drag.over?.classList.remove('over'); under?.classList.add('over'); drag.over = under; if (under) buzz(5); }
+    // Sopra un altro bersaglio (un progetto nella colonna) vince quello.
+    if (drag.line) {
+      const L = drag.line, prev = L.spot;
+      L.spot = under ? null : lineAt(L, y, L.lvl0 + Math.round((x - L.x0) / (32 * zoom())));
+      if (!L.spot) lineEl.hidden = true;
+      else if (prev && (prev.lvl !== L.spot.lvl || prev.above !== L.spot.above)) buzz(5);
+    }
+    // Kanban (F1): sopra una colonna la linea dice fra quali card entra.
+    if (drag.kb) drag.kb.spot = under && under.classList.contains('col') ? cardSpot(under, y, drag.id) : null;
+    // Oggi e Prossimi (F1): fra le righe di un giorno; sopra un altro bersaglio (un giorno del calendario) vince quello.
+    if (drag.dl) { const box = under ? null : dayBox(document.elementFromPoint(x, y)); drag.dl.spot = box ? rowSpot(box, y, drag.id) : null; }
+    if (!drag.line?.spot && !drag.kb?.spot && !drag.dl?.spot) lineEl.hidden = true;
     const main = $('#main');
     const r = main.getBoundingClientRect();
     if (y > r.bottom - 50) main.scrollTop += 12; else if (y < r.top + 40) main.scrollTop -= 12;
@@ -2244,16 +2549,285 @@
     drag.ghost?.remove();
     drag.el?.classList.remove('dragging');
     drag.over?.classList.remove('over');
-    Object.assign(drag, { el: null, ghost: null, active: false, over: null });
+    drag.line?.sub?.classList.remove('dragging');
+    lineEl.hidden = true;
+    Object.assign(drag, { el: null, ghost: null, active: false, over: null, line: null, dl: null, kb: null });
     if (renderLater) render();
   }
+  // ── Linea del livello (A3, #119) ──
+  // Trascinando una riga (o il +) in progetto e In arrivo, la linea sta fra due
+  // righe della sezione, rientrata al livello dove il task finirà; a destra
+  // rientra sotto la riga sopra, a sinistra esce. Si ferma dove model.js dice
+  // che non può stare (M.lineLevels, contando i figli del task trascinato).
+  const lineEl = document.createElement('div');
+  lineEl.className = 'levelLine';
+  lineEl.hidden = true;
+  lineEl.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(lineEl);
+  // Righe della sezione box in ordine di lista, senza la riga row e il suo ramo aperto.
+  function lineRows(box, row) {
+    const sub = row && row.nextElementSibling?.classList.contains('subtree') ? row.nextElementSibling : null;
+    return $$('.row', box).filter((r) => r !== row && !(sub && sub.contains(r)) && $('[data-open]', r))
+      .map((r) => ({ el: r, id: $('[data-open]', r).dataset.open }));
+  }
+  function lineStart(row, t, x) {
+    const box = row.closest('.rows');
+    const sub = row.nextElementSibling?.classList.contains('subtree') ? row.nextElementSibling : null;
+    sub?.classList.add('dragging');
+    return { box, row, sub, items: lineRows(box, row), id: t.id, tasks: S.tasks(), lvl0: M.level(t, S.task), x0: x, spot: null };
+  }
+  // st: { box, items, id, tasks }; want: il livello voluto. Disegna la linea e
+  // torna { above, lvl } (above: id della riga sopra o null), o null se lì non può stare.
+  function lineAt(st, y, want) {
+    const z = zoom(), b = st.box.getBoundingClientRect();
+    if (y < b.top - 24 || y > b.bottom + 24) return null;
+    let g = st.items.findIndex((it) => { const r = it.el.getBoundingClientRect(); return y < r.top + r.height / 2; });
+    if (g < 0) g = st.items.length;
+    const above = st.items[g - 1]?.id || null, below = st.items[g]?.id || null;
+    const range = M.lineLevels(st.id, above, below, st.tasks);
+    if (!range) return null;
+    const lvl = Math.max(range.min, Math.min(range.max, want));
+    const ra = st.items[g - 1]?.el.getBoundingClientRect(), rb = st.items[g]?.el.getBoundingClientRect();
+    const top = ra && rb ? (ra.bottom + rb.top) / 2 : ra ? ra.bottom + 3 : rb ? rb.top - 3 : b.top;
+    const ind = lvl * (desk() ? 16 : 12);
+    Object.assign(lineEl.style, { top: top / z - 1.5 + 'px', left: b.left / z + ind + 'px', width: Math.max(40, b.width / z - ind) + 'px' });
+    lineEl.hidden = false;
+    return { above, lvl };
+  }
+  // Rilascio sulla linea: padre (e sezione) da model.js; lasciato dov'era non cambia niente.
+  // Con l'ordine manuale (F1) il task va nel punto della linea fra quelli mostrati
+  // e la vista (progetto o sottotask di quel padre) passa a Manuale.
+  // Il task di un sottoprogetto, mostrato nella madre, lasciato in una sezione della madre passa a lei.
+  const intoSec = (t, c) => (c && c.project_id !== t.project_id ? { project_id: c.project_id } : {});
+  function lineDrop(id, spot, L) {
+    const t = S.task(id);
+    if (!t) return;
+    const was = S.parent(t)?.id || null;
+    const said = (parId, rest) => { const par = parId ? S.task(parId) : null;
+      return par && par.id !== was ? `Sotto «${titolo(par)}»: ${titolo(t)}` : !par && was ? `Fuori da «${titolo(S.task(was))}»: ${titolo(t)}` : rest; };
+    // Server che non conosce l'ordine manuale: solo il livello (A3), nella sezione di partenza.
+    if (!S.manualSupported() || !L) {
+      const p = M.dropPatch(id, spot.above, spot.lvl, S.tasks());
+      if (p) moveLevel(p, said(p.parent_id, `Spostato: ${titolo(t)}`));
+      return;
+    }
+    const s = M.lineSpot(spot.above, spot.lvl, S.tasks());
+    const g = rowGroup(s.parent_id, L.box);
+    if (!g) return;
+    const ids = g.ids.filter((x) => x !== id), i = s.after ? ids.indexOf(s.after) : -1;
+    const index = !s.after ? 0 : i < 0 ? ids.length : i + 1;
+    const sec = L.box.dataset.sec, secId = sec && sec !== NO_SEC ? sec : null;
+    const patch = {};
+    if (was !== (s.parent_id || null)) patch.parent_id = s.parent_id || null;
+    if (!s.parent_id && (was || (t.section_id || null) !== secId)) Object.assign(patch, { section_id: secId }, intoSec(t, secId ? S.section(secId) : null));
+    if (!Object.keys(patch).length && g.ids.indexOf(id) === index) return;
+    const x = 'section_id' in patch && !was && !patch.parent_id ? (secId ? S.section(secId) : null) : undefined;
+    placeAt(id, g.key, g.ids, index, patch, said(patch.parent_id, x === undefined ? `Spostato: ${titolo(t)}` : x ? `In «${x.name}»: ${titolo(t)}` : `Senza sezione: ${titolo(t)}`));
+  }
+
+  // ── Ordine manuale (F1, #83; spec #131) ──
+  // Trascinare riordina la vista e la passa a Manuale: regole in model.js,
+  // posizioni e scelta per vista in store.js (S.reorder, S.placeNew). Qui si legge
+  // dalla pagina l'ordine mostrato e si disegna la linea dove il task entrerà.
+  // Contenitore di un giorno di Oggi o Prossimi che si riordina (data-order: today o upcoming).
+  const dayBox = (el) => el?.closest('#main .rows[data-order]') || null;
+  // Righe di primo livello del contenitore (non i sottotask annidati né gli eventi), col loro
+  // task; end è l'ultimo elemento della riga (il ramo aperto, se c'è), per la linea.
+  const topRows = (box) => [...box.children].filter((r) => r.classList.contains('row')).map((el) => ({
+    el, end: el.nextElementSibling?.classList.contains('subtree') ? el.nextElementSibling : el, t: S.task($('[data-open]', el)?.dataset.open) })).filter((x) => x.t);
+  // Task aperti di un giorno che si riordinano (gli In ritardo di Oggi no), nell'ordine mostrato.
+  const dayRows = (box, id) => topRows(box).filter(({ t }) => t.id !== id && t.status !== 'done' && M.reorderable(t, box.dataset.order));
+  // La card «Adesso» di Oggi (data-lead) sta sopra le righe: nell'ordine mostrato è
+  // la prima, e il passaggio a Manuale deve tenerla in testa.
+  const leadIds = (box, id) => (box.dataset.lead && box.dataset.lead !== id && S.task(box.dataset.lead) ? [box.dataset.lead] : []);
+  const boxIds = (box) => ({ day: box.dataset.day, ids: [...leadIds(box, null), ...dayRows(box, null).map(({ t }) => t.id)] });
+  // Linea orizzontale nel contenitore box prima dell'elemento g di items ({ el, end }).
+  function lineBetween(box, items, g) {
+    const z = zoom(), b = box.getBoundingClientRect();
+    const ra = items[g - 1]?.end.getBoundingClientRect(), rb = items[g]?.el.getBoundingClientRect();
+    const top = ra && rb ? (ra.bottom + rb.top) / 2 : ra ? ra.bottom + 3 : rb ? rb.top - 3 : b.top;
+    Object.assign(lineEl.style, { top: top / z - 1.5 + 'px', left: b.left / z + 'px', width: b.width / z + 'px' });
+    lineEl.hidden = false;
+  }
+  // Indice della prima riga la cui metà sta sotto y (in fondo se nessuna).
+  const gapAt = (items, y) => { const g = items.findIndex(({ el }) => { const r = el.getBoundingClientRect(); return y < r.top + r.height / 2; }); return g < 0 ? items.length : g; };
+  // Dove entra, nel giorno box, il task id (null: il + nuovo) lasciato all'altezza y:
+  // { key, day, ids, index }, con index nella lista mostrata senza id. Disegna la linea;
+  // null per un In ritardo che resta nel suo giorno (non si riordina).
+  function rowSpot(box, y, id) {
+    const key = box.dataset.order, day = box.dataset.day, t = id ? S.task(id) : null;
+    if (t && (t.due_date || null) === day && !M.reorderable(t, key)) return null;
+    const rows = dayRows(box, id), g = gapAt(rows, y), lead = leadIds(box, id);
+    lineBetween(box, rows, g);
+    return { key, day, ids: [...lead, ...rows.map(({ t: x }) => x.id)], index: lead.length + g };
+  }
+  // Gruppo di fratelli in cui entra un task del progetto aperto: i sottotask aperti
+  // del padre (vista «task:<padre>») o le radici aperte della sezione box (vista del
+  // progetto), nell'ordine mostrato. null se la vista non ha una chiave valida.
+  function rowGroup(parentId, box) {
+    if (parentId) {
+      const key = 'task:' + parentId;
+      return M.isViewKey(key) ? { key, ids: S.sorted(key, S.children(parentId).filter((k) => k.status !== 'done' && !k.deleted)).map((k) => k.id) } : null;
+    }
+    const key = projKey(ui.project);
+    return box && M.isViewKey(key) ? { key, ids: topRows(box).filter(({ t }) => t.status !== 'done' && !S.parent(t)).map(({ t }) => t.id) } : null;
+  }
+  // Colonna del Kanban: sezione (null per «Senza sezione»), corsia e card aperte nell'ordine mostrato, senza id.
+  function cardIds(col, id) {
+    const [, sec, lane] = col.dataset.drop.split(':');
+    const cards = $$('.card[data-open]', col).map((el) => ({ el, end: el, t: S.task(el.dataset.open) })).filter((x) => x.t && x.t.id !== id && x.t.status !== 'done');
+    return { sec: sec === NO_SEC ? null : sec, lane: lane ?? null, cards, ids: cards.map((x) => x.t.id) };
+  }
+  // Dove entra nella colonna col il task id lasciato all'altezza y: { sec, ids, index }; disegna la linea.
+  function cardSpot(col, y, id) {
+    const c = cardIds(col, id);
+    if (c.lane != null) return null;
+    const g = gapAt(c.cards, y);
+    lineBetween(col, c.cards, g);
+    return { sec: c.sec, ids: c.ids, index: g };
+  }
+  // Porta id al posto index della lista mostrata ids della vista key, con patch (giorno,
+  // sezione, padre), e passa la vista a Manuale (S.reorder). Annulla rimette campi,
+  // posizioni (tutte quelle cambiate da S.reorder, info.undo), sottotask e
+  // Automatico/Manuale, anche della vista di partenza (from: { key, ids, index }).
+  function placeAt(id, key, ids, index, patch, msg, from) {
+    const t = S.task(id);
+    if (!t) return null;
+    const keys = [...new Set([...SNAP, 'parent_id', ...Object.keys(patch)])];
+    const prev = Object.fromEntries(keys.map((k) => [k, t[k] ?? null]));
+    const modes = Object.fromEntries([key, from?.key].filter(Boolean).map((k) => [k, S.sortMode(k)]));
+    const kidsPrev = S.descendants(id).map((k) => ({ id: k.id, status: k.status }));
+    // Un In ritardo portato su un giorno: prima la data; il posto solo se non è più in ritardo.
+    let pre = null;
+    if (Object.keys(patch).length && !M.reorderable(t, key)) {
+      pre = S.saveTask({ id, ...patch });
+      if (!pre || Object.keys(patch).some((k) => (pre[k] ?? null) !== (patch[k] ?? null))) return null;
+      patch = {};
+    }
+    const info = {};
+    const saved = S.reorder(key, ids, id, index, patch, info) || pre;
+    if (!saved) return null;
+    buzz(12);
+    const added = S.descendants(id).map((k) => k.id).filter((k) => !kidsPrev.some((x) => x.id === k));
+    const undo = () => {
+      for (const k of added) S.deleteTask(k);
+      S.saveTask({ id, ...prev }, { explicit: Object.keys(prev) });
+      for (const k of kidsPrev) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k);
+      info.undo?.();
+      for (const k in modes) S.setSort(k, modes[k]);
+    };
+    const now = S.task(id);
+    // Entrato in un'altra sezione o colonna: lo stesso messaggio di quando ci entra dal menu (regole, limite, ricorrente).
+    const c = patch.section_id ? S.section(patch.section_id) : null;
+    if (c && info.entry && now) { if (info.entry.done) roar(); sectionToast(t, now, c, info.entry, undo); }
+    else if (now && now.status === 'done' && t.status !== 'done') { roar(); toast(`Fatto: ${titolo(t)}`, 'Annulla', undo, true); }
+    else toast(msg, 'Annulla', undo);
+    return saved;
+  }
+  // Rilascio fra due righe di un giorno di Oggi o Prossimi: in un altro giorno cambia
+  // data e resta in quel punto; nello stesso giorno cambia solo il posto.
+  function dayDrop(id, D) {
+    const t = S.task(id), s = D.spot;
+    if (!t || !s) return;
+    const moved = (t.due_date || null) !== s.day;
+    if (!moved && D.from && D.from.key === s.key && D.from.index === s.index) return;
+    placeAt(id, s.key, s.ids, s.index, moved ? { due_date: s.day } : {},
+      moved ? `Spostato a ${relDate(s.day).toLowerCase()}: ${titolo(t)}` : `Spostato: ${titolo(t)}`, D.from);
+  }
   function cancelDrag() { clearTimeout(drag.timer); drag.el = null; }
-  function dropOn(id, target) {
+
+  // ── Trascinare le sezioni nell'Elenco (B4) ──
+  // Dall'intestazione: col mouse dopo pochi pixel, col dito dopo una pressione
+  // lunga, come i task. Durante il gesto le sezioni si mostrano compresse e la
+  // linea dice dove finirà; al rilascio l'ordine cambia per tutti, con Annulla.
+  // L'intestazione è trascinabile solo con il permesso di scrittura.
+  document.addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('#main [data-secdrag]');
+    if (!h || e.button > 0 || e.target.closest('[data-secmenu]')) return;
+    Object.assign(sd, { el: h, id: h.dataset.secdrag, on: false, x: e.clientX, y: e.clientY, pointerType: e.pointerType, at: null });
+    if (e.pointerType !== 'mouse') sd.timer = setTimeout(secDragStart, 350);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!sd.el) return;
+    if (!sd.on) {
+      const d = Math.hypot(e.clientX - sd.x, e.clientY - sd.y);
+      if (sd.pointerType === 'mouse' && d > 6) secDragStart();
+      else if (sd.pointerType !== 'mouse' && d > 10) secDragStop();
+      if (!sd.on) return;
+    }
+    secDragMove(e.clientY);
+  });
+  document.addEventListener('touchmove', (e) => { if (sd.on) e.preventDefault(); }, { passive: false });
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest('#main [data-secdrag]') && e.pointerType !== 'mouse') e.preventDefault(); });
+  document.addEventListener('pointerup', () => { if (sd.el) secDragEnd(true); });
+  document.addEventListener('pointercancel', () => { if (sd.el) secDragEnd(false); });
+  function secDragStart() {
+    clearTimeout(sd.timer);
+    if (!sd.el || !sd.el.isConnected) return secDragStop();
+    sd.on = true;
+    // Le sezioni si comprimono: la pagina scorre perché l'intestazione presa resti sotto il dito.
+    const y0 = sd.el.getBoundingClientRect().top;
+    // In cima alla pagina non si scorre oltre: lo spazio che manca va sopra la lista, fino al rilascio.
+    const box = $('#main .plist');
+    box?.classList.add('secDrag');
+    $('#main').scrollTop += sd.el.getBoundingClientRect().top - y0;
+    const manca = y0 - sd.el.getBoundingClientRect().top;
+    if (box && manca > 0) box.style.paddingTop = manca + 'px';
+    sd.el.closest('.psec')?.classList.add('dragging');
+    buzz(15);
+  }
+  function secDragMove(y) {
+    const box = $('#main .plist');
+    if (!box) return;
+    const others = $$('.psec[data-sec]', box).filter((x) => x.dataset.sec !== NO_SEC && x.dataset.sec !== sd.id);
+    let at = others.findIndex((x) => { const r = x.getBoundingClientRect(); return y < r.top + r.height / 2; });
+    if (at < 0) at = others.length;
+    if (sd.at !== null && at !== sd.at) buzz(5);
+    sd.at = at;
+    const z = zoom(), b = box.getBoundingClientRect();
+    const ra = others[at - 1]?.getBoundingClientRect(), rb = others[at]?.getBoundingClientRect();
+    const top = ra && rb ? (ra.bottom + rb.top) / 2 : ra ? ra.bottom + 3 : rb ? rb.top - 3 : b.top;
+    Object.assign(lineEl.style, { top: top / z - 1.5 + 'px', left: b.left / z + 'px', width: b.width / z + 'px' });
+    lineEl.hidden = false;
+    const main = $('#main'), r = main.getBoundingClientRect();
+    if (y > r.bottom - 50) main.scrollTop += 12; else if (y < r.top + 40) main.scrollTop -= 12;
+  }
+  function secDragEnd(drop) {
+    const { id, on, at } = sd;
+    secDragStop();
+    if (!on) return;
+    lineEl.hidden = true;
+    drag.justDropped = true;
+    setTimeout(() => { drag.justDropped = false; }, 80);
+    const x = S.section(id);
+    if (drop && x && at != null && !readOnly(x.project_id)) {
+      const was = S.sections(x.project_id).findIndex((c) => c.id === id);
+      if (at !== was) {
+        buzz(12);
+        S.moveSection(id, at);
+        toast(`Sezione «${x.name}» spostata`, 'Annulla', () => S.moveSection(id, was));
+      }
+    }
+    render();
+  }
+  function secDragStop() { clearTimeout(sd.timer); Object.assign(sd, { el: null, on: false }); }
+  // K: il trascinamento nel Kanban (F1), con la colonna di partenza e il punto fra le card.
+  function dropOn(id, target, K) {
     const t = S.task(id);
     if (!t || !target) return;
     const [kind, v, lane] = target.split(':');
+    // Kanban con l'ordine manuale (F1): il task entra fra le card dove l'indica la linea
+    // (in un'altra colonna con le regole della sezione) e la vista passa a Manuale.
+    if (kind === 'col' && lane == null && K && K.spot) {
+      const sec = v === NO_SEC ? null : v, s = K.spot;
+      if (K.from.sec === sec && K.from.index === s.index) return null;
+      const c = sec ? S.section(sec) : null;
+      return placeAt(id, K.from.key, s.ids, s.index, K.from.sec !== sec ? { section_id: sec, ...intoSec(t, c) } : {},
+        K.from.sec === sec ? `Spostato: ${titolo(t)}` : c ? `In «${c.name}»: ${titolo(t)}` : `Senza sezione: ${titolo(t)}`);
+    }
     if (kind === 'col') {
-      const r = moveToCol(id, v);
+      // Lasciato su una sezione (anche compressa, sull'intestazione): entra in fondo.
+      const r = moveToSection(id, v === NO_SEC ? null : v, { bottom: true, cross: true });
       // Nella corsia di un'altra persona: il task passa a lei (se aveva una
       // persona sola), o lei si aggiunge; in «Nessuno» non è più di nessuno.
       if (lane != null) {
@@ -2278,108 +2852,146 @@
     }
   }
 
-  // ── Kanban: spostare tra colonne, regole automatiche ───────
-  // Entrando in una colonna il task prende lo stato della colonna e le sue
-  // regole (scadenza, priorità, avviso, sottotask). Annulla rimette tutto.
-  const SNAP = ['status', 'col', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset', 'assignees', 'labels'];
+  // ── Kanban: spostare tra sezioni, regole d'ingresso ────────
+  // Entrando in una sezione il task prende le sue regole (stato, scadenza,
+  // priorità, avviso, sottotask: M.enterSection). Annulla rimette tutto.
+  const SNAP = ['section_id', 'position', 'status', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset', 'assignees', 'labels'];
   const sameProject = (a, b) => (a.project_id || null) === (b.project_id || null);
-  function moveToCol(id, colId, opts = {}) {
+  // secId null: «Senza sezione», nessuna regola. opts: force (anche se è già lì), cross (il task di un sottoprogetto passa al progetto della sezione), quiet, explicit (campi già scritti dall'utente), bottom (in fondo alla sezione).
+  function moveToSection(id, secId, opts = {}) {
     const t = S.task(id);
-    if (!t) return null;
-    const list = B.cols(S.project(t.project_id));
-    const c = list.find((x) => x.id === colId);
-    if (!c) return null;
-    const from = B.colOf(t, list);
-    if (from && from.id === c.id && !opts.force) return null;
+    if (!t || isSub(t)) return null;
+    const c = secId ? S.section(secId) : null;
+    if (secId && (!c || (c.project_id !== t.project_id && !opts.cross))) return null;
+    const pid = c ? c.project_id : t.project_id;
+    if ((t.section_id || null) === (c ? c.id : null) && !opts.force) return null;
     if (!opts.quiet) buzz(12);
-    const prev = Object.fromEntries(SNAP.map((k) => [k, t[k] ?? null]));
-    const kidsPrev = S.children(id).map((k) => ({ id: k.id, status: k.status }));
-    const patch = B.entryPatch(t, c, M.today());
-    let saved;
-    if (c.status === 'done' && t.status !== 'done') {
-      S.saveTask({ id, col: c.id, ...patch });
-      if (!opts.quiet) roar();
-      saved = S.toggleDone(id);
-    } else saved = S.saveTask({ id, col: c.id, ...patch, status: c.status });
-    const r = c.rules || {};
-    if (r.subsDone) for (const k of S.children(id)) if (k.status !== 'done') S.saveTask({ id: k.id, status: 'done' });
-    const added = [];
-    if (r.subs) {
-      const have = new Set(S.children(id).map((k) => fold(k.title)));
-      for (const title of r.subs) {
-        if (have.has(fold(title))) continue;
-        have.add(fold(title));
-        added.push(S.saveTask({ parent_id: id, project_id: t.project_id, title, status: 'todo', position: Date.now() + added.length }).id);
-      }
-    }
+    const prev = Object.fromEntries([...SNAP, ...(pid !== t.project_id ? ['project_id'] : [])].map((k) => [k, t[k] ?? null]));
+    const kidsPrev = S.descendants(id).map((k) => ({ id: k.id, status: k.status }));
+    // Le regole d'ingresso le applica lo store (S.enterTask), come per ogni task che entra in una sezione.
+    const { task: saved, entry } = S.enterTask({ id, ...(pid !== t.project_id ? { project_id: pid } : {}), section_id: c ? c.id : null, ...(opts.bottom ? { position: M.sectionEnd(S.tasks(), pid, c ? c.id : null) } : {}) }, { explicit: opts.explicit });
+    const e = entry || { patch: {}, done: false, close: [], subs: [], added: [] };
+    const added = e.added || [];
+    if (e.done && !opts.quiet) roar();
     if (opts.quiet) return saved;
     const undo = () => {
-      S.saveTask({ id, ...prev });
+      S.saveTask({ id, ...prev }, { explicit: Object.keys(prev) });
       for (const k of kidsPrev) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k);
       for (const k of added) S.deleteTask(k);
     };
-    const n = S.tasks().filter((x) => sameProject(x, t) && !isSub(x) && B.colOf(x, list)?.id === c.id).length;
-    const over = c.limit && n > c.limit ? ` · ${n} su ${c.limit}, oltre il limite` : '';
-    const ruled = Object.keys(patch).length || r.subsDone || added.length;
-    if (saved.status === 'done') toast(`Fatto: ${t.title}${over}`, 'Annulla', undo, true);
-    else if (c.status === 'done') toast(`Prossima volta: ${relDate(saved.due_date)}`, 'Annulla', undo, true);
-    else if (ruled || over) toast(`In «${c.name}»${ruled ? ': ' + B.describe({ rules: c.rules }, peopleNames(t.project_id)).join(', ') : ''}${over}`, 'Annulla', undo);
+    if (!c) return toast('Senza sezione', 'Annulla', undo), saved;
+    sectionToast(t, saved, c, e, undo);
     return saved;
+  }
+  // Messaggio del task t entrato nella sezione c (dal menu, sull'intestazione o
+  // trascinato in un punto preciso): fatto, «Prossima volta» per un ricorrente in
+  // una sezione che chiude, le regole applicate (e: M.enterSection con added) e
+  // il limite della colonna superato.
+  function sectionToast(t, saved, c, e, undo) {
+    const n = S.tasks().filter((x) => sameProject(x, t) && !isSub(x) && x.section_id === c.id && (c.config.rules.status === 'done' || x.status !== 'done')).length;
+    const lim = c.config.limit;
+    const over = lim && n > lim ? ` · ${n} su ${lim}, oltre il limite` : '';
+    const ruled = Object.keys(e.patch).length || e.done || e.close.length || (e.added || []).length;
+    if (saved.status === 'done') toast(`Fatto: ${t.title}${over}`, 'Annulla', undo, true);
+    else if (e.done) toast(`Prossima volta: ${relDate(saved.due_date)}`, 'Annulla', undo, true);
+    else toast(`In «${c.name}»${ruled ? ': ' + M.describeRules({ config: { rules: c.config.rules } }, peopleNames(t.project_id)).join(', ') : ''}${over}`, 'Annulla', undo);
   }
 
   // «Raccogli qui da sola»: dopo ogni modifica, all'avvio e al ritorno
-  // nell'app, i task che ne hanno diritto vanno nella colonna che li raccoglie.
+  // nell'app, i task che ne hanno diritto vanno nella sezione che li raccoglie.
   let pullTimer = null;
   const schedulePull = () => { clearTimeout(pullTimer); pullTimer = setTimeout(autoPull, 400); };
   function autoPull() {
     const t0 = M.today();
     let all = null; // letti una volta sola, e solo se serve
     for (const p of S.projects()) {
-      const list = B.cols(p);
-      if (!list.some((c) => c.pull)) continue;
+      const list = S.sections(p.id);
+      if (!list.some((c) => c.config.pull)) continue;
       for (const t of all || (all = S.tasks())) {
         if (t.project_id !== p.id || t.status === 'done' || isSub(t)) continue;
-        const c = B.pullTarget(t, list, t0);
-        if (c) moveToCol(t.id, c.id, { quiet: true });
+        const c = M.pullTarget(t, list, t0);
+        if (c) moveToSection(t.id, c.id, { quiet: true });
       }
     }
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePull(); });
 
-  // ── Modifica delle colonne ──────────────────────────────────
-  const boardOf = (pid) => { const p = S.project(pid); return p ? { cols: B.cols(p).map((c) => ({ ...c, rules: { ...c.rules } })) } : null; };
-  const saveBoard = (pid, b) => S.saveProject({ id: pid, board: B.clean(b) });
-  const tasksInCol = (pid, cid) => {
-    const list = B.cols(S.project(pid));
-    return S.tasks().filter((t) => t.project_id === pid && !isSub(t) && B.colOf(t, list)?.id === cid);
-  };
-  function addColumn(pid) {
-    const b = boardOf(pid);
-    if (!b) return;
-    if (b.cols.length >= B.MAX_COLS) return toast(`Al massimo ${B.MAX_COLS} colonne`);
-    const id = B.newId(b.cols);
-    const at = b.cols.findIndex((c) => c.status === 'done');
-    b.cols.splice(at < 0 ? b.cols.length : at, 0, { id, name: 'Nuova colonna', status: 'doing', limit: 0, pull: '', rules: {} });
-    saveBoard(pid, b);
-    openColEdit(pid, id, true);
+  // ── Modifica delle sezioni ──────────────────────────────────
+  const secOf = (pid, sid) => { const x = S.section(sid); return x && x.project_id === pid ? x : null; };
+  const tasksInSec = (pid, sid) => S.tasks().filter((t) => t.project_id === pid && !isSub(t) && t.section_id === sid);
+  // Sezione nuova in coda, o al posto index («Aggiungi sezione sopra / sotto»).
+  function addColumn(pid, index = null) {
+    if (S.sections(pid).length >= M.SECTION_MAX) return toast(`Al massimo ${M.SECTION_MAX} sezioni per progetto`);
+    const x = S.saveSection({ project_id: pid, name: 'Nuova sezione', config: {} });
+    if (!x) return;
+    if (index != null) S.moveSection(x.id, index);
+    openColEdit(pid, x.id, true);
+  }
+  // Il menu ⋯ di una sezione, uguale nell'Elenco e nel Kanban (B4). Serve il permesso di scrittura.
+  // Le voci di una sezione: nel foglio del ⋯ e nel menu del tasto destro sul PC.
+  function sectionItems(pid, sid) {
+    const x = secOf(pid, sid);
+    if (!x || readOnly(pid)) return null;
+    const i = S.sections(pid).findIndex((c) => c.id === sid);
+    const altri = S.projects().filter((q) => q.id !== pid && !readOnly(q.id));
+    const tot = S.sectionTasks(sid).length;
+    return [
+      { label: 'Rinomina', icon: 'edit', run: () => openColEdit(pid, sid, true) },
+      { label: 'Aggiungi sezione sopra', icon: 'plus', run: () => addColumn(pid, i) },
+      { label: 'Aggiungi sezione sotto', icon: 'plus', run: () => addColumn(pid, i + 1) },
+      { label: 'Limite e regole', icon: 'bolt', run: () => openColEdit(pid, sid) },
+      ...(altri.length ? [{ label: 'Sposta in un altro progetto', icon: 'folder', run: () => pickSheet('Sposta la sezione in', altri.map((q) => ({ label: q.name, dot: q.color, run: () => {
+        const undo = S.moveSectionToProject(sid, q.id);
+        if (!undo) return toast(`Al massimo ${M.SECTION_MAX} sezioni per progetto`);
+        toast(`Sezione «${x.name}» spostata in ${q.name}`, 'Annulla', undo);
+      } }))) }] : []),
+      { label: 'Archivia', icon: 'archive', note: tot ? 'I suoi task diventano fatti' : '', run: () => { const undo = S.archiveSection(sid); if (undo) toast('Sezione archiviata', 'Annulla', undo); } },
+      { label: 'Elimina', icon: 'trash', danger: true, note: tot ? `Con ${tot === 1 ? 'il suo task' : `i suoi ${tot} task`}` : '', run: () => deleteSec(pid, sid) },
+    ];
+  }
+  function sectionMenu(pid, sid) {
+    const items = sectionItems(pid, sid);
+    if (items) pickSheet(`Sezione «${secOf(pid, sid).name}»`, items.map((it) => ({ label: it.label, sub: it.note, run: it.run })));
+  }
+  // Elimina con i task: se ce ne sono si chiede, col conteggio; poi Annulla (B3).
+  function deleteSec(pid, sid) {
+    const c = secOf(pid, sid);
+    if (!c) return false;
+    const tot = S.sectionTasks(sid).length;
+    if (tot && !confirm(`Eliminare la sezione «${c.name}» e ${tot === 1 ? 'il suo task' : `i suoi ${tot} task`}?`)) return false;
+    const undo = S.deleteSection(sid);
+    if (undo) toast(`Sezione «${c.name}» eliminata`, 'Annulla', undo);
+    return !!undo;
+  }
+  // Le sezioni archiviate del progetto: si vedono e, con il permesso di scrittura, si ripristinano.
+  function openArchivedSections(pid) {
+    const list = S.archivedSections(pid), ro = readOnly(pid);
+    if (!list.length) return toast('Nessuna sezione archiviata');
+    pickSheet('Sezioni archiviate', list.map((x) => ({ label: x.name, sub: ro ? '' : 'Tocca per ripristinare: i task restano fatti', run: () => {
+      if (ro) return;
+      const undo = S.unarchiveSection(x.id);
+      if (undo) toast(`Sezione «${x.name}» ripristinata`, 'Annulla', undo);
+      else toast(`Al massimo ${M.SECTION_MAX} sezioni per progetto`);
+    } })));
   }
   function openColEdit(pid, cid, fresh = false) {
     const body = $('#sideBody');
-    // Ogni salvataggio dà una riga nuova; l'id si legge da lì, un sync può cambiarlo.
-    let p = S.project(pid);
-    if (!p) return;
+    if (!S.project(pid)) return;
+    // A pannello aperto un sync può cambiare gli id.
+    side.addEventListener('close', S.onMove((ids) => { pid = ids[pid] || pid; cid = ids[cid] || cid; }), { once: true });
     // «Assegna a» scelto ma nessuna persona ancora: la regola non c'è, la scelta resta qui.
     let colMode = null;
     const assignMode = (r) => colMode ?? (!r.assign ? '' : !r.assign.to.length ? 'none' : r.assign.add ? 'add' : 'set');
     const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur ?? '') === v ? 'selected' : ''}>${l}</option>`).join('');
     const draw = () => {
-      const b = boardOf(p.id);
-      const i = b ? b.cols.findIndex((c) => c.id === cid) : -1;
+      const list = S.sections(pid);
+      const x = secOf(pid, cid);
+      const i = x ? list.findIndex((c) => c.id === cid) : -1;
       if (i < 0) return side.close();
-      const c = b.cols[i], r = c.rules;
-      body.innerHTML = head('Colonna') + `<form class="setList colForm" novalidate>
-        <label class="field"><span>Nome</span><input class="inp" name="name" maxlength="40" value="${esc(c.name)}" autocomplete="off"></label>
-        <div class="field"><span>I task in questa colonna sono</span><div class="seg" role="group" aria-label="Stato">${B.STATUS.map((st) => `<button type="button" data-cst="${st}" aria-pressed="${c.status === st}">${STATUS[st]}</button>`).join('')}</div></div>
+      const c = { name: x.name, limit: x.config.limit, pull: x.config.pull, rules: x.config.rules }, r = c.rules;
+      body.innerHTML = head('Sezione') + `<form class="setList colForm" novalidate>
+        <label class="field"><span>Nome</span><input class="inp" name="name" maxlength="${M.SECTION_NAME_MAX}" value="${esc(c.name)}" autocomplete="off"></label>
+        <div class="field"><span>I task che entrano qui diventano</span><div class="seg" role="group" aria-label="Stato"><button type="button" data-cst="" aria-pressed="${!r.status}">Come sono</button>${['todo', 'doing', 'done'].map((st) => `<button type="button" data-cst="${st}" aria-pressed="${r.status === st}">${STATUS[st]}</button>`).join('')}</div></div>
         <label class="field"><span>Limite di task (0 = nessuno)</span><input class="inp" name="limit" type="number" min="0" max="99" inputmode="numeric" value="${c.limit || 0}"></label>
         <h3 class="setGroup">${ic('bolt')}Quando un task entra qui</h3>
         <div class="grid2">
@@ -2387,8 +2999,8 @@
           <label class="field"><span>Priorità</span><select class="inp" name="priority">${opt([['', 'Non cambiare'], ['1', 'Alta'], ['2', 'Media'], ['3', 'Bassa'], ['0', 'Nessuna']], r.priority)}</select></label>
         </div>
         <label class="field"><span>Avviso</span><select class="inp" name="remind">${opt([['', 'Non cambiare'], ['notify', 'Notifica'], ['alarm', 'Sveglia'], ['none', 'Nessuno']], r.remind)}</select></label>
-        ${people(p.id).length > 1 ? `<label class="field"><span>Assegna</span><select class="inp" name="assignMode">${opt([['', 'Non cambiare'], ['set', 'Assegna solo a…'], ['add', 'Aggiungi agli assegnati…'], ['none', 'Togli tutti gli assegnati']], assignMode(r))}</select></label>
-        <div class="chips wrap" id="colWho" ${['set', 'add'].includes(assignMode(r)) ? '' : 'hidden'}>${people(p.id).map((x) => `<button type="button" class="chip" data-cwho="${x.id}" aria-pressed="${!!r.assign?.to.includes(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.name)}</button>`).join('')}</div>` : ''}
+        ${people(pid).length > 1 ? `<label class="field"><span>Assegna</span><select class="inp" name="assignMode">${opt([['', 'Non cambiare'], ['set', 'Assegna solo a…'], ['add', 'Aggiungi agli assegnati…'], ['none', 'Togli tutti gli assegnati']], assignMode(r))}</select></label>
+        <div class="chips wrap" id="colWho" ${['set', 'add'].includes(assignMode(r)) ? '' : 'hidden'}>${people(pid).map((x) => `<button type="button" class="chip" data-cwho="${x.id}" aria-pressed="${!!r.assign?.to.includes(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.name)}</button>`).join('')}</div>` : ''}
         <div class="grid2">
           <label class="field"><span>Metti le etichette</span><input class="inp" name="labelsAdd" maxlength="300" list="labelList" placeholder="urgente, cliente" value="${esc((r.labels?.add || []).join(', '))}" autocomplete="off"></label>
           <label class="field"><span>Togli le etichette</span><input class="inp" name="labelsRemove" maxlength="300" placeholder="da rivedere" value="${esc((r.labels?.remove || []).join(', '))}" autocomplete="off"></label>
@@ -2397,20 +3009,22 @@
         <label class="chkRow"><input type="checkbox" name="subsDone" ${r.subsDone ? 'checked' : ''}> Segna come fatti i sottotask</label>
         <h3 class="setGroup">Raccogli qui da sola</h3>
         <label class="field"><span class="sr">Raccogli qui da sola</span><select class="inp" name="pull">${opt([['', 'No'], ['late', 'I task in ritardo'], ['today', 'I task di oggi o in ritardo']], c.pull)}</select></label>
-        <p class="hint spieg">Le regole valgono quando sposti un task qui, quando lo crei con «+ Aggiungi» in questa colonna e quando la colonna lo raccoglie da sola.</p>
-        <div class="colMove"><button type="button" class="btn sm grow" data-cmove="-1" ${i === 0 ? 'disabled' : ''}>${ic('left')}A sinistra</button><button type="button" class="btn sm grow" data-cmove="1" ${i === b.cols.length - 1 ? 'disabled' : ''}>A destra${ic('right')}</button></div>
-        <button type="button" class="btn danger" data-cdel ${b.cols.length < 2 ? 'disabled' : ''}>Elimina colonna</button>
+        <p class="hint spieg">Le regole valgono quando sposti un task qui, quando lo crei con «+ Aggiungi» in questa sezione e quando la sezione lo raccoglie da sola.</p>
+        <div class="colMove"><button type="button" class="btn sm grow" data-cmove="-1" ${i === 0 ? 'disabled' : ''}>${ic('left')}${ui.projView === 'kanban' ? 'A sinistra' : 'Più su'}</button><button type="button" class="btn sm grow" data-cmove="1" ${i === list.length - 1 ? 'disabled' : ''}>${ui.projView === 'kanban' ? 'A destra' : 'Più giù'}${ic('right')}</button></div>
+        <button type="button" class="btn danger" data-cdel>Elimina sezione</button>
       </form>`;
     };
     const update = (fn) => {
-      const b = boardOf(p.id);
-      const c = b && b.cols.find((x) => x.id === cid);
-      if (c) { fn(c, b); p = saveBoard(p.id, b); }
+      const x = secOf(pid, cid);
+      if (!x) return;
+      const c = { name: x.name, limit: x.config.limit, pull: x.config.pull, rules: JSON.parse(JSON.stringify(x.config.rules)) };
+      fn(c);
+      S.saveSection({ id: x.id, name: c.name, config: { limit: c.limit, pull: c.pull, rules: c.rules } });
     };
     const setRule = (c, k, v) => { if (v === '' || v === false) delete c.rules[k]; else c.rules[k] = v; };
     const apply = (el) => update((c) => {
       const n = el.name;
-      if (n === 'name') c.name = el.value.trim() || 'Colonna';
+      if (n === 'name') c.name = el.value.trim() || 'Sezione';
       if (n === 'limit') c.limit = Math.max(0, Math.min(99, Math.round(Number(el.value)) || 0));
       if (n === 'pull') c.pull = el.value;
       if (n === 'due' || n === 'remind') setRule(c, n, el.value);
@@ -2454,31 +3068,22 @@
       }
       const st = e.target.closest('[data-cst]');
       if (st) {
-        // Cambia lo stato della colonna: i task che ci sono la seguono.
-        const inside = tasksInCol(p.id, cid);
-        update((c) => { c.status = st.dataset.cst; });
-        for (const t of inside) {
-          if (t.status === st.dataset.cst) S.saveTask({ id: t.id, col: cid });
-          else if (st.dataset.cst === 'done') { S.saveTask({ id: t.id, col: cid }); S.toggleDone(t.id); }
-          else S.saveTask({ id: t.id, col: cid, status: st.dataset.cst });
-        }
+        // Cambia lo stato della sezione: i task che ci sono lo seguono.
+        const v = st.dataset.cst;
+        update((c) => { if (v) c.rules.status = v; else delete c.rules.status; });
+        if (v) for (const t of tasksInSec(pid, cid)) for (const f of M.alignStatus(t, v, S.descendants(t.id))) S.saveTask(f);
         return draw();
       }
       const mv = e.target.closest('[data-cmove]');
       if (mv) {
-        update((c, b) => { const i = b.cols.indexOf(c), j = i + Number(mv.dataset.cmove); if (j >= 0 && j < b.cols.length) { b.cols.splice(i, 1); b.cols.splice(j, 0, c); } });
+        const i = S.sections(pid).findIndex((c) => c.id === cid);
+        S.moveSection(cid, i + Number(mv.dataset.cmove));
         return draw();
       }
       if (e.target.closest('[data-cdel]')) {
-        const b = boardOf(p.id);
-        const c = b && b.cols.find((x) => x.id === cid);
-        if (!c || b.cols.length < 2) return;
-        const n = tasksInCol(p.id, cid).length;
-        if (n && !confirm(`Eliminare la colonna «${c.name}»? I suoi ${n} task vanno nella prima colonna con lo stesso stato.`)) return;
-        b.cols = b.cols.filter((x) => x !== c);
-        saveBoard(p.id, b);
+        if (!secOf(pid, cid)) return;
         side.close();
-        toast(`Colonna «${c.name}» eliminata`);
+        deleteSec(pid, cid);
       }
     };
     draw();
@@ -2593,7 +3198,7 @@
   const modalOpen = () => [...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'));
   const form = $('#taskForm');
   let editing = null;
-  let newCol = null; // nuovo task creato dentro una colonna del Kanban
+  let newSection = null; // nuovo task creato dentro una sezione del Kanban
   // Foglio del task (#97): on se il pannello è il Foglio (app sotto i 1280px,
   // task esistente); stato 'meta' | 'tutto'; aperti: righe col campo aperto;
   // ist e prima: valori del modulo e copia del task all'apertura; salta: già
@@ -2645,7 +3250,7 @@
     // Dal Foglio a un altro task (padre, sottotask): prima si salva.
     if (fg.on) { fgSalva(); fgEsci(); }
     editing = t;
-    newCol = t ? null : defaults.col || null;
+    newSection = t ? null : defaults.section || null;
     const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none',
       remind: defaults.remind || 'none', remind_offset: defaults.remind_offset || 0, priority: defaults.priority || 0, deadline: defaults.deadline || null, assignees: defaults.assignees || [] };
     const par = t && S.parent(t);
@@ -2653,9 +3258,10 @@
     for (const b of $$('[data-more]', sheet)) b.setAttribute('aria-expanded', 'false');
     const p = t && S.project(t.project_id);
     $('#taskSheetTitle').innerHTML = !t ? 'Nuovo task'
-      : par ? `<button type="button" class="kicker parentLink" data-parent-open="${esc(par.id)}">${ic('left')}<span>${esc(par.title || 'Senza titolo')}</span></button>`
+      : par ? `<button type="button" class="kicker parentLink" data-parent-open="${esc(par.id)}" aria-label="${S.ancestors(t.id).length > 1 ? 'Vai a un antenato' : 'Apri ' + esc(par.title || 'Senza titolo')}">${ic('left')}<i style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span>${esc(p ? p.name : noProjectName('Senza progetto'))} › ${esc(par.title || 'Senza titolo')}</span></button>`
       : `<span class="kicker"><i style="background:${esc(p ? p.color : NO_PROJECT)}"></i>${esc(p ? p.name : noProjectName('Senza progetto'))}</span>`;
-    $('#fSubsBox').hidden = !t || !!par;
+    // Anche un sottotask ha i suoi figli diretti; a L4 la sezione non c'è.
+    $('#fSubsBox').hidden = !t || M.level(t, S.task) >= M.MAX_LEVEL;
     $('#fSubNew').value = '';
     $('#fSubAdd').disabled = false;
     $('#fDone').hidden = !t;
@@ -2670,9 +3276,10 @@
     $('#fDeadline').value = v.deadline || '';
     $('#fDepFind').value = '';
     $('#fDepRes').hidden = true;
-    $('#fProject').innerHTML = `<option value="">${noProjectName('Nessun progetto')}</option>` + projTree().filter(({ p }) => !readOnly(p.id) || p.id === v.project_id)
+    const inboxP = S.inbox();
+    $('#fProject').innerHTML = (inboxP ? `<option value="${esc(inboxP.id)}">${esc(inboxP.name)}</option>` : `<option value="">${noProjectName('Nessun progetto')}</option>`) + projTree().filter(({ p }) => !readOnly(p.id) || p.id === v.project_id)
       .map(({ p, path }) => `<option value="${esc(p.id)}">${esc(path)}${p.role === 'read' ? ' (sola lettura)' : ''}</option>`).join('');
-    $('#fProject').value = v.project_id || '';
+    $('#fProject').value = v.project_id || inboxP?.id || '';
     fWho = new Set(v.assignees || []);
     paintWho();
     fLabels = [...(v.labels || [])];
@@ -2736,7 +3343,8 @@
     $('#lblSubs').textContent = kids.length ? `Sottotask · ${d}/${kids.length}` : 'Sottotask';
     $('#fExplode').hidden = kids.length < 1 || readOnly(editing.project_id);
     $('#fExplodeAsk').hidden = true;
-    $('#fSubs').innerHTML = kids.map((k) => {
+    // Aperti nell'Ordinamento della vista «task:<padre>» (F1), poi i fatti.
+    $('#fSubs').innerHTML = [...S.sorted('task:' + editing.id, kids.filter((k) => k.status !== 'done')), ...kids.filter((k) => k.status === 'done')].map((k) => {
       const done = k.status === 'done';
       return `<div class="row ${done ? 'done' : ''}" style="--c:${esc(color(k))}">
         <button type="button" class="check" data-sub-toggle="${k.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(k.title)}">${checkSvg}</button>
@@ -2764,6 +3372,7 @@
     if (!text || !editing) return;
     const r = subParse(text);
     if (subEmpty(r)) return inp.focus();
+    // Posizione esplicita: il sottotask scritto qui va in fondo agli altri, come in Todoist.
     const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
     if (r && r.tokens.length) {
       Object.assign(f, { due_date: r.due_date, due_time: r.due_time, repeat: r.repeat, remind: r.remind, remind_offset: r.remind_offset });
@@ -2775,8 +3384,7 @@
     paintSubs();
     inp.focus();
   }
-  // Esplodi: i sottotask diventano task singoli nello stesso progetto. Quello
-  // che a loro manca (data, priorità, assegnati, colonna) lo prendono dal padre.
+  // Esplodi: i figli diretti salgono di un livello con i loro sottoalberi (M.explodePatch).
   $('#fExplode').addEventListener('click', () => {
     const n = S.children(editing.id).length;
     $('#fExplodeAsk').hidden = false;
@@ -2790,21 +3398,14 @@
     keepForm();
     const par = S.task(editing.id);
     const kids = S.children(par.id);
-    const before = kids.map((k) => ({ ...k }));
-    for (const k of kids) {
-      const f = { id: k.id, parent_id: null, position: par.position + (k.position - (kids[0]?.position || 0)) / 1e6 };
-      if (!k.due_date && par.due_date) { f.due_date = par.due_date; f.due_time = par.due_time || null; }
-      if (!k.priority && par.priority) f.priority = par.priority;
-      if (!(k.assignees || []).length && (par.assignees || []).length) f.assignees = par.assignees;
-      if (!k.col && par.col && k.status === par.status) f.col = par.col;
-      S.saveTask(f);
-    }
+    const { patches, undo } = M.explodePatch(par, kids);
+    for (const f of patches) S.saveTask(f);
     const drop = b.dataset.explode === 'drop';
     if (drop) S.deleteTask(par.id);
     sheet.close();
     toast(`${kids.length} ${kids.length === 1 ? 'task singolo' : 'task singoli'}${drop ? ', padre eliminato' : ''}`, 'Annulla', () => {
       if (drop) S.saveTask({ id: par.id, deleted: 0 });
-      for (const k of before) S.saveTask({ id: k.id, parent_id: k.parent_id, position: k.position, due_date: k.due_date, due_time: k.due_time, priority: k.priority, assignees: k.assignees || [], col: k.col || null });
+      for (const f of undo) S.saveTask(f);
     });
   });
   $('#fSubNew').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addSub(); } });
@@ -2817,9 +3418,16 @@
     if (op) { keepForm(); openTask(S.task(op.dataset.subOpen)); }
   });
   $('#taskSheetTitle').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-parent-open]');
-    if (b) { keepForm(); openTask(S.task(b.dataset.parentOpen)); }
+    if (e.target.closest('[data-parent-open]')) vaiA(editing);
   });
+  // Percorso in testa al task: col solo padre lo apre; con più antenati
+  // l'elenco «Vai a» con la catena, dalla radice al padre.
+  function vaiA(t) {
+    const chain = S.ancestors(t.id).reverse();
+    const apri = (x) => { keepForm(); openTask(S.task(x.id)); };
+    if (chain.length > 1) return pickSheet('Vai a', chain.map((x) => ({ label: x.title || 'Senza titolo', run: () => apri(x) })));
+    if (chain.length) apri(chain[0]);
+  }
 
   // ── Dipendenze, dentro il pannello del task ─────────────────
   // «Dipende da»: i task che vanno fatti prima. Finché sono aperti questo è
@@ -3027,7 +3635,7 @@
   for (const b of $$('[data-close]', sheet)) b.addEventListener('click', () => sheet.close());
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
   function deleteWithUndo(id) {
-    const kids = S.children(id).map((k) => k.id);
+    const kids = S.descendants(id).map((k) => k.id);
     S.deleteTask(id);
     toast(kids.length ? `Task eliminato con ${kids.length} sottotask` : 'Task eliminato', 'Annulla', () => {
       for (const x of [id, ...kids]) { const t = S.task(x); if (t) S.saveTask({ ...t, deleted: 0 }); }
@@ -3123,7 +3731,7 @@
     if (start && due && start >= due) start = null;
     const fields = {
       title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null, start_date: start, deadline: $('#fDeadline').value || null,
-      project_id: $('#fProject').value || newProjectFromText(), repeat: $('#fRepeat').value, status: fStatus, priority: fPriority,
+      project_id: (!$('#fProject').value || $('#fProject').value === S.inbox()?.id ? newProjectFromText() : null) || $('#fProject').value, repeat: $('#fRepeat').value, status: fStatus, priority: fPriority,
       place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
     };
@@ -3132,7 +3740,7 @@
     if ($('#fLabelIn').value.trim()) { addLabel($('#fLabelIn').value); $('#fLabelIn').value = ''; }
     fields.labels = [...fLabels];
     if (editing) fields.id = editing.id;
-    else if (newCol) fields.col = newCol;
+    else if (newSection) fields.section_id = newSection;
     return fields;
   }
   // ── Foglio del task (app sotto i 1280px, #97, T9 #47) ────────
@@ -3198,7 +3806,7 @@
     const nome = p ? p.name : 'In arrivo';
     const crumb = $('#fgCrumb');
     crumb.innerHTML = `<i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span>${esc(par ? `${nome} › ${par.title || 'Senza titolo'}` : nome)}</span>`;
-    crumb.setAttribute('aria-label', par ? `Apri ${par.title || 'Senza titolo'}` : `Progetto: ${nome}`);
+    crumb.setAttribute('aria-label', par ? (S.ancestors(t.id).length > 1 ? 'Vai a un antenato' : `Apri ${par.title || 'Senza titolo'}`) : `Progetto: ${nome}`);
     crumb.disabled = !par && ro;
     // In sola lettura il ⋯ non avrebbe voci.
     $('#fgMenu').hidden = ro;
@@ -3347,8 +3955,13 @@
     const voci = [];
     if (!ro && t.status !== 'done') voci.push(...snoozeOptions(t).map((o, i) => ({ label: 'Rimanda: ' + o.label, sub: cap(relDate(o.due_date)) + (o.due_time ? ' ' + o.due_time : ''), run: () => { fg.salta = true; $(`#fSnooze [data-snooze="${i}"]`)?.click(); } })));
     if (!ro && !$('#fPomoBox').hidden) voci.push({ label: $('#fPomo').textContent === 'Ferma' ? 'Ferma il pomodoro' : 'Avvia un pomodoro', run: () => $('#fPomo').click() });
+    // Ordinamento dei sottotask (F1): personale, anche in sola lettura.
+    const sk = 'task:' + t.id;
+    if (S.manualSupported() && M.isViewKey(sk) && S.children(t.id).some((k) => k.status !== 'done')) voci.push({ label: 'Ordinamento dei sottotask', sub: SORT_LABEL[S.sortMode(sk)], run: () => sortSheet(sk) });
     if (!$('#fExplode').hidden) voci.push({ label: 'Rendi i sottotask task singoli', run: () => { $('#fExplode').click(); fgStato('tutto'); $('#fExplodeAsk').scrollIntoView({ block: 'nearest' }); } });
     if (!ro) {
+      // Prima del cambio di livello il Foglio salva e si chiude, come Duplica.
+      voci.push(...levelMenuItems(t, () => { fgSalva(true); fg.salta = true; sheet.close(); }));
       voci.push({ label: 'Duplica', run: fgDuplica });
       voci.push({ label: 'Elimina', sub: 'Si può annullare', run: () => {
         // Ricorrente: solo questa volta o tutta la serie, come nel pannello.
@@ -3369,8 +3982,7 @@
     if (e.target.closest('#fgCheck')) { fg.salta = true; return $('#fDone').click(); }
     if (e.target.closest('#fgMenu')) return fgMenu();
     if (e.target.closest('#fgCrumb')) {
-      const par = S.parent(editing);
-      if (par) { keepForm(); return openTask(S.task(par.id)); }
+      if (S.parent(editing)) return vaiA(editing);
       return pickSheet('Progetto', [...$('#fProject').options].map((o) => ({ label: o.textContent, dot: o.value ? S.project(o.value)?.color : NO_PROJECT,
         run: () => { $('#fProject').value = o.value; $('#fProject').dispatchEvent(new Event('change', { bubbles: true })); fgDisegna(); } })));
     }
@@ -3400,8 +4012,7 @@
     const fields = formFields();
     if (!fields) return $('#fTitle').focus();
     if (editing && intoccabile(S.task(editing.id))) return sheet.close();
-    let saved = S.saveTask(fields);
-    if (!fields.id && fields.col) saved = moveToCol(saved.id, fields.col, { force: true, quiet: true }) || saved;
+    const saved = S.saveTask(fields);
     sheet.close();
     if (fPlace && !Number.isFinite(fPlace.lat)) toast(`Luogo «${fPlace.name}» non impostato: apri il task e tocca Qui`);
     else if (saved.place && S.isApp) { const st = nativeStatus(); if (st && !st.backgroundLocation) toast('Per gli avvisi ad app chiusa consenti la posizione «sempre»', 'Consenti', () => S.native.requestLocation()); }
@@ -3579,7 +4190,7 @@
     }, { passive: true });
     mainEl.addEventListener('touchmove', (e) => {
       if (!p) return;
-      if (drag.active || (sw.row && sw.on) || gd.on) { p = null; tira.on = false; return hide(); }
+      if (drag.active || sd.on || (sw.row && sw.on) || gd.on) { p = null; tira.on = false; return hide(); }
       const t = e.touches[0];
       const dy = t.clientY - p.y0;
       p.esito = G.tiraGiu({ scrollTop: p.scrollTop, dx: t.clientX - p.x0, dy });
@@ -3630,7 +4241,7 @@
     const n = p.people?.length || 0;
     return `<div class="seg mini pTabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-ptab="${k}" aria-pressed="${tab === k}">${l}${k === 'people' && n > 1 ? ` <span class="cnt">${n}</span>` : ''}</button>`).join('')}</div>`;
   }
-  const projSheetHead = (p, tab) => `<div class="grab"></div><div class="sheetHead"><h2 id="sideSheetTitle">${projKick(p, 'Impostazioni progetto')}${esc(p.name)}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>${projTabs(p, tab)}`;
+  const projSheetHead = (p, tab) => head(projKick(p, 'Impostazioni progetto') + esc(p.name)) + projTabs(p, tab);
   const openProjectSettings = (pid, tab = 'general') => (tab !== 'general' && S.hasServer() ? openShare(pid, tab) : openProjectForm(pid));
 
   // Nuovo progetto, o la scheda Generale: nome, madre, colore, vista,
@@ -3638,7 +4249,7 @@
   // scelte di chi guarda: le cambia anche chi non gestisce il progetto.
   function openProjectForm(pid, { parent = null } = {}) {
     const p = pid ? S.project(pid) : null;
-    if (pid && !p) return;
+    if (pid && (!p || M.isInbox(p))) return;
     const isNew = !p;
     const can = isNew || S.manages(p);
     const mom = isNew && parent ? S.project(parent) : null;
@@ -3736,7 +4347,7 @@
       if (!b || b.disabled) return;
       const d = b.dataset;
       if (d.ptab) return d.ptab === 'general' ? null : openProjectSettings(p.id, d.ptab);
-      if (d.ptpls) return openTemplates();
+      if (d.ptpls) return openTemplates(() => openProjectForm(null, { parent }));
       if (d.parch) { side.close(); return archiveWithUndo(p.id); }
       if (d.pdel) return openDeleteProject(p.id);
       if (d.pleave) return leaveProject(p.id);
@@ -3782,8 +4393,8 @@
     } catch (err) { toast(err.message); }
   }
 
-  // Elimina: nel cestino con tutto (si recupera per 30 giorni) oppure solo il
-  // progetto, con i task che restano senza progetto. Entrambe con Annulla.
+  // Elimina: nel cestino con task, sezioni e sottoprogetti (si recupera per
+  // 30 giorni). Un progetto non si toglie lasciando i task: vedi docs/adr/0003.
   function openDeleteProject(pid) {
     const p = S.project(pid);
     if (!p || !S.owns(p)) return;
@@ -3796,27 +4407,16 @@
     body.oninput = null; body.onchange = null;
     body.innerHTML = head(`Eliminare «${esc(p.name)}»?`) + `<div class="setList delChoice">
       <button type="button" class="delOpt danger" data-dch="trash">${ic('trash')}<span><b>Sposta nel cestino</b><small>Il progetto con ${esc(what)}. Si recupera dal cestino per ${S.TRASH_DAYS} giorni, poi sparisce.</small></span></button>
-      <button type="button" class="delOpt" data-dch="only">${ic('close')}<span><b>Elimina solo il progetto</b><small>I task restano, senza progetto${all.length > 1 ? '; i sottoprogetti salgono di un livello' : ''}.</small></span></button>
       <div class="btns"><button type="button" class="btn grow" data-side-close>Annulla</button></div></div>`;
     body.onclick = (e) => {
       const b = e.target.closest('[data-dch]');
       if (!b) return;
       side.close();
-      // Si leggono adesso: a pannello aperto un sync può cambiare gli id.
-      const pid = p.id, fam = S.family(pid);
-      if (ui.tab === 'progetto' && fam.includes(ui.project)) go('progetti');
-      if (b.dataset.dch === 'trash') {
-        S.trashProject(pid, true);
-        return toast(`Nel cestino: «${p.name}»`, 'Annulla', () => S.trashProject(pid, false));
-      }
-      const tasks = S.allTasks().filter((t) => t.project_id === pid).map((t) => t.id);
-      const kids = S.allProjects().filter((x) => x.parent_id === pid).map((x) => x.id);
-      S.deleteProject(pid);
-      toast(`Eliminato «${p.name}»: i task restano`, 'Annulla', () => {
-        S.saveProject({ id: pid, deleted: 0 });
-        for (const id of tasks) S.saveTask({ id, project_id: pid });
-        for (const id of kids) S.saveProject({ id, parent_id: pid });
-      });
+      // Si legge adesso: a pannello aperto un sync può cambiare l'id.
+      const id = p.id;
+      if (ui.tab === 'progetto' && S.family(id).includes(ui.project)) go('progetti');
+      S.trashProject(id, true);
+      toast(`Nel cestino: «${p.name}»`, 'Annulla', () => S.trashProject(id, false));
     };
     if (!side.open) side.showModal();
   }
@@ -3838,12 +4438,12 @@
 
   // Archiviati e cestino: un elenco con Ripristina. Si mostrano solo i
   // progetti in cima (i sottoprogetti seguono la madre).
-  function openArchive() {
+  function openArchive(back = null) {
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
     const draw = () => {
       const list = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at);
-      body.innerHTML = head('Progetti archiviati') + `<div class="setList">
+      body.innerHTML = head('Progetti archiviati', back) + `<div class="setList">
         <p class="hint">Nascosti da barra, elenchi, ricerca e promemoria, con i loro task. Ripristinati tornano come prima.</p>
         ${list.map((p) => { const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id && t.status !== 'done').length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>Archiviato ${esc(relDate(M.ymd(new Date(p.archived_at))).toLowerCase())} · ${n} task aperti${fam.size > 1 ? ` · ${fam.size - 1} sottoprogetti` : ''}</small></div>
@@ -3857,13 +4457,13 @@
     draw();
     if (!side.open) side.showModal();
   }
-  function openTrash() {
+  function openTrash(back = null) {
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
     let sure = null;
     const draw = () => {
       const list = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at);
-      body.innerHTML = head('Cestino') + `<div class="setList">
+      body.innerHTML = head('Cestino', back) + `<div class="setList">
         <p class="hint">I progetti eliminati restano qui ${S.TRASH_DAYS} giorni con i loro task, poi spariscono per sempre.</p>
         ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>${n} task · sparisce ${left <= 1 ? 'domani' : `tra ${left} giorni`}</small></div>
@@ -3893,7 +4493,7 @@
   }
   function projectItems(pid) {
     const p = S.project(pid);
-    if (!p) return null;
+    if (!p || M.isInbox(p)) return null;
     const m = S.manages(p), own = S.owns(p), fav = isFav(pid);
     return tidy([
       { key: 'edit', label: m ? 'Modifica progetto…' : 'Impostazioni progetto…', icon: 'edit', run: () => openProjectSettings(p.id) },
@@ -3920,7 +4520,7 @@
   }
   function openProjectSheet(pid) {
     const p = S.project(pid);
-    if (!p) return;
+    if (!p || M.isInbox(p)) return;
     const items = projectItems(pid);
     const quick = items.filter((it) => ['fav', 'share', 'sub'].includes(it.key));
     const rest = items.filter((it) => !['fav', 'share', 'sub'].includes(it.key) && !it.sep);
@@ -3929,7 +4529,7 @@
     const nK = S.projects().filter((x) => x.parent_id === pid).length;
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
-    body.innerHTML = `<div class="grab"></div><div class="sheetHead"><h2 id="sideSheetTitle">${projKick(p, `${st.open} aperti${nK ? ` · ${nK} ${nK === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''}`)}${esc(p.name)}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>
+    body.innerHTML = head(projKick(p, `${st.open} aperti${nK ? ` · ${nK} ${nK === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''}`) + esc(p.name)) + `
       ${quick.length ? `<div class="pQuick">${quick.map((it) => `<button type="button" data-pq="${it.key}" ${it.key === 'fav' ? `aria-pressed="${isFav(pid)}"` : ''}>${ic(it.icon)}<span>${it.key === 'fav' ? 'Preferito' : it.key === 'share' ? (S.manages(p) ? 'Condividi' : 'Persone') : 'Sottoprogetto'}</span></button>`).join('')}</div>` : ''}
       <div class="pActs">${rest.map((it) => `<button type="button" class="pAct ${it.danger ? 'danger' : ''}" data-pa="${it.key}">${ic(it.icon)}<span>${esc(it.label.replace('…', ''))}</span>${it.checked != null ? `<span class="switch ${it.checked ? 'on' : ''}" aria-hidden="true"></span>` : it.key === 'arch' && nK ? '<small>con i sottoprogetti</small>' : ''}</button>`).join('')}</div>`;
     body.onclick = (e) => {
@@ -4043,9 +4643,9 @@
   // Telefono: pressione lunga su un progetto dell'elenco = il suo menu.
   let lp = null;
   document.addEventListener('pointerdown', (e) => {
-    const row = e.target.closest('.prow[data-prow]');
+    const row = e.target.closest('.prow[data-prow], .navItem[data-proj]');
     if (!row || e.pointerType === 'mouse' || ui.reorder || row.dataset.prow === 'none' || e.target.closest('[data-pmore], [data-ptw], [data-pdrag]')) return;
-    const id = row.dataset.prow;
+    const id = row.dataset.prow || row.dataset.proj;
     lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => {
       lp = null;
       buzz(15);
@@ -4159,7 +4759,8 @@
     const items = [{ label: 'Apri', icon: 'notes', run: () => openTask(S.task(t.id)) }];
     if (readOnly(t.project_id)) return items;
     const pr = [[1, 'Alta'], [2, 'Media'], [3, 'Bassa'], [0, 'Nessuna']].map(([n, l]) => ({ label: l, icon: 'flag', checked: (t.priority || 0) === n, run: () => setFields(t, { priority: n }, `Priorità ${l.toLowerCase()}: ${t.title}`) }));
-    const move = [{ label: 'Senza progetto', icon: 'inbox', checked: !t.project_id, run: () => setFields(t, { project_id: null }, `Senza progetto: ${t.title}`) },
+    const box = S.inbox(), nowhere = box ? box.name : noProjectName('Senza progetto');
+    const move = [{ label: nowhere, icon: 'inbox', checked: (t.project_id || null) === (box?.id || null), run: () => setFields(t, { project_id: box?.id || null }, `${nowhere}: ${t.title}`) },
       ...projTree().filter((x) => !readOnly(x.p.id)).map((x) => ({ label: x.p.name, dot: x.p.color, indent: x.depth, checked: x.p.id === t.project_id, run: () => setFields(t, { project_id: x.p.id }, `In ${x.p.name}: ${t.title}`) }))];
     return tidy([...items,
       { label: t.status === 'done' ? 'Segna da fare' : 'Segna come fatto', icon: 'check', run: () => toggle(t.id) },
@@ -4197,18 +4798,19 @@
       { label: 'Elimina', icon: 'trash', danger: true, run: () => { S.deleteAlarm(a.id); toast(`Sveglia delle ${a.time} eliminata`, 'Annulla', () => S.saveAlarm({ id: a.id, deleted: 0 })); } },
     ];
   }
+  // Colonna del Kanban o intestazione di una sezione nell'Elenco (NO_SEC: «Senza sezione»).
   function columnItems(cid) {
     const p = S.project(ui.project);
     if (!p || readOnly(p.id)) return null;
-    const list = B.cols(p), c = list.find((x) => x.id === cid);
-    if (!c) return null;
-    return [
-      { label: `Nuovo task in «${c.name}»`, icon: 'plus', run: () => openTask(null, { status: c.status, col: c.id }) },
-      { label: 'Modifica colonna…', icon: 'edit', run: () => openColEdit(p.id, c.id) },
-      ...(list.length < B.MAX_COLS ? [{ label: 'Nuova colonna', icon: 'plus', run: () => addColumn(p.id) }] : []),
+    const c = cid === NO_SEC ? null : secOf(p.id, cid);
+    if (cid !== NO_SEC && !c) return null;
+    return tidy([
+      { label: c ? `Nuovo task in «${c.name}»` : 'Nuovo task', icon: 'plus', run: () => openTask(null, { status: (c && c.config.rules.status !== 'done' && c.config.rules.status) || 'todo', section: c ? c.id : null }) },
       { sep: 1 },
-      ...projectItems(p.id).filter((it) => ['edit', 'fav', 'share'].includes(it.key)),
-    ];
+      ...(c ? sectionItems(p.id, c.id) : [{ label: 'Aggiungi sezione', icon: 'plus', run: () => addColumn(p.id) }]),
+      { sep: 1 },
+      ...(projectItems(p.id) || []).filter((it) => ['edit', 'fav', 'share'].includes(it.key)),
+    ]);
   }
   function dayItems(day) {
     const d = M.parseYmd(day);
@@ -4241,6 +4843,7 @@
     }
     if ((x = q('[data-open-ev]'))) return { items: eventItems(S.event(x.dataset.openEv), x.dataset.evDay || null), anchor: x };
     if ((x = q('[data-open-alarm]'))) return { items: alarmItems(S.alarm(x.dataset.openAlarm), x.dataset.alDay || null), anchor: x };
+    if (ui.tab === 'progetto' && (x = q('.psec > .secHead'))) return { items: columnItems(x.closest('.psec').dataset.sec), anchor: x };
     if (ui.tab === 'progetto' && (x = q('.board .col[data-drop]'))) return { items: columnItems(x.dataset.drop.split(':')[1]), anchor: x };
     if ((x = q('[data-new-date], [data-goday], [data-day], [data-drop^="date:2"]'))) {
       const day = x.dataset.newDate || x.dataset.goday || x.dataset.day || x.dataset.drop.slice(5);
@@ -4284,11 +4887,20 @@
         <details class="apiDoc"><summary>Come si usa</summary><pre>curl -H "Authorization: Bearer rk_…" ${esc(url)}/tasks?assignee=me
 
 GET    /me  /projects  /labels
-GET    /tasks?project_id=&amp;status=&amp;label=&amp;assignee=me&amp;due_before=&amp;updated_since=
+GET    /tasks?project_id=&amp;section_id=&amp;status=&amp;label=&amp;assignee=me&amp;due_before=&amp;updated_since=
+                       section_id=none: i task senza sezione
 GET    /tasks/:id
-POST   /tasks          {"text": "domani alle 9 chiama Mario #progetto *etichetta"}
-                       oppure {"title": "…", "due_date": "2026-12-31", …}
-PATCH  /tasks/:id      {"priority": 1, "labels": ["urgente"]}
+POST   /tasks          {"text": "domani alle 9 chiama Mario #progetto /sezione *etichetta"}
+                       oppure {"title": "…", "due_date": "2026-12-31", "section_id": "…", …}
+                       senza "position" entra per data, ora e priorità
+PATCH  /tasks/:id      {"priority": 1, "labels": ["urgente"], "section_id": null}
+                       {"position": 2.5}: l'ordine nel progetto (più piccolo prima)
+GET    /sections?project_id=&amp;include_archived=1    GET /sections/:id
+POST   /sections       {"project_id": "…", "name": "Da leggere", "collapsed": false}
+PATCH  /sections/:id   {"name": "…", "position": 2, "project_id": "…", "config": {…}}
+POST   /sections/:id/archive    POST /sections/:id/unarchive
+DELETE /sections/:id   elimina anche i suoi task
+                       collapsed: compressa per te soltanto
 POST   /tasks/:id/done
 DELETE /tasks/:id
 GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
@@ -4328,14 +4940,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${err ? `<p class="hint warn">${esc(err)}</p>` : ''}
         ${sel ? `<form class="tplForm" id="tplForm">
           <div class="tplHead"><i class="pdot big" style="background:${esc(sel.data.color)}"></i><b>${esc(sel.data.name)}</b></div>
-          <p class="hint">${sel.data.tasks.length} task${sel.data.board ? `, ${sel.data.board.cols.length} colonne` : ''}. ${sel.data.tasks.slice(0, 4).map((x) => esc(x.title)).join(' · ')}${sel.data.tasks.length > 4 ? '…' : ''}</p>
+          <p class="hint">${sel.data.tasks.length} task${sel.data.sections.length ? `, ${sel.data.sections.length} sezioni` : ''}. ${sel.data.tasks.slice(0, 4).map((x) => esc(x.title)).join(' · ')}${sel.data.tasks.length > 4 ? '…' : ''}</p>
           <label class="field"><span>Nome del progetto</span><input class="inp" name="name" maxlength="120" value="${esc(sel.data.name)}" required></label>
           <label class="field"><span>Si parte il</span><input class="inp" name="start" type="date" value="${M.today()}" required></label>
           <label class="field"><span>Dentro a</span><select class="inp" name="parent"><option value="">In cima</option>${projTree().filter((x) => x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}">${esc(x.path)}</option>`).join('')}</select></label>
           <div class="btns"><button type="button" class="btn" data-tback="1">Indietro</button><button class="btn primary" type="submit">Crea il progetto</button></div>
         </form>` : all().map((x) => `<div class="setRow tplRow"><button type="button" class="txt grow" data-tpick="${esc(x.key)}"><b><i class="pdot" style="background:${esc(x.data.color)}"></i>${esc(x.data.name)}</b><small>${esc(x.kind)} · ${x.data.tasks.length} task${x.data.description ? ' · ' + esc(x.data.description) : ''}</small></button>
           ${x.mine ? `<button class="iconBtn" data-tdel="${x.id}" aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
-        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: menu del progetto (⋯ o tasto destro), «Salva come modello».' : ''}</p><button class="btn" data-back="1">Indietro</button>`}
+        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: menu del progetto (⋯ o tasto destro), «Salva come modello».' : ''}</p><button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button>`}
       </div>`;
       $('#tplForm', body)?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -4343,6 +4955,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         const r = T.instantiate(sel.data, { name: f.name.value, start: f.start.value || M.today(), uuid: M.uuid, parentId: f.parent.value || null });
         if (!r) return toast('Modello non valido');
         const p = S.saveProject(r.project);
+        for (const x of r.sections) S.saveSection(x);
         for (const t of r.tasks) S.saveTask(t);
         side.close();
         toast(`Creato «${p.name}» con ${r.tasks.filter((t) => !t.parent_id).length} task`);
@@ -4351,8 +4964,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onchange = null;
     body.onclick = async (e) => {
-      if (e.target.closest('[data-back]')) return back ? back() : openProjectForm(null);
-      if (e.target.closest('[data-tback]')) { pick = null; return draw(); }
+      if (e.target.closest('[data-back], [data-tback]')) return sideBack();
       const pk = e.target.closest('[data-tpick]');
       if (pk) { pick = pk.dataset.tpick; return draw(); }
       const dl = e.target.closest('[data-tdel]');
@@ -4370,7 +4982,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!name || !name.trim()) return;
     const shared = confirm('Renderlo visibile a tutti gli utenti di questo Raptor?\n\nOK: a tutti · Annulla: solo a te');
     const fam = S.tasks().filter((t) => t.project_id === pid);
-    const data = T.fromProject(p, fam, M.today(), name.trim());
+    const data = T.fromProject(p, fam, M.today(), name.trim(), S.sections(pid));
     try { await S.syncAll(); await S.api('/api/templates', { body: { data, shared } }); toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`); } catch (err) { toast(err.message); }
   }
 
@@ -4402,7 +5014,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const tIn = new Set(info.teams.map((t) => t.id));
       const name = (u) => esc(u.display_name || u.username);
       const me = S.me() || ui.user?.id;
-      const people = () => `<p class="hint">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto, lo rinomina e lo archivia.</p>
+      const people = () => `<p class="hint spieg">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto, lo rinomina e lo archivia.</p>
         <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
         ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[m.role])}</small></div>
           ${info.canManage ? roleSelect(m.role, `data-mrole="${m.id}" aria-label="Permesso di ${name(m)}"`) : ''}
@@ -4415,7 +5027,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             ${teams.filter((t) => !tIn.has(t.id)).map((t) => `<option value="t:${t.id}">Team ${esc(t.name)} (${t.size})</option>`).join('')}</select>
           ${roleSelect('write', 'id="shareRole" aria-label="Permesso"')}
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}`;
-      const linksHtml = () => `<p class="hint">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
+      const linksHtml = () => `<p class="hint spieg">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
           ${links.map((l) => `<div class="setRow shareRow"><div class="txt"><b>${esc(l.name)}</b><small>${l.role === 'write' ? 'Lettura e scrittura' : 'Sola lettura'}${l.password ? ' · con password' : ''}${l.expires_at ? ' · scade ' + esc(relDate(M.ymd(new Date(l.expires_at))).toLowerCase()) : ''}${l.created_by ? ' · di ' + esc(l.created_by) : ''}</small></div>
             <button class="btn sm danger" data-unlink="${esc(l.id)}">Revoca</button></div>`).join('')}
           <form class="setList" id="linkForm">
@@ -4424,7 +5036,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             <div class="grid2"><label class="field"><span>Password (facoltativa, min 8)</span><input class="inp" name="password" type="password" minlength="8" autocomplete="new-password"></label>
             <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="0">Mai</option><option value="7">7 giorni</option><option value="30" selected>30 giorni</option><option value="90">90 giorni</option></select></label></div>
             <button class="btn sm" type="submit">Crea link</button><div id="linkOut"></div></form>`;
-      const hooksHtml = () => `<p class="hint">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
+      const hooksHtml = () => `<p class="hint spieg">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
           ${hooks.map((h) => `<div class="setRow shareRow"><div class="txt"><b class="hookUrl">${esc(h.url)}</b><small>${h.events.map((x) => esc(HOOK_EV[x] || x)).join(', ')}${h.last_status ? ' · ultima: ' + esc(h.last_status) : ''}${!h.active ? ' · <span class="warn">spento' + (h.failures >= 10 ? ' dopo 10 errori' : '') + '</span>' : ''}</small></div>
             <button class="btn sm" data-hping="${h.id}">Prova</button><button class="btn sm" data-hon="${h.id}" data-v="${h.active ? 0 : 1}">${h.active ? 'Spegni' : 'Accendi'}</button><button class="btn sm danger" data-hdel="${h.id}">Togli</button></div>`).join('')}
           <form class="setList" id="hookForm">
@@ -4931,7 +5543,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
     html += grp('Organizza');
     { const na = S.archivedProjects().length, nt = S.trashedProjects().length;
-      html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}${na ? ` · ${na} archiviati` : ''}${nt ? ` · ${nt} nel cestino` : ''}</small></div><button class="btn sm" data-s="projects">Apri</button>${na ? '<button class="btn sm" data-s="archive">Archiviati</button>' : ''}${nt ? '<button class="btn sm" data-s="trash">Cestino</button>' : ''}</div>`; }
+      html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${projTree().length} ${projTree().length === 1 ? 'progetto' : 'progetti'}${na ? ` · ${na} archiviati` : ''}${nt ? ` · ${nt} nel cestino` : ''}</small></div><button class="btn sm" data-s="projects">Apri</button>${na ? '<button class="btn sm" data-s="archive">Archiviati</button>' : ''}${nt ? '<button class="btn sm" data-s="trash">Cestino</button>' : ''}</div>`; }
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b>${appNav() ? '' : '<small>Gruppi di persone con cui condividere i progetti.</small>'}</div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
     // Nell'app sotto i 1280px Report, Scrivi in blocco e Guida stanno in Naviga (#92).
     if (!appNav()) {
@@ -5035,8 +5647,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         }
         if (s === 'navbar') openNavbar();
         if (s === 'projects') { side.close(); go('progetti'); }
-        if (s === 'archive') openArchive();
-        if (s === 'trash') openTrash();
+        if (s === 'archive') openArchive(openSettings);
+        if (s === 'trash') openTrash(openSettings);
         if (s === 'stats') openStats();
         if (s === 'bulk') openBulk();
         if (s === 'activity') openActivity();
@@ -5544,7 +6156,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   let talkTab = 'comments', talkErr = false;
   const when = (ms) => { const d = new Date(ms); return `${relDate(M.ymd(d))} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const ACT_FIELD = { title: 'titolo', notes: 'note', status: 'stato', due_date: 'data', due_time: 'ora', start_date: 'inizio', deadline: 'scadenza', priority: 'priorità',
-    assignees: 'assegnati', project_id: 'progetto', parent_id: 'task padre', repeat: 'ripetizione', remind: 'avviso', col: 'colonna', deps: 'dipendenze', place: 'luogo' };
+    assignees: 'assegnati', project_id: 'progetto', parent_id: 'task padre', repeat: 'ripetizione', remind: 'avviso', section_id: 'sezione', deps: 'dipendenze', place: 'luogo' };
   const ACT_DO = { created: 'ha creato il task', completed: 'l\'ha segnato fatto', reopened: 'l\'ha riaperto', deleted: 'l\'ha eliminato', restored: 'l\'ha ripristinato', commented: 'ha commentato' };
   function actValue(f, v) {
     if (v == null) return f === 'project_id' ? noProjectName('nessuno') : 'nessuno';
@@ -5722,32 +6334,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
 
   // ── Import da Todoist ───────────────────────────────────────
   // Da file CSV (Todoist › progetto › Esporta come CSV, uno per progetto) o,
-  // con il server, dall'API con il token personale. I progetti con lo stesso
-  // nome si riusano; niente doppioni se importi due volte lo stesso file.
-  function applyImport(data) {
-    const I = data;
-    const projByKey = new Map();
-    for (const p of I.projects) {
-      const same = S.projects().find((x) => x.name.trim().toLowerCase() === p.name.trim().toLowerCase());
-      projByKey.set(p.key, same ? same.id : S.saveProject({ name: p.name, color: p.color }).id);
-    }
-    const existing = new Set(S.tasks().map((t) => `${t.project_id}|${t.title}|${t.due_date || ''}`));
-    const idByKey = new Map();
-    let n = 0, skipped = 0;
-    const ordered = [...I.tasks.filter((t) => !t.parent), ...I.tasks.filter((t) => t.parent)];
-    for (const t of ordered) {
-      const project_id = projByKey.get(t.project) || null;
-      const parent_id = t.parent ? idByKey.get(t.parent) || null : null;
-      if (existing.has(`${project_id}|${t.title}|${t.due_date || ''}`)) { skipped++; continue; }
-      const repeat = M.isRepeat(t.repeat) ? t.repeat : 'none';
-      const notes = [t.notes, t.labels && t.labels.length ? 'Etichette: ' + t.labels.join(', ') : ''].filter(Boolean).join('\n\n');
-      const saved = S.saveTask({ title: t.title || 'Senza titolo', notes, priority: t.priority || 0, project_id, parent_id,
-        due_date: t.due_date || (repeat !== 'none' ? M.today() : null), due_time: t.due_date ? t.due_time : null, repeat, position: Date.now() + n });
-      idByKey.set(t.key, saved.id);
-      n++;
-    }
-    return { n, skipped, projects: I.projects.length };
-  }
+  // con il server, dall'API con il token personale. Lo salva S.importTodoist.
   function openImport() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
@@ -5761,13 +6348,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <p class="hint" id="impOut" hidden></p>
       <p class="hint">Raptor non è creato, affiliato né supportato da Todoist.</p></div>`;
     const out = (msg) => { const o = $('#impOut', body); o.hidden = false; o.textContent = msg; };
-    const done = (r) => { out(`Importati ${r.n} task in ${r.projects} ${r.projects === 1 ? 'progetto' : 'progetti'}.${r.skipped ? ` ${r.skipped} c'erano già.` : ''}`); toast(`Importati ${r.n} task`); };
+    const done = (r) => { out(`Importati ${r.n} task in ${r.projects} ${r.projects === 1 ? 'progetto' : 'progetti'}${r.sections ? ` e ${r.sections} ${r.sections === 1 ? 'sezione' : 'sezioni'}` : ''}.${r.skipped ? ` ${r.skipped} c'erano già.` : ''}${r.kanban ? ' La vista a bacheca di Todoist non si importa: la vista si sceglie nel progetto.' : ''}`); toast(`Importati ${r.n} task`); };
     $('#impCsv', body).addEventListener('change', async (e) => {
-      const tot = { n: 0, skipped: 0, projects: 0 };
+      const tot = { n: 0, skipped: 0, projects: 0, sections: 0, kanban: 0 };
       try {
         for (const f of e.target.files) {
-          const r = applyImport(RaptorImport.fromCsv(await f.text(), f.name.replace(/\.csv$/i, '').replace(/[_]+/g, ' '), { parse: (x, o) => RaptorParse.parse(x, o) }));
-          tot.n += r.n; tot.skipped += r.skipped; tot.projects += r.projects;
+          const r = S.importTodoist(RaptorImport.fromCsv(await f.text(), f.name.replace(/\.csv$/i, '').replace(/[_]+/g, ' '), { parse: (x, o) => RaptorParse.parse(x, o) }));
+          tot.n += r.n; tot.skipped += r.skipped; tot.projects += r.projects; tot.sections += r.sections; tot.kanban += r.kanban;
         }
         done(tot);
       } catch (err) { out(err.message); }
@@ -5776,7 +6363,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     $('#impApi', body)?.addEventListener('submit', once(async (e) => {
       e.preventDefault();
       out('Leggo i task da Todoist…');
-      try { done(applyImport(RaptorImport.fromApi(await S.api('/api/import/todoist', { body: { token: $('#impTok', body).value } })))); } catch (err) { out(err.message); }
+      try { done(S.importTodoist(RaptorImport.fromApi(await S.api('/api/import/todoist', { body: { token: $('#impTok', body).value } })))); } catch (err) { out(err.message); }
     }));
     if (!side.open) side.showModal();
   }
@@ -5789,12 +6376,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function copyState() { try { return JSON.parse(localStorage.getItem('raptor.copy') || '{}') || {}; } catch { return {}; } }
   // A memoria piena non si salva: la copia appena fatta è riuscita lo stesso.
   const setCopyState = (x) => { try { localStorage.setItem('raptor.copy', JSON.stringify({ ...copyState(), ...x })); } catch (e) { console.warn('setCopyState', e); } };
-  // Il prossimo aggiornamento cambia la forma dei dati e non si torna indietro:
-  // in Oggi si invita a farne una copia, finché non c'è.
+  // In Oggi si invita a fare una copia, finché da questo dispositivo non c'è.
   function copyHtml() {
     const c = copyState();
     if ((c.at && c.complete !== false) || (c.later || 0) > Date.now() || !S.allTasks().length) return '';
-    return `<section class="copyCard" aria-label="Copia dei dati"><div class="txt"><b>Fai una copia dei tuoi dati</b><small>Il prossimo aggiornamento di Raptor cambia come sono salvati i task. Scarica adesso un file con tutto: se serve, si ripristina da lì.</small></div>
+    return `<section class="copyCard" aria-label="Copia dei dati"><div class="txt"><b>Fai una copia dei tuoi dati</b><small>Scarica un file con task, progetti, sezioni, eventi e sveglie: se serve, si ripristina da lì.</small></div>
       <div class="btns"><button class="btn sm" data-act="copyLater">Più tardi</button><button class="btn sm primary" data-act="copyNow">Esporta</button></div></section>`;
   }
   // Salva il file dove sceglie l'utente. Nell'app lo scrive Android, a pezzi:
@@ -5850,6 +6436,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     p.localCounts.searches && many(p.localCounts.searches, 'ricerca salvata', 'ricerche salvate'),
     p.localCounts.places && many(p.localCounts.places, 'luogo salvato', 'luoghi salvati'),
     p.prefs && 'preferenze dei progetti',
+    p.personal && 'ordine a mano e parti compresse',
   ];
   // Mentre lavora si può solo chiudere: Indietro diventa «Chiudi», resta in vista e
   // prende il fuoco, che andrebbe perso con il pulsante appena spento.
@@ -5866,7 +6453,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null;
     const srv = S.hasServer();
     body.innerHTML = head('Esporta i miei dati', openSettings) + `<div class="setList copia">
-      <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti, eventi, sveglie${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
+      <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti e sezioni, eventi, sveglie${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
       <p class="hint">Nel file non ci sono password, chiavi o collegamenti ad altri servizi, ma i tuoi dati sono leggibili da chi lo apre: conservalo in un posto sicuro.</p>
       <div class="btns"><button type="button" class="btn" data-exp="back">Indietro</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
       <p class="hint" id="expOut" role="status" hidden></p>
@@ -5888,7 +6475,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (await saveFile(r.name, r.blob)) {
           setCopyState({ at: Date.now(), complete: r.complete });
           const c = r.counts;
-          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')}, ${many(c.attachments, 'allegato', 'allegati')} e ${many(c.templates, 'modello', 'modelli')}` : srv ? ', senza commenti, allegati e modelli' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
+          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}${c.sections ? `, ${many(c.sections, 'sezione', 'sezioni')}` : ''}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')}, ${many(c.attachments, 'allegato', 'allegati')} e ${many(c.templates, 'modello', 'modelli')}` : srv ? ', senza commenti, allegati e modelli' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
           render();
         } else out('Esportazione annullata: nessun file salvato.');
       } catch (err) {
@@ -5916,7 +6503,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const out = (msg, warn = false) => { const o = $('#resOut', body); if (!o) return; o.hidden = !msg; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
     let doc = null, chk = null, working = false;
     const back = $('[data-res="back"]', body);
-    const LINES = [['projects', 'Progetti'], ['tasks', 'Task'], ['events', 'Eventi'], ['alarms', 'Sveglie']];
+    const LINES = [['projects', 'Progetti'], ['sections', 'Sezioni'], ['tasks', 'Task'], ['events', 'Eventi'], ['alarms', 'Sveglie']];
     const overwrite = () => !!$('#resOver', body)?.checked;
     // Una copia parziale: gli allegati che mancano, se il file li elenca.
     const partial = ({ missing: m }) => (m.length
@@ -5938,8 +6525,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${extra.length ? `<div class="setRow"><div class="txt"><b>Altri dati da ripristinare</b><small>${extra.join(' · ')}</small></div></div>` : ''}
         ${p.resent ? `<p class="hint">${many(p.resent, 'elemento qui è più recente che sul server: lo rimando.', 'elementi qui sono più recenti che sul server: li rimando.')}</p>` : ''}
         ${p.kept ? `<p class="hint warn">${keptText(p.kept)}</p>` : ''}
-        ${p.flattened ? `<p class="hint">${many(p.flattened, 'sottotask stava sotto un altro sottotask: qui torna sotto il task principale.', 'sottotask stavano sotto un altro sottotask: qui tornano sotto il task principale.')}</p>` : ''}
         ${p.left ? `<p class="hint warn">Nella copia ci sono anche commenti, allegati o modelli (${p.left}): hanno bisogno di un server. Se ne colleghi uno, ripeti il ripristino con lo stesso file.</p>` : ''}
+        ${doc.format === 1 ? '<p class="hint">È una copia di una versione precedente: le colonne del Kanban diventano sezioni e i task senza progetto vanno in In arrivo.</p>' : ''}
         ${doc.complete ? '' : `<p class="hint warn">${partial(doc)}</p>`}
         ${over || tot('change') || p.prefsOverwrite ? `<label class="chkRow"><input type="checkbox" id="resOver" ${over ? 'checked' : ''}> Riporta anche gli elementi diversi a com'erano nella copia. Le modifiche fatte dopo si perdono${p.others ? ', anche quelle degli altri nei progetti condivisi' : ''}.</label>` : ''}
         <p class="hint">Quello che non è nella copia resta dov'è: il ripristino non elimina nulla. Gli elementi eliminati dopo la copia tornano.</p>
@@ -6103,7 +6690,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // «Modifica come testo» e «Seleziona più task»: dalla Barra comandi e dal ⋯ delle liste dell'app (#93).
   function editAsText() { openBulk({ tasks: visibleTasks() }); }
   function selectMore() { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); }
-  const withChildren = (list) => { const out = [...list]; for (const t of list) for (const c of S.children(t.id)) if (!out.includes(c)) out.push(c); return out; };
+  const withChildren = (list) => { const out = [...list]; for (const t of list) for (const c of S.descendants(t.id)) if (!out.includes(c)) out.push(c); return out; };
   function openBulk(opts = {}) {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
@@ -6131,7 +6718,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     const change = (c) => (c.isNew ? `progetto: ${actCtx.project(c.from)} → ${c.to} (nuovo)` : A.changeText(c, actCtx));
     const paint = () => {
-      plan = BK.plan(ta.value, { tasks: editSet, projects: S.projects(), parse: (x, o) => P.parse(x, o), places: savedPlaces() });
+      plan = BK.plan(ta.value, { tasks: editSet, projects: S.projects(), sections: S.allSections(), project_id: composeDefaults().project_id || S.inbox()?.id || null, parse: (x, o) => P.parse(x, o), places: savedPlaces() });
       const c = plan.counts;
       const del = $('#bkDel', body).checked;
       $('#bkDelBox', body).hidden = !plan.removed.length;
@@ -6183,7 +6770,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Annulla: i task nuovi si eliminano, quelli toccati tornano com'erano.
     const touched = new Set();
     for (const i of plan.items) if (i.type === 'edit') touched.add(i.id);
-    if (del) for (const t of plan.removed) { touched.add(t.id); for (const c of S.children(t.id)) touched.add(c.id); }
+    if (del) for (const t of plan.removed) { touched.add(t.id); for (const c of S.descendants(t.id)) touched.add(c.id); }
     const snap = [...touched].map((id) => ({ ...S.task(id) }));
     const created = [];
     const idOf = new Map();
@@ -6200,7 +6787,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           project_id: pt ? pt.project_id : f.project_id || (f.project_name ? projectFor(f.project_name) : d.project_id || null),
           due_date: due, due_time: due ? f.due_time || null : null, repeat: f.repeat || 'none', priority: f.priority || 0,
           remind: f.remind || 'none', remind_offset: f.remind_offset || 0, place: f.place && Number.isFinite(f.place.lat) ? f.place : null,
-          position: Date.now() + n,
+          // Posizione esplicita: i task scritti come testo vanno in fondo, nell'ordine del testo, come in Todoist.
+          position: Date.now() + n, ...(!parent && f.section_id ? { section_id: f.section_id } : {}),
         });
         idOf.set(i, saved.id); created.push(saved.id); n++;
       } else if (i.type === 'edit') {
@@ -6225,7 +6813,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const msg = [n && `${n} ${n === 1 ? 'aggiunto' : 'aggiunti'}`, edited && `${edited} ${edited === 1 ? 'modificato' : 'modificati'}`, removed && `${removed} ${removed === 1 ? 'eliminato' : 'eliminati'}`].filter(Boolean).join(', ');
     toast(msg ? cap(msg) : 'Niente da cambiare', msg ? 'Annulla' : null, () => {
       for (const id of created) S.deleteTask(id);
-      for (const t of snap) S.saveTask(t);
+      for (const t of snap) S.saveTask(t, { explicit: ['status', 'due_date', 'due_time', 'priority', 'remind', 'assignees', 'labels'] });
     });
   }
 
@@ -6369,7 +6957,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
 
   // ── Scorciatoie da tastiera (web) ───────────────────────────
-  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'], ['T', 'Modifica come testo i task della vista'],
+  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['Ctrl ]', 'Rientra sotto il task sopra (progetto, In arrivo)'], ['Ctrl [', 'Esce di un livello'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'], ['T', 'Modifica come testo i task della vista'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
   function openKeys() {
     const body = $('#sideBody');
@@ -6383,6 +6971,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && sheet.open) { e.preventDefault(); form.requestSubmit(); return; }
     const el = e.target;
     const typing = el.closest && (el.closest('input,textarea,select,[contenteditable]'));
+    // Ctrl+] rientra sotto il task sopra, Ctrl+[ esce (A3): in progetto e In
+    // arrivo, sul task della riga col fuoco o sull'unico selezionato.
+    if ((e.key === ']' || e.key === '[') && (e.ctrlKey || e.metaKey) && !typing && !modalOpen() && levelOn()) {
+      const id = (el.closest && el.closest('#main .row')?.querySelector('[data-open]')?.dataset.open) || (sel.size === 1 ? [...sel][0] : null);
+      if (id) { e.preventDefault(); levelKey(id, e.key === ']' ? 1 : -1); }
+      return;
+    }
     if (e.key === 'Escape' && !modalOpen() && $('#searchBox').classList.contains('on')) { closeSearch(); render(); return; }
     if (typing || e.ctrlKey || e.metaKey || e.altKey || modalOpen() || document.querySelector('.alarmOverlay')) return;
     const k = e.key.toLowerCase();
@@ -6449,7 +7044,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const list = [...sel].map((id) => S.task(id)).filter((t) => t && !t.deleted);
     if (!list.length) return;
     const ids = new Set(list.map((t) => t.id));
-    for (const t of list) for (const k of S.children(t.id)) ids.add(k.id);
+    for (const t of list) for (const k of S.descendants(t.id)) ids.add(k.id);
     const snap = [...ids].map((id) => ({ ...S.task(id) }));
     for (const t of list) fn(t);
     clearSel();
@@ -6468,7 +7063,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const dateLabel = (d) => (d ? relDate(d).toLowerCase() : 'senza data');
   const dateOpts = (fn) => [[M.today(), 'Oggi'], [M.addDays(M.today(), 1), 'Domani'], [nextMonday(), 'Lunedì'], [M.addDays(M.today(), 7), 'Tra una settimana'], [null, 'Senza data']]
     .map(([d, l]) => ({ label: l, sub: d ? cap(longDate(d)) : 'Toglie la data', run: () => fn(d) }));
-  const projOpts = (fn) => [{ id: null, name: noProjectName('Nessun progetto'), color: NO_PROJECT }, ...S.projects()].map((p) => ({ label: p.name, dot: p.color, run: () => fn(p) }));
+  const projOpts = (fn) => [...(S.inbox() ? [] : [{ id: null, name: noProjectName('Nessun progetto'), color: NO_PROJECT }]), ...S.projects()].map((p) => ({ label: p.name, dot: p.color, run: () => fn(p) }));
   const prioOpts = (fn) => [[1, 'Alta'], [2, 'Media'], [3, 'Bassa'], [0, 'Nessuna']].map(([n, l]) => ({ label: l, dot: n ? M.PRIORITY_COLOR?.[n] : null, run: () => fn(n, l) }));
   const setDue = (t, d) => S.saveTask({ id: t.id, due_date: d, due_time: d ? t.due_time : null });
   $('#selBar').addEventListener('click', (e) => {
@@ -6481,7 +7076,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (k === 'today') return bulk('per oggi', (t) => setDue(t, M.today()));
     if (k === 'tomorrow') return bulk('a domani', (t) => setDue(t, M.addDays(M.today(), 1)));
     if (k === 'date') return pickSheet('Data', dateOpts((d) => bulk(dateLabel(d), (t) => setDue(t, d))), (d) => bulk(dateLabel(d), (t) => setDue(t, d)));
-    if (k === 'project') return pickSheet('Sposta in', projOpts((p) => bulk(!p.id && appNav() ? 'spostati in In arrivo' : `in ${p.name}`, (t) => S.saveTask({ id: t.id, project_id: p.id }))));
+    if (k === 'project') return pickSheet('Sposta in', projOpts((p) => bulk(M.isInbox(p) || (!p.id && appNav()) ? 'spostati in In arrivo' : `in ${p.name}`, (t) => S.saveTask({ id: t.id, project_id: p.id }))));
     if (k === 'prio') return pickSheet('Priorità', prioOpts((n, l) => bulk(`priorità ${l.toLowerCase()}`, (t) => S.saveTask({ id: t.id, priority: n }))));
     if (k === 'delete') return bulk('eliminati', (t) => S.deleteTask(t.id));
     if (k === 'text') { const list = [...sel].map((id) => S.task(id)); clearSel(); return openBulk({ tasks: list }); }
@@ -6519,8 +7114,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       ...S.projects().map((p) => ({ label: `Apri ${p.name}`, dot: p.color, run: () => go('progetto', { project: p.id }) })),
       { label: 'Nuovo progetto', icon: 'folder', run: () => openProjectForm(null) },
       ...projectCmds(),
-      { label: 'Progetti archiviati', icon: 'archive', run: openArchive },
-      { label: 'Cestino dei progetti', icon: 'trash', run: openTrash },
+      { label: 'Progetti archiviati', icon: 'archive', run: () => openArchive() },
+      { label: 'Cestino dei progetti', icon: 'trash', run: () => openTrash() },
       { label: 'Riordina i progetti', icon: 'grip', run: () => go('progetti', { reorder: true }) },
       { label: 'Seleziona più task', icon: 'subs', run: selectMore },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
@@ -6554,8 +7149,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Rimanda a lunedì', icon: 'later', run: () => setFields(t, { due_date: nextMonday() }, `Rimandato a lunedì: ${t.title}`) },
       { label: 'Togli la data', icon: 'cal', run: () => setFields(t, { due_date: null, due_time: null }, `Senza data: ${t.title}`) },
       pr(1, 'alta'), pr(2, 'media'), pr(3, 'bassa'), { ...pr(0, 'nessuna'), label: 'Nessuna priorità' },
-      ...[{ id: null, name: 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
+      ...[...(S.inbox() ? [] : [{ id: null, name: 'Nessun progetto', color: NO_PROJECT }]), ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
         .map((p) => ({ label: `Sposta in ${p.name}`, dot: p.color, run: () => setFields(t, { project_id: p.id }, `${p.id ? 'In ' + p.name : 'In Nessun progetto'}: ${t.title}`) })),
+      ...levelMenuItems(t),
       { label: 'Seleziona', icon: 'subs', run: () => pick(t.id, true) },
       { label: 'Elimina', icon: 'trash', danger: true, run: () => deleteWithUndo(t.id) },
     ].map((c) => ({ ...c, group: 'Azioni' }));
@@ -6622,7 +7218,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const TIPS = [
     { demo: 'r', title: 'Scorri a destra', text: 'Il task è fatto. Se ti sbagli, tocca Annulla nel messaggio in basso.' },
     { demo: 'l', title: 'Scorri a sinistra', text: 'Lo rimandi: tra un\'ora, in serata, domani o lunedì.' },
-    { demo: 'hold', title: 'Tieni premuto', text: 'Selezioni più task e li chiudi o sposti insieme. Se invece trascini, lo porti su un giorno o in un\'altra colonna del Kanban.' },
+    { demo: 'hold', title: 'Tieni premuto', text: 'Selezioni più task e li chiudi o sposti insieme. Se invece trascini, lo metti nell\'ordine che vuoi, su un altro giorno o in un\'altra colonna del Kanban.' },
     { demo: 'type', title: 'Scrivi come parli', text: 'Data, ora, #progetto e !priorità li capisce da solo.' },
     { demo: 'cmd', title: 'Barra comandi', text: 'Ctrl+K oppure il tasto in alto: cerchi, crei e sposti i task al volo.' },
   ];
@@ -6644,7 +7240,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // e la selezione multipla si fa con Ctrl+clic.
     const touch = S.isApp || navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
     const list = S.isApp ? TIPS.filter((x) => x.demo !== 'cmd') : touch ? TIPS : TIPS.filter((x) => x.demo !== 'r' && x.demo !== 'l')
-      .map((x) => (x.demo === 'hold' ? { ...x, title: 'Ctrl+clic', text: 'Selezioni più task e li chiudi o sposti insieme. Trascinando un task lo porti su un giorno o in un\'altra colonna del Kanban.' } : x));
+      .map((x) => (x.demo === 'hold' ? { ...x, title: 'Ctrl+clic', text: 'Selezioni più task e li chiudi o sposti insieme. Trascinando un task lo metti nell\'ordine che vuoi, su un altro giorno o in un\'altra colonna del Kanban.' } : x));
     let i = 0;
     const draw = () => {
       const t = list[i], last = i === list.length - 1;
@@ -7146,7 +7742,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // salvataggio con l'id di prima finirebbe su un'altra riga. moved: { vecchio: nuovo }.
   function followIds(moved) {
     const at = (id) => (Object.prototype.hasOwnProperty.call(moved, id) ? moved[id] : id);
-    const follow = (o) => { if (o) for (const k of ['id', 'project_id', 'parent_id', 'project_parent_id', 'project']) if (o[k]) o[k] = at(o[k]); };
+    const follow = (o) => { if (o) for (const k of ['id', 'project_id', 'section_id', 'parent_id', 'project_parent_id', 'project']) if (o[k]) o[k] = at(o[k]); };
     // Task aperto e Foglio; base e parsed: il progetto di un task nuovo.
     for (const o of [editing, fg.ist, fg.prima, base, parsed]) follow(o);
     // Commenti e allegati mostrati possono essere della riga che ha quell'id.
@@ -7278,7 +7874,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (open) { open.close(); return true; }
       if (sel.size) { clearSel(); return true; }
       if ($('#searchBox').classList.contains('on')) { $('#btnSearch').click(); return true; }
-      if (['progetto', 'filtri', 'filtro'].includes(ui.tab)) { go(parentTab()); return true; }
+      if (['progetto', 'filtri', 'filtro'].includes(ui.tab) || ui.reorder) { go(parentTab()); return true; }
       if (ui.tab === 'prossimi' && appNav() && calApp.exp) { calToggleApp(); return true; }
       if (ui.tab !== 'oggi') { go('oggi'); return true; }
       return false;

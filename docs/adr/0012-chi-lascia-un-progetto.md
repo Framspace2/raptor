@@ -9,7 +9,7 @@ Ogni task ed evento ha un creatore (`user_id`), che manteneva lettura e scrittur
 ## Decisione
 - **Dentro un progetto contano solo i permessi del progetto**, anche per chi ha creato la riga: lettura per vedere, scrittura per modificare. Fuori da un progetto, o se il progetto non esiste più, la riga è di chi l'ha creata.
 - **Quando una persona perde l'accesso** (tolta dal progetto o dal team, condivisione col team tolta, sottoprogetto spostato fuori dalla madre da cui lo vedeva) i suoi task, eventi e allegati passano al proprietario del progetto, come già succede quando un utente viene eliminato. Sync, API, notifiche, link `.ics` e calendari collegati guardano il creatore, quindi seguono da soli.
-- **Il proprietario della madre non è «tolto».** Se un sottoprogetto di un altro esce dalla sua madre, o la madre viene eliminata, lui smette di vederlo ma si riprende i propri task ed eventi, senza progetto né assegnati. Altrimenti chi scrive potrebbe portarglieli via spostando un sottoprogetto.
+- **Il proprietario della madre non è «tolto».** Se un sottoprogetto di un altro esce dalla sua madre, lui smette di vederlo ma si riprende i propri task ed eventi, senza progetto né assegnati. Altrimenti chi scrive potrebbe portarglieli via spostando un sottoprogetto. Se invece la madre viene eliminata, si eliminano con lei i sottoprogetti e i task di tutti (ADR 0003).
 - **I suoi dispositivi li ricevono come cancellati** al prossimo sync, con lo stesso meccanismo degli altri task del progetto (`gone`). Non serve un'app aggiornata.
 - **Chi era già uscito** si sistema all'avvio del server (`repairLeft`): ripetibile, non è una voce di `MIGRATIONS`.
 

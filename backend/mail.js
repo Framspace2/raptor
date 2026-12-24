@@ -105,15 +105,21 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   }
   const projects = db.liveRows(user.id).projects;
   const subject = String(mail.subject || '').replace(/^\s*((re|r|fw|fwd|i|inoltra)\s*:\s*)+/i, '').trim() || 'Task da email';
-  const r = P.parse(subject, { now, projects, newProjects: false });
+  const sections = db.visibleSections(user.id);
+  const r = P.parse(subject, { now, projects, sections, newProjects: false });
   const t = {
     id: crypto.randomUUID(), title: r.title || subject, notes: cleanBody(mail.text), status: 'todo', project_id: r.project_id,
     due_date: r.due_date, due_time: r.due_time, repeat: r.repeat, priority: r.priority || 0, remind: r.remind,
-    remind_offset: r.remind_offset, position: Date.now(), created_at: Date.now(), updated_at: Date.now(),
+    remind_offset: r.remind_offset, section_id: r.section_id || null, created_at: Date.now(), updated_at: Date.now(),
   };
+  // Una «/sezione» riconosciuta fa scattare le regole d'ingresso; quello che l'oggetto ha scritto prevale.
+  const explicit = [...(r.due_date ? ['due_date', 'due_time'] : []), ...(r.priority ? ['priority'] : []), ...(r.remind !== 'none' ? ['remind', 'remind_offset'] : [])];
+  const after = db.enterSection(user.id, t, null, explicit);
   if (t.remind !== 'none' && !t.due_date) t.due_date = M.today();
   t.remind_at = M.computeRemindAt(t);
-  db.applyChanges(user.id, { tasks: [t] }, [], [], 'email');
+  // Il posto nel progetto lo dà la regola d'inserimento (F1), per data, ora e priorità.
+  db.applyChanges(user.id, { tasks: [t], place: true }, [], [], 'email');
+  after();
   let files = 0;
   for (const a of mail.attachments || []) {
     if (!a.content || a.related || a.content.length > c.maxAttach) continue;

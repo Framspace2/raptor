@@ -1,24 +1,45 @@
-// Modelli di progetto: colonne del Kanban, task con sottotask, etichette e
+// Modelli di progetto: sezioni, task con sottotask, etichette e
 // date relative al giorno di partenza. Alcuni pronti, gli altri si salvano da
 // un progetto esistente (sul server, per sé o per tutti).
 // Condiviso da app e server: il server pulisce i modelli con clean().
 (function (root, factory) {
-  const m = factory(root.RaptorBoard || (typeof require === 'function' ? require('./board.js') : null));
+  const node = typeof module === 'object' && module.exports;
+  const m = factory(node ? require('./model.js') : root.RaptorModel, node ? require('./board.js') : root.RaptorBoard);
   if (typeof module === 'object' && module.exports) module.exports = m;
   else root.RaptorTemplates = m;
-})(typeof self !== 'undefined' ? self : this, function (B) {
+})(typeof self !== 'undefined' ? self : this, function (M, B) {
   const MAX_TASKS = 300;
   const str = (v, n) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim().slice(0, n);
   const ymdOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
   const color = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#2f6f9f');
 
-  // Un modello valido o null. tasks: { title, notes, day (giorni dalla
-  // partenza, o null), time, priority, labels, col, subs: [titoli] }.
+  const secId = (v) => (typeof v === 'string' && /^[a-z0-9]{1,16}$/i.test(v) ? v : null);
+
+  // Un modello valido o null. sections: { id, name, config } (fino a 20);
+  // tasks: { title, notes, day (giorni dalla partenza, o null), time, priority,
+  // labels, section (id di una sezione del modello), subs: [titoli] }. Il
+  // vecchio formato (board.cols e task.col) si converte in sezioni.
+  function cleanSections(t) {
+    const src = Array.isArray(t.sections) ? t.sections : B && B.clean(t.board) ? B.clean(t.board).cols.map((c) => ({ id: c.id, name: c.name, config: { limit: c.limit, pull: c.pull, rules: { ...c.rules, status: c.status } } })) : [];
+    const seen = new Set(), out = [];
+    for (const x of src.slice(0, M.SECTION_MAX)) {
+      if (!x || typeof x !== 'object') continue;
+      let id = secId(x.id) || 's' + out.length;
+      while (seen.has(id)) id = 's' + Math.random().toString(36).slice(2, 10);
+      seen.add(id);
+      const config = M.cleanSectionConfig(x.config);
+      // Le regole «assegna a» valgono per le persone di un progetto: nel modello no.
+      delete config.rules.assign;
+      out.push({ id, name: M.sectionName(x.name) || 'Sezione', config });
+    }
+    return out;
+  }
   function clean(t) {
     if (typeof t === 'string') { try { t = JSON.parse(t); } catch { return null; } }
     if (!t || typeof t !== 'object') return null;
     const name = str(t.name, 80);
     if (!name) return null;
+    const sections = cleanSections(t);
     const tasks = (Array.isArray(t.tasks) ? t.tasks : []).slice(0, MAX_TASKS).map((x) => {
       if (!x || typeof x !== 'object') return null;
       const title = str(x.title, 500);
@@ -26,51 +47,53 @@
       const day = Number.isInteger(x.day) && Math.abs(x.day) <= 3650 ? x.day : null;
       const labels = (Array.isArray(x.labels) ? x.labels : []).map((l) => str(l, 40)).filter(Boolean).slice(0, 20);
       return { title, notes: str(x.notes, 5000), day, time: day !== null && /^([01]\d|2[0-3]):[0-5]\d$/.test(x.time || '') ? x.time : null,
-        priority: [0, 1, 2, 3].includes(x.priority) ? x.priority : 0, labels, col: typeof x.col === 'string' && /^[a-z0-9]{1,16}$/i.test(x.col) ? x.col : null,
+        priority: [0, 1, 2, 3].includes(x.priority) ? x.priority : 0, labels, section: secId(x.section ?? x.col),
         subs: (Array.isArray(x.subs) ? x.subs : []).map((s) => str(s, 500)).filter(Boolean).slice(0, 50) };
     }).filter(Boolean);
-    const board = B ? B.clean(t.board) : null;
-    // Le regole «assegna a» valgono per le persone di un progetto: nel modello no.
-    if (board) for (const c of board.cols) delete c.rules.assign;
-    return { name, description: str(t.description, 300), color: color(t.color), board, tasks };
+    for (const x of tasks) if (!sections.some((c) => c.id === x.section)) x.section = null;
+    return { name, description: str(t.description, 300), color: color(t.color), sections, tasks };
   }
 
   // Dal progetto al modello: i task aperti (con i sottotask), le date come
   // giorni dalla prima data del progetto (o da oggi se non ce ne sono).
-  function fromProject(project, tasks, today, name) {
+  // sections: le sezioni vive del progetto.
+  function fromProject(project, tasks, today, name, sections = []) {
     const top = tasks.filter((t) => !t.parent_id && t.status !== 'done' && !t.deleted);
     const dates = top.map((t) => t.due_date).filter(ymdOk).sort();
     const start = dates[0] || today;
+    const secs = M.activeSections(sections, project.id), sid = new Map(secs.map((c, i) => [c.id, 's' + i]));
     const utc = (d) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
     const diff = (a, b) => Math.round((utc(b) - utc(a)) / 86400000);
     return clean({
-      name: name || project.name, color: project.color, board: project.board,
+      name: name || project.name, color: project.color, sections: secs.map((c) => ({ id: sid.get(c.id), name: c.name, config: c.config })),
       tasks: top.sort((a, b) => (a.due_date || '9').localeCompare(b.due_date || '9') || (a.position || 0) - (b.position || 0)).map((t) => ({
         title: t.title, notes: t.notes, day: ymdOk(t.due_date) ? diff(start, t.due_date) : null, time: t.due_time, priority: t.priority,
-        labels: t.labels, col: t.col, subs: tasks.filter((k) => k.parent_id === t.id && !k.deleted).sort((a, b) => (a.position || 0) - (b.position || 0)).map((k) => k.title),
+        labels: t.labels, section: sid.get(t.section_id) || null, subs: tasks.filter((k) => k.parent_id === t.id && !k.deleted).sort((a, b) => (a.position || 0) - (b.position || 0)).map((k) => k.title),
       })),
     });
   }
 
-  // Dal modello alle righe da salvare: il progetto e i task (sottotask con parent_id).
+  // Dal modello alle righe da salvare: il progetto, le sezioni e i task (sottotask con parent_id).
   function instantiate(tpl, { name, start, uuid, parentId = null }) {
     const t = clean(tpl);
     if (!t) return null;
     const add = (d, n) => { const [y, m, g] = d.split('-').map(Number); const x = new Date(Date.UTC(y, m - 1, g + n)); return x.toISOString().slice(0, 10); };
-    const project = { id: uuid(), name: str(name, 120) || t.name, color: t.color, parent_id: parentId, board: t.board };
+    const project = { id: uuid(), name: str(name, 120) || t.name, color: t.color, parent_id: parentId };
+    const sections = t.sections.map((c, i) => ({ id: uuid(), project_id: project.id, name: c.name, position: i + 1, archived: 0, deleted: 0, config: c.config, tpl: c.id }));
     const rows = [];
     let pos = Date.now();
     for (const x of t.tasks) {
-      const col = t.board && x.col ? t.board.cols.find((c) => c.id === x.col) : null;
+      const sec = x.section ? sections.find((c) => c.tpl === x.section) : null;
+      const st = sec && sec.config.rules.status;
       const task = { id: uuid(), project_id: project.id, title: x.title, notes: x.notes, due_date: x.day === null ? null : add(start, x.day), due_time: x.day === null ? null : x.time,
-        priority: x.priority, labels: x.labels, col: col ? col.id : null, status: col ? col.status === 'done' ? 'todo' : col.status : 'todo', position: pos++ };
+        priority: x.priority, labels: x.labels, section_id: sec ? sec.id : null, status: st && st !== 'done' ? st : 'todo', position: pos++ };
       rows.push(task);
       for (const s of x.subs) rows.push({ id: uuid(), project_id: project.id, parent_id: task.id, title: s, status: 'todo', position: pos++ });
     }
-    return { project, tasks: rows };
+    return { project, sections: sections.map(({ tpl, ...c }) => c), tasks: rows };
   }
 
-  const col = (id, name, status) => ({ id, name, status, limit: 0, pull: '', rules: {} });
+  const col = (id, name, status) => ({ id, name, config: { limit: 0, pull: '', rules: { status } } });
   const BUILTIN = [
     { id: 'evento', name: 'Organizzare un evento', description: 'Data, luogo, invitati, fornitori e ringraziamenti.', color: '#b35c9e',
       tasks: [
@@ -92,7 +115,7 @@
         { title: 'Aggiornare l\'indirizzo ovunque', day: 30, labels: ['burocrazia'] },
       ] },
     { id: 'sprint', name: 'Sprint di sviluppo', description: 'Due settimane: pianificazione, lavoro, revisione e retrospettiva.', color: '#2f6f9f',
-      board: { cols: [col('todo', 'Da fare', 'todo'), col('doing', 'In corso', 'doing'), col('rev', 'Revisione', 'doing'), col('done', 'Fatto', 'done')] },
+      sections: [col('todo', 'Da fare', 'todo'), col('doing', 'In corso', 'doing'), col('rev', 'Revisione', 'doing'), col('done', 'Fatto', 'done')],
       tasks: [
         { title: 'Pianificazione dello sprint', day: 0, time: '10:00', priority: 1, subs: ['Rivedere il backlog', 'Stimare', 'Obiettivo dello sprint'] },
         { title: 'Aggiornare la documentazione', day: 9, labels: ['docs'] },
@@ -109,7 +132,7 @@
         { title: 'Punto dopo un mese', day: 30 },
       ] },
     { id: 'lancio', name: 'Lancio di un prodotto', description: 'Preparazione, comunicazione, giorno del lancio e verifica.', color: '#d64545',
-      board: { cols: [col('idea', 'Idee', 'todo'), col('todo', 'Da fare', 'todo'), col('doing', 'In corso', 'doing'), col('done', 'Fatto', 'done')] },
+      sections: [col('idea', 'Idee', 'todo'), col('todo', 'Da fare', 'todo'), col('doing', 'In corso', 'doing'), col('done', 'Fatto', 'done')],
       tasks: [
         { title: 'Obiettivi e pubblico', day: 0, priority: 1 },
         { title: 'Pagina del prodotto', day: 7, labels: ['comunicazione'] },

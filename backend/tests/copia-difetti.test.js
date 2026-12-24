@@ -169,7 +169,7 @@ test('commento modificato dopo la copia: resta com\'è, e l\'esito lo dice solo 
   const r = await B.restore(S, doc);
   assert.deepEqual([r.edited, r.failed], [1, []]);
   assert.equal(db.getComment(c.id).body, 'Dopo');
-  const other = await device(user('curioso')).api('/api/backup/check', { body: { projects: [], tasks: [], events: [], alarms: [], people: [], attachments: [], comments: [[c.id, t.id, 1], [fermo.id, t.id, 1]] } });
+  const other = await device(user('curioso')).api('/api/backup/check', { body: { format: B.FORMAT, projects: [], tasks: [], events: [], alarms: [], people: [], attachments: [], comments: [[c.id, t.id, 1], [fermo.id, t.id, 1]] } });
   assert.deepEqual(other.edited, []);
 });
 
@@ -206,7 +206,7 @@ test('senza server: un ripristino grande non svuota il registro', async () => {
 test('due task padre l\'uno dell\'altro: il giro si scioglie, nella copia e con quelli di adesso', async () => {
   const S = device(), a = S.saveTask({ title: 'A' }), b = S.saveTask({ title: 'B' }), c = S.saveTask({ title: 'C', parent_id: a.id });
   const giro = await reread(S, (d) => { for (const t of d.tasks) if (t.id !== c.id) t.parent_id = t.id === a.id ? b.id : a.id; });
-  const loops = (D) => D.allTasks().filter((t) => { let n = 0; for (let x = t; x && n < 9; x = D.parent(x)) n++; return n > 2; }).length;
+  const loops = (D) => D.allTasks().filter((t) => { const seen = new Set(); let x = t; while (x && !seen.has(x.id)) { seen.add(x.id); x = D.parent(x); } return !!x; }).length;
   const D = device();
   await B.restore(D, giro);
   assert.equal(D.allTasks().length, 3);
@@ -223,7 +223,7 @@ test('due task padre l\'uno dell\'altro: il giro si scioglie, nella copia e con 
   assert.equal(loops(E), 0);
 });
 
-test('l\'esito dice: task nel cestino, sottotask portati a un livello, ricerche e luoghi saltati', async () => {
+test('l\'esito dice: task nel cestino, ricerche e luoghi saltati; un sottotask di un sottotask resta al suo livello', async () => {
   const S = device(), p = S.saveProject({ name: 'Via' }), a = S.saveTask({ title: 'A', project_id: p.id }), b = S.saveTask({ title: 'B', parent_id: a.id }), c = S.saveTask({ title: 'C', parent_id: a.id });
   S.trashProject(p.id, true);
   const doc = await reread(S, (d) => {
@@ -234,12 +234,11 @@ test('l\'esito dice: task nel cestino, sottotask portati a un livello, ricerche 
   const D = device();
   D.localStorage.setItem('raptor.saved', JSON.stringify(['già qui', ...Array.from({ length: 18 }, (_, i) => 'r' + i)]));
   D.localStorage.setItem('raptor.places', JSON.stringify([{ name: 'Casa', lat: 9, lng: 9 }, { name: 'Uguale', lat: 3, lng: 3 }]));
-  assert.equal((await B.check(D, doc, { storage: D.localStorage })).preview(false).flattened, 1);
   const r = await B.restore(D, doc, { storage: D.localStorage });
   assert.equal(r.trashed, 3);
   assert.deepEqual(r.localCounts, { searches: 1, places: 1 });
   assert.deepEqual(r.localSkipped, { searches: 1, places: 1 });
-  assert.equal(D.task(c.id).parent_id, a.id);
+  assert.equal(D.task(c.id).parent_id, b.id);
 });
 
 test('notifica ancora a schermo di un task che ha cambiato id: Fatto lo trova', async () => {
@@ -303,8 +302,8 @@ test('un task sotto un giro tiene il padre: si scioglie solo il giro', async () 
   const S = device(), a = S.saveTask({ title: 'A' }), b = S.saveTask({ title: 'B' }), c = S.saveTask({ title: 'C', parent_id: a.id });
   const D = device();
   await B.restore(D, await reread(S, (d) => { for (const t of d.tasks) if (t.id !== c.id) t.parent_id = t.id === a.id ? b.id : a.id; }));
-  assert.deepEqual([a, b, c].map((t) => D.task(t.id).parent_id), [null, null, a.id]);
-  // Il giro nasce con i dati di adesso: nella copia A sta sotto B, che adesso sta sotto A e nella copia non c'è.
+  assert.deepEqual([a, b, c].map((t) => D.task(t.id).parent_id), [b.id, null, a.id]); // si toglie un legame solo
+  // Il giro nasce con i dati di adesso: nella copia A sta sotto B, che adesso sta sotto A e nella copia non c'è. Vale la copia.
   for (const first of [true, false]) {
     const E = device(), x = E.saveTask({ title: 'X' }), y = E.saveTask({ title: 'Y' }), z = E.saveTask({ title: 'Z', parent_id: x.id });
     const doc = await reread(E, (d) => {
@@ -314,7 +313,7 @@ test('un task sotto un giro tiene il padre: si scioglie solo il giro', async () 
     E.saveTask({ id: y.id, parent_id: x.id });
     E.saveTask({ id: z.id, parent_id: null });
     await B.restore(E, doc, { overwrite: true });
-    assert.equal(E.task(x.id).parent_id, null);
+    assert.deepEqual([E.task(x.id).parent_id, E.task(y.id).parent_id], [y.id, null]);
     assert.equal(E.task(z.id).parent_id, x.id);
   }
 });

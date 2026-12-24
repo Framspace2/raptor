@@ -78,8 +78,8 @@ test('sola lettura: vede ma non cambia, e il server rimanda la versione giusta',
   r = await B('/api/sync', { body: { since: s.rev, tasks: [{ id: 'mu-task-1', title: 'hack', project_id: 'mu-proj-1', updated_at: now + 10 },
     { id: 'mu-task-2', title: 'Nuovo', project_id: 'mu-proj-1', updated_at: now + 10 }] } });
   assert.equal(r.json.tasks.find((t) => t.id === 'mu-task-1').title, 'Ordina pezzi');
-  // il task nuovo non entra nel progetto: resta di Bruno, senza progetto
-  assert.equal(r.json.tasks.find((t) => t.id === 'mu-task-2').project_id, null);
+  // il task nuovo non entra nel progetto: resta di Bruno, nel suo In arrivo
+  assert.equal(r.json.tasks.find((t) => t.id === 'mu-task-2').project_id, db.raw.prepare('SELECT id FROM projects WHERE user_id = ? AND inbox_project = 1').get(bruno).id);
   // non può condividere
   assert.equal((await B('/api/projects/mu-proj-1/members', { body: { username: 'carla' } })).status, 404);
 });
@@ -275,15 +275,15 @@ test('calendario: con l\'interruttore anche assegnati ed eventi condivisi', asyn
 });
 
 test('Kanban: regola «assegna a» e @nome nella barra', () => {
-  const B2 = require('../public/js/board.js');
-  const c = B2.clean({ cols: [{ id: 'rev', name: 'Revisione', status: 'doing', rules: { assign: { to: [2, '3', -1], add: false } } }] }).cols[0];
-  assert.deepEqual(c.rules.assign, { to: [2, 3], add: false });
-  assert.deepEqual(B2.entryPatch({ assignees: [5] }, c, '2026-12-10').assignees, [2, 3]);
-  const add = { rules: { assign: { to: [2], add: true } } };
-  assert.deepEqual(B2.entryPatch({ assignees: [5] }, add, '2026-12-10').assignees, [5, 2]);
-  assert.equal(B2.entryPatch({ assignees: [2] }, add, '2026-12-10').assignees, undefined);
-  assert.deepEqual(B2.entryPatch({ assignees: [2] }, { rules: B2.clean({ cols: [{ rules: { assign: { to: [] } } }] }).cols[0].rules }, '2026-12-10').assignees, []);
-  assert.equal(B2.describe(c, { 2: 'Luca', 3: 'Sara' })[0], 'assegna a Luca, Sara');
+  const M2 = require('../public/js/model.js');
+  const rules = M2.cleanRules({ assign: { to: [2, '3', -1], add: false } });
+  assert.deepEqual(rules.assign, { to: [2, 3], add: false });
+  assert.deepEqual(M2.entryPatch({ assignees: [5] }, rules, '2026-12-10').assignees, [2, 3]);
+  const add = { assign: { to: [2], add: true } };
+  assert.deepEqual(M2.entryPatch({ assignees: [5] }, add, '2026-12-10').assignees, [5, 2]);
+  assert.equal(M2.entryPatch({ assignees: [2] }, add, '2026-12-10').assignees, undefined);
+  assert.deepEqual(M2.entryPatch({ assignees: [2] }, M2.cleanRules({ assign: { to: [] } }), '2026-12-10').assignees, []);
+  assert.equal(M2.describeRules({ config: { rules } }, { 2: 'Luca', 3: 'Sara' })[0], 'assegna a Luca, Sara');
   const P = require('../public/js/parse.js');
   const people = [{ id: 1, name: 'Marco Ranzato', username: 'marco' }, { id: 2, name: 'Luca Bianchi', username: 'luca' }];
   const r = P.parse('domani chiama mario@ditta.it @luca @io', { people, me: 1, projects: [] });
@@ -397,9 +397,9 @@ test('etichette: si salvano pulite, le vede chi vede il task, regole delle colon
   assert.deepEqual(p.labels, ['cliente', 'nuova']);
   assert.equal(p.title, 'Manda preventivo');
   assert.deepEqual(P.parse('conto 2*3', {}).labels, []);
-  const B2 = require('../public/js/board.js');
-  const c = B2.clean({ cols: [{ id: 'ok', name: 'Fatto', status: 'done', rules: { labels: { add: ['chiuso'], remove: ['Urgente'] } } }] }).cols[0];
-  assert.deepEqual(B2.entryPatch({ labels: ['urgente', 'cliente'] }, c, '2026-12-10').labels, ['cliente', 'chiuso']);
+  const M3 = require('../public/js/model.js');
+  const rules = M3.cleanRules({ labels: { add: ['chiuso'], remove: ['Urgente'] } });
+  assert.deepEqual(M3.entryPatch({ labels: ['urgente', 'cliente'] }, rules, '2026-12-10').labels, ['cliente', 'chiuso']);
 });
 
 test('modelli di progetto: pronti, salvati per sé o per tutti, date spostate', async () => {
@@ -408,15 +408,16 @@ test('modelli di progetto: pronti, salvati per sé o per tutti, date spostate', 
   const uuid = () => 'tpl-' + String(n++).padStart(6, '0');
   const r = T.instantiate(T.BUILTIN.find((x) => x.id === 'sprint'), { name: 'Sprint 7', start: '2026-12-14', uuid });
   assert.equal(r.project.name, 'Sprint 7');
-  assert.equal(r.project.board.cols.length, 4);
+  assert.equal(r.sections.length, 4);
+  assert.ok(r.sections.every((c) => c.project_id === r.project.id));
   const plan = r.tasks.find((t) => t.title === 'Pianificazione dello sprint');
   assert.equal(plan.due_date, '2026-12-14');
   assert.equal(r.tasks.filter((t) => t.parent_id === plan.id).length, 3);
   assert.equal(r.tasks.find((t) => t.title === 'Demo').due_date, '2026-12-27');
   // dal progetto al modello: giorni dalla prima data, assegnazioni tolte dalle regole
-  const back = T.fromProject({ ...r.project, board: { cols: [{ id: 'x', name: 'X', status: 'todo', rules: { assign: { to: [1], add: false } } }] } }, r.tasks, '2026-12-10', 'Mio sprint');
+  const back = T.fromProject(r.project, r.tasks, '2026-12-10', 'Mio sprint', [{ id: 'x', project_id: r.project.id, name: 'X', position: 1, config: { rules: { assign: { to: [1], add: false } } } }]);
   assert.equal(back.tasks[0].day, 0);
-  assert.ok(!back.board.cols[0].rules.assign);
+  assert.ok(!back.sections[0].config.rules.assign);
   // sul server
   let s = await A('/api/templates', { body: { data: back, shared: false } });
   assert.equal(s.status, 200);

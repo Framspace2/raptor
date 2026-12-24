@@ -329,7 +329,9 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   for (const rev of [since, Number(req.body.seen) || 0]) db.noteSeen(req.user.id, rev);
   const conflicts = [], notices = [], taken = [], denied = [];
   const rejected = req.body.restore ? [] : null;
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [], deleting: req.body.deleting }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
+  // Un'app che non annuncia order: 1 (APK vecchio) non gestisce le posizioni: le sue non cancellano quelle salvate (F1).
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], sections: req.body.sections || [], events: req.body.events || [], alarms: req.body.alarms || [], collapsed: req.body.collapsed || [], section_collapsed: req.body.section_collapsed || [],
+    task_order: req.body.task_order || [], view_sort: req.body.view_sort || [], deleting: req.body.deleting, place: req.body.order !== 1 }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
   // Righe nuove con un id già di un altro: non è stato scritto nulla. Il
   // dispositivo dà loro un altro id e rimanda tutto.
   if (taken.length) return res.json({ taken: userBackup.substitute(req.user.id, taken) });
@@ -563,22 +565,27 @@ app.delete('/api/attachments/:id', requireAuth, (req, res) => {
 // Il file lo fa e lo legge il dispositivo (public/js/backup.js): qui c'è
 // quello che sta solo sul server. Le righe passano dal sync, con i suoi permessi.
 const userBackup = require('./user-backup')(db);
+// Un'app che conosce solo il formato 1 farebbe una copia senza sezioni, o le
+// perderebbe ripristinando: le si dice di aggiornarsi. Collegarsi invece può
+// (link): lì il controllo riguarda solo gli id delle righe che ha.
+const backupFormat = (from) => (req, res, next) => (Number(req[from]?.format) === userBackup.FORMAT || (from === 'body' && req.body?.link) ? next()
+  : res.status(409).json({ error: 'Questa versione di Raptor non conosce le sezioni: aggiorna l\'app (o ricarica la pagina) e riprova' }));
 // seen: fin dove è arrivato il dispositivo. changed: per lui c'è dell'altro, e
 // quello che ha non corrisponde a commenti e allegati (le scritture che non
 // vede non contano).
-app.get('/api/backup', requireAuth, fullSyncSlot, (req, res) => {
+app.get('/api/backup', requireAuth, backupFormat('query'), fullSyncSlot, (req, res) => {
   const news = db.changesSince(req.user.id, Number(req.query.seen) || 0);
   res.json({
-    rev: news.rev, changed: ['projects', 'tasks', 'events', 'alarms'].some((k) => news[k].length > 0),
+    rev: news.rev, changed: ['projects', 'sections', 'tasks', 'events', 'alarms'].some((k) => news[k].length > 0),
     user: { id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username },
     version, // va nel file: il browser da solo non la sa
     ...userBackup.extras(req.user.id),
   });
 });
 const CHECK_MAX = 100000;
-app.post('/api/backup/check', requireAuth, (req, res) => {
+app.post('/api/backup/check', requireAuth, backupFormat('body'), (req, res) => {
   const body = req.body || {};
-  if (['projects', 'tasks', 'events', 'alarms', 'people', 'comments', 'attachments'].some((k) => body[k]?.length > CHECK_MAX)) {
+  if (['projects', 'sections', 'tasks', 'events', 'alarms', 'people', 'comments', 'attachments'].some((k) => body[k]?.length > CHECK_MAX)) {
     return res.status(413).json({ error: 'La copia ha più di 100.000 elementi di un tipo: non si può controllare in una volta' });
   }
   res.json(userBackup.check(req.user.id, body));
@@ -792,8 +799,11 @@ app.post('/api/import/todoist', requireAuth, async (req, res) => {
   const token = String(req.body?.token || '').trim();
   if (!/^[\w-]{20,100}$/.test(token)) return res.status(400).json({ error: 'Incolla il token API di Todoist' });
   try {
-    const [projects, tasks] = await Promise.all([todoistAll(token, 'projects'), todoistAll(token, 'tasks')]);
-    res.json({ projects, tasks });
+    const [projects, tasks, live, archived] = await Promise.all([todoistAll(token, 'projects'), todoistAll(token, 'tasks'), todoistAll(token, 'sections'),
+      // Le sezioni archiviate hanno un endpoint a parte: se manca o fallisce si importano solo le attive.
+      todoistAll(token, 'sections/archived').catch((e) => { if (e.status === 400) throw e; return []; })]);
+    const sections = [...new Map([...archived.map((x) => ({ ...x, is_archived: true })), ...live].map((x) => [x.id, x])).values()];
+    res.json({ projects, tasks, sections });
   } catch (e) { res.status(e.status || 502).json({ error: e.message === 'fetch failed' || e.name === 'TimeoutError' ? 'Todoist non raggiungibile dal server' : e.message }); }
 });
 
@@ -810,7 +820,9 @@ app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
   if (!t) return;
   const task = db.inTx(() => {
     const done = db.patchTask(req.user.id, t.id, nextAfterDone(t), 'notifica');
-    for (const c of childrenAfterDone(t, db.childrenOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c, 'notifica');
+    for (const c of childrenAfterDone(t, db.descendantsOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c, 'notifica');
+    // Un ricorrente già fatto riparte da fare: si riaprono gli antenati chiusi (A2 §2).
+    if (t.status === 'done' && done.status !== 'done') for (const a of reopenAncestors(t, (x) => db.visibleTask(req.user.id, x))) db.patchTask(req.user.id, a.id, a, 'notifica');
     return done;
   });
   res.json({ task });
@@ -826,7 +838,7 @@ app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
 
 // Stessa regola del client (public/js/model.js): un task ricorrente fatto
 // passa alla prossima scadenza invece di chiudersi.
-const { nextAfterDone, childrenAfterDone } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone, reopenAncestors } = require('./public/js/model.js');
 
 // ── Notifiche push ───────────────────────────────────────────
 app.get('/api/push/key', requireAuth, (req, res) => res.json({ key: push.publicKey() }));

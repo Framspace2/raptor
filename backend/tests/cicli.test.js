@@ -154,12 +154,13 @@ test('migliaia di task in catena nello stesso sync: tempo lineare, non quadratic
   const time = (tasks) => { const t0 = Date.now(); db.applyChanges(userId, { tasks }); return Date.now() - t0; };
   const f = time(flat(4000)), c4 = chain(4000);
   const ch = time(c4);
-  for (let i = 1; i < c4.length; i++) assert.equal(parentOf(c4[i].id), c4[i - 1].id);   // nessun padre perso
+  // Nessun padre perso: fino a L4 la catena resta, oltre si appiattisce sotto L3 (A2, #68).
+  for (let i = 1; i < c4.length; i++) assert.equal(parentOf(c4[i].id), c4[Math.min(i - 1, 3)].id);
   // Con la salita riga per riga: ~20 volte i task piatti. Margine largo per macchine lente.
   assert.ok(ch < 4 * f + 1000, `catena ${ch} ms, piatti ${f} ms`);
 });
 
-test('spostamenti in massa dentro un albero profondo: veloce, nessun padre perso, nessun giro', async () => {
+test('spostamenti in massa dentro un albero lungo: veloce, nessuno fuori dal ramo, nessun giro', async () => {
   const X = chain(2500), Y = chain(2500);
   db.applyChanges(userId, { tasks: [...X, ...Y] });
   const end = X[X.length - 1].id;
@@ -167,12 +168,14 @@ test('spostamenti in massa dentro un albero profondo: veloce, nessun padre perso
   db.applyChanges(userId, { tasks: [...Y.map((t) => ({ ...t, parent_id: end, updated_at: at() })), { ...X[0], parent_id: Y[2499].id, updated_at: at() }] });
   const ms = Date.now() - t0;
   assert.ok(ms < 15000, `${ms} ms`);   // con la salita riga per riga: decine di secondi
-  for (let i = 0; i < Y.length; i++) assert.equal(parentOf(Y[i].id), end);   // tutti spostati: nessun limite di lavoro
+  // Tutti spostati nel ramo di end (a L4): appiattiti sotto il suo padre L3.
+  assert.equal(parentOf(end), X[3].id);
+  for (let i = 0; i < Y.length; i++) assert.equal(parentOf(Y[i].id), X[3].id);
   // La radice di X non finisce sotto un suo discendente.
   assert.equal(parentOf(X[0].id), null);
   const n = uid();
-  await sync([{ id: n, title: 'nuovo', parent_id: end, updated_at: at() }]);
-  assert.equal(parentOf(n), end);
+  await sync([{ id: n, title: 'nuovo', parent_id: X[2].id, updated_at: at() }]);
+  assert.equal(parentOf(n), X[2].id);
 });
 
 test('stesso invio: figli prima dei padri, il giro si chiude con l\'ultimo arrivato', async () => {

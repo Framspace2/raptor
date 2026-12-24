@@ -518,6 +518,43 @@ button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
 .row .qk{ width: 40px; height: 44px; flex: none; margin-right: -6px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; }
 @media (hover: hover){ .row .qk:hover{ background: var(--state-bg); color: var(--state-text); } }
 .row .qk svg.i{ width: 19px; height: 19px; }
+/* Albero dei sottotask in lista (A3, #118): chevron prima della spunta,
+   figli aperti sotto il padre, rientro dato da --lvl. */
+.row .twisty{ width: 28px; height: 44px; flex: none; margin-right: -8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.row .twisty svg.i{ width: 16px; height: 16px; transition: transform .15s; }
+.row .twisty[aria-expanded="true"] svg.i{ transform: rotate(90deg); }
+@media (hover: hover){ .row .twisty:hover{ background: var(--state-bg); color: var(--state-text); } }
+.subtree{ position: relative; display: flex; flex-direction: column; gap: inherit; }
+.subtree.swHost{ overflow-x: clip; }
+.subtree > .row{ margin-inline-start: calc(var(--lvl, 1) * 16px); }
+@media (max-width: 1279px){
+  .row .twisty{ width: 44px; margin-right: -14px; margin-left: -6px; }
+  .subtree > .row{ margin-inline-start: calc(var(--lvl, 1) * 12px); }
+}
+/* Sezioni nell'Elenco del progetto (B4, #129): intestazione con chevron, nome,
+   numero di task aperti e ⋯; «Aggiungi task» in fondo a ognuna. Mentre se ne
+   trascina una (classe secDrag) tutte si mostrano compresse. */
+.psec{ display: flex; flex-direction: column; border-radius: 10px; }
+.psec.over{ outline: 2px dashed var(--accent); outline-offset: 2px; }
+.secHead{ display: flex; align-items: center; gap: 2px; margin: 0 0 6px; border-bottom: 1px solid var(--border-soft); user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+.secHead[data-secdrag]{ cursor: grab; }
+.secTw{ flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; font-weight: 700; text-align: left; padding: 0 4px; cursor: inherit; }
+.secTw svg.i{ width: 16px; height: 16px; flex: none; color: var(--text-muted); transition: transform .15s; }
+.secTw[aria-expanded="true"] svg.i{ transform: rotate(90deg); }
+.secName{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secN{ flex: none; color: var(--text-muted); font-size: 13px; font-weight: 500; }
+.secMore{ width: 44px; height: 44px; flex: none; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; }
+.secAdd{ align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-top: 2px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); font-size: 14px; }
+.secAdd svg.i{ width: 16px; height: 16px; color: var(--accent); }
+@media (hover: hover){ .secMore:hover, .secAdd:hover{ background: var(--state-bg); color: var(--state-text); } }
+.secFoot{ display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.secFoot .secNew{ flex: 1; min-width: 180px; }
+.plist.secDrag .psec > .rows, .plist.secDrag .psec > .secAdd{ display: none; }
+.plist.secDrag .secHead{ cursor: grabbing; }
+/* Linea del livello mentre si trascina una riga o il + (A3, #119): rientrata
+   come la riga che ne nascerà. */
+.levelLine{ position: fixed; z-index: 49; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.levelLine::before{ content: ''; position: absolute; left: -5px; top: -4px; width: 7px; height: 7px; border-radius: 50%; border: 2px solid var(--accent); background: var(--surface-raised); }
 
 /* ── Selezione multipla ────────────────────────────────── */
 .picked{ outline: 2px solid var(--accent) !important; outline-offset: -1px; background: color-mix(in srgb, var(--accent) 10%, var(--surface-raised)) !important; }
@@ -756,6 +793,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   @media (hover: hover){ .dsHeader nav button:hover{ background: var(--state-bg); color: var(--state-text); } }
   .dsHeader nav button[aria-current="page"]{ background: var(--state-bg); color: var(--state-text); font-weight: 600; }
   .dsHeader nav button:hover .n, .dsHeader nav button[aria-current="page"] .n{ color: inherit; }
+  .dsHeader nav .dsSort{ margin-left: 10px; border: 1px solid var(--border); }
   .dsHeader nav .n{ font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-muted); font-weight: 500; }
   .dsHeaderRight{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .hBtn{ width: 32px; height: 32px; border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text-secondary); display: inline-grid; place-items: center; padding: 0; }
@@ -1023,196 +1061,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 .bkPrev:empty{ display: none; }
 .bkDel{ display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--danger); }
 .bkDel input{ width: 18px; height: 18px; }
-
-/* ── Gestione progetti ─────────────────────────────────────
-   Righe compatte (niente striscia colorata: il quadratino basta), freccia
-   per i sottoprogetti, ⋯ per il menu. Hover e selezione pieni (Auror). */
-.projList{ gap: 18px; }
-.pcardList{ display: flex; flex-direction: column; background: var(--surface-raised); border: 1px solid var(--border-soft); border-radius: 12px; overflow: hidden; }
-.prow{ display: flex; align-items: center; gap: 2px; min-height: 60px; padding: 4px 4px 4px calc(2px + var(--d, 0) * 22px); border-top: 1px solid var(--border-soft); position: relative; }
-.prow:first-child{ border-top: 0; }
-.ptw{ width: 30px; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); padding: 0; }
-.ptw svg.i{ width: 16px; height: 16px; stroke-width: 2.4; }
-.pmain{ flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 2px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; }
-.psq{ width: 12px; height: 12px; border-radius: 3px; flex: none; }
-.pmain .pin{ width: 18px; height: 18px; color: var(--text-muted); flex: none; margin: 0 -3px; }
-.ptxt{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.ptxt b{ display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 16px; font-weight: 600; }
-.ptxt .pn{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ptxt .psh{ width: 14px; height: 14px; flex: none; color: var(--text-muted); stroke-width: 2.2; }
-.ptxt small{ font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pBad{ flex: none; font-size: 11px; font-weight: 700; line-height: 1.2; padding: 3px 6px; border-radius: 5px; white-space: nowrap; background: var(--text); color: var(--surface-raised); }
-.pBad.late{ background: var(--danger); color: #fff; }
-.pBad.st-run{ background: var(--info); color: #fff; }
-.pBad.st-pause{ background: var(--warn); color: #fff; }
-.pBad.st-done{ background: var(--success); color: #fff; }
-.pBar{ flex: none; width: 56px; height: 6px; border-radius: 3px; background: var(--surface-sunken); border: 1px solid var(--border-soft); overflow: hidden; }
-.pBar i{ display: block; height: 100%; background: var(--text); }
-.pnum{ flex: none; min-width: 24px; text-align: right; font-size: 18px; font-weight: 400; font-variant-numeric: tabular-nums; }
-.pmore{ flex: none; width: 40px; height: 40px; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; padding: 0; }
-span.pmore{ visibility: hidden; }
-.pmore svg.i{ width: 20px; height: 20px; }
-.pgrip{ flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: var(--text-muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-.prow[data-preo]{ user-select: none; -webkit-user-select: none; }
-@media (max-width: 520px){ .pBar{ display: none; } .prow{ padding-left: calc(2px + var(--d, 0) * 16px); } }
-@media (hover: hover){
-  .prow:hover, .pAsideBtn:hover, .delOpt:hover, .railMore button:hover{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); }
-  .prow:hover :is(small, .ptw, .pmore, .psh, .pin, .pgrip), .pAsideBtn:hover :is(small, svg.i), .delOpt:hover :is(small, b, svg.i){ color: inherit; }
-
-  .prow button.pmore:hover, .prow button.ptw:hover{ background: var(--state-text); color: var(--state-bg); }
-}
-.prow.ctxOn{ background: var(--state-bg); color: var(--state-text); }
-.prow.ctxOn :is(small, .ptw, .pmore, .psh){ color: inherit; }
-.prow.ctxOn .pBar, .pGhost .pBar, .dropIn .pBar{ background: rgba(255,255,255,.55); border-color: transparent; }
-.prow.ctxOn .pBar i, .pGhost .pBar i, .dropIn .pBar i{ background: var(--state-text); }
-@media (hover: hover){ .prow:hover .pBar{ background: rgba(255,255,255,.55); border-color: transparent; } .prow:hover .pBar i{ background: var(--state-text); } }
-.secRow{ display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.secRow .secTitle{ margin-bottom: 8px; }
-.secRow .btn{ margin: 0 0 8px; min-height: 36px; }
-.secRow .linkBtn{ display: inline-flex; align-items: center; gap: 6px; margin: 0 2px 8px; padding: 6px 4px; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
-.secRow .linkBtn svg.i{ width: 15px; height: 15px; }
-.pAside{ display: flex; flex-direction: column; gap: 8px; }
-.pAsideBtn{ display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: 12px; background: transparent; color: var(--text-secondary); font: inherit; text-align: left; }
-.pAsideBtn > span{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.pAsideBtn b{ font-size: 15px; font-weight: 600; }
-.pAsideBtn small{ font-size: 13px; color: var(--text-muted); }
-.pAsideBtn svg.i{ width: 20px; height: 20px; flex: none; color: var(--text-muted); }
-
-/* Riordino: la riga presa è un fantasma pieno; dove cade, una riga d'ambra
-   sopra o sotto, oppure tutta piena se va dentro. */
-.pGhost{ position: fixed !important; z-index: 1000; pointer-events: none; background: var(--state-bg) !important; color: var(--state-text) !important; border: 0 !important; border-radius: var(--auror-r); }
-.pGhost :is(small, svg.i, .n){ color: inherit !important; }
-.pGhost .psq, .pGhost .pdot{ outline: 2px solid var(--state-text); }
-/* Durante il trascinamento niente hover: si vede solo dove cade. */
-body.pDragging :is(.prow, .railItem):not(.dropIn):not([aria-current="page"]){ background: transparent; }
-body.pDragging .prow:not(.dropIn){ color: var(--text); }
-body.pDragging .railItem:not(.dropIn):not([aria-current="page"]){ color: var(--text-secondary); }
-body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgrip, .psh, .n){ color: var(--text-muted); }
-.dropBefore{ box-shadow: inset 0 3px 0 var(--text); }
-.dropAfter{ box-shadow: inset 0 -3px 0 var(--text); }
-.dropIn{ background: var(--state-bg) !important; color: var(--state-text) !important; }
-.dropIn :is(small, svg.i, .n){ color: inherit !important; }
-
-/* Intestazione del progetto */
-.hActs{ display: flex; gap: 6px; flex: none; margin-left: 8px; }
-.hActs .iconBtn{ width: 40px; height: 40px; }
-.hRow .peopleBtn + .hActs{ margin-left: 4px; }
-.hRow h1 + .hActs{ margin-left: auto; }
-.iconBtn.on, .hIco.on{ color: var(--kick); }
-.iconBtn.on svg.i, .hIco.on svg.i{ fill: currentColor; }
-.pDesc{ margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: var(--text-secondary); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.pInfo{ display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0 0; font-size: 13px; color: var(--text-secondary); }
-.pInfo > span:not(.pBad){ display: inline-flex; align-items: center; gap: 5px; }
-.pInfo svg.i{ width: 14px; height: 14px; }
-.pInfo .late{ color: var(--danger); font-weight: 600; }
-.top .subProjs{ margin: 12px 0 0; }
-.chip.dashed{ border-style: dashed; background: transparent; color: var(--text-secondary); }
-.chip svg.i{ width: 15px; height: 15px; }
-.chip.subsTgl[aria-pressed="false"]{ color: var(--text-secondary); }
-.dsPageAct{ display: flex; align-items: center; gap: 2px; margin-left: 2px; flex-shrink: 0; }
-.dsPageAct:empty{ display: none; }
-.hIco{ width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-secondary); display: inline-grid; place-items: center; }
-.hIco svg.i{ width: 18px; height: 18px; }
-@media (hover: hover){ .hIco:hover{ background: var(--state-bg); color: var(--state-text); } }
-@media (min-width: 1280px){
-  .hActs{ display: none; }
-}
-
-/* Barra dei progetti (PC) */
-.railItem.proj{ padding-left: calc(4px + var(--d, 0) * 16px); gap: 6px; }
-.railItem.proj.inbox{ padding-left: 8px; gap: 8px; }
-.railItem > span.ptw{ flex: none; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; color: var(--text-muted); border-radius: 4px; }
-.railItem > span.ptw svg.i{ width: 14px; height: 14px; stroke-width: 2.4; }
-.railItem .pdot{ margin: 0 4px 0 0; }
-.railItem > span.nm{ flex: 1; }
-.railItem .psh{ width: 14px; height: 14px; flex: none; color: var(--text-muted); stroke-width: 2.2; }
-.railItem.inbox > svg.i{ width: 16px; height: 16px; flex: none; }
-.railItem > span.pmore{ flex: none; visibility: visible; width: 24px; height: 24px; margin-right: -4px; border-radius: 6px; display: none; align-items: center; justify-content: center; color: inherit; }
-.railItem > span.pmore svg.i{ width: 18px; height: 18px; }
-.railItem:is(:hover, [aria-current="page"], .ctxOn) > span.pmore{ display: flex; }
-.railItem:is(:hover, [aria-current="page"], .ctxOn):has(> span.pmore) > .n{ display: none; }
-.railItem:is(:hover, [aria-current="page"], .ctxOn) :is(.ptw, .psh){ color: inherit; }
-.railItem > span.pmore:hover, .railItem > span.ptw:hover{ background: var(--state-text); color: var(--state-bg); }
-.railItem.ctxOn{ background: var(--state-bg); color: var(--state-text); }
-.railItem.ctxOn .n{ color: inherit; }
-.railMore{ display: flex; flex-direction: column; gap: 2px; margin: 2px 0 10px; }
-.railMore button{ display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 500; text-align: left; }
-.railMore svg.i{ width: 15px; height: 15px; }
-
-/* Menu contestuale: card Auror, voce attiva piena d'ambra. */
-.ctx{ position: fixed; z-index: 1000; min-width: 220px; max-width: 320px; max-height: 70vh; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 6px; background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); outline: none; font-size: 14px; }
-.ctx button{ flex: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 10px 0 calc(10px + var(--d, 0) * 14px); border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-weight: 500; text-align: left; cursor: default; }
-.ctx button > span{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ctx svg.i{ width: 17px; height: 17px; flex: none; color: var(--text-muted); }
-.ctx .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 3.5px; display: inline-block; }
-.ctx .ctxSp{ width: 17px; flex: none; }
-.ctx svg.ctxChk{ color: var(--text); width: 16px; height: 16px; }
-.ctx svg.ctxArr{ width: 15px; height: 15px; margin-right: -4px; }
-.ctx kbd{ flex: none; font: inherit; font-size: 11px; line-height: 16px; color: var(--text-muted); background: transparent; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
-.ctx button:focus, .ctx button:focus-visible{ background: var(--state-bg); color: var(--state-text); outline: none; }
-.ctx button:focus :is(svg.i, kbd){ color: inherit; border-color: currentColor; }
-.ctx button.danger, .ctx button.danger svg.i{ color: var(--danger); }
-.ctx button.danger:focus{ background: var(--danger); color: #fff; }
-.ctx button.danger:focus svg.i{ color: #fff; }
-.ctx button:disabled{ opacity: .45; }
-.ctx hr{ flex: none; width: auto; margin: 4px 2px; border: 0; border-top: 1px solid var(--border-soft); }
-
-/* Schede del progetto: impostazioni, elimina, menu del telefono */
-.sheetHead h2 .pKick{ display: flex; align-items: center; gap: 8px; margin-bottom: 2px; font-size: 12px; font-weight: 600; color: var(--kick); text-transform: uppercase; letter-spacing: .07em; }
-.pKick i{ width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
-.pTabs{ margin: 12px 0 6px; }
-.pTabs .cnt{ font-size: 12px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--text); color: var(--surface-raised); }
-.pTabs button[aria-pressed="true"] .cnt{ background: var(--state-text); color: var(--state-bg); }
-.pForm{ gap: 14px; }
-.pForm textarea{ min-height: 64px; resize: vertical; }
-.pForm .seg{ align-self: stretch; }
-@media (max-width: 640px){ .grid2.pG{ grid-template-columns: minmax(0, 1fr); } }
-.swatches{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.swb{ width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; }
-.swb svg.i, .swOther i svg.i{ width: 20px; height: 20px; stroke-width: 3; }
-.swb[aria-checked="true"], .swOther.on{ outline: 3px solid var(--text); outline-offset: 2px; }
-.swOther{ position: relative; height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text-secondary); font-size: 13px; font-weight: 600; cursor: pointer; }
-.swOther.on{ padding-left: 6px; }
-.swOther i{ width: 24px; height: 24px; border-radius: 5px; display: flex; align-items: center; justify-content: center; color: #fff; }
-.swOther i svg.i{ width: 15px; height: 15px; }
-.swOther input{ position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
-.tglRow{ display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: inherit; font: inherit; text-align: left; }
-.tglRow .txt{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.tglRow b{ font-size: 15px; font-weight: 600; }
-.tglRow small{ font-size: 13px; color: var(--text-muted); }
-.switch{ position: relative; flex: none; display: inline-block; width: 46px; height: 28px; border-radius: 8px; background: var(--surface-sunken); border: 1px solid var(--border-strong); }
-.switch::after{ content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 5px; background: var(--text-muted); transition: left var(--auror-dur-fast, .12s) ease; }
-.tglRow[aria-pressed="true"] .switch, .switch.on{ background: var(--accent); border-color: var(--accent); }
-.tglRow[aria-pressed="true"] .switch::after, .switch.on::after{ left: 21px; background: #111827; }
-.pFoot{ display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
-.pFoot .grow{ flex: 1; }
-.pFoot .btn svg.i{ width: 16px; height: 16px; }
-.pFoot [data-ptpls] svg.i{ margin-right: 0; vertical-align: 0; }
-.setRow > .pdot{ width: 12px; height: 12px; border-radius: 3px; flex: none; display: inline-block; }
-.delChoice{ gap: 10px; }
-.delOpt{ display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); color: var(--text); font: inherit; text-align: left; }
-.delOpt > span{ display: flex; flex-direction: column; gap: 3px; }
-.delOpt b{ font-size: 15px; }
-.delOpt small{ font-size: 13px; color: var(--text-muted); }
-.delOpt svg.i{ width: 20px; height: 20px; flex: none; margin-top: 1px; color: var(--text-secondary); }
-.delOpt.danger b, .delOpt.danger svg.i{ color: var(--danger); }
-@media (hover: hover){ .delOpt.danger:hover{ background: var(--danger); border-color: var(--danger); color: #fff; } }
-.delChoice .btns{ display: flex; }
-.btn.grow{ flex: 1; }
-.btn.dangerFill{ background: var(--danger); border-color: var(--danger); color: #fff; }
-.pQuick{ display: flex; gap: 8px; margin: 12px 0 4px; }
-.pQuick button{ flex: 1; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); color: var(--text-secondary); font: inherit; font-size: 13px; font-weight: 600; }
-.pQuick button[aria-pressed="true"]{ background: var(--state-bg); border-color: var(--state-bg); color: var(--state-text); }
-.pQuick svg.i{ width: 22px; height: 22px; }
-.pQuick button[aria-pressed="true"] svg.i{ fill: currentColor; }
-.pActs{ display: flex; flex-direction: column; }
-.pAct{ display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 0 6px; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 16px; font-weight: 500; text-align: left; }
-.pAct:first-child{ border-top: 0; }
-.pAct > span:not(.switch){ flex: 1; }
-.pAct svg.i{ width: 21px; height: 21px; color: var(--text-secondary); }
-.pAct.danger, .pAct.danger svg.i{ color: var(--danger); }
-.pAct small{ font-size: 13px; color: var(--text-muted); }
-[data-theme="dark"] :is(.ctx button.danger:not(:focus), .pAct.danger, .delOpt.danger:not(:hover)) :is(span, b, svg.i), [data-theme="dark"] .ctx button.danger:not(:focus){ color: #f87171; }
 
 /* Gesto dei fogli, nell'app (#91), nel browser e nella PWA (#104): la maniglia
    si prende con un dito (zona di tocco più grande del disegno) e il foglio
@@ -1544,10 +1392,199 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
   .top .hRow > h1, html.app .top .hRow > .hLeft{ min-width: min-content; }
   .hRow > h1 + *, html.app .hRow > .hLeft + *, .top .hRow .seg.mini{ margin-left: auto; }
 }
-
 :is(#settingsDot, #navDot).updateDot { width: 10px; height: 10px; background: #f5a000; box-shadow: 0 0 0 2px var(--bg); }
 .updateBanner { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; text-align: left; color: inherit; background: color-mix(in srgb, #f5a000 14%, var(--bg)); border: 1px solid color-mix(in srgb, #f5a000 50%, var(--border-soft)); border-radius: 14px; }
 .updateBanner[hidden] { display: none; }
 .updateBanner .txt { flex: 1; }
 .updateBanner small { display: block; margin-top: 3px; }
 .updateBannerIcon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: #111827; background: #f5a000; }
+
+/* ── Gestione progetti ─────────────────────────────────────
+   Righe compatte (niente striscia colorata: il quadratino basta), freccia
+   per i sottoprogetti, ⋯ per il menu. Hover e selezione pieni (Auror). */
+.projList{ gap: 18px; }
+.pcardList{ display: flex; flex-direction: column; background: var(--surface-raised); border: 1px solid var(--border-soft); border-radius: 12px; overflow: hidden; }
+.prow{ display: flex; align-items: center; gap: 2px; min-height: 60px; padding: 4px 4px 4px calc(2px + var(--d, 0) * 22px); border-top: 1px solid var(--border-soft); position: relative; }
+.prow:first-child{ border-top: 0; }
+.ptw{ width: 30px; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); padding: 0; }
+.ptw svg.i{ width: 16px; height: 16px; stroke-width: 2.4; }
+.pmain{ flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 2px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; }
+.psq{ width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.pmain .pin{ width: 18px; height: 18px; color: var(--text-muted); flex: none; margin: 0 -3px; }
+.ptxt{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ptxt b{ display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 16px; font-weight: 600; }
+.ptxt .pn{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptxt .psh{ width: 14px; height: 14px; flex: none; color: var(--text-muted); stroke-width: 2.2; }
+.ptxt small{ font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pBad{ flex: none; font-size: 11px; font-weight: 700; line-height: 1.2; padding: 3px 6px; border-radius: 5px; white-space: nowrap; background: var(--text); color: var(--surface-raised); }
+.pBad.late{ background: var(--danger); color: #fff; }
+.pBad.st-run{ background: var(--info); color: #fff; }
+.pBad.st-pause{ background: var(--warn); color: #fff; }
+.pBad.st-done{ background: var(--success); color: #fff; }
+.pBar{ flex: none; width: 56px; height: 6px; border-radius: 3px; background: var(--surface-sunken); border: 1px solid var(--border-soft); overflow: hidden; }
+.pBar i{ display: block; height: 100%; background: var(--text); }
+.pnum{ flex: none; min-width: 24px; text-align: right; font-size: 18px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.pmore{ flex: none; width: 40px; height: 40px; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; padding: 0; }
+span.pmore{ visibility: hidden; }
+.pmore svg.i{ width: 20px; height: 20px; }
+.pgrip{ flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: var(--text-muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.prow[data-preo]{ user-select: none; -webkit-user-select: none; }
+@media (max-width: 520px){ .pBar{ display: none; } .prow{ padding-left: calc(2px + var(--d, 0) * 16px); } }
+@media (hover: hover){
+  .prow:hover, .pAsideBtn:hover, .delOpt:hover, .railMore button:hover{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); }
+  .prow:hover :is(small, .ptw, .pmore, .psh, .pin, .pgrip), .pAsideBtn:hover :is(small, svg.i), .delOpt:hover :is(small, b, svg.i){ color: inherit; }
+
+  .prow button.pmore:hover, .prow button.ptw:hover{ background: var(--state-text); color: var(--state-bg); }
+}
+.prow.ctxOn{ background: var(--state-bg); color: var(--state-text); }
+.prow.ctxOn :is(small, .ptw, .pmore, .psh){ color: inherit; }
+.prow.ctxOn .pBar, .pGhost .pBar, .dropIn .pBar{ background: rgba(255,255,255,.55); border-color: transparent; }
+.prow.ctxOn .pBar i, .pGhost .pBar i, .dropIn .pBar i{ background: var(--state-text); }
+@media (hover: hover){ .prow:hover .pBar{ background: rgba(255,255,255,.55); border-color: transparent; } .prow:hover .pBar i{ background: var(--state-text); } }
+.secRow{ display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.secRow .secTitle{ margin-bottom: 8px; }
+.secRow .btn{ margin: 0 0 8px; min-height: 36px; }
+.secRow .linkBtn{ display: inline-flex; align-items: center; gap: 6px; margin: 0 2px 8px; padding: 6px 4px; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
+.secRow .linkBtn svg.i{ width: 15px; height: 15px; }
+.pAside{ display: flex; flex-direction: column; gap: 8px; }
+.pAsideBtn{ display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: 12px; background: transparent; color: var(--text-secondary); font: inherit; text-align: left; }
+.pAsideBtn > span{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pAsideBtn b{ font-size: 15px; font-weight: 600; }
+.pAsideBtn small{ font-size: 13px; color: var(--text-muted); }
+.pAsideBtn svg.i{ width: 20px; height: 20px; flex: none; color: var(--text-muted); }
+
+/* Riordino: la riga presa è un fantasma pieno; dove cade, una riga d'ambra
+   sopra o sotto, oppure tutta piena se va dentro. */
+.pGhost{ position: fixed !important; z-index: 1000; pointer-events: none; background: var(--state-bg) !important; color: var(--state-text) !important; border: 0 !important; border-radius: var(--auror-r); }
+.pGhost :is(small, svg.i, .n){ color: inherit !important; }
+.pGhost .psq, .pGhost .pdot{ outline: 2px solid var(--state-text); }
+/* Durante il trascinamento niente hover: si vede solo dove cade. */
+body.pDragging :is(.prow, .railItem):not(.dropIn):not([aria-current="page"]){ background: transparent; }
+body.pDragging .prow:not(.dropIn){ color: var(--text); }
+body.pDragging .railItem:not(.dropIn):not([aria-current="page"]){ color: var(--text-secondary); }
+body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgrip, .psh, .n){ color: var(--text-muted); }
+.dropBefore{ box-shadow: inset 0 3px 0 var(--text); }
+.dropAfter{ box-shadow: inset 0 -3px 0 var(--text); }
+.dropIn{ background: var(--state-bg) !important; color: var(--state-text) !important; }
+.dropIn :is(small, svg.i, .n){ color: inherit !important; }
+
+/* Intestazione del progetto */
+.hActs{ display: flex; gap: 6px; flex: none; margin-left: 8px; }
+.hActs .iconBtn{ width: 40px; height: 40px; }
+.hRow .peopleBtn + .hActs{ margin-left: 4px; }
+.hRow h1 + .hActs{ margin-left: auto; }
+.iconBtn.on, .hIco.on{ color: var(--kick); }
+.iconBtn.on svg.i, .hIco.on svg.i{ fill: currentColor; }
+.pDesc{ margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: var(--text-secondary); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pInfo{ display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0 0; font-size: 13px; color: var(--text-secondary); }
+.pInfo > span:not(.pBad){ display: inline-flex; align-items: center; gap: 5px; }
+.pInfo svg.i{ width: 14px; height: 14px; }
+.pInfo .late{ color: var(--danger); font-weight: 600; }
+.top .subProjs{ margin: 12px 0 0; }
+.chip.dashed{ border-style: dashed; background: transparent; color: var(--text-secondary); }
+.chip svg.i{ width: 15px; height: 15px; }
+.chip.subsTgl[aria-pressed="false"]{ color: var(--text-secondary); }
+.dsPageAct{ display: flex; align-items: center; gap: 2px; margin-left: 2px; flex-shrink: 0; }
+.dsPageAct:empty{ display: none; }
+.hIco{ width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-secondary); display: inline-grid; place-items: center; }
+.hIco svg.i{ width: 18px; height: 18px; }
+@media (hover: hover){ .hIco:hover{ background: var(--state-bg); color: var(--state-text); } }
+@media (min-width: 1280px){
+  .hActs{ display: none; }
+}
+
+/* Barra dei progetti (PC) */
+.railItem.proj{ padding-left: calc(4px + var(--d, 0) * 16px); gap: 6px; }
+.railItem.proj.inbox{ padding-left: 8px; gap: 8px; }
+.railItem > span.ptw{ flex: none; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; color: var(--text-muted); border-radius: 4px; }
+.railItem > span.ptw svg.i{ width: 14px; height: 14px; stroke-width: 2.4; }
+.railItem .pdot{ margin: 0 4px 0 0; }
+.railItem > span.nm{ flex: 1; }
+.railItem .psh{ width: 14px; height: 14px; flex: none; color: var(--text-muted); stroke-width: 2.2; }
+.railItem.inbox > svg.i{ width: 16px; height: 16px; flex: none; }
+.railItem > span.pmore{ flex: none; visibility: visible; width: 24px; height: 24px; margin-right: -4px; border-radius: 6px; display: none; align-items: center; justify-content: center; color: inherit; }
+.railItem > span.pmore svg.i{ width: 18px; height: 18px; }
+.railItem:is(:hover, [aria-current="page"], .ctxOn) > span.pmore{ display: flex; }
+.railItem:is(:hover, [aria-current="page"], .ctxOn):has(> span.pmore) > .n{ display: none; }
+.railItem:is(:hover, [aria-current="page"], .ctxOn) :is(.ptw, .psh){ color: inherit; }
+.railItem > span.pmore:hover, .railItem > span.ptw:hover{ background: var(--state-text); color: var(--state-bg); }
+.railItem.ctxOn{ background: var(--state-bg); color: var(--state-text); }
+.railItem.ctxOn .n{ color: inherit; }
+.railMore{ display: flex; flex-direction: column; gap: 2px; margin: 2px 0 10px; }
+.railMore button{ display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 500; text-align: left; }
+.railMore svg.i{ width: 15px; height: 15px; }
+
+/* Menu contestuale: card Auror, voce attiva piena d'ambra. */
+.ctx{ position: fixed; z-index: 1000; min-width: 220px; max-width: 320px; max-height: 70vh; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 6px; background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); outline: none; font-size: 14px; }
+.ctx button{ flex: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 10px 0 calc(10px + var(--d, 0) * 14px); border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-weight: 500; text-align: left; cursor: default; }
+.ctx button > span{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx svg.i{ width: 17px; height: 17px; flex: none; color: var(--text-muted); }
+.ctx .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 3.5px; display: inline-block; }
+.ctx .ctxSp{ width: 17px; flex: none; }
+.ctx svg.ctxChk{ color: var(--text); width: 16px; height: 16px; }
+.ctx svg.ctxArr{ width: 15px; height: 15px; margin-right: -4px; }
+.ctx kbd{ flex: none; font: inherit; font-size: 11px; line-height: 16px; color: var(--text-muted); background: transparent; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+.ctx button:focus, .ctx button:focus-visible{ background: var(--state-bg); color: var(--state-text); outline: none; }
+.ctx button:focus :is(svg.i, kbd){ color: inherit; border-color: currentColor; }
+.ctx button.danger, .ctx button.danger svg.i{ color: var(--danger); }
+.ctx button.danger:focus{ background: var(--danger); color: #fff; }
+.ctx button.danger:focus svg.i{ color: #fff; }
+.ctx button:disabled{ opacity: .45; }
+.ctx hr{ flex: none; width: auto; margin: 4px 2px; border: 0; border-top: 1px solid var(--border-soft); }
+
+/* Schede del progetto: impostazioni, elimina, menu del telefono */
+.sheetHead h2 .pKick{ display: flex; align-items: center; gap: 8px; margin-bottom: 2px; font-size: 12px; font-weight: 600; color: var(--kick); text-transform: uppercase; letter-spacing: .07em; }
+.pKick i{ width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+.pTabs{ margin: 12px 0 6px; }
+.pTabs .cnt{ font-size: 12px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--text); color: var(--surface-raised); }
+.pTabs button[aria-pressed="true"] .cnt{ background: var(--state-text); color: var(--state-bg); }
+.pForm{ gap: 14px; }
+.pForm textarea{ min-height: 64px; resize: vertical; }
+.pForm .seg{ align-self: stretch; }
+@media (max-width: 640px){ .grid2.pG{ grid-template-columns: minmax(0, 1fr); } }
+.swatches{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.swb{ width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; }
+.swb svg.i, .swOther i svg.i{ width: 20px; height: 20px; stroke-width: 3; }
+.swb[aria-checked="true"], .swOther.on{ outline: 3px solid var(--text); outline-offset: 2px; }
+.swOther{ position: relative; height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text-secondary); font-size: 13px; font-weight: 600; cursor: pointer; }
+.swOther.on{ padding-left: 6px; }
+.swOther i{ width: 24px; height: 24px; border-radius: 5px; display: flex; align-items: center; justify-content: center; color: #fff; }
+.swOther i svg.i{ width: 15px; height: 15px; }
+.swOther input{ position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.tglRow{ display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: inherit; font: inherit; text-align: left; }
+.tglRow .txt{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tglRow b{ font-size: 15px; font-weight: 600; }
+.tglRow small{ font-size: 13px; color: var(--text-muted); }
+.switch{ position: relative; flex: none; display: inline-block; width: 46px; height: 28px; border-radius: 8px; background: var(--surface-sunken); border: 1px solid var(--border-strong); }
+.switch::after{ content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 5px; background: var(--text-muted); transition: left var(--auror-dur-fast, .12s) ease; }
+.tglRow[aria-pressed="true"] .switch, .switch.on{ background: var(--accent); border-color: var(--accent); }
+.tglRow[aria-pressed="true"] .switch::after, .switch.on::after{ left: 21px; background: #111827; }
+.pFoot{ display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+.pFoot .grow{ flex: 1; }
+.pFoot .btn svg.i{ width: 16px; height: 16px; }
+.pFoot [data-ptpls] svg.i{ margin-right: 0; vertical-align: 0; }
+.setRow > .pdot{ width: 12px; height: 12px; border-radius: 3px; flex: none; display: inline-block; }
+.delChoice{ gap: 10px; }
+.delOpt{ display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); color: var(--text); font: inherit; text-align: left; }
+.delOpt > span{ display: flex; flex-direction: column; gap: 3px; }
+.delOpt b{ font-size: 15px; }
+.delOpt small{ font-size: 13px; color: var(--text-muted); }
+.delOpt svg.i{ width: 20px; height: 20px; flex: none; margin-top: 1px; color: var(--text-secondary); }
+.delOpt.danger b, .delOpt.danger svg.i{ color: var(--danger); }
+@media (hover: hover){ .delOpt.danger:hover{ background: var(--danger); border-color: var(--danger); color: #fff; } }
+.delChoice .btns{ display: flex; }
+.btn.grow{ flex: 1; }
+.btn.dangerFill{ background: var(--danger); border-color: var(--danger); color: #fff; }
+.pQuick{ display: flex; gap: 8px; margin: 12px 0 4px; }
+.pQuick button{ flex: 1; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); color: var(--text-secondary); font: inherit; font-size: 13px; font-weight: 600; }
+.pQuick button[aria-pressed="true"]{ background: var(--state-bg); border-color: var(--state-bg); color: var(--state-text); }
+.pQuick svg.i{ width: 22px; height: 22px; }
+.pQuick button[aria-pressed="true"] svg.i{ fill: currentColor; }
+.pActs{ display: flex; flex-direction: column; }
+.pAct{ display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 0 6px; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 16px; font-weight: 500; text-align: left; }
+.pAct:first-child{ border-top: 0; }
+.pAct > span:not(.switch){ flex: 1; }
+.pAct svg.i{ width: 21px; height: 21px; color: var(--text-secondary); }
+.pAct.danger, .pAct.danger svg.i{ color: var(--danger); }
+.pAct small{ font-size: 13px; color: var(--text-muted); }
+[data-theme="dark"] :is(.ctx button.danger:not(:focus), .pAct.danger, .delOpt.danger:not(:hover)) :is(span, b, svg.i), [data-theme="dark"] .ctx button.danger:not(:focus){ color: #f87171; }

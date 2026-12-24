@@ -10,8 +10,8 @@
   // I campi che contano per chi legge il registro. Ordine, orario del
   // promemoria calcolato e simili cambiano spesso e non dicono niente.
   const FIELDS = {
-    tasks: ['title', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'project_id', 'parent_id', 'priority', 'repeat', 'remind', 'remind_offset', 'notes', 'place', 'col', 'deps', 'time_spent'],
-    projects: ['name', 'color', 'board'],
+    tasks: ['title', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'project_id', 'parent_id', 'priority', 'repeat', 'remind', 'remind_offset', 'notes', 'place', 'section_id', 'deps', 'time_spent'],
+    projects: ['name', 'color'],
     events: ['title', 'start_date', 'start_time', 'end_date', 'end_time', 'location', 'repeat', 'remind', 'remind_offset', 'color', 'notes', 'skip'],
     alarms: ['label', 'time', 'days', 'date', 'enabled', 'snooze', 'skip'],
   };
@@ -19,7 +19,7 @@
   const LABEL = {
     title: 'titolo', name: 'nome', label: 'nome', status: 'stato', due_date: 'data', due_time: 'ora', start_date: 'inizio', deadline: 'scadenza',
     project_id: 'progetto', parent_id: 'task padre', priority: 'priorità', repeat: 'ripetizione', remind: 'promemoria', remind_offset: 'anticipo',
-    notes: 'note', place: 'luogo', col: 'colonna', deps: 'dipende da', time_spent: 'tempo lavorato', color: 'colore', board: 'colonne',
+    notes: 'note', place: 'luogo', section_id: 'sezione', deps: 'dipende da', time_spent: 'tempo lavorato', color: 'colore', board: 'colonne',
     start_time: 'ora di inizio', end_date: 'fine', end_time: 'ora di fine', location: 'luogo', skip: 'giorni saltati', time: 'ora', days: 'giorni',
     date: 'giorno', enabled: 'attiva', snooze: 'posticipa',
   };

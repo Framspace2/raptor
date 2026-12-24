@@ -453,7 +453,7 @@ test('il controllo di una copia non dice nulla dei commenti e degli allegati che
   const seen = A.saveTask({ title: 'Condiviso', project_id: p.id }), secret = A.saveTask({ title: 'Privato' }); await A.syncAll(); await B.syncAll();
   const ids = [seen, secret].map((t) => [db.addComment(anna, t.id, 'Testo').id, t.id]);
   const files = [seen, secret].map((t) => [db.addAttachment(anna, t.id, { name: 'a.txt', mime: 'text/plain', data: Buffer.from('x') }).id, t.id]);
-  const check = async (S, tasks = []) => { const r = await S.api('/api/backup/check', { body: { format: 5, projects: [[p.id, 0, db.getUser(anna).username]], tasks, comments: ids, attachments: files } }); return [r.comments, r.attachments]; };
+  const check = async (S, tasks = []) => { const r = await S.api('/api/backup/check', { body: { format: 2, projects: [[p.id, 0, db.getUser(anna).username]], tasks, comments: ids, attachments: files } }); return [r.comments, r.attachments]; };
   assert.deepEqual(await check(A), [[], []]);
   for (const tasks of [[], [[secret.id, null], [seen.id, p.id]]]) assert.deepEqual(await check(B, tasks), [[ids[1][0]], [files[1][0]]]);
 });
