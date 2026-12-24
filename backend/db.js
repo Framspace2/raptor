@@ -1530,7 +1530,7 @@ function takeBack(pid, userId, audience) {
     if (tasks.has(c.id) !== tasks.has(c.parent_id)) db.prepare('UPDATE tasks SET parent_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), c.id);
   }
   for (const id of tasks) {
-    db.prepare('UPDATE tasks SET project_id = ?, section_id = NULL, assignees = NULL, updated_at = ?, rev = ? WHERE id = ?').run(ensureInbox(userId), now, nextRev(), id);
+    db.prepare('UPDATE tasks SET project_id = ?, section_id = NULL, assignees = NULL, assigned_by = NULL, updated_at = ?, rev = ? WHERE id = ?').run(ensureInbox(userId), now, nextRev(), id);
     db.prepare('UPDATE attachments SET user_id = ? WHERE task_id = ?').run(userId, id);
   }
   for (const id of events) db.prepare('UPDATE events SET project_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), id);
@@ -1550,7 +1550,7 @@ function repairMissing() {
     const projects = lost('projects', 'parent_id'), tasks = lost('tasks', 'project_id'), events = lost('events', 'project_id'), sections = lost('sections', 'project_id');
     if (!projects.length && !tasks.length && !events.length && !sections.length) return 0;
     for (const p of projects) db.prepare('UPDATE projects SET parent_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), p.id);
-    for (const t of tasks) db.prepare('UPDATE tasks SET project_id = ?, section_id = NULL, assignees = NULL, updated_at = ?, rev = ? WHERE id = ?').run(ensureInbox(t.user_id), now, nextRev(), t.id);
+    for (const t of tasks) db.prepare('UPDATE tasks SET project_id = ?, section_id = NULL, assignees = NULL, assigned_by = NULL, updated_at = ?, rev = ? WHERE id = ?').run(ensureInbox(t.user_id), now, nextRev(), t.id);
     for (const t of tasks) db.prepare('UPDATE attachments SET user_id = ? WHERE task_id = ?').run(t.user_id, t.id);
     for (const e of events) db.prepare('UPDATE events SET project_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), e.id);
     for (const x of sections) delSec.run({ at: now, rev: nextRev(), id: x.id });

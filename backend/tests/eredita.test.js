@@ -142,12 +142,14 @@ test('all’avvio: le righe di un progetto che non esiste più tornano visibili,
   const ev = evento(bea, sparito), ok = task(anna, resta, { assignees: [anna] }), morto = task(anna, eliminato);
   const [sua, ferma] = ['sua', 'ferma'].map((nome) => { const id = `er-sezione-${++n}`; manda(anna, { sections: [{ id, name: nome, project_id: nome === 'sua' ? sparito : resta, created_at: now, updated_at: now }] }); return id; });
   db.raw.prepare('UPDATE tasks SET section_id = ? WHERE id = ?').run(sua, padre);
+  assert.equal(riga('tasks', padre).assigned_by, anna);
   const file = db.addAttachment(bea, padre, { name: 'a', mime: 'text/plain', data: Buffer.from('x') });
   db.raw.prepare('UPDATE projects SET deleted = 1 WHERE id = ?').run(eliminato);
   db.raw.prepare('DELETE FROM projects WHERE id = ?').run(sparito);
   const intatte = () => [ok, morto].map((id) => riga('tasks', id)), prima = intatte(), rev = db.currentRev();
   const arrivo = (u) => db.raw.prepare('SELECT id FROM projects WHERE user_id = ? AND inbox_project = 1').get(u).id;
   assert.equal(db.repairMissing(), 6);
+  assert.equal(riga('tasks', padre).assigned_by, null);
   assert.deepEqual([padre, figlio, mio].map((id) => { const t = riga('tasks', id); return [t.project_id, t.section_id, t.assignees, t.parent_id]; }),
     [[arrivo(anna), null, null, null], [arrivo(bea), null, null, null], [arrivo(anna), null, null, padre]]);
   assert.deepEqual([vivo('sections', sua), vivo('sections', ferma)], [false, true]);
@@ -162,6 +164,19 @@ test('all’avvio: le righe di un progetto che non esiste più tornano visibili,
   const fine = db.currentRev();
   assert.equal(db.repairMissing(), 0);
   assert.equal(db.currentRev(), fine);
+});
+
+test('il proprietario della madre riprende il suo task in In arrivo senza assegnante', () => {
+  const [anna, bea] = ['anna', 'bea'].map(persona);
+  const m = progetto(anna, 'madre');
+  db.shareProject(anna, m, bea, 'write');
+  const f = progetto(bea, 'figlio', { parent_id: m }), t = task(anna, f, { assignees: [bea] });
+  assert.equal(riga('tasks', t).assigned_by, anna);
+
+  manda(bea, { projects: [{ ...riga('projects', f), parent_id: null, updated_at: now + 1 }] });
+
+  const row = riga('tasks', t);
+  assert.deepEqual([row.project_id, row.assignees, row.assigned_by], [arrivo(anna), null, null]);
 });
 
 // ── Eliminazioni rifiutate ───────────────────────────────────
