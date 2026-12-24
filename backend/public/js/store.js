@@ -120,28 +120,31 @@
   // network: il server non è stato raggiunto (diverso da un suo rifiuto).
   const unreachable = (e) => Object.assign(new Error(e.name === 'AbortError' ? 'Il server non risponde' : 'Server non raggiungibile', { cause: e }), { network: true });
   const notRaptor = () => Object.assign(new Error('Il server non ha risposto come previsto'), { network: true });
+  const READ_TIMEOUT = 300000;
   async function api(path, opts = {}) {
     checkOwner();
     const s = server();
     if (!s) throw new Error('Nessun server collegato');
     const headers = { ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
     if (s.token) headers.Authorization = 'Bearer ' + s.token;
-    // Una rete appesa non deve bloccare per sempre la sincronizzazione.
+    // Una rete appesa non deve bloccare per sempre la sincronizzazione, nemmeno a metà risposta.
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), opts.timeout || 20000);
-    let res;
+    let timer = setTimeout(() => ctrl.abort(), opts.timeout || 20000);
+    let res, json;
     try {
       res = await fetch(s.url + path, {
         method: opts.method || (opts.body ? 'POST' : 'GET'),
         headers, body: opts.body ? JSON.stringify(opts.body) : undefined,
         credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal,
       });
+      clearTimeout(timer);
+      timer = setTimeout(() => ctrl.abort(), READ_TIMEOUT);
+      // Un proxy o la pagina di accesso di una rete Wi-Fi possono rispondere 200 al
+      // posto del server, e una risposta può arrivare troncata: non è un esito.
+      json = await res.json().catch(() => (res.ok ? null : {}));
     } catch (e) {
       throw unreachable(e);
     } finally { clearTimeout(timer); }
-    // Un proxy o la pagina di accesso di una rete Wi-Fi possono rispondere 200 al
-    // posto del server, e una risposta può arrivare troncata: non è un esito.
-    const json = await res.json().catch(() => (res.ok ? null : {}));
     checkOwner(); // può essere cambiato mentre si aspettava
     if (res.status === 401 && !isApp && !path.startsWith('/api/login')) { location.href = '/login.html'; throw new Error('Sessione scaduta'); }
     if (!res.ok) throw Object.assign(new Error(json.error || `Errore ${res.status}`), { status: res.status });
@@ -871,7 +874,9 @@
       for (const k of KINDS) for (const id in sent[k]) if (id in data.base[k]) { rememberTry(k, id); noted = true; }
       if (noted) persist();
       try {
-        const res = await api('/api/sync', { body });
+        // Una rete lenta (10 KB al secondo) deve fare in tempo, o lo stesso lotto riparte per
+        // sempre. Da zero il server può far aspettare il turno (fullSyncSlot).
+        const res = await api('/api/sync', { body, timeout: (body.since ? 20000 : 120000) + Math.round(size / 10) });
         // Nel frattempo il server è cambiato: questa risposta non riguarda più la coda.
         if (link !== from) return;
         // Senza rev non è l'esito di un invio: la coda resta com'è.
@@ -1115,7 +1120,7 @@
     tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
     allTasks, allProjects, archivedProjects, trashedProjects, family, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
     prefs, setPrefs, snapshot: () => data, putRows, resend, putBackupLocal, syncAll, pending, takeLost, link: () => link,
-    takeNativeActions, scheduleNative, activity,
+    takeNativeActions, scheduleNative, activity, READ_TIMEOUT,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }, onMove,
     resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },
     // Chi è entrato in questo browser. Se in memoria c'erano i dati di un altro, si rileggono.

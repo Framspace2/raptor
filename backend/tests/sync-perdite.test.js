@@ -178,3 +178,16 @@ for (const born of [false, true]) test(`sequenze casuali con risposte perse, ${b
     assert.equal(A.conflicts().length + B.conflicts().length, 0);
   }
 });
+
+test('il tempo massimo di un invio cresce con quello che si manda, e comprende la lettura della risposta (#209)', async () => {
+  const uid = newcomer(), S = device(uid);
+  await S.syncAll();
+  const limit = async (fn) => { S.net.timers.length = 0; fn?.(); await S.sync(); return Math.max(...S.net.timers.filter((ms) => ms !== S.READ_TIMEOUT)); };
+  assert.equal(await limit(), 20000);
+  const big = await limit(() => { for (let i = 0; i < 60; i++) S.saveTask({ title: 'Grande', notes: 'x'.repeat(15000) }); });
+  assert.ok(big >= 100000, `${big} ms per 900 KB`);
+  assert.ok(S.net.timers.includes(S.READ_TIMEOUT), 'anche la lettura ha un limite');
+  // La prima lettura può aspettare il proprio turno sul server (FULL_SYNC_MAX).
+  const F = device(uid); await F.sync();
+  assert.ok(Math.max(...F.net.timers) >= 120000);
+});
