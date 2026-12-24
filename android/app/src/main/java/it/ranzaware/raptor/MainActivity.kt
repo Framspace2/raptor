@@ -23,6 +23,7 @@ import android.speech.RecognizerIntent
 import android.util.Base64
 import android.location.LocationManager
 import android.webkit.JavascriptInterface
+import android.webkit.JsResult
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -179,6 +180,22 @@ class MainActivity : ComponentActivity() {
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            // Quelle di serie hanno nel titolo l'indirizzo della pagina.
+            override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult) = ask(message, result, false)
+
+            override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult) = ask(message, result, true)
+
+            private fun ask(message: String, result: JsResult, choice: Boolean): Boolean {
+                if (isFinishing) { result.cancel(); return true }
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
+                    .apply { if (choice) setNegativeButton(android.R.string.cancel) { _, _ -> result.cancel() } }
+                    .setOnCancelListener { result.cancel() }
+                    .show()
+                return true
+            }
+
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
