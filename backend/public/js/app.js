@@ -4764,7 +4764,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let html = head('Impostazioni') + '<div class="setList">';
     const canUpdate = S.native?.canUpdate?.();
 
-    if (canUpdate && S.native.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="checkUpdate" hidden>
+    if (canUpdate && S.native.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="openUpdateDetails" hidden>
       <span class="updateBannerIcon" aria-hidden="true">${ic('clock')}</span><span class="txt"><b>Aggiornamento disponibile</b><small class="updateVersion"></small></span><span aria-hidden="true">›</span></button>`;
     html += grp('Account');
     // Account / server
@@ -4922,6 +4922,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
         if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? S.native.requestNotifications() : k === 'location' ? S.native.requestLocation() : S.native.openSettings(k); }
         if (s === 'checkUpdate') S.native.checkUpdate();
+        if (s === 'openUpdateDetails') S.native.openUpdateDetails();
         if (s === 'testNotify' || s === 'testAlarm') { S.native.test(s === 'testAlarm'); toast('Arriva tra 10 secondi'); }
         if (s === 'newDevice') {
           const r = await S.api('/api/devices', { body: { name: 'Android' } });

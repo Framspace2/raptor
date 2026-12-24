@@ -452,7 +452,10 @@ class Bridge(activity: MainActivity) {
     fun setAutomaticUpdates(enabled: Boolean) = ui { Updater.setAutomatic(it, enabled) }
 
     @JavascriptInterface
-    fun checkUpdate() = ui { Updater.check(it, openDetails = true) }
+    fun checkUpdate() = ui { Updater.check(it, Updater.Request.MANUAL) }
+
+    @JavascriptInterface
+    fun openUpdateDetails() = ui { Updater.check(it, Updater.Request.DETAILS) }
 
     @JavascriptInterface
     fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
