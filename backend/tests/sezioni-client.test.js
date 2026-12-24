@@ -171,7 +171,7 @@ test('/sezione: con #progetto, di contesto, sezioni attive soltanto', () => {
   assert.equal(P('Compra /Spesa #Casa').section_id, 'X');
   assert.equal(P('Compra /Archiviata #Lavoro').section_id, null);                 // archiviata: non conta
   assert.equal(P('Verifica /ver #Lavoro').section_id, 'V');                       // prefisso di almeno 3 lettere
-  assert.equal(P('Chiama fornitore !2 #Lavoro /Verifica').priority, 2);
+  assert.equal(P('Chiama fornitore p2 #Lavoro /Verifica').priority, 2);
 });
 
 test('/sezione inesistente o fuori contesto resta nel titolo; date, URL, 1/2, 24/7 non si intercettano', () => {

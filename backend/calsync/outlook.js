@@ -6,7 +6,7 @@
 // e ricorrenze complesse restano giuste. Le serie nate in Raptor restano serie
 // in Outlook e si rileggono intere quando cambiano.
 const M = require('../public/js/model.js');
-const { TZ, localStamp, span, fieldsFromSpan, HttpError } = require('./common');
+const { TZ, localStamp, span, fieldsFromSpan, HttpError, simpleOf, richOf } = require('./common');
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const SCOPE = 'offline_access openid email Calendars.ReadWrite User.Read';
@@ -39,10 +39,11 @@ const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
 const DOW = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 function recurrenceOf(e) {
   if (!M.isRepeat(e.repeat)) return null;
-  const ev = M.parseEvery(e.repeat);
-  const unit = ev ? ev.unit : { daily: 'day', weekdays: 'weekdays', weekly: 'week', monthly: 'month', yearly: 'year' }[e.repeat];
+  const simple = simpleOf(e);
+  if (!simple) return null;
+  const { n, unit } = simple;
   const d = M.parseYmd(e.start_date);
-  const p = { interval: ev ? ev.n : 1, firstDayOfWeek: 'monday' };
+  const p = { interval: n, firstDayOfWeek: 'monday' };
   if (unit === 'day') p.type = 'daily';
   else if (unit === 'weekdays') Object.assign(p, { type: 'weekly', daysOfWeek: WEEKDAYS });
   else if (unit === 'week') Object.assign(p, { type: 'weekly', daysOfWeek: [DOW[d.getDay()]] });
@@ -110,11 +111,16 @@ function itemOf(o) {
 }
 
 // Giorni saltati in Raptor: in Outlook si cancella quella volta della serie.
+// Mezzanotte locale con il suo scarto: senza, Graph la legge in UTC.
+const midnight = (d) => {
+  const min = -M.parseYmd(d).getTimezoneOffset(), p = (n) => String(n).padStart(2, '0'), a = Math.abs(min);
+  return encodeURIComponent(`${d}T00:00:00${min < 0 ? '-' : '+'}${p(Math.floor(a / 60))}:${p(a % 60)}`);
+};
 async function applySkips(ctx, masterId, skip, prevSkip = '') {
   const before = new Set(String(prevSkip || '').split(',').filter(Boolean));
   for (const d of String(skip || '').split(',').filter(Boolean)) {
     if (before.has(d) || d < M.addDays(M.today(), -PAST_DAYS)) continue;
-    const r = await graph(ctx, 'GET', `${evPath(masterId)}/instances?startDateTime=${d}T00:00:00&endDateTime=${M.addDays(d, 1)}T00:00:00&$select=id,start,type,originalStart,isAllDay`, null, PREFER);
+    const r = await graph(ctx, 'GET', `${evPath(masterId)}/instances?startDateTime=${midnight(d)}&endDateTime=${midnight(M.addDays(d, 1))}&$select=id,start,type,originalStart,isAllDay`, null, PREFER);
     for (const o of r?.value || []) {
       if (M.ymd(new Date(msOf(o.start))) !== d) continue;
       // Una volta di un altro giorno, spostata qui a mano: non è quella saltata.
@@ -223,7 +229,7 @@ module.exports = {
     if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end, isAllDay: want.isAllDay });
     if (has('remind', 'remind_offset')) { patch.isReminderOn = want.isReminderOn; if (want.isReminderOn) patch.reminderMinutesBeforeStart = want.reminderMinutesBeforeStart; }
     // La ripetizione dipende dal giorno d'inizio (giorno della settimana, del mese).
-    if (series && (has('repeat') || patch.start)) patch.recurrence = want.recurrence;
+    if (series && !richOf(e) && (has('repeat') || patch.start)) patch.recurrence = want.recurrence;
     let etag;
     if (Object.keys(patch).length) etag = (await graph(ctx, 'PATCH', evPath(m.remote_id), patch, PREFER))?.changeKey || null;
     if (series && M.isRepeat(e.repeat) && has('skip')) await applySkips(ctx, m.remote_id, e.skip, before.skip);

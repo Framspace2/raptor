@@ -17,6 +17,7 @@ const { app } = require('../server');
 const db = require('../db');
 const M = require('../public/js/model.js');
 const Plan = require('../public/js/plan.js');
+const { FORMAT } = require('../public/js/backup.js');
 const Activity = require('../public/js/activity.js');
 
 let server, base;
@@ -69,8 +70,49 @@ test('risposta persa: la seconda modifica allo stesso campo non cede alla prima 
   assert.deepEqual(B.snapshot().tries.tasks, {});
 });
 
+test('risposta persa: la durata si unisce con la sua unità, senza conflitto con sé stessa', async () => {
+  const { A, B, id } = await pair({ duration: 30, duration_unit: 'minute' });
+  B.saveTask({ id, duration: 2, duration_unit: 'day' });
+  B.net.lost = 1;
+  await B.sync();
+  const durata = (t) => [t.duration, t.duration_unit];
+  uguali(durata(row('tasks', id)), [2, 'day']);
+
+  B.saveTask({ id, duration: 30, duration_unit: 'minute' });
+  await A.syncAll();
+  A.saveTask({ id, title: 'Di A' });
+  await A.syncAll();
+  await B.syncAll();
+
+  uguali(durata(row('tasks', id)), [30, 'minute']);
+  uguali(durata(B.task(id)), [30, 'minute']);
+  uguale(B.task(id).title, 'Di A');
+  uguale(B.conflicts().length, 0);
+});
+
+test('risposta persa: il filtro torna al valore di partenza e conserva la modifica altrui', async () => {
+  const uid = newcomer(), A = device(uid), B = device(uid);
+  const { id } = B.saveFilter({ name: 'Filtro', query: 'oggi', description: 'Prima' });
+  await B.syncAll();
+  B.saveFilter({ id, description: 'Seconda' });
+  B.net.lost = 1;
+  await B.sync();
+  uguale(row('filters', id).description, 'Seconda');
+
+  B.saveFilter({ id, description: 'Prima' });
+  await A.syncAll();
+  A.saveFilter({ id, name: 'Di A' });
+  await A.syncAll();
+  await B.syncAll();
+
+  uguale(row('filters', id).description, 'Prima');
+  uguale(B.filter(id).description, 'Prima');
+  uguale(B.filter(id).name, 'Di A');
+  uguale(B.conflicts().length, 0);
+});
+
 test('risposta persa: vale anche per più invii, per chi torna al valore di prima e per la ricorrenza', async () => {
-  for (const [first, last] of [[{ notes: 'v6' }, { notes: 'v5' }], [{ repeat: 'daily', due_date: '2027-01-10' }, { repeat: 'weekly', due_date: '2027-01-11' }], [{ labels: ['a'] }, { labels: ['a', 'b'] }], [{ deleted: 1 }, { deleted: 0 }]]) {
+  for (const [first, last] of [[{ notes: 'v6' }, { notes: 'v5' }], [{ repeat: 'daily', due_date: '2027-01-10' }, { repeat: 'FREQ=WEEKLY;BYDAY=MO', due_date: '2027-01-11' }], [{ labels: ['a'] }, { labels: ['a', 'b'] }], [{ deleted: 1 }, { deleted: 0 }]]) {
     const { A, B, id } = await pair();
     B.saveTask({ id, ...first });
     B.net.lost = 1; await B.sync(); await pause();
@@ -454,7 +496,7 @@ test('il controllo di una copia non dice nulla dei commenti e degli allegati che
   const seen = A.saveTask({ title: 'Condiviso', project_id: p.id }), secret = A.saveTask({ title: 'Privato' }); await A.syncAll(); await B.syncAll();
   const ids = [seen, secret].map((t) => [db.addComment(anna, t.id, 'Testo').id, t.id]);
   const files = [seen, secret].map((t) => [db.addAttachment(anna, t.id, { name: 'a.txt', mime: 'text/plain', data: Buffer.from('x') }).id, t.id]);
-  const check = async (S, tasks = []) => { const r = await S.api('/api/backup/check', { body: { format: 2, projects: [[p.id, 0, db.getUser(anna).username]], tasks, comments: ids, attachments: files } }); return [r.comments, r.attachments]; };
+  const check = async (S, tasks = []) => { const r = await S.api('/api/backup/check', { body: { format: FORMAT, projects: [[p.id, 0, db.getUser(anna).username]], tasks, comments: ids, attachments: files } }); return [r.comments, r.attachments]; };
   assert.deepEqual(await check(A), [[], []]);
   for (const tasks of [[], [[secret.id, null], [seen.id, p.id]]]) assert.deepEqual(await check(B, tasks), [[ids[1][0]], [files[1][0]]]);
 });

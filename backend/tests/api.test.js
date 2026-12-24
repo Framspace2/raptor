@@ -220,7 +220,7 @@ test('model: ogni N e priorità salvata', () => {
   assert.equal(M.repeatLabel('every:2:week'), 'Ogni 2 settimane');
   assert.equal(M.nextAfterDone({ repeat: 'every:3:day', due_date: M.today() }).due_date, M.addDays(M.today(), 3));
   const t = db.cleanTask({ id: 'abcdefgh1', repeat: 'every:2:week', priority: 1, time_spent: 1500 });
-  assert.equal(t.repeat, 'every:2:week');
+  assert.equal(t.repeat, 'FREQ=WEEKLY;INTERVAL=2');
   assert.equal(t.priority, 1);
   assert.equal(t.time_spent, 1500);
   assert.equal(db.cleanTask({ id: 'abcdefgh1', repeat: 'every:0:week', priority: 7 }).repeat, 'none');
@@ -282,10 +282,9 @@ test('import Todoist: CSV e ripetizioni', () => {
   assert.deepEqual([r.tasks[0].priority, r.tasks[0].due_date, r.tasks[0].due_time, r.tasks[0].notes], [1, '2026-12-15', '15:00', 'desc, con virgola']);
   assert.equal(r.tasks[1].parent, r.tasks[0].key);
   assert.equal(r.tasks[1].notes, 'una nota');
-  assert.equal(r.tasks[2].repeat, 'every:2:month');
-  assert.equal(I.repeatFrom('every weekday'), 'weekdays');
+  assert.equal(r.tasks[2].repeat, 'FREQ=MONTHLY;INTERVAL=2');
   const a = I.fromApi({ projects: [{ id: 'p1', name: 'Casa', color: 'red' }], tasks: [{ id: 't1', content: 'X', priority: 3, project_id: 'p1', due: { date: '2026-12-20T09:30:00', is_recurring: true, string: 'every week' } }] });
-  assert.deepEqual([a.projects[0].color, a.tasks[0].priority, a.tasks[0].due_time, a.tasks[0].repeat], ['#db4035', 2, '09:30', 'weekly']);
+  assert.deepEqual([a.projects[0].color, a.tasks[0].priority, a.tasks[0].due_time, a.tasks[0].repeat], ['#db4035', 2, '09:30', 'FREQ=WEEKLY;BYDAY=SU']);
 });
 
 test('progetto condiviso: il membro vede e modifica, poi lo perde', async () => {
@@ -344,11 +343,12 @@ test('task via email: mittente registrato, oggetto letto come la barra', async (
   assert.throws(() => mail.addSender(coll.id, 'marco@azienda.it'), /altro utente/);
   const fake = { from: { value: [{ address: 'sconosciuto@x.it' }] }, subject: 'ciao', text: '' };
   assert.ok(mail.taskFromMail(fake).skipped);
-  const r = mail.taskFromMail({ from: { value: [{ address: 'marco@azienda.it' }] }, subject: 'I: domani alle 9 chiama fornitore !1',
+  const r = mail.taskFromMail({ from: { value: [{ address: 'marco@azienda.it' }] }, subject: 'I: domani alle 9 chiama fornitore p1 %ufficio',
     text: 'Dettagli qui.\n\n> citato\n-- \nfirma', attachments: [{ filename: 'offerta.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF') }] }, { now: new Date() });
   assert.equal(r.task.title, 'Chiama fornitore');
   assert.equal(r.task.due_time, '09:00');
   assert.equal(r.task.priority, 1);
+  assert.deepEqual(r.task.labels, ['ufficio']);
   assert.equal(r.task.notes, 'Dettagli qui.');
   assert.equal(r.files, 1);
   assert.equal(db.listAttachments(r.task.id)[0].name, 'offerta.pdf');
@@ -653,7 +653,7 @@ test('serie di eventi: saltare una sola volta', async () => {
   assert.equal(r.json.events.find((x) => x.id === 'skip-ev-1').skip, '2026-12-09');
   r = await c('/api/calendar', { body: {} });
   const txt = await (await fetch(base + new URL(r.json.url).pathname)).text();
-  assert.match(txt, /EXDATE:20261209T\d{6}Z/);
+  assert.match(txt, /EXDATE(;TZID=[^:]+)?:20261209T\d{6}Z?/);
 });
 
 test('sveglie: saltare più giorni della serie', () => {

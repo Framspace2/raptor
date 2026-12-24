@@ -80,7 +80,8 @@ function fakeGraph() {
     if (m) {
       const id = decodeURIComponent(m[1]);
       const o = g.events.get(id);
-      if (m[2]) return res(200, { value: o ? [{ id: id + '-' + u.searchParams.get('startDateTime').slice(0, 10), start: { dateTime: u.searchParams.get('startDateTime'), timeZone: 'Europe/Rome' } }] : [] });
+      if (m[2]) (g.windows ||= []).push(u.searchParams.get('startDateTime'));
+      if (m[2]) return res(200, { value: o ? [{ id: id + '-' + u.searchParams.get('startDateTime').slice(0, 10), start: { dateTime: u.searchParams.get('startDateTime').slice(0, 19), timeZone: 'Europe/Rome' } }] : [] });
       if (method === 'DELETE' && /-\d{4}-\d{2}-\d{2}$/.test(id)) return res(204, null);
       if (!o) return res(404, { error: { code: 'ErrorItemNotFound', message: 'not found' } });
       if (method === 'GET') return res(200, o);
@@ -172,6 +173,8 @@ test('Outlook: serie nata in Raptor, saltare una volta la cancella lì', async (
   edit(u.id, s.id, { skip: skipDay });
   await cal.syncUser(u.id);
   assert.ok(g.log.includes(`DELETE /me/events/${master.id}-${skipDay}`), g.log.join('\n'));
+  // La finestra ha lo scarto del fuso: senza, una volta alle 00:30 ne resterebbe fuori (#203).
+  assert.match(g.windows.at(-1), /^\d{4}-\d\d-\d\dT00:00:00\+0[12]:00$/);
   assert.ok(!g.log.some((l) => l.startsWith('PATCH')));
 });
 
@@ -231,7 +234,7 @@ test('Google: nei due sensi, serie con giorni saltati e volte modificate', async
   const dent = rows(u.id).find((e) => e.title === 'Dentista');
   assert.deepStrictEqual([dent.start_time, dent.end_time, dent.remind, dent.remind_offset], ['16:30', '17:30', 'notify', 10]);
   const serie = rows(u.id).find((e) => e.title === 'Calcetto');
-  assert.strictEqual(serie.repeat, 'weekly');
+  assert.strictEqual(serie.repeat, 'FREQ=WEEKLY;BYDAY=' + M.DAYS[(M.parseYmd(serie.start_date).getDay() + 6) % 7]);
   assert.deepStrictEqual(serie.skip.split(','), [M.addDays(first, 7), moved]);
   assert.ok(rows(u.id).some((e) => e.title === 'Calcetto (al chiuso)' && e.repeat === 'none'));
   const gm = [...g.events.values()].find((o) => o.summary === 'Revisione furgone');
@@ -304,7 +307,7 @@ test('CalDAV: scoperta, nei due sensi, serie e serie complesse', async () => {
   assert.deepStrictEqual([coll.start_time, coll.end_time, coll.location, coll.remind_offset], ['08:30', '09:30', 'Reparto B', 30]);
   assert.strictEqual(rows(u.id).find((e) => e.title === 'Call USA').start_time, '15:00');
   const brief = rows(u.id).find((e) => e.title === 'Briefing');
-  assert.deepStrictEqual([brief.repeat, brief.skip], ['daily', M.addDays(first, 1)]);
+  assert.deepStrictEqual([brief.repeat, brief.skip], ['FREQ=DAILY', M.addDays(first, 1)]);
   assert.strictEqual(rows(u.id).filter((e) => e.title === 'Riunione mensile').length, 3, 'serie complessa: tre volte singole');
 
   // Niente cambiato: solo il controllo del ctag.
@@ -951,4 +954,28 @@ test('una modifica fatta in Raptor durante la lettura parte, anche se fuori è c
   await cal.syncUser(u); await cal.syncUser(u); await cal.syncUser(u);
   assert.ok(fatto);
   assert.strictEqual(vivi(g).find((o) => o.recurrence?.length).summary, row(s.id).title);
+});
+
+test('CalDAV: una fine aggiunta in Raptor a una serie nata fuori non la riduce a un evento solo, né si perde', async () => {
+  const u = db.createUser({ username: 'serie-ricca', password: 'password-lunga' }), d = fakeDav();
+  cal._setFetch(d.fetch);
+  const day = M.addDays(M.today(), 4), c = day.replace(/-/g, ''), href = '/cal/marco/lavoro/ricca.ics', dow = M.DAYS[M.isoDow(M.parseYmd(day)) - 1];
+  d.put(href, `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:ricca\r\nDTSTAMP:20261201T000000Z\r\nDTSTART;VALUE=DATE:${c}\r\nDTEND;VALUE=DATE:${M.addDays(day, 1).replace(/-/g, '')}\r\nSUMMARY:Riunione\r\nRRULE:FREQ=WEEKLY;BYDAY=${dow}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`);
+  await cal.connectWithPassword(u.id, 'caldav', { url: 'https://dav.example.org/', username: 'marco', password: 'app-pass' });
+  await cal.syncUser(u.id, 'caldav');
+  const mio = () => db.changesSince(u.id, 0).events.find((e) => !e.deleted && /^Riunione/.test(e.title));
+  const cambia = (f) => db.applyChanges(u.id, { events: [{ ...mio(), ...f, updated_at: Date.now() + 5 }], rules: true });
+  const regola = `FREQ=WEEKLY;BYDAY=${dow};UNTIL=${M.addDays(day, 60).replace(/-/g, '')}`, salta = M.addDays(day, 7);
+  cambia({ repeat: regola });
+  await cal.syncUser(u.id, 'caldav');
+  assert.match(d.objs.get(href).ics, new RegExp(`RRULE:FREQ=WEEKLY;BYDAY=${dow}`));
+  cambia({ skip: salta });
+  await cal.syncUser(u.id, 'caldav');
+  assert.match(d.objs.get(href).ics, new RegExp(`EXDATE;VALUE=DATE:${salta.replace(/-/g, '')}`));
+  d.put(href, d.objs.get(href).ics.replace('Riunione', 'Riunione nuova').replace(/DTSTAMP:\w+/, 'DTSTAMP:20991201T000000Z'));
+  await cal.syncUser(u.id, 'caldav');
+  assert.deepEqual([mio().title, mio().repeat, mio().skip], ['Riunione nuova', regola, salta]);
+  cambia({ repeat: 'none' });
+  await cal.syncUser(u.id, 'caldav');
+  assert.doesNotMatch(d.objs.get(href).ics.replace(/BEGIN:VTIMEZONE[\s\S]*?END:VTIMEZONE/g, ''), /RRULE|EXDATE/);
 });

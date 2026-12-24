@@ -136,8 +136,88 @@
     return indice < margine || indice >= totale - margine;
   }
 
+  const minutes = (time) => {
+    const [hour, minute] = time.split(':').map(Number);
+    return hour * 60 + minute;
+  };
+  const timeAt = (minute) => {
+    const m = ((minute % 1440) + 1440) % 1440;
+    return [Math.floor(m / 60), m % 60].map((n) => String(n).padStart(2, '0')).join(':');
+  };
+  const slot = (ratio) => Math.max(0, Math.min(1425, Math.round(ratio * 96) * 15));
+
+  const canDropTask = (task, minute) => minute === null || task?.duration_unit !== 'day';
+
+  function taskSpan(t) {
+    if (!t.due_time || t.duration_unit === 'day') return null;
+    const start = minutes(t.due_time);
+    return { start, end: start + (t.duration || 30) };
+  }
+
+  function eventSpan(e, occurrence, day) {
+    if (!e.start_time) return null;
+    const first = minutes(e.start_time);
+    const length = eventLength(e);
+    const offset = dayDelta(occurrence, day) * 1440;
+    return { start: Math.max(0, first - offset), end: Math.min(1440, first + length - offset) };
+  }
+
+  function dayDelta(from, to) {
+    return Math.round((M.parseYmd(to) - M.parseYmd(from)) / 86400000);
+  }
+  function eventLength(e) {
+    if (!e.start_time) return (dayDelta(e.start_date, M.evEnd(e)) + 1) * 1440;
+    if (!e.end_time) return 60;
+    return Math.max(1, dayDelta(e.start_date, M.evEnd(e)) * 1440 + minutes(e.end_time) - minutes(e.start_time));
+  }
+  function eventPatch(e, day, minute, length = eventLength(e)) {
+    if (minute === null) {
+      const days = e.start_time ? Math.ceil(length / 1440) : dayDelta(e.start_date, M.evEnd(e)) + 1;
+      return { start_date: day, start_time: null, end_date: M.addDays(day, days - 1), end_time: null };
+    }
+    const end = minute + (e.start_time ? length : 30);
+    return { start_date: day, start_time: timeAt(minute), end_date: M.addDays(day, Math.floor(end / 1440)), end_time: timeAt(end) };
+  }
+
+  function overlap(blocks) {
+    const sorted = [...blocks].sort((a, b) => a.start - b.start || b.end - a.end);
+    const out = [];
+    let cluster = [], ends = [], until = 0;
+    const finish = () => {
+      for (const block of cluster) block.lanes = ends.length;
+      cluster = []; ends = []; until = 0;
+    };
+    for (const source of sorted) {
+      if (source.start >= until) finish();
+      const block = { ...source };
+      block.lane = ends.findIndex((end) => end <= block.start);
+      if (block.lane < 0) block.lane = ends.length;
+      ends[block.lane] = block.end;
+      until = Math.max(until, block.end);
+      cluster.push(block);
+      out.push(block);
+    }
+    finish();
+    return out;
+  }
+
+  // Per i task il modello conserva la prossima volta, non una lista di eccezioni.
+  // Una volta futura estratta lascia un tratto prima e uno dopo, con il passo
+  // ancorato alle date originali. Se è la prima volta, il ramo originale
+  // riprende dalla prossima data e si crea una copia per la volta spostata.
+  function splitTask(task, occurrence) {
+    const { due_date, repeat } = task;
+    const later = M.nextDue(due_date, repeat, M.stepOf(task), occurrence);
+    const baseRule = M.settleRepeat(task, due_date).repeat.replace(/;UNTIL=\d{8}/, '');
+    const before = M.addDays(occurrence, -1).replace(/-/g, '');
+    return {
+      series: due_date < occurrence ? { repeat: baseRule + ';UNTIL=' + before, repeat_text: null } : null,
+      tail: later ? { due_date: later } : null,
+    };
+  }
+
   return {
-    MESI,
+    MESI, minutes, timeAt, slot, canDropTask, taskSpan, eventSpan, eventLength, eventPatch, overlap, splitTask,
     SOGLIA,
     SCATTO,
     VELOCE,

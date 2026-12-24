@@ -358,7 +358,7 @@ test('migrazione 8: da user_version 7 nascono task_order e view_sort; le posizio
   const boot = () => execFileSync(process.execPath, ['-e', "require('./db')"], { cwd: path.join(__dirname, '..'), env: { ...process.env, DB_PATH: file }, encoding: 'utf8' });
   boot();
   let d = new Database(file);
-  assert.equal(d.pragma('user_version', { simple: true }), 8);
+  assert.equal(d.pragma('user_version', { simple: true }), 12);
   d.exec('DROP TABLE task_order; DROP TABLE view_sort');
   d.prepare("INSERT INTO users (id, username, created_at) VALUES (1, 'zeno', 1)").run();
   d.prepare("INSERT INTO tasks (id, user_id, title, position, created_at, updated_at, rev) VALUES ('vecchio-01', 1, 'V', 1765000000000, 1, 1, 7)").run();
@@ -366,7 +366,7 @@ test('migrazione 8: da user_version 7 nascono task_order e view_sort; le posizio
   d.close();
   boot();
   d = new Database(file, { readonly: true });
-  assert.equal(d.pragma('user_version', { simple: true }), 8);
+  assert.equal(d.pragma('user_version', { simple: true }), 12);
   for (const n of ['task_order', 'view_sort', 'task_order_user_rev', 'view_sort_user_rev']) assert.ok(d.prepare('SELECT 1 FROM sqlite_master WHERE name = ?').get(n), n);
   assert.deepEqual(d.prepare("SELECT position, rev FROM tasks WHERE id = 'vecchio-01'").get(), { position: 1765000000000, rev: 7 });
   d.close();

@@ -10,18 +10,21 @@
 // Condiviso da browser, app Android e test (Node).
 (function (root, factory) {
   const node = typeof module === 'object' && module.exports;
-  const m = node ? factory(require('./model.js'), require('./board.js'), require('./plan.js'), require('./templates.js'))
-    : factory(root.RaptorModel, root.RaptorBoard, root.RaptorPlan, root.RaptorTemplates);
+  const m = node ? factory(require('./model.js'), require('./board.js'), require('./plan.js'), require('./templates.js'), require('./filtri.js'))
+    : factory(root.RaptorModel, root.RaptorBoard, root.RaptorPlan, root.RaptorTemplates, root.RaptorFiltri);
   if (node) module.exports = m;
   else root.RaptorBackup = m;
-})(typeof self !== 'undefined' ? self : this, function (M, Board, Plan, Templates) {
+})(typeof self !== 'undefined' ? self : this, function (M, Board, Plan, Templates, Filtri) {
   // Versione del formato. Cambia quando un Raptor che conosce solo quella
   // prima leggerebbe male il file; chi la alza converte anche i file vecchi.
   //   1  colonne del Kanban in projects.board e tasks.col, task senza progetto
   //   2  sezioni, In arrivo, ordine manuale e stati compressi
-  const FORMAT = 2;
+  //   3  ricorrenze come RRULE, con dal completamento, passo e frase
+  //   4  durata e unità
+  //   5  filtri personali
+  const FORMAT = 5;
   // Nell'ordine in cui servono: una sezione sta in un progetto, un task in entrambi.
-  const KINDS = ['projects', 'sections', 'tasks', 'events', 'alarms'];
+  const KINDS = ['projects', 'sections', 'tasks', 'events', 'alarms', 'filters'];
   const DAMAGED = 'Il file è rovinato o incompleto: non è stato cambiato nulla';
   const NOT_OURS = 'Questo file non è una copia di Raptor';
   const REPACKED = 'Questo archivio è stato ricompresso in un modo che non si può leggere: usa il file originale esportato da Raptor';
@@ -50,7 +53,10 @@
   const date = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
   const time = (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
   const color = (def) => (v) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v : def);
-  const repeat = (v) => (M.isRepeat(v) ? v : 'none');
+  // I campi della ricorrenza, dalla regola condivisa: i valori dei formati 1 e 2
+  // si convertono con la data della riga, come fa la migrazione.
+  const ruleFields = (dateKey, keys) => Object.fromEntries(keys.map((k) => [k, (v, row) => M.settleRepeat(row, date(row[dateKey]))[k]]));
+  const durationFields = Object.fromEntries(M.DURATION_FIELDS.map((k) => [k, (v, row) => M.settleDuration(row)[k]]));
   const array = (v) => { if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return []; } } return Array.isArray(v) ? v : []; };
   const days = (max) => (v) => [...new Set(String(v || '').split(',').map(date).filter(Boolean))].sort().slice(-max).join(',') || null;
   function place(v, row, whole) {
@@ -77,16 +83,20 @@
     },
     tasks: {
       project_id: id, section_id: id, parent_id: id, title: text(500), notes: text(20000), status: one(['todo', 'doing', 'done'], 'todo'), position: num,
-      due_date: date, due_time: time, start_date: date, deadline: date, deps: (v, row) => Plan.clean(v, row.id),
+      due_date: date, due_time: time, start_date: date, deadline: date, ...durationFields, deps: (v, row) => Plan.clean(v, row.id),
       assignees: (v) => [...new Set(array(v).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20),
       labels: (v) => array(v).slice(0, 1000).filter((x) => typeof x === 'string').map((x) => x.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40))
         .filter((x, i, all) => x && all.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i).slice(0, 20),
-      repeat, priority: int(0, 3), time_spent: int(0, 10 ** 8), place,
+      ...ruleFields('due_date', M.REPEAT_FIELDS), priority: int(0, 3), time_spent: int(0, 10 ** 8), place,
       remind: REMIND, remind_offset: int(0, 43200), remind_at: stamp, reminded_at: stamp, completed_at: stamp, last_done_at: stamp, created_at: stamp,
     },
     events: {
       project_id: id, title: text(500), notes: text(20000), location: text(300), start_date: date, start_time: time, end_date: endDate, end_time: endTime,
-      repeat, color: color(null), remind: REMIND, remind_offset: int(0, 43200), skip: days(500), created_at: stamp,
+      ...ruleFields('start_date', ['repeat', 'repeat_step', 'repeat_text']), color: color(null), remind: REMIND, remind_offset: int(0, 43200), skip: days(500), created_at: stamp,
+    },
+    filters: {
+      name: text(120), query: text(1000), color: color('#2f6f9f'), description: text(1000),
+      favorite: (v) => v ? 1 : 0, position: num,
     },
     alarms: {
       label: text(200), time: (v) => time(v) || '07:00', days: (v) => [...new Set(String(v || '').replace(/[^1-7]/g, ''))].sort().join(''), date, skip: days(100),
@@ -253,7 +263,7 @@
   // Si taglia per caratteri interi: mezza emoji non si può scrivere in UTF-8.
   const safeName = (n) => (Array.from(String(n || '')).slice(0, 120).map((c) => (/^[\ud800-\udfff]$/.test(c) ? '_' : c)).join('').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_') || 'file');
   const entryOf = (a) => `allegati/${a.id}/${safeName(a.name)}`;
-  const alive = (rows) => Object.values(rows).filter((r) => r && !r.deleted && isId(r.id));
+  const alive = (rows) => Object.values(rows || {}).filter((r) => r && !r.deleted && isId(r.id));
   // Ordine e stati di chi guarda (data.collapsed e simili), solo per quello
   // che è nella copia.
   function exportPersonal(data, rows) {
@@ -294,7 +304,7 @@
       }
     }
   }
-  // S: RaptorStore. local: ricerche e luoghi salvati sul dispositivo.
+  // S: RaptorStore. local: luoghi salvati sul dispositivo.
   // extras false: senza quello che sta solo sul server (non raggiungibile, o
   // di una versione che non lo sa dare); il file lo dice.
   async function exportAll(S, { local = {}, extras = true, version = '', onStep = () => {}, now = new Date() } = {}) {
@@ -350,7 +360,7 @@
     const day = M.ymd(now), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const doc = {
       app: 'raptor', kind: 'backup', format: FORMAT, date: day, time: hm, version: version || ex.version || '', complete: !S.hasServer() || (extras && !missing.length), ...(missing.length && { missing }), user: ex.user, people: [...data.people.values()],
-      ...data.rows, ...data.personal, prefs: data.prefs, comments: ex.comments, attachments, templates: ex.templates, searches: local.searches || [], places: local.places || [],
+      ...data.rows, ...data.personal, prefs: data.prefs, comments: ex.comments, attachments, templates: ex.templates, places: local.places || [],
     };
     const blob = await pack([{ name: 'raptor.json', data: JSON.stringify(doc) }, { name: 'registro.json', data: JSON.stringify({ log, history: ex.history }) }, ...files], now);
     // Una copia che non si rilegge non serve: lo si scopre adesso.
@@ -381,12 +391,22 @@
     doc.people = list('people').map(person).filter(Boolean);
     for (const k of KINDS) {
       const rows = new Map();
-      if (k !== 'sections' || raw.format > 1) for (const r of list(k)) {
+      if ((k !== 'sections' || raw.format > 1) && (k !== 'filters' || raw.format >= 5)) for (const r of list(k)) {
         if (!r || !isId(r.id) || (k === 'events' && !date(r.start_date))) throw fail(DAMAGED);
         const row = pick(k, r, true);
         // Era di altri, condiviso con chi ha fatto la copia: il nome utente del
         // proprietario, o 1 se il file non lo dice.
         if (k === 'projects' && (r.owner || (r.role && r.role !== 'owner'))) row.theirs = (typeof r.owner === 'string' && text(64)(r.owner)) || 1;
+        if (k === 'filters') {
+          if (!row.name.trim()) throw fail(DAMAGED);
+          try {
+            row.query = Filtri.compile(row.query, {}, true).query;
+          } catch (error) {
+            if (!(error instanceof SyntaxError)) throw error;
+            throw fail(DAMAGED);
+          }
+          if (row.query.length > 1000) throw fail(DAMAGED);
+        }
         rows.set(r.id, row);
       }
       doc[k] = [...rows.values()];
@@ -411,7 +431,6 @@
       doc.attachments.push({ ...row, file });
     }
     doc.templates = list('templates').map((t) => Templates.clean(t)).filter(Boolean);
-    doc.searches = list('searches').filter((x) => typeof x === 'string' && x.trim());
     doc.places = list('places').map((p) => place(p, null, true)).filter(Boolean);
     return doc;
   }
@@ -630,6 +649,7 @@
       put('events', { ...e, id: eid, project_id: pid }, locked(pid) || (!!prev && locked(prev.project_id)));
     }
     for (const a of doc.alarms) if (!blocked('alarms', a)) put('alarms', { ...a, id: to(a.id) }, false);
+    for (const f of doc.filters) if (!blocked('filters', f)) put('filters', { ...f, id: to(f.id) }, false);
 
     // Commenti e allegati vanno sui task che ci saranno e che posso modificare.
     const writable = (x) => { const t = taskNow(to(x)); return !!t && !locked(t.project_id); };
@@ -650,7 +670,7 @@
     }
     for (const [x, v] of Object.entries(from.views || {})) {
       const pid = to(x);
-      if (isId(x) && projectNow(pid) && ['kanban', 'list', 'gantt'].includes(v) && (overwrite || !own(next.views, pid))) next.views[pid] = v;
+      if (isId(x) && projectNow(pid) && ['kanban', 'list', 'gantt', 'calendar'].includes(v) && (overwrite || !own(next.views, pid))) next.views[pid] = v;
     }
     if (keys.some((k) => next[k].length !== current[k].length) || canon(next.views) !== canon(current.views)) return next;
   }
@@ -676,27 +696,23 @@
   }
 
   function savedHere(doc, storage) {
-    const local = {}, localCounts = { searches: 0, places: 0 }, localSkipped = { searches: 0, places: 0 };
+    const local = {}, localCounts = { places: 0 }, localSkipped = { places: 0 };
     if (!storage) return { local, localCounts, localSkipped };
-    for (const [kind, key, max, identity] of [
-      ['searches', 'raptor.saved', 20, (x) => x],
-      ['places', 'raptor.places', 30, (x) => x?.name],
-    ]) {
-      const saved = array(storage.getItem(key)), next = [...saved], seen = new Set(saved.map(identity));
-      for (const value of doc[kind]) {
-        const id = identity(value);
-        if (seen.has(id)) {
-          // Stesso nome ma un altro posto: resta quello di qui.
-          if (kind === 'places' && !next.some((x) => x?.name === id && Number(x.lat) === value.lat && Number(x.lng) === value.lng)) localSkipped.places++;
-          continue;
-        }
-        if (next.length >= max) { localSkipped[kind]++; continue; }
-        next.push(value);
-        seen.add(id);
+    const key = 'raptor.places', saved = array(storage.getItem(key)), next = [...saved];
+    const seen = new Map(saved.map((value) => [value?.name, value]));
+    for (const value of doc.places) {
+      const current = seen.get(value.name);
+      if (current) {
+        // Stesso nome ma un altro posto: resta quello di qui.
+        if (Number(current.lat) !== value.lat || Number(current.lng) !== value.lng) localSkipped.places++;
+        continue;
       }
-      if (next.length > saved.length) local[key] = JSON.stringify(next);
-      localCounts[kind] = next.length - saved.length;
+      if (next.length >= 30) { localSkipped.places++; continue; }
+      next.push(value);
+      seen.set(value.name, value);
     }
+    if (next.length > saved.length) local[key] = JSON.stringify(next);
+    localCounts.places = next.length - saved.length;
     return { local, localCounts, localSkipped };
   }
 
@@ -712,7 +728,7 @@
       projects: doc.projects.map((p) => (p.theirs ? [at(p.id), 0, p.theirs] : [at(p.id), 1])),
       sections: doc.sections.map((x) => [at(x.id), at(x.project_id)]),
       tasks: doc.tasks.map((t) => [at(t.id), at(t.project_id)]), events: doc.events.map((e) => [at(e.id), at(e.project_id)]),
-      alarms: doc.alarms.map((a) => at(a.id)),
+      alarms: doc.alarms.map((a) => at(a.id)), filters: doc.filters.map((f) => at(f.id)),
       comments: doc.comments.map((c) => [c.id, at(c.task_id), c.updated_at]), attachments: doc.attachments.map((a) => [a.id, at(a.task_id)]),
     } });
     here.ids = { ...here.ids, ...fixed };
@@ -921,12 +937,12 @@
         // Ora si sa a chi si può assegnare, nei task e nelle regole delle sezioni.
         p = preview(overwrite, peopleOf);
       }
-      await send({ sections: free('sections'), tasks: free('tasks'), events: free('events'), alarms: free('alarms') }, { prefs: p.prefs, personal: p.personal });
+      await send({ sections: free('sections'), tasks: free('tasks'), events: free('events'), alarms: free('alarms'), filters: free('filters') }, { prefs: p.prefs, personal: p.personal });
     } else await S.putRows(p.rows, { prefs: p.prefs, prefsAt: doc.prefs?.updated_at, personal: p.personal, local: p.local, link });
     const failed = [];
     let files = 0, addedComments = 0, copied = 0;
     if (S.hasServer()) {
-      const names = { projects: 'progetti', sections: 'sezioni', tasks: 'task', events: 'eventi', alarms: 'sveglie' };
+      const names = { projects: 'progetti', sections: 'sezioni', tasks: 'task', events: 'eventi', alarms: 'sveglie', filters: 'filtri' };
       for (const k of KINDS) {
         if (k === 'sections' && first.configs) failed.push(`sezioni con le regole tornate a quelle della copia: ${first.configs}`);
         if (first.stats[k].locked) failed.push(`${names[k]} senza permesso di modifica: ${first.stats[k].locked}`);

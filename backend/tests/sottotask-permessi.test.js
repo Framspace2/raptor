@@ -67,9 +67,10 @@ test('A2 §6: API v1 risponde 403 a un padre in sola lettura, in POST e in PATCH
   let r = await v1('/tasks', { body: { title: 'Iniettato', parent_id: R } });
   assert.equal(r.status, 403);
   const x = (await v1('/tasks', { body: { title: 'Mio' } })).json.task.id;
+  const progettoIniziale = row(x).project_id;
   r = await v1(`/tasks/${x}`, { method: 'PATCH', body: { parent_id: R } });
   assert.equal(r.status, 403);
-  assert.deepEqual([row(x).parent_id, row(x).project_id], [null, null]);
+  assert.deepEqual([row(x).parent_id, row(x).project_id], [null, progettoIniziale]);
   // Con il diritto di scrittura si può.
   const PW = sharedByUgo('write'), W = task(ugo, { project_id: PW });
   r = await v1(`/tasks/${x}`, { method: 'PATCH', body: { parent_id: W } });
@@ -133,7 +134,7 @@ test('A2 §2: PATCH /api/v1 con status done chiude tutti i discendenti, anche su
   assert.ok(row(ids.A).completed_at);
   r = await v1(`/tasks/${ids.A}`, { method: 'PATCH', body: { status: 'todo' } });
   assert.equal(row(ids.A).completed_at, null);
-  const Q = (await v1('/tasks', { body: { title: 'Q', repeat: 'daily', due_date: M.today() } })).json.task.id;
+  const Q = (await v1('/tasks', { body: { title: 'Q', repeat: 'FREQ=DAILY', due_date: M.today() } })).json.task.id;
   const K = (await v1('/tasks', { body: { title: 'K', parent_id: Q } })).json.task.id;
   r = await v1(`/tasks/${Q}`, { method: 'PATCH', body: { status: 'done' } });
   assert.equal(r.status, 200);

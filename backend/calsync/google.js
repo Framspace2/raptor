@@ -5,7 +5,7 @@
 // volte modificate in Google arrivano come eventi a sé. Le serie più complesse
 // («il secondo martedì», con una fine) arrivano una volta per volta.
 const M = require('../public/js/model.js');
-const { TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, HttpError } = require('./common');
+const { TZ, localStamp, span, fieldsFromSpan, richOf, rruleOf, repeatFromRRule, HttpError } = require('./common');
 
 const API = 'https://www.googleapis.com/calendar/v3';
 const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly';
@@ -262,6 +262,9 @@ module.exports = {
     const out = new Set(String(before.skip || '').split(','));
     const unsent = String(e.skip || '').split(',').filter((d) => d && !out.has(d) && d < M.addDays(M.today(), -PAST_DAYS));
     for (const d of unsent) keep.add(d);
+    // Google vuole regola e giorni saltati insieme: senza la regola non partono.
+    const rich = series && richOf(e);
+    if (rich) for (const d of String(e.skip || '').split(',')) if (d && !out.has(d) && !unsent.includes(d)) unsent.push(d);
     const want = toGoogle(e, { recurrence: series, keepDates: keep });
     const patch = {};
     const has = (...k) => k.some((x) => changed.includes(x));
@@ -270,7 +273,7 @@ module.exports = {
     if (has('location')) patch.location = want.location;
     if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end });
     if (has('remind', 'remind_offset')) patch.reminders = want.reminders;
-    if (series && (has('repeat', 'skip') || patch.start)) patch.recurrence = want.recurrence;
+    if (series && !rich && (has('repeat', 'skip') || patch.start)) patch.recurrence = want.recurrence;
     if (!Object.keys(patch).length) return { unsent };
     const o = await api(ctx, 'PATCH', evUrl(gidOf(m.remote_id)), patch);
     return { etag: o?.etag || null, unsent };

@@ -11,6 +11,7 @@ const path = require('path');
 const fs = require('fs');
 const Plan = require('./public/js/plan.js');
 const Activity = require('./public/js/activity.js');
+const Filtri = require('./public/js/filtri.js');
 const Parse = require('./public/js/parse.js');
 const Templates = require('./public/js/templates.js');
 const Model = require('./public/js/model.js');
@@ -602,6 +603,69 @@ const MIGRATIONS = [
      PRIMARY KEY (user_id, view_key)
    );
    CREATE INDEX IF NOT EXISTS view_sort_user_rev ON view_sort(user_id, rev);`,
+  // 9: ricorrenze come RRULE (C2 #74, C4 #108, C6 #110; spec #137; ADR 0006).
+  // Accanto a repeat: repeat_from (dal completamento, solo task), repeat_step
+  // (passo dei giorni feriali) e repeat_text (la frase scritta). I valori di
+  // prima si convertono tutti, anche nelle righe eliminate, con la regola
+  // condivisa (Model.upgradeRepeat). Cambia solo rev, così i dispositivi le
+  // ricevono; updated_at resta, perché nessuno le ha modificate.
+  (db) => {
+    const add = (table, col, type) => { if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`); };
+    add('tasks', 'repeat_from', 'TEXT');
+    for (const table of ['tasks', 'events']) { add(table, 'repeat_step', 'INTEGER'); add(table, 'repeat_text', 'TEXT'); }
+    let rev = Math.max(Date.now(), ...['tasks', 'projects', 'events', 'alarms', 'sections', 'task_collapsed', 'section_collapsed', 'task_order', 'view_sort']
+      .map((t) => db.prepare(`SELECT COALESCE(MAX(rev), 0) AS r FROM ${t}`).get().r));
+    let n = 0;
+    for (const [table, col] of [['tasks', 'due_date'], ['events', 'start_date']]) {
+      const set = db.prepare(`UPDATE ${table} SET repeat = ?, rev = ? WHERE id = ?`);
+      for (const r of db.prepare(`SELECT id, repeat, ${col} AS date FROM ${table} WHERE repeat <> 'none'`).all()) {
+        const rule = Model.settleRepeat({ repeat: r.repeat }, r.date).repeat;
+        if (rule !== r.repeat) { set.run(rule, ++rev, r.id); n++; }
+      }
+    }
+    // Calendari collegati: anche l'ultima versione inviata, o ogni serie sembrerebbe modificata.
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cal_map'").get()) {
+      const set = db.prepare('UPDATE cal_map SET snapshot = ? WHERE rowid = ?');
+      for (const m of db.prepare('SELECT rowid AS id, snapshot FROM cal_map WHERE snapshot IS NOT NULL').all()) {
+        let s; try { s = JSON.parse(m.snapshot); } catch { continue; }
+        if (s && Model.isLegacyRepeat(s.repeat)) set.run(JSON.stringify({ ...s, repeat: Model.upgradeRepeat(s.repeat, s.start_date || null) }), m.id);
+      }
+    }
+    if (n) console.log(`[db] ricorrenze convertite: ${n}`);
+  },
+  // 10: durata stimata del task (D3 #77), indipendente dalla pianificazione.
+  (db) => {
+    const cols = new Set(db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name));
+    if (!cols.has('duration')) db.exec('ALTER TABLE tasks ADD COLUMN duration INTEGER');
+    if (!cols.has('duration_unit')) db.exec(`ALTER TABLE tasks ADD COLUMN duration_unit TEXT CHECK (
+      (duration IS NULL AND duration_unit IS NULL) OR
+      (duration IS NOT NULL AND duration_unit IS NOT NULL AND
+       typeof(duration) = 'integer' AND duration BETWEEN 1 AND 9007199254740991 AND duration_unit IN ('minute', 'day'))
+    )`);
+  },
+  // 11: filtri personali e attribuzione dei task (G2).
+  (db) => {
+    const cols = new Set(db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name));
+    if (!cols.has('created_by')) {
+      db.exec('ALTER TABLE tasks ADD COLUMN created_by INTEGER; UPDATE tasks SET created_by = user_id');
+    }
+    if (!cols.has('assigned_by')) db.exec('ALTER TABLE tasks ADD COLUMN assigned_by INTEGER');
+    db.exec(`CREATE TABLE IF NOT EXISTS filters (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, query TEXT NOT NULL, color TEXT NOT NULL, description TEXT NOT NULL,
+      favorite INTEGER NOT NULL DEFAULT 0, position REAL NOT NULL, updated_at INTEGER NOT NULL,
+      deleted INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS filters_user_rev ON filters(user_id, rev);`);
+  },
+  // 12: identità del provider SSO (#163; ADR 0015): emittente e sub, che non
+  // cambiano se si cambia nome. Gli account di prima restano vuoti e si
+  // collegano al primo accesso.
+  (db) => {
+    const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+    for (const c of ['oidc_iss', 'oidc_sub']) if (!cols.has(c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} TEXT`);
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_oidc ON users(oidc_iss, oidc_sub) WHERE oidc_sub IS NOT NULL');
+  },
 ];
 // Le migrazioni non tornano indietro: prima si mette da parte il DB com'è, in
 // <file>.schema-<versione di partenza>. Se la copia non riesce non si migra.
@@ -672,6 +736,8 @@ function checkPassword(pw, stored) {
 const countUsers = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
 const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 const getUserByUsername = (u) => db.prepare('SELECT * FROM users WHERE username = ?').get(String(u || ''));
+const getUserByOidc = (iss, sub) => db.prepare('SELECT * FROM users WHERE oidc_iss = ? AND oidc_sub = ?').get(iss, sub);
+const linkOidc = (id, iss, sub) => db.prepare("UPDATE users SET oidc_iss = ?, oidc_sub = ? WHERE id = ? AND source = 'oidc'").run(iss, sub, id);
 const listUsers = () => db.prepare('SELECT id, username, display_name, first_name, last_name, email, email_pending, source, is_admin, is_active, created_at, last_login FROM users ORDER BY username').all();
 
 // Modifica dei dati di un utente. Dal profilo: nome visualizzato, nome,
@@ -886,8 +952,6 @@ const liveRows = (userId) => ({
 // ── Task e progetti ──────────────────────────────────────────
 const STATUS = new Set(['todo', 'doing', 'done']);
 const REMIND = new Set(['none', 'notify', 'alarm']);
-const REPEAT = new Set(['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly']);
-const isRepeatValue = (r) => REPEAT.has(r) || /^every:([1-9]\d{0,2}):(day|week|month|year)$/.test(r || '');
 const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v);
 const str = (v, max) => (v == null ? '' : String(v)).slice(0, max);
 const intOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
@@ -934,10 +998,11 @@ function cleanTask(t) {
     due_time: time(t.due_time),
     start_date: date(t.start_date),
     deadline: date(t.deadline),
+    ...Model.settleDuration(t),
     deps: (() => { const d = Plan.clean(t.deps, t.id); return d.length ? JSON.stringify(d) : null; })(),
     assignees: (() => { const a = cleanAssignees(t.assignees); return a.length ? JSON.stringify(a) : null; })(),
     labels: (() => { const a = cleanLabels(t.labels); return a.length ? JSON.stringify(a) : null; })(),
-    repeat: isRepeatValue(t.repeat) ? t.repeat : 'none',
+    ...Model.settleRepeat(t, date(t.due_date)),
     priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
     place: cleanPlace(t.place),
     section_id: isId(t.section_id) ? t.section_id : null,
@@ -1010,7 +1075,7 @@ function cleanEvent(e) {
     start_time: st,
     end_date: end === start ? null : end,
     end_time: et,
-    repeat: isRepeatValue(e.repeat) ? e.repeat : 'none',
+    ...eventRepeat(e, start),
     color: COLOR.test(e.color || '') ? e.color : null,
     remind,
     remind_offset: remind === 'none' ? 0 : Math.max(0, Math.min(60 * 24 * 30, intOrNull(e.remind_offset) || 0)),
@@ -1019,6 +1084,10 @@ function cleanEvent(e) {
     updated_at: intOrNull(e.updated_at) || Date.now(),
     deleted: e.deleted ? 1 : 0,
   };
+}
+function eventRepeat(e, start) {
+  const { repeat_from, ...r } = Model.settleRepeat({ ...e, repeat_from: null }, start);
+  return r;
 }
 function cleanAlarm(a) {
   const days = [...new Set(String(a.days || '').replace(/[^1-7]/g, ''))].sort().join('');
@@ -1050,6 +1119,7 @@ let lastRev = Math.max(
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM section_collapsed').get().r,
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM task_order').get().r,
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM view_sort').get().r,
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM filters').get().r,
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM gone').get().r,
   Number(getSetting('told_rev')) || 0);
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
@@ -1088,11 +1158,12 @@ function noteSeen(userId, rev) {
   setSetting('restored:' + userId, String(gap[0]));
 }
 
-const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'assignees', 'labels', 'repeat', 'priority', 'time_spent', 'place', 'section_id', 'remind',
-  'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'deleted'];
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', ...Model.DURATION_FIELDS, 'deps', 'assignees', 'labels', 'repeat', 'repeat_from', 'repeat_step', 'repeat_text', 'priority', 'time_spent', 'place', 'section_id', 'remind',
+  'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'created_by', 'assigned_by', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'description', 'status', 'target_date', 'archived_at', 'trashed_at', 'updated_at', 'deleted'];
 const SECTION_COLS = ['project_id', 'name', 'position', 'archived', 'archived_at', 'config', 'created_at', 'updated_at', 'deleted'];
-const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
+const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'repeat_step', 'repeat_text', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
+const FILTER_COLS = ['name', 'query', 'color', 'description', 'favorite', 'position', 'updated_at', 'deleted'];
 const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
 
 // Upsert "vince il più recente": una riga arrivata con updated_at più vecchio
@@ -1184,7 +1255,7 @@ function fixTask(userId, id, patch) {
   // Nell'In arrivo di chi sposta il task diventa suo (E1, #81).
   const inbox = 'project_id' in patch ? inboxOwner(row.project_id) : null;
   if (inbox) row.user_id = inbox;
-  db.prepare('UPDATE tasks SET user_id = ?, parent_id = ?, project_id = ?, section_id = ?, assignees = ?, rev = ? WHERE id = ?').run(row.user_id, row.parent_id, row.project_id, row.section_id ?? null, row.assignees, nextRev(), id);
+  db.prepare('UPDATE tasks SET user_id = ?, parent_id = ?, project_id = ?, section_id = ?, assignees = ?, assigned_by = ?, rev = ? WHERE id = ?').run(row.user_id, row.parent_id, row.project_id, row.section_id ?? null, row.assignees, row.assignees ? row.assigned_by : null, nextRev(), id);
   logAll(userId, before.user_id, 'tasks', before, row);
   markMoved('tasks', before, row);
   if (row.user_id !== before.user_id) markGone(before.user_id, 'tasks', id, nextRev());
@@ -1584,12 +1655,30 @@ const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'last_done_
 const same = (a, b) => (a ?? null) === (b ?? null) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // Un orologio avanti di ore non deve bloccare la riga per tutti gli altri.
 const MAX_SKEW = 5 * 60 * 1000;
+const taskBranch = (id) => db.prepare(`WITH RECURSIVE b(id) AS (SELECT id FROM tasks WHERE parent_id = ? AND deleted = 0
+  UNION SELECT c.id FROM tasks c JOIN b ON c.parent_id = b.id WHERE c.deleted = 0) SELECT id FROM b`).all(id).map((r) => r.id);
 function merge3(table, cols, cur, row, bases, out) {
   const [base] = bases;
   const mineNewer = row.updated_at >= cur.updated_at;
   const merged = { id: row.id };
   let mineTouched = false;
+  // Ricorrenza e durata si uniscono per gruppi: i campi dipendono tra loro.
+  const groups = [Model.REPEAT_FIELDS, Model.DURATION_FIELDS].map((fields) => fields.filter((c) => cols.includes(c))).filter((fields) => fields.length);
+  for (const fields of groups) {
+    const all = (a, b) => fields.every((c) => same(a[c], b[c]));
+    const mineChanged = !bases.every((b) => all(row, b)), theirsChanged = !bases.some((b) => all(cur, b));
+    const from = !mineChanged ? cur : !theirsChanged || all(cur, row) || mineNewer ? row : cur;
+    for (const c of fields) merged[c] = from[c];
+    if (mineChanged) {
+      mineTouched = true;
+      if (theirsChanged && !all(cur, row)) {
+        const values = (r) => Object.fromEntries(fields.map((c) => [c, r[c]]));
+        out.push({ kind: table, id: row.id, field: fields[0], mine: values(row), theirs: values(cur), kept: mineNewer ? 'mine' : 'theirs' });
+      }
+    }
+  }
   for (const c of cols) {
+    if (groups.some((fields) => fields.includes(c))) continue;
     const mine = row[c], theirs = cur[c];
     if (bases.every((b) => same(mine, b[c]))) merged[c] = theirs;
     else if (bases.some((b) => same(theirs, b[c])) || same(theirs, mine)) { merged[c] = mine; mineTouched = true; }
@@ -1639,7 +1728,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     return false;
   };
   let reparent = null, resend = false;
-  if (table === 'alarms') {
+  if (table === 'alarms' || table === 'filters') {
     if (cur && cur.user_id !== userId) return denied(false);
   } else if (table === 'projects') {
     if (cur && cur.user_id !== userId) {
@@ -1717,14 +1806,48 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     // Padre in un progetto dove non si scrive (A2 §6): resta quello di prima.
     if (row.parent_id && row.parent_id !== cur?.parent_id && !canNestUnder(userId, row.parent_id)) row.parent_id = cur ? cur.parent_id : null;
     keepAudience(row);
+    // L'autore e l'assegnante vengono dal server, mai dai dati del client.
+    row.created_by = cur?.created_by ?? cur?.user_id ?? userId;
+    row.assigned_by = cur?.assigned_by ?? null;
+    for (const b of bases) { b.created_by = row.created_by; b.assigned_by = row.assigned_by; }
     // Solo le radici stanno in una sezione; fuori da un invio una sezione assente, eliminata o di un altro progetto vale come nessuna.
     // In un invio decide fixSections: il padre può arrivare, o sparire, più avanti.
     if (!batch && hasParent(row)) row.section_id = null;
     else if (!batch && row.section_id) row.section_id = Model.settleSection(row, false, (sid) => sectionRow.get(sid));
     if (batch && !batch.prev.has(row.id)) batch.prev.set(row.id, cur ? cur.project_id : undefined);
   }
+  // Un'app che non conosce le RRULE (batch.oldRules) vede i ricorrenti come non
+  // ripetuti: le sue modifiche alla ripetizione non contano (C2, #74).
+  const oldRules = !!batch?.oldRules && !!cur && (table === 'tasks' || table === 'events');
+  if (oldRules) for (const c of Model.REPEAT_FIELDS) if (cols.includes(c)) { row[c] = cur[c]; for (const b of bases) b[c] = cur[c]; }
+  // Il clic diretto cambia last_done_at anche se l'app vecchia aveva già
+  // avanzato la propria serie. La chiusura a cascata cambia solo completed_at.
+  let click = null;
+  if (oldRules && table === 'tasks' && !row.deleted) {
+    const at = row.last_done_at;
+    const last = cur.last_done_at || 0;
+    const retry = !base && at && at === last && row.updated_at <= cur.updated_at;
+    if (row.status === 'done' && same(at, base ? base.last_done_at : cur.last_done_at)) {
+      batch.closures.set(row.id, { status: cur.status, completed_at: cur.completed_at });
+    }
+    if (Model.isRepeat(cur.repeat) && (retry || at > (base ? base.last_done_at || 0 : last))) {
+      if (cur.status !== 'done') {
+        // La base dell'app identifica la volta che vedeva. Due clic con
+        // timestamp diversi possono riguardare la stessa volta già spuntata.
+        if (at > last && (!base || last <= (base.last_done_at || 0))) click = at;
+        else batch.replayed.add(row.id);
+      }
+      // Stato e data calcolati dal vecchio dispositivo non sono una modifica
+      // indipendente. Anche un retry si unisce senza sovrascrivere l'avanzamento.
+      for (const c of ['status', 'due_date', 'completed_at', 'last_done_at', 'remind_at', 'reminded_at']) {
+        row[c] = cur[c];
+        for (const b of bases) b[c] = cur[c];
+      }
+      resend = true;
+    }
+  }
   // La position di chi non la gestisce non conta, nemmeno nell'unione: decide keepOrPlace qui sotto.
-  if (place && cur) { row.position = cur.position; if (base) base.position = cur.position; }
+  if (place && cur) { row.position = cur.position; for (const b of bases) b.position = cur.position; }
   if (cur && bases.length) {
     const found = [];
     // La riga qui è quella del Backup e il dispositivo era partito da una più recente:
@@ -1737,7 +1860,21 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     // nuovo così gli torna indietro quella giusta.
     if (!resend && cols.every((c) => c === 'updated_at' || (same(m[c], cur[c]) && same(row[c], cur[c])))) return false;
     Object.assign(row, m);
-  } else if (cur && cur.updated_at >= row.updated_at) { if (resend) bump(table, cur.id); return false; }
+  } else if (cur && cur.updated_at >= row.updated_at) {
+    if (!click) { if (resend) bump(table, cur.id); return false; }
+    for (const c of cols) row[c] = cur[c];
+    row.updated_at++;
+  }
+  if (click && !row.deleted) {
+    const at = Math.min(click, Date.now() + MAX_SKEW);
+    Object.assign(row, Model.nextAfterDone({ ...row, due_date: cur.due_date }, at), { last_done_at: click });
+    batch.completed.set(row.id, { again: row.status !== 'done', at });
+  }
+  if (table === 'tasks') {
+    const before = cleanAssignees(cur?.assignees), after = cleanAssignees(row.assignees);
+    if (!after.length) row.assigned_by = null;
+    else if (after.some((id) => !before.includes(id))) row.assigned_by = userId;
+  }
   if (table === 'tasks' && cur) {
     // Promemoria spostato: va inviato di nuovo. Se il client non sa che è già
     // partito (reminded_at vuoto), non lo si fa ripartire.
@@ -1835,7 +1972,7 @@ function rescueProject(pid, parentId, before) {
     for (const u of audience) markGone(u, 'sections', x.id, nextRev());
   }
   for (const r of db.prepare('SELECT id, user_id FROM tasks WHERE project_id = ? AND deleted = 0').all(pid)) {
-    db.prepare('UPDATE tasks SET project_id = ?, section_id = NULL, assignees = NULL, updated_at = MAX(updated_at + 1, ?), rev = ? WHERE id = ?').run(ensureInbox(r.user_id), now, nextRev(), r.id);
+    db.prepare('UPDATE tasks SET project_id = ?, section_id = NULL, assignees = NULL, assigned_by = NULL, updated_at = MAX(updated_at + 1, ?), rev = ? WHERE id = ?').run(ensureInbox(r.user_id), now, nextRev(), r.id);
     for (const u of audience) if (u !== r.user_id) markGone(u, 'tasks', r.id, nextRev());
   }
   for (const r of db.prepare('SELECT id, user_id FROM events WHERE project_id = ? AND deleted = 0').all(pid)) {
@@ -1886,7 +2023,7 @@ const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clea
 // Ogni versione porta solo i campi diversi dalla base. Di una riga nuova li porta tutti: uno
 // che manca allora non c'era. Vuota: la riga com'è adesso.
 const sentOf = (x, clean) => (Array.isArray(x?._sent) && x._base !== undefined ? x._sent.slice(0, 5) : [])
-  .filter((v) => v && typeof v === 'object').map((v) => clean({ ...(x._base || (Object.keys(v).length ? {} : x)), ...v, id: x.id }));
+  .filter((v) => v && typeof v === 'object').map((v) => clean({ ...(x._base || (Object.keys(v).length ? {} : x)), ...v, id: x.id })).filter(Boolean);
 // Stato «compresso» per utente: vale per ogni task che l'utente vede, anche
 // in sola lettura; non tocca la vista degli altri. Vince l'updated_at più
 // recente. Ritorna quante righe ha scritto.
@@ -1999,6 +2136,7 @@ function keepOrPlace(row, cur) {
   if (cur && !Model.needsPlace(cur, row)) { row.position = cur.position; return null; }
   return placeTask(row);
 }
+// rules: chi scrive conosce le ricorrenze come RRULE; false per un'app che non annuncia rrule.
 // place: le posizioni dei task in arrivo non contano e decide la regola (app
 // vecchia che non annuncia order, mail, API v1 senza position). Senza place una
 // riga che non porta position tiene quella salvata.
@@ -2030,13 +2168,13 @@ function keeper(userId, row) {
   }
   return userId;
 }
-const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sections = [], events = [], alarms = [], collapsed = [], section_collapsed = [], task_order = [], view_sort = [], deleting = [], place = false, legacy = false }, conflicts = [], notices = [], rejected = null, taken = null) => {
+const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sections = [], events = [], alarms = [], collapsed = [], section_collapsed = [], task_order = [], view_sort = [], filters = [], deleting = [], place = false, rules = true, legacy = false }, conflicts = [], notices = [], rejected = null, taken = null) => {
   let applied = 0;
   // _base null: per chi la manda la riga è nuova. Se quell'id è già di un altro
   // non si scrive nulla di tutto l'invio: le altre righe possono citarla (il
   // progetto, la madre) e finirebbero dalla parte sbagliata.
   if (taken) {
-    for (const [kind, rows, max] of [['projects', projects, 5000], ['sections', sections, 5000], ['tasks', tasks, 20000], ['events', events, 20000], ['alarms', alarms, 500]]) {
+    for (const [kind, rows, max] of [['projects', projects, 5000], ['sections', sections, 5000], ['tasks', tasks, 20000], ['events', events, 20000], ['alarms', alarms, 500], ['filters', filters, 5000]]) {
       const other = db.prepare(`SELECT * FROM ${kind} WHERE id = ? AND user_id != ?`);
       // La sezione di una colonna ha lo stesso id per tutti quelli che vedono il
       // progetto: se è ancora lì è la stessa, convertita anche da questo telefono.
@@ -2050,6 +2188,13 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   }
   // Solo i propri: gli altri non si possono eliminare.
   for (const id of (Array.isArray(deleting) ? deleting : []).slice(0, 5000)) if (isId(id) && projectOwner(id) === userId) batch.deleting.add(id);
+  batch.oldRules = !rules;
+  for (const f of (Array.isArray(filters) ? filters : []).slice(0, 5000)) {
+    if (!isId(f?.id)) continue;
+    const row = cleanFilter(f);
+    if (!row) { (rejected || batch.denied).push({ kind: 'filters', id: f.id }); continue; }
+    if (upsert('filters', FILTER_COLS, userId, row, baseOf(f, cleanFilter), conflicts, null, false, rejected, sentOf(f, cleanFilter))) applied++;
+  }
   // Prima i progetti nuovi: gli eventi possono stare in uno appena creato. Quelli
   // che ci sono già vengono dopo gli eventi: spostandone uno si può perdere
   // l'accesso, e un evento tolto nello stesso invio passerebbe al proprietario.
@@ -2079,7 +2224,18 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
     if (!('position' in x)) { const cur = taskRow.get(x.id); if (cur) c.position = cur.position; }
     return c;
   };
-  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, inTask(t), baseOf(t, inTask), conflicts, notices, place, rejected, sentOf(t, inTask))) applied++;
+  for (const t of tasks.slice(0, 20000)) {
+    if (!isId(t?.id)) continue;
+    const row = inTask(t), base = baseOf(t, inTask), sent = sentOf(t, inTask);
+    // Le app vecchie omettono la coppia. Non è una cancellazione, anche se
+    // il server l'ha cambiata dopo la versione di partenza inviata dal client.
+    if (!Model.hasDurationFields(t)) {
+      const current = Model.settleDuration(taskRow.get(t.id) || {});
+      Object.assign(row, current);
+      for (const version of [base, ...sent]) if (version) Object.assign(version, current);
+    }
+    if (upsert('tasks', TASK_COLS, userId, row, base, conflicts, notices, place, rejected, sent)) applied++;
+  }
   applied += setCollapsed(userId, collapsed);
   applied += setSectionCollapsed(userId, section_collapsed);
   applied += setTaskOrder(userId, task_order);
@@ -2087,6 +2243,21 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   for (const pid of batch.deletedProjects) cascadeProject(pid);
   // Per ultimi: la 0.1 manda i task eliminati nella stessa richiesta del progetto.
   for (const [pid, at] of batch.revive) reviveContents(userId, pid, at);
+  // Si applica ai discendenti il risultato effettivo della spunta.
+  const writeChildStatus = (k, patch) => upsert('tasks', TASK_COLS, userId,
+    cleanTask({ ...stripUser(k), ...patch, updated_at: Math.max(Date.now(), k.updated_at + 1) }));
+  for (const [id, { again, at }] of batch.completed) {
+    const kids = taskBranch(id).map((tid) => taskRow.get(tid));
+    for (const c of Model.childrenAfterDone(taskRow.get(id), kids, at, again)) writeChildStatus(taskRow.get(c.id), c);
+  }
+  // Una seconda spunta della stessa volta può riportare la cascata dell'app
+  // vecchia. Ripristiniamo solo stato e timestamp che quella cascata ha toccato.
+  for (const id of batch.replayed) for (const tid of taskBranch(id)) {
+    const before = batch.closures.get(tid);
+    if (!before) continue;
+    const k = taskRow.get(tid);
+    if (k.status !== before.status || !same(k.completed_at, before.completed_at)) writeChildStatus(k, before);
+  }
   breakTaskLoops(userId, conflicts);
   fixTrees(userId);
   fixSections(userId);
@@ -2111,7 +2282,7 @@ function columnFor(t, col) {
 }
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
-  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set() };
+  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map() };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
@@ -2354,14 +2525,10 @@ function linkWrite(l, { id, title, status }) {
 }
 
 const personOf = (id) => { const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(id); return u ? { id, name: u.display_name || u.username, username: u.username } : null; };
-function changesSince(userId, since = 0) {
-  const q = { u: userId, s: since };
-  // I propri progetti eliminati (anche dal cestino dopo 30 giorni) arrivano
-  // come cancellati: gli altri dispositivi li tolgono.
-  const tasks = db.prepare(`SELECT * FROM tasks WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map(stripUser);
-  const projects = db.prepare(`SELECT p.*, u.display_name AS owner_name, u.username AS owner_user
+function projectsSince(userId, since) {
+  return db.prepare(`SELECT p.*, u.display_name AS owner_name, u.username AS owner_user
     FROM projects p JOIN users u ON u.id = p.user_id
-    WHERE p.rev > @s AND (p.id IN ${MINE_OR_SHARED} OR (p.user_id = @u AND p.deleted = 1)) ORDER BY p.rev`).all(q)
+    WHERE p.rev > @s AND (p.id IN ${MINE_OR_SHARED} OR (p.user_id = @u AND p.deleted = 1)) ORDER BY p.rev`).all({ u: userId, s: since })
     .map((p) => {
       const { owner_name, owner_user, ...rest } = p;
       const r = stripUser(rest);
@@ -2373,6 +2540,21 @@ function changesSince(userId, since = 0) {
       if (p.user_id !== userId) r.owner = owner_name || owner_user;
       return r;
     });
+}
+function changesSince(userId, since = 0) {
+  const q = { u: userId, s: since };
+  const names = new Map();
+  const name = (id) => {
+    if (id == null) return null;
+    if (!names.has(id)) names.set(id, personOf(id)?.name || null);
+    return names.get(id);
+  };
+  // I propri progetti eliminati (anche dal cestino dopo 30 giorni) arrivano
+  // come cancellati: gli altri dispositivi li tolgono.
+  const tasks = db.prepare(`SELECT * FROM tasks WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map((t) => ({
+    ...stripUser(t), creator_name: name(t.created_by), assigner_name: name(t.assigned_by),
+  }));
+  const projects = projectsSince(userId, since);
   // Non più visibili: si mandano come cancellati (solo se davvero non li vede).
   const events = db.prepare(`SELECT * FROM events WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map(stripUser);
   const stillSees = {
@@ -2396,13 +2578,35 @@ function changesSince(userId, since = 0) {
   const section_collapsed = db.prepare('SELECT section_id, collapsed, updated_at FROM section_collapsed WHERE user_id = @u AND rev > @s ORDER BY rev').all(q);
   const task_order = db.prepare('SELECT scope, task_id, position, day, updated_at FROM task_order WHERE user_id = @u AND rev > @s ORDER BY rev').all(q);
   const view_sort = db.prepare('SELECT view_key, mode, updated_at FROM view_sort WHERE user_id = @u AND rev > @s ORDER BY rev').all(q);
+  // rrule: 1 annuncia che il server legge le ricorrenze come RRULE (C2): senza, l'app non le manda.
   // order: 1 annuncia che il server conosce l'ordine manuale (F1): finché non
   // lo legge, l'app nuova con un server vecchio non offre Manuale.
-  return { tasks, projects, sections, events, alarms, collapsed, section_collapsed, task_order, view_sort, order: 1, rev: tellRev(), me: userId };
+  const filters = db.prepare('SELECT * FROM filters WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
+  return { tasks, projects, sections, events, alarms, filters, collapsed, section_collapsed, task_order, view_sort, order: 1, rrule: 1, rev: tellRev(), me: userId };
 }
 
 // Le sezioni vive che l'utente vede (mail, link): senza passare da changesSince.
 const visibleSections = (userId) => db.prepare(`SELECT * FROM sections WHERE deleted = 0 AND project_id IN ${MINE_OR_SHARED}`).all({ u: userId }).map(stripUser);
+// Letture mirate per l'API (#182): solo le righe che servono, senza ricalcolare
+// il primo sync. Il cestino non si vede; gli archiviati sì.
+const LIVE_PROJECTS = `(SELECT id FROM projects WHERE deleted = 0 AND trashed_at IS NULL AND id IN ${MINE_OR_SHARED})`;
+const LIVE_TASK = `deleted = 0 AND ((user_id = @u AND COALESCE(project_id, '') = '') OR project_id IN ${LIVE_PROJECTS})`;
+const liveProjects = (userId) => projectsSince(userId, 0).filter((p) => !p.deleted && !p.trashed_at);
+const liveSections = (userId) => db.prepare(`SELECT * FROM sections WHERE deleted = 0 AND project_id IN ${LIVE_PROJECTS} ORDER BY rev`).all({ u: userId }).map(stripUser);
+const liveTask = (userId, id) => { const t = db.prepare(`SELECT * FROM tasks WHERE id = @id AND ${LIVE_TASK}`).get({ u: userId, id: String(id) }); return t ? stripUser(t) : null; };
+// I task indicati con tutti i loro antenati e discendenti.
+const liveBranch = (userId, ids) => db.prepare(`WITH RECURSIVE
+  up(id) AS (SELECT value FROM json_each(@ids) UNION SELECT t.parent_id FROM tasks t JOIN up ON t.id = up.id WHERE t.parent_id IS NOT NULL),
+  down(id) AS (SELECT value FROM json_each(@ids) UNION SELECT t.id FROM tasks t JOIN down ON t.parent_id = down.id)
+  SELECT * FROM tasks WHERE id IN (SELECT id FROM up UNION SELECT id FROM down) AND ${LIVE_TASK}`)
+  .all({ u: userId, ids: JSON.stringify(ids.filter(Boolean).map(String)) }).map(stripUser);
+const liveWithDeps = (userId) => db.prepare(`SELECT * FROM tasks WHERE COALESCE(deps, '') NOT IN ('', '[]') AND ${LIVE_TASK}`).all({ u: userId }).map(stripUser);
+const liveLabels = (userId) => db.prepare(`SELECT labels FROM tasks WHERE COALESCE(labels, '') NOT IN ('', '[]') AND ${LIVE_TASK} ORDER BY rev`).all({ u: userId }).flatMap((t) => stripUser(t).labels || []);
+// match vede la riga com'è nel database: si completano solo le prime max.
+function liveTasks(userId, match, max) {
+  const rows = db.prepare(`SELECT * FROM tasks WHERE ${LIVE_TASK} ORDER BY rev`).all({ u: userId }).filter(match);
+  return { tasks: rows.slice(0, max).map(stripUser), total: rows.length };
+}
 // Quanti task vede un utente (suoi e dei progetti che vede): il peso del suo
 // primo sync. Per le statistiche dell'amministratore.
 const visibleTaskCount = (userId) => db.prepare(`SELECT COUNT(*) n FROM tasks WHERE deleted = 0 AND (user_id = @u OR project_id IN ${MINE_OR_SHARED})`).get({ u: userId }).n;
@@ -2512,7 +2716,7 @@ const deleteUser = db.transaction((id) => {
   const pids = [...new Set([...owned, ...sharedIn])];
   const setOwner = db.prepare('UPDATE projects SET user_id = ? WHERE id = ?');
   const dropMember = db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?');
-  const setAssignees = db.prepare('UPDATE tasks SET assignees = ? WHERE id = ?');
+  const setAssignees = db.prepare('UPDATE tasks SET assignees = ?, assigned_by = ?, updated_at = MAX(updated_at + 1, ?), rev = ? WHERE id = ?');
   const setConfig = db.prepare('UPDATE sections SET config = ?, updated_at = MAX(updated_at + 1, ?), rev = ? WHERE id = ?');
   reshare(pids, () => {
     // Prima le madri: chi ne eredita una vede, e quindi eredita, anche i sottoprogetti.
@@ -2533,9 +2737,12 @@ const deleteUser = db.transaction((id) => {
       if (!owner || owner === id) continue;
       handOver(pid, id, owner);
     }
-    for (const t of db.prepare("SELECT id, assignees FROM tasks WHERE assignees IS NOT NULL").all()) {
-      const a = cleanAssignees(t.assignees);
-      if (a.includes(id)) { const n = a.filter((x) => x !== id); setAssignees.run(n.length ? JSON.stringify(n) : null, t.id); }
+    for (const t of db.prepare('SELECT id, assignees, assigned_by FROM tasks WHERE assignees IS NOT NULL OR assigned_by = ?').all(id)) {
+      const prev = cleanAssignees(t.assignees), next = prev.filter((x) => x !== id);
+      if (prev.length !== next.length || t.assigned_by === id) {
+        const assigner = next.length && t.assigned_by !== id ? t.assigned_by : null;
+        setAssignees.run(next.length ? JSON.stringify(next) : null, assigner, Date.now(), nextRev(), t.id);
+      }
     }
     // L'utente non è più fra gli assegnati delle regole di nessuna sezione.
     // Un config malformato (to non è una lista) si lascia com'è: lo ripara cleanSectionConfig a chi lo legge.
@@ -2597,6 +2804,38 @@ function stripUser(r) {
   if ('assignees' in rest) rest.assignees = cleanAssignees(rest.assignees);
   if ('labels' in rest) rest.labels = cleanLabels(rest.labels);
   return rest;
+}
+
+// I filtri sono privati: la ricerca per ID include l'account anche nelle scritture API.
+const ownedFilter = db.prepare('SELECT * FROM filters WHERE user_id = ? AND id = ? AND deleted = 0');
+const filtersFor = (userId) => db.prepare('SELECT * FROM filters WHERE user_id = ? AND deleted = 0 ORDER BY position, id').all(userId).map(stripUser);
+const getFilter = (userId, id) => {
+  const row = ownedFilter.get(userId, id);
+  return row ? stripUser(row) : null;
+};
+function cleanFilter(f) {
+  const name = str(f.name, 120).trim(), query = str(f.query, 1000).trim();
+  if (!f.deleted && (!name || !query)) return null;
+  let normalized = query;
+  if (!f.deleted) {
+    try { normalized = Filtri.compile(query, {}, true).query; }
+    catch (error) { if (!(error instanceof SyntaxError)) throw error; return null; }
+    if (normalized.length > 1000) return null;
+  }
+  return { id: f.id, name, query: normalized, color: /^#[0-9a-fA-F]{6}$/.test(f.color || '') ? f.color : '#2f6f9f', description: str(f.description, 1000),
+    favorite: f.favorite ? 1 : 0, position: isNum(f.position) ? Number(f.position) : Date.now(),
+    updated_at: Math.trunc(Number(f.updated_at)) || Date.now(), deleted: f.deleted ? 1 : 0 };
+}
+function writeFilter(userId, id, fields, remove = false) {
+  const cur = id ? ownedFilter.get(userId, id) : null;
+  if (id && !cur) throw Object.assign(new Error('Filtro non trovato'), { status: 404 });
+  const allowed = Object.fromEntries(['name', 'query', 'color', 'description', 'favorite', 'position']
+    .filter((key) => Object.hasOwn(fields, key)).map((key) => [key, fields[key]]));
+  const row = cleanFilter({ ...cur, ...allowed, id: id || crypto.randomUUID(), deleted: remove,
+    updated_at: Math.max(Date.now(), (cur?.updated_at || 0) + 1) });
+  if (!row) throw Object.assign(new Error('Nome o sintassi del filtro non validi'), { status: 400 });
+  upsert('filters', FILTER_COLS, userId, row);
+  return stripUser(row);
 }
 
 const getTask = (userId, id) => {
@@ -2745,7 +2984,7 @@ function enterSection(userId, row, cur, explicit = []) {
   return () => {
     const at = Math.max(Date.now(), row.updated_at + 1), byId = new Map(desc.map((k) => [k.id, k]));
     const rows = new Map();
-    for (const c of [...(out.done ? Model.childrenAfterDone(row, desc) : []), ...out.close]) rows.set(c.id, { ...byId.get(c.id), ...c, updated_at: Math.max(at, byId.get(c.id).updated_at + 1) });
+    for (const c of [...(out.done ? Model.childrenAfterDone(row, desc, at, row.status !== 'done') : []), ...out.close]) rows.set(c.id, { ...byId.get(c.id), ...c, updated_at: Math.max(at, byId.get(c.id).updated_at + 1) });
     let pos = Math.max(0, ...kids.map((k) => k.position || 0));
     out.subs.forEach((title, i) => {
       const id = crypto.randomUUID();
@@ -2821,7 +3060,7 @@ function purgeAttachments(now = Date.now()) {
 // condivisi, dove gli altri non le vedono): preferiti nell'ordine scelto,
 // vista con cui si apre ogni progetto, sottoprogetti chiusi nella barra,
 // progetti madre che non mostrano i task dei sottoprogetti. Vince la più recente.
-const PROJECT_VIEWS = new Set(['kanban', 'list', 'gantt']);
+const PROJECT_VIEWS = new Set(['kanban', 'list', 'gantt', 'calendar']);
 function cleanPrefs(p) {
   const ids = (a) => [...new Set((Array.isArray(a) ? a : []).filter(isId))].slice(0, 2000);
   const views = {};
@@ -2879,7 +3118,7 @@ function purgeTrash(now = Date.now()) {
 function purgeTombstones(now = Date.now()) {
   const old = now - 180 * 86400000;
   let n = 0;
-  for (const t of ['tasks', 'projects', 'sections', 'events', 'alarms']) n += db.prepare(`DELETE FROM ${t} WHERE deleted = 1 AND updated_at < ?`).run(old).changes;
+  for (const t of ['tasks', 'projects', 'sections', 'events', 'alarms', 'filters']) n += db.prepare(`DELETE FROM ${t} WHERE deleted = 1 AND updated_at < ?`).run(old).changes;
   // La compressione resta dopo l'eliminazione (Annulla la ritrova): sparisce con la sezione.
   db.prepare('DELETE FROM section_collapsed WHERE section_id NOT IN (SELECT id FROM sections)').run();
   // Come la compressione: l'ordine personale sparisce con il task.
@@ -2912,10 +3151,10 @@ const deletePushSub = (endpoint, userId = null) => userId == null
 
 module.exports = {
   raw: db, MINE_OR_SHARED, isId, personOf, getSetting, setSetting, noteSeen,
-  hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, updateUser, setPassword, revokeAccess, accessRev, deviceAlive, apiKeyAlive, setUserActive, touchLogin,
+  hashPassword, checkPassword, countUsers, getUser, getUserByUsername, getUserByOidc, linkOidc, listUsers, createUser, updateUser, setPassword, revokeAccess, accessRev, deviceAlive, apiKeyAlive, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
-  cleanTask, cleanEvent, cleanAlarm, cleanSection, applyChanges, createSection, updateSection, archiveSection, unarchiveSection, deleteSection, enterSection, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, visibleSections, isSectionCollapsed, currentRev, getTask, visibleTask, descendantsOf, inTx, canNestUnder, taskCycle, patchTask, dueReminders, markReminded,
+  filtersFor, getFilter, writeFilter, cleanTask, cleanEvent, cleanAlarm, cleanSection, applyChanges, createSection, updateSection, archiveSection, unarchiveSection, deleteSection, enterSection, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, liveProjects, liveSections, liveTask, liveBranch, liveWithDeps, liveLabels, liveTasks, visibleSections, isSectionCollapsed, currentRev, getTask, visibleTask, descendantsOf, inTx, canNestUnder, taskCycle, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
   ancestors, descendants, canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
   projectOwner, projectMembers, projectTeams, cleanRole,

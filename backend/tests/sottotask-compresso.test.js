@@ -78,13 +78,13 @@ test('migrazione 4: da user_version 3 nasce la tabella con l\'indice; un DB nuov
   const boot = () => execFileSync(process.execPath, ['-e', "require('./db')"], { cwd: path.join(__dirname, '..'), env: { ...process.env, DB_PATH: file }, encoding: 'utf8' });
   boot();
   let raw = new Database(file);
-  assert.equal(raw.pragma('user_version', { simple: true }), 8);
+  assert.equal(raw.pragma('user_version', { simple: true }), 12);
   raw.exec('DROP TABLE task_collapsed');
   raw.pragma('user_version = 3');
   raw.close();
   boot();
   raw = new Database(file, { readonly: true });
-  assert.equal(raw.pragma('user_version', { simple: true }), 8);
+  assert.equal(raw.pragma('user_version', { simple: true }), 12);
   assert.ok(raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_collapsed'").get());
   assert.ok(raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'task_collapsed_user_rev'").get());
   raw.close();

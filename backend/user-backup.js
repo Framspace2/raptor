@@ -88,7 +88,7 @@ module.exports = (db) => {
     // proprietario resta tra le condivisioni, ma non ci si scrive più.
     // Una sezione è del proprietario del progetto, anche se eliminato, non di chi l'ha creata.
     const ownerOf = (kind, cur) => (kind === 'sections' ? projectRow(cur.project_id)?.user_id ?? cur.user_id : cur.user_id);
-    const sees = (kind, cur) => ownerOf(kind, cur) === userId || (kind !== 'alarms' && once(rights, kind === 'projects' ? cur.id : cur.project_id, (p) => db.projectRight(userId, p)) > 0);
+    const sees = (kind, cur) => ownerOf(kind, cur) === userId || (kind !== 'alarms' && kind !== 'filters' && once(rights, kind === 'projects' ? cur.id : cur.project_id, (p) => db.projectRight(userId, p)) > 0);
     const to = (id) => (id in ids ? ids[id] : id);
     const projectRow = getter('projects');
     function place(kind, get, id, was, pid, used) {
@@ -133,7 +133,7 @@ module.exports = (db) => {
     // Servono a riconoscere la riga, mai a dare un permesso: quello lo dice sees.
     const projects = new Map(asked('projects').map(([id, mine, name, uid]) => [id, mine === 0 ? { theirs: true, owner: ownerHere(name, uid) } : author]));
     const { ids, to, sees, place } = placer(userId, projects, !!body.link);
-    for (const kind of ['projects', 'sections', 'tasks', 'events', 'alarms']) {
+    for (const kind of ['projects', 'sections', 'tasks', 'events', 'alarms', 'filters']) {
       const rows = kind === 'projects' ? projects : new Map(asked(kind)), used = new Set(rows.keys()), get = getter(kind);
       absent[kind] = []; vacant[kind] = [];
       for (const [id, x] of rows) {

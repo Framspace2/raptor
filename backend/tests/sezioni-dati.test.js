@@ -55,7 +55,7 @@ function prepara() {
 test('migrazione 6: esempio A (nessun board) e board di serie: 0 sezioni, task senza sezione', () => {
   prepara();
   const db = new Database(file, { readonly: true });
-  assert.equal(db.pragma('user_version', { simple: true }), 8);
+  assert.equal(db.pragma('user_version', { simple: true }), 12);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sections WHERE project_id IN ('casa', 'std')").get().n, 0);
   const t = db.prepare("SELECT id, status, section_id, rev FROM tasks WHERE project_id IN ('casa', 'std')").all();
   assert.equal(t.length, 4);
@@ -226,7 +226,9 @@ test('store: migrazione locale board/col → sezioni, idempotente', () => {
   assert.deepEqual(sez.map((s) => [s.name, s.config.rules.status, s.config.limit]), [['Da fare', 'todo', 0], ['Verifica', 'doing', 3], ['Spedito', 'done', 0]]);
   assert.deepEqual(S.sections('casa'), []);
   const sid = (n) => sez.find((s) => s.name === n).id;
-  assert.deepEqual(['O1', 'O2', 'O2a', 'O3', 'O4'].map((id) => S.task(id).section_id), [sid('Da fare'), sid('Verifica'), null, sid('Spedito'), sid('Verifica')]);
+  assert.deepEqual(['O1', 'O2', 'O3', 'O4'].map((id) => S.task(id).section_id), [sid('Da fare'), sid('Verifica'), sid('Spedito'), sid('Verifica')]);
+  const figlio = S.task('O2a');
+  assert.deepEqual([figlio.parent_id, figlio.section_id ?? null], ['O2', null]);
   assert.equal(S.task('T1').section_id ?? null, null);
   assert.ok(S.task('O2').updated_at > 1);
   const ids = sez.map((s) => s.id);

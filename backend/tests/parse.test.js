@@ -32,7 +32,7 @@ test('parti del giorno', () => {
 });
 
 test('giorni della settimana', () => {
-  check('sabato cinema', { due_date: '2026-12-12' });
+  check('sabato cinema', { due_date: '2026-12-05' });
   check('questo sabato cinema', { due_date: '2026-12-05' });
   check('mercoledi riunione', { title: 'Riunione', due_date: '2026-12-09' });
   check('entro venerdì consegna', { title: 'Consegna', due_date: '2026-12-11' });
@@ -47,7 +47,7 @@ test('date scritte', () => {
   check('il 20 bonifico', { title: 'Bonifico', due_date: '2026-12-20' });
   check('1/1 auguri', { due_date: '2027-01-01' });
   check('15.12.2026 scadenza', { title: 'Scadenza', due_date: '2026-12-15' });
-  check('natale regali', { title: 'Regali', due_date: '2026-12-25' });
+  check('natale regali', { title: 'natale regali', due_date: null });
   check('pagare bolletta entro fine mese', { title: 'Pagare bolletta', due_date: '2026-12-31' });
   check('settimana prossima ferie', { title: 'Ferie', due_date: '2026-12-07' });
 });
@@ -69,22 +69,23 @@ test('ore', () => {
 });
 
 test('ripetizioni', () => {
-  check('ogni lunedì riunione alle 9:30', { title: 'Riunione', repeat: 'weekly', due_date: '2026-12-07', due_time: '09:30' });
-  check('report mensile ogni mese', { title: 'Report mensile', repeat: 'monthly', due_date: '2026-12-05' });
-  check('backup giorni feriali alle 8', { title: 'Backup', repeat: 'weekdays', due_time: '08:00' });
-  check('pillola tutti i giorni alle 21', { title: 'Pillola', repeat: 'daily', due_time: '21:00' });
+  check('ogni lunedì riunione alle 9:30', { title: 'Riunione', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_date: '2026-12-07', due_time: '09:30' });
+  check('report mensile ogni mese', { title: 'Report mensile', repeat: 'FREQ=MONTHLY;BYMONTHDAY=5', due_date: '2026-12-05' });
+  check('backup giorni feriali alle 8', { title: 'Backup', repeat: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', due_time: '08:00' });
+  check('pillola tutti i giorni alle 21', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '21:00' });
 });
 
-test('promemoria e sveglia', () => {
-  check('domani alle 21 verifica backup NAS #lavoro sveglia 30 min prima', { title: 'Verifica backup NAS', due_date: '2026-12-06', due_time: '21:00', project_id: 'L', remind: 'alarm', remind_offset: 30 });
-  check("ricordami di pagare l'affitto il 10", { title: "Pagare l'affitto", due_date: '2026-12-10', remind: 'notify', remind_offset: 0 });
-  check('venerdì cena avvisami 1 ora prima', { title: 'Cena', remind: 'notify', remind_offset: 60 });
-  check('30 min prima riunione domani alle 10', { title: 'Riunione', remind: 'notify', remind_offset: 30 });
-  check('!! 10 min prima treno domani alle 7', { title: 'Treno', remind: 'alarm', remind_offset: 10, due_time: '07:00' });
-  check('pagare bolletta domani !', { title: 'Pagare bolletta', remind: 'notify' });
-  check('svegliami alle 6', { title: 'Sveglia', remind: 'alarm', due_date: '2026-12-06', due_time: '06:00' });
-  check('metti la sveglia domani alle 6 treno', { title: 'Treno', remind: 'alarm', due_time: '06:00' });
-  check('domani alle 9 avvisami il giorno prima', { remind: 'notify', remind_offset: 1440 });
+test('promemoria e sveglia con ! (D2)', () => {
+  check('domani alle 21 verifica backup NAS #lavoro !30m prima!', { title: 'Verifica backup NAS', due_date: '2026-12-06', due_time: '21:00', project_id: 'L', remind: 'alarm', remind_offset: 30 });
+  check("ricordami di pagare l'affitto il 10", { title: "Ricordami di pagare l'affitto", due_date: '2026-12-10', remind: 'none' });
+  check('venerdì cena !1 ora prima', { title: 'Cena', remind: 'notify', remind_offset: 60 });
+  check('!30m prima riunione domani alle 10', { title: 'Riunione', remind: 'notify', remind_offset: 30 });
+  check('treno domani !07:00!', { title: 'Treno', remind: 'alarm', remind_offset: 0, due_time: '07:00' });
+  check('pagare bolletta !30m', { title: 'Pagare bolletta', remind: 'notify', due_time: '22:30' });
+  check('backup !ogni giorno alle 21!', { title: 'Backup', remind: 'alarm', repeat: 'FREQ=DAILY', due_date: '2026-12-06', due_time: '21:00' });
+  check('metti la sveglia domani alle 6 treno', { title: 'Metti la sveglia treno', remind: 'none', due_time: '06:00' });
+  check('domani alle 9 !il giorno prima', { remind: 'notify', remind_offset: 1440 });
+  for (const text of ['spesa !!', 'spesa !', 'spesa !1', 'spesa con sveglia', 'spesa !24:00', 'spesa 30 min prima']) check(text, { title: text, remind: 'none' });
 });
 
 test('progetti', () => {
@@ -109,23 +110,21 @@ test('virgolette e parti da tenere come testo', () => {
 });
 
 test('priorità, ora dopo il giorno, ogni N', () => {
-  check('domani 9 chiama fornitore #lavoro !1', { title: 'Chiama fornitore', due_date: '2026-12-06', due_time: '09:00', project_id: 'L', priority: 1 });
+  check('domani 9 chiama fornitore #lavoro p1', { title: 'Chiama fornitore', due_date: '2026-12-06', due_time: '09:00', project_id: 'L', priority: 1 });
   check('p2 rivedere offerta', { title: 'Rivedere offerta', priority: 2 });
-  check('urgente chiama Mario', { title: 'Chiama Mario', priority: 1 });
-  check('priorità bassa leggere report', { title: 'Leggere report', priority: 3 });
+  check('urgente chiama Mario', { title: 'urgente chiama Mario', priority: 0 });
+  check('priorità bassa leggere report', { title: 'priorità bassa leggere report', priority: 0 });
   check('oggi 15:30 call', { title: 'Call', due_date: '2026-12-05', due_time: '15:30' });
-  check('ogni 2 settimane riunione', { title: 'Riunione', repeat: 'every:2:week' });
-  check('pulizia filtri ogni tre mesi', { title: 'Pulizia filtri', repeat: 'every:3:month' });
-  check('ogni 1 mesi affitto', { title: 'Affitto', repeat: 'monthly' });
+  check('ogni 2 settimane riunione', { title: 'Riunione', repeat: 'FREQ=WEEKLY;INTERVAL=2' });
+  check('pulizia filtri ogni tre mesi', { title: 'Pulizia filtri', repeat: 'FREQ=MONTHLY;INTERVAL=3' });
+  check('ogni 1 mesi affitto', { title: 'Affitto', repeat: 'FREQ=MONTHLY;BYMONTHDAY=5' });
   check('domani 2 ore di lavoro', { due_time: null });
 });
 
-test('luogo: quando arrivo / quando esco', () => {
-  const places = [{ name: 'Casa', lat: 45.4, lng: 11.1 }];
-  const r = check('quando arrivo a casa compra latte', { title: 'Compra latte' }, { places });
-  assert.deepEqual([r.place.name, r.place.on, r.place.lat], ['Casa', 'arrive', 45.4]);
-  const u = check("chiama Mario quando esco dall'ufficio", { title: 'Chiama Mario' }, { places });
-  assert.deepEqual([u.place.name, u.place.on, u.place.lat], ['Ufficio', 'leave', undefined]);
+test('luoghi e parole di promemoria restano testo (D2)', () => {
+  for (const title of ['quando arrivo a casa compra latte', "chiama Mario quando esco dall'ufficio", 'spesa con notifica', 'spesa svegliami']) {
+    check(title, { title, place: null, remind: 'none' });
+  }
 });
 
 // Issue #21: come Todoist. Riferimento: martedì 8 dicembre 2026, ore 10:00.
@@ -142,15 +141,15 @@ test('orologio a 24 ore: niente +12', () => {
   const c = (text, want) => { const r = p8(text); assert.deepEqual([r.due_date, r.due_time, r.repeat, r.title], want, text); };
   c('lunedì sera alle 9 cena', ['2026-12-14', '09:00', 'none', 'Sera cena']);
   c('15 dicembre sera alle 9 cena', ['2026-12-15', '09:00', 'none', 'Sera cena']);
-  c('ogni lunedì sera alle 9 cena', ['2026-12-14', '09:00', 'weekly', 'Sera cena']);
-  c('tutti i giorni alle 9 di sera cena', ['2026-12-09', '09:00', 'daily', 'Di sera cena']);
+  c('ogni lunedì sera alle 9 cena', ['2026-12-14', '09:00', 'FREQ=WEEKLY;BYDAY=MO', 'Sera cena']);
+  c('tutti i giorni alle 9 di sera cena', ['2026-12-09', '09:00', 'FREQ=DAILY', 'Di sera cena']);
   // Come Todoist: «ogni sera alle 9» è ogni giorno alle 9.
-  c('ogni sera alle 9 cena', ['2026-12-09', '09:00', 'daily', 'Cena']);
-  c('ogni mattina alle 7 corsa', ['2026-12-09', '07:00', 'daily', 'Corsa']);
-  c('ogni sera cena', ['2026-12-08', '19:00', 'daily', 'Cena']);
+  c('ogni sera alle 9 cena', ['2026-12-09', '09:00', 'FREQ=DAILY', 'Cena']);
+  c('ogni mattina alle 7 corsa', ['2026-12-09', '07:00', 'FREQ=DAILY', 'Corsa']);
+  c('ogni sera cena', ['2026-12-08', '19:00', 'FREQ=DAILY', 'Cena']);
   // Un'ora impossibile resta testo e la parte del giorno vale ancora.
   c('domani sera alle 25 cena', ['2026-12-09', '19:00', 'none', 'Alle 25 cena']);
-  c('ogni lunedì sera alle 25', ['2026-12-14', '19:00', 'weekly', 'Alle 25']);
+  c('ogni lunedì sera alle 25', ['2026-12-14', '19:00', 'FREQ=WEEKLY;BYDAY=MO', 'Alle 25']);
   c('domani nel pomeriggio alle 9:75', ['2026-12-09', '12:00', 'none', 'Alle 9:75']);
 });
 
@@ -189,8 +188,8 @@ test('ora già passata: token segnato, data letterale', () => {
 
 test('solo data e ora: titolo vuoto, sveglie e promemoria no', () => {
   assert.equal(p8('venerdì alle 18').title, '');
-  assert.equal(p8('svegliami domani alle 6').title, 'Sveglia');
-  assert.equal(p8('ricordami domani alle 9').title, 'Promemoria');
+  assert.equal(p8('domani !06:00!').title, 'Sveglia');
+  assert.equal(p8('domani !09:00').title, 'Promemoria');
 });
 
 // Issue #18: ore parlate, come Todoist (pomeriggio 12, sera 19, notte 22).
@@ -239,13 +238,13 @@ test('campo sottotask: solo data e ora non crea nulla (#23)', () => {
   assert.deepEqual([vuoto.title, vuoto.tokens.map((t) => t.kind)], ['', ['date', 'time']]);
   const mario = sub('domani alle 9 chiama Mario');
   assert.deepEqual([mario.title, mario.due_time], ['Chiama Mario', '09:00']);
-  assert.equal(sub('svegliami domani alle 6').title, 'Sveglia');
-  assert.equal(sub('ricordami domani alle 9').title, 'Promemoria');
+  assert.equal(sub('domani !06:00!').title, 'Sveglia');
+  assert.equal(sub('domani !09:00').title, 'Promemoria');
   assert.equal(sub('comprare latte #Casa').title, 'comprare latte #Casa'); // niente progetti: resta testo
   // Solo priorità o luogo: titolo vuoto ma nessun pezzo usato dal sottotask, che si chiama come il testo.
-  assert.deepEqual(sub('Urgente').tokens.map((t) => t.kind), ['priority']);
+  assert.deepEqual(sub('Urgente').tokens.map((t) => t.kind), []);
   assert.deepEqual(sub('P1').tokens.map((t) => t.kind), ['priority']);
-  assert.deepEqual(sub('quando arrivo a casa').tokens.map((t) => t.kind), ['place']);
+  assert.deepEqual(sub('quando arrivo a casa').tokens.map((t) => t.kind), []);
 });
 
 // Issue #19: date come Todoist. Riferimento: martedì 8 dicembre 2026, ore 10:00.
@@ -253,11 +252,11 @@ test('date abbreviate, ISO, ordinali e mesi (#19)', () => {
   const c = (text, want) => { const r = p8(text); assert.deepEqual([r.due_date, r.due_time, r.repeat, r.title], want, text); };
   c('lun alle 9 standup', ['2026-12-14', '09:00', 'none', 'Standup']);
   c('lun. alle 9 standup', ['2026-12-14', '09:00', 'none', 'Standup']);
-  c('ven 18 aperitivo', ['2026-12-18', null, 'none', 'Aperitivo']); // giorno 18, come «venerdì 18»
-  c('gio pom call', ['2026-12-10', '12:00', 'none', 'Call']);
-  c('ogni lun palestra', ['2026-12-14', null, 'weekly', 'Palestra']);
+  c('ven 18 aperitivo', ['2026-12-11', null, 'none', '18 aperitivo']);
+  c('gio pom call', ['2026-12-10', null, 'none', 'Pom call']);
+  c('ogni lun palestra', ['2026-12-14', null, 'FREQ=WEEKLY;BYDAY=MO', 'Palestra']);
   c('15 mar gita', ['2027-03-15', null, 'none', 'Gita']); // numero davanti: marzo
-  c('mar 15 dicembre dentista', ['2026-12-15', null, 'none', 'Dentista']);
+  c('mar 15 dicembre dentista', ['2026-12-15', null, 'none', 'Mar dentista']);
   c('2026-12-20 scadenza', ['2026-12-20', null, 'none', 'Scadenza']);
   c('il primo dicembre festa', ['2027-12-01', null, 'none', 'Festa']);
   c('il terzo gennaio saldi', ['2027-01-03', null, 'none', 'Saldi']);
@@ -281,23 +280,23 @@ test('abbreviazioni, intervalli feriali, ordinali e ISO: casi limite (#19)', () 
   c('chiama Gio il 20', '2026-12-20', null, 'none', 'Chiama Gio');
   c('chiama Gio venerdì', '2026-12-11', null, 'none', 'Chiama Gio');
   c('Gio fine mese', '2026-12-31', null, 'none', 'Gio');
-  c('Gio ogni lunedì', '2026-12-14', null, 'weekly', 'Gio');
+  c('Gio ogni lunedì', '2026-12-14', null, 'FREQ=WEEKLY;BYDAY=MO', 'Gio');
   c('lun 2026-12-20', '2026-12-20', null, 'none', 'Lun');
   c('mer lun', '2026-12-09', null, 'none', 'Lun');
   c('sab alle 10 calcetto', '2026-12-12', '10:00', 'none', 'Calcetto');
-  c('ven. pom. call', '2026-12-11', '12:00', 'none', 'Call');
-  c('ven 18 alle 20', '2026-12-18', '20:00', 'none', '');
+  c('ven. pom. call', '2026-12-11', null, 'none', 'Pom. call');
+  c('ven 18 alle 20', '2026-12-11', '20:00', 'none', '18');
   c('gio 10 dic 2027', '2027-12-10', null, 'none', 'Gio'); // il 10/12/2027 è venerdì
-  for (const t of ['dal lun al ven palestra', 'lun-ven palestra', 'lunedì-venerdì palestra']) c(t, '2026-12-08', null, 'weekdays', 'Palestra');
+  for (const t of ['dal lun al ven palestra', 'lun-ven palestra', 'lunedì-venerdì palestra']) c(t, '2026-12-08', null, 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'Palestra');
   c('lun - standup', '2026-12-14', null, 'none', 'Standup');
   c('ven - aperitivo', '2026-12-11', null, 'none', 'Aperitivo');
-  c('lun - ven palestra', '2026-12-08', null, 'weekdays', 'Palestra');
-  c('dal lun al ven alle 7 corsa', '2026-12-09', '07:00', 'weekdays', 'Corsa');
+  c('lun - ven palestra', '2026-12-08', null, 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'Palestra');
+  c('dal lun al ven alle 7 corsa', '2026-12-09', '07:00', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'Corsa');
   c('il primo del mese prossimo', '2027-01-01', null, 'none', '');
   c('il primo del prossimo mese', '2027-01-01', null, 'none', '');
   c('il secondo del mese prossimo alle 9', '2027-01-02', '09:00', 'none', '');
   c('release 2026-12-20', '2026-12-20', null, 'none', 'Release');
-  for (const t of ['gio-ven palestra', 'v1.2026-12-20', 'ticket 2026-12-20-01', '2026-13-40 bug', 'mar 2027', 'ogni primo dicembre', 'ogni primo del mese', 'il decimo anniversario', 'torta della pom', 'di pom']) c(t, null, null, 'none');
+  for (const t of ['gio-ven palestra', 'v1.2026-12-20', 'ticket 2026-12-20-01', '2026-13-40 bug', 'mar 2027', 'il decimo anniversario', 'torta della pom', 'di pom']) c(t, null, null, 'none');
   assert.equal(parse('mese prossimo', { now: new Date(2027, 0, 31, 10) }).due_date, '2027-02-28');
 });
 
@@ -318,10 +317,10 @@ test('token con posizione: in mezzo, con spazi in testa e in coda', () => {
   //            0         1         2
   //            0123456789012345678901234567
   assert.deepStrictEqual(pos('  chiamare Mario venerdì  '), [['date', 17, 24, 'venerdì']]);
-  assert.deepStrictEqual(pos('spesa *casa @Anna avvisami', { people: [{ id: 7, name: 'Anna' }] }), [
-    ['label', 6, 11, '*casa'], ['assign', 12, 17, '@Anna'], ['remind', 18, 26, 'avvisami'],
+  assert.deepStrictEqual(pos('spesa %casa +Anna !14:00', { people: [{ id: 7, name: 'Anna' }] }), [
+    ['label', 6, 11, '%casa'], ['assign', 12, 17, '+Anna'], ['remind', 18, 24, '!14:00'],
   ]);
-  assert.deepStrictEqual(pos('palestra ogni lunedì !2'), [['repeat', 9, 20, 'ogni lunedì'], ['priority', 21, 23, '!2']]);
+  assert.deepStrictEqual(pos('palestra ogni lunedì p2'), [['repeat', 9, 20, 'ogni lunedì'], ['priority', 21, 23, 'p2']]);
 });
 
 test('token con posizione: i connettori fanno parte della data', () => {
@@ -339,7 +338,7 @@ test('progetti ed etichette con punteggiatura: il testo che scrive il menu # rit
   assert.strictEqual(p('spesa #Casa_prova', { projects: pr }).project_id, 'p1');
   assert.strictEqual(p('spesa #Casa_prova', { projects: pr }).project_name, 'Casa (prova)');
   assert.strictEqual(p('spesa #Lorto', { projects: pr }).project_id, 'p2');
-  assert.deepStrictEqual(p('spesa *Casa_prova', { labels: ['Casa (prova)'] }).labels, ['Casa (prova)']);
+  assert.deepStrictEqual(p('spesa %Casa_prova', { labels: ['Casa (prova)'] }).labels, ['Casa (prova)']);
 });
 
 test('progetti: il nome esatto vince su uno ridotto a lettere e cifre', () => {
@@ -348,8 +347,8 @@ test('progetti: il nome esatto vince su uno ridotto a lettere e cifre', () => {
 });
 
 test('etichette: i doppioni si contano sul nome risolto', () => {
-  assert.deepStrictEqual(p('x *ab *a-b', { labels: ['ab'] }).labels, ['ab']);
-  assert.deepStrictEqual(p('x *Casa_prova *casa-prova', { labels: ['Casa (prova)'] }).labels, ['Casa (prova)']);
+  assert.deepStrictEqual(p('x %ab %a-b', { labels: ['ab'] }).labels, ['ab']);
+  assert.deepStrictEqual(p('x %Casa_prova %casa-prova', { labels: ['Casa (prova)'] }).labels, ['Casa (prova)']);
 });
 
 test('lettere e cifre: la corrispondenza vale solo se è unica', () => {
@@ -357,5 +356,27 @@ test('lettere e cifre: la corrispondenza vale solo se è unica', () => {
   const r = p('spesa #Casaprova', { projects: pr, newProjects: true });
   assert.strictEqual(r.project_id, null);
   assert.deepStrictEqual(r.project_missing, ['Casaprova']);
-  assert.deepStrictEqual(p('x *ab', { labels: ['a-b', 'a.b'] }).labels, ['ab']);
+  assert.deepStrictEqual(p('x %ab', { labels: ['a-b', 'a.b'] }).labels, ['ab']);
+});
+
+test('D2, D5 e C3: nuovi simboli, date ambigue e una serie estesa condivisa', () => {
+  const d = (text) => parse(text, { now: new Date(2026, 11, 17, 13), projects, people: [{ id: 7, name: 'Luca' }] });
+  const task = d('Spesa +luca %casa p4 #Lavoro domani !14:00!');
+  assert.deepEqual([task.title, task.labels, task.assignees, task.project_id, task.priority, task.due_time, task.remind],
+    ['Spesa', ['casa'], [7], 'L', 0, '14:00', 'alarm']);
+  assert.ok(task.tokens.some((t) => t.kind === 'priority' && t.text === 'p4'));
+  for (const text of ['Spesa @luca *casa !3', 'Spesa #Casa#Bagno', 'Mar Rosso', 'ogni mar', 'Vigilia di Natale', 'Santo Stefano', 'Epifania', 'Befana', 'merc']) {
+    const r = d(text);
+    assert.deepEqual([r.title, r.due_date, r.repeat], [text, null, 'none']);
+  }
+  for (const [text, due, title] of [['gio', '2026-12-17', ''], ['giovedì prossimo', '2026-12-24', ''], ['ven 18', '2026-12-18', '18'],
+    ['mart.', '2026-12-22', ''], ['metà gennaio', '2027-01-15', ''], ['prossimo weekend', '2026-12-26', ''], ['più tardi in settimana', '2026-12-19', ''],
+    ['un giorno', '2027-02-17', ''], ['due mesi', '2027-02-17', ''], ['Ferragosto', '2027-08-15', ''], ['Capodanno', '2027-01-01', ''], ['San Valentino', '2027-02-14', '']]) {
+    const r = d(text); assert.deepEqual([r.due_date, r.title], [due, title], text);
+  }
+  assert.deepEqual([d('di pomeriggio').due_date, d('di pomeriggio').due_time], ['2026-12-18', '12:00']);
+  const rec = d('Annaffia ogni! 3 giorni feriali dal 20 al 31 dicembre');
+  assert.deepEqual([rec.title, rec.due_date, rec.repeat, rec.repeat_from, rec.repeat_step, rec.repeat_text],
+    ['Annaffia', '2026-12-21', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261231', 'completion', 3, 'ogni! 3 giorni feriali dal 20 al 31 dicembre']);
+  for (const text of ['Test ogni! lunedì', 'Test ogni giorno per 3 settimane', 'Test ogni 14 gen, 14 apr']) assert.equal(d(text).title, text);
 });

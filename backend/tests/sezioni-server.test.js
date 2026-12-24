@@ -292,13 +292,17 @@ test('B3 sez. 4: spostare R in S2 (priorità 1, doing, sottotask fatti) aggiorna
 });
 
 test('API v1: testo con /sezione esistente crea il task nella sezione, quella che non esiste resta nel titolo', async () => {
-  await KA('/api/v1/sections', { body: { project_id: 'proj-lavoro', name: 'Fatture2' } });
-  let r = await KA('/api/v1/tasks', { body: { text: 'Invia ricevuta #Lavoro /Fatture2 !2' } });
+  await KA('/api/v1/sections', { body: { project_id: 'proj-lavoro', name: 'Fatture2', config: { rules: { priority: 1 } } } });
+  let r = await KA('/api/v1/tasks', { body: { text: 'Invia ricevuta #Lavoro /Fatture2 p2' } });
   assert.equal(r.status, 201);
   assert.equal(r.json.task.title, 'Invia ricevuta');
   assert.equal(r.json.task.project_id, 'proj-lavoro');
   assert.ok(r.json.task.section_id);
   assert.equal(r.json.task.priority, 2);
+  r = await KA('/api/v1/tasks', { body: { text: 'Seconda ricevuta #Lavoro /Fatture2 p4 %casa ogni! 3 giorni feriali' } });
+  assert.equal(r.status, 201);
+  assert.deepEqual([r.json.task.title, r.json.task.priority, r.json.task.labels, r.json.task.repeat_from, r.json.task.repeat_step],
+    ['Seconda ricevuta', 0, ['casa'], 'completion', 3]);
   r = await KA('/api/v1/tasks', { body: { text: 'Test #Lavoro /SezInesistente' } });
   assert.equal(r.json.task.title, 'Test /SezInesistente');
   assert.equal(r.json.task.section_id, null);

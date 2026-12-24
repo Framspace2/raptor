@@ -67,13 +67,12 @@ SYNTAX = [
     ("domani, dopodomani, venerdì, 15/12, 3 gennaio, 2026-12-15", "Il giorno. Anche «settimana prossima», «tra 2 ore», «domani sera», «nel pomeriggio»."),
     ("alle 9, alle 18:30, dalle 10 alle 12", "L'ora, sempre a 24 ore: per la sera si scrive «alle 21»."),
     ("#casa", "Il progetto. Se non c'è, Raptor lo crea."),
-    ("#casa#bagno", "Il sottoprogetto «Bagno» dentro «Casa» (fino a 5 livelli). Li trova o li crea."),
-    ("@luca, @io", "Assegna il task a una persona del progetto (nome utente, nome o nome completo). <code>@io</code> sei tu. Un indirizzo email resta nel titolo."),
-    ("*urgente", "Un'etichetta. Se ne possono mettere più di una."),
-    ("!1 !2 !3, !, !!", "Priorità alta, media, bassa (anche «p1», «urgente», «priorità bassa»)."),
+    ("/fatture", "Una sezione attiva del progetto. Se manca, resta nel titolo. Si crea dal menu / dell’Aggiunta rapida."),
+    ("+luca, +io", "Assegna il task a una persona del progetto (nome utente, nome o nome completo). <code>+io</code> sei tu. Un indirizzo email resta nel titolo."),
+    ("%urgente", "Un'etichetta. Se ne possono mettere più di una."),
+    ("p1, p2, p3, p4", "Priorità alta, media, bassa e nessuna."),
     ("ogni lunedì, ogni 2 settimane, giorni feriali", "La ripetizione."),
-    ("avvisami, avvisami 30 min prima, sveglia", "Il promemoria: notifica o sveglia a schermo intero sul telefono."),
-    ("quando arrivo a casa", "Promemoria per luogo, sull'app Android."),
+    ("!14:00, !30m prima, !30m, !14:00!", "Notifica all’ora, in anticipo o fra 30 minuti. Il ! finale imposta una sveglia sul telefono."),
     ("\"tra virgolette\"", "Il testo tra virgolette resta nel titolo così com'è."),
 ]
 syntax_rows = "".join(f"<tr><td><code>{E(a)}</code></td><td>{b}</td></tr>" for a, b in SYNTAX)
@@ -225,7 +224,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   Si usa dal browser del PC e dal telefono (app Android, che funziona anche senza rete).
   Tre schede rispondono a tre domande: <strong>Oggi</strong> (cosa faccio adesso), <strong>Prossimi</strong> (cosa arriva)
   e <strong>Progetti</strong> (a che punto sono).</p>
-  <p>Si scrive tutto come si parla: «domani alle 9 chiama Mario #lavoro avvisami» diventa un task con data, ora, progetto e promemoria.
+  <p>Si scrive tutto come si parla: «domani alle 9 chiama Mario #lavoro !09:00» diventa un task con data, ora, progetto e promemoria.
   Da soli funziona subito; con un server si condividono i progetti con altre persone, si assegnano i task e si commenta.</p>
   {mockup()}
 </section>
@@ -283,7 +282,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h2>Scrivere come parli</h2>
   <p>Dalla barra in basso (telefono), con <kbd>N</kbd> o il <strong>+</strong> arancione (PC) si scrive il task in una riga.
   Mentre scrivi, Raptor mostra sotto cosa ha capito: tocca un pezzo per lasciarlo nel titolo. <strong>Invio</strong> e il task c’è.</p>
-  {fig("barra", "«domani alle 9 verificare il preventivo #casa#bagno @luca *urgente !1 avvisami 30 min prima»: data, ora, sottoprogetto, persona, etichetta, priorità e notifica.", 640)}
+  {fig("barra", "Anteprima del testo riconosciuto nella barra: data, progetto, assegnato, etichette e promemoria.", 640)}
   <table><tr><th>Scrivi</th><th>Cosa fa</th></tr>{syntax_rows}</table>
   <p>Funzionano anche la <strong>dettatura</strong> (il microfono: parli e Raptor capisce come se avessi scritto) e il pannello Nuovo,
   che crea anche <strong>eventi</strong> e <strong>sveglie</strong>: «evento venerdì dalle 10 alle 12 riunione», «sveglia alle 6:45 giorni feriali».</p>
@@ -319,7 +318,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <p>I progetti raggruppano e colorano i task. Si creano da Progetti › Nuovo progetto, dalla barra (<code>#nome</code>) o da un <strong>modello</strong>
   (evento, trasloco, sprint, inserimento di una persona, lancio di un prodotto; un progetto qualsiasi si salva come modello).</p>
   <h3>Sottoprogetti</h3>
-  <p>Un progetto può stare dentro un altro, fino a 5 livelli. Nella barra <code>#casa#bagno</code> trova o crea «Bagno» dentro «Casa».
+  <p>Un progetto può stare dentro un altro, fino a 5 livelli. Nella barra <code>#bagno</code> trova il progetto per nome.
   Chi vede il progetto madre vede anche i figli; nella ricerca <code>#casa</code> trova anche i task dei sottoprogetti.
   Per spostarlo sotto un altro lo si trascina nella barra dei progetti (sul centro di un progetto ci va dentro, sopra o sotto cambia l'ordine),
   oppure da Modifica progetto › Dentro a. La freccia accanto al nome chiude e apre i sottoprogetti.</p>

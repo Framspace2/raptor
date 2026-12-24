@@ -19,7 +19,7 @@ const plan = (text, list = tasks) => B.plan(text, { tasks: list, projects, parse
 
 test('bulk: il testo dei task si rilegge uguale (nessuna modifica)', () => {
   const text = B.format(tasks, { projects });
-  assert.match(text, /^\[ \] Chiama Mario domani \| 2026-12-11 alle 09:00 avvisami 30 min prima !1 #Lavoro \{aaaaaaaa-111\}$/m);
+  assert.match(text, /^\[ \] Chiama Mario domani \| 2026-12-11 alle 09:00 !30m prima p1 #Lavoro \{aaaaaaaa-111\}$/m);
   assert.match(text, /^ {2}\[ \] Sottotask \| \{bbbbbbbb\}$/m);
   const p = plan(text);
   assert.deepStrictEqual(p.counts, { new: 0, edit: 0, same: 5, error: 0 });
@@ -27,7 +27,7 @@ test('bulk: il testo dei task si rilegge uguale (nessuna modifica)', () => {
 });
 
 test('bulk: righe nuove, sottotask, stato e progetto', () => {
-  const p = plan('Nuovo venerdì alle 10 #lavoro !2\n  sotto domani\n[x] Già fatto | 2026-12-01\n- Spesa #Casa\n\n// commento\n');
+  const p = plan('Nuovo venerdì alle 10 #lavoro p2\n  sotto domani\n[x] Già fatto | 2026-12-01\n- Spesa #Casa\n\n// commento\n');
   assert.deepStrictEqual(p.counts, { new: 4, edit: 0, same: 0, error: 0 });
   const [a, b, c, d] = p.items;
   assert.deepStrictEqual([a.fields.title, a.fields.due_date, a.fields.due_time, a.fields.project_id, a.fields.priority], ['Nuovo', '2026-12-11', '10:00', 'L', 2]);
@@ -39,7 +39,7 @@ test('bulk: righe nuove, sottotask, stato e progetto', () => {
 
 test('bulk: modifiche, campi tolti, righe tolte, errori', () => {
   const text = B.format(tasks, { projects })
-    .replace(' !1 #Lavoro', '')                     // toglie priorità e progetto
+    .replace(' p1 #Lavoro', '')                     // toglie priorità e progetto
     .replace('[x] Report', '[ ] Report')            // riapre
     .replace(/^ {2}.*\n/m, '')                      // toglie il sottotask
     .replace('[~] Ogni giorno alle 7 |', '[x] Ogni giorno alle 7 |');
@@ -54,7 +54,7 @@ test('bulk: modifiche, campi tolti, righe tolte, errori', () => {
 });
 
 test('bulk: senza «|» una riga con id cambia solo quello che riconosce', () => {
-  const p = plan('Chiama Mario lunedì !3 {aaaaaaaa-1111}\n');
+  const p = plan('Chiama Mario lunedì p3 {aaaaaaaa-1111}\n');
   const it = p.items[0];
   assert.equal(it.type, 'edit');
   assert.deepStrictEqual(Object.fromEntries(it.changes.map((c) => [c.f, c.to])), { title: 'Chiama Mario', due_date: '2026-12-14', due_time: null, priority: 3 });
@@ -95,4 +95,12 @@ test('registro: progetto vuoto, «In arrivo» solo se ctx lo chiede (#92)', () =
   assert.equal(A.value('parent_id', null, { noProject: () => 'In arrivo' }), '—');
   const csv = A.toCsv([{ at: Date.now(), kind: 'tasks', action: 'updated', title: 'T', item_id: 'x', changes: [c] }], { project: progetto, noProject: () => 'In arrivo' });
   assert.match(csv, /progetto: Lavoro → In arrivo/);
+});
+
+test('bulk legge i simboli nuovi e conserva fase, frase e passo di una serie', () => {
+  const text = 'Acqua ogni! 3 giorni feriali ancora da fare #Lavoro %casa +luca p4 !30m prima!';
+  const [item] = B.plan(text, { projects, parse, now, peopleForProject: () => [{ id: 7, name: 'Luca' }] }).items;
+  assert.equal(item.explicitPriority, true);
+  assert.deepStrictEqual([item.fields.title, item.fields.repeat_from, item.fields.repeat_step, item.fields.repeat_text, item.fields.labels, item.fields.assignees, item.fields.remind_offset],
+    ['Acqua ancora da fare', 'completion', 3, 'ogni! 3 giorni feriali', ['casa'], [7], 30]);
 });

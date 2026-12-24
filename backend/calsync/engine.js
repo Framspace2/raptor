@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db');
 const M = require('../public/js/model.js');
-const { HttpError } = require('./common');
+const { HttpError, richOf } = require('./common');
 
 const PAST_DAYS = 30;
 const providers = new Map();
@@ -273,12 +273,13 @@ function applyIncoming(ctx, eventId, item, m) {
   const origin = m?.origin || 'remote';
   const fields = { ...item.fields };
   const series = item.series ? 1 : 0;
+  const rich = !!cur && richOf(cur);
   if (series) {
-    if (!M.isRepeat(fields.repeat)) delete fields.repeat;
+    if (rich || !M.isRepeat(fields.repeat)) delete fields.repeat;
     const mine = cur?.skip ? cur.skip.split(',') : [];
     const theirs = fields.skip ? String(fields.skip).split(',') : [];
     fields.skip = [...new Set(item.skipReplace ? theirs : [...mine, ...theirs])].filter(Boolean).sort().join(',') || null;
-  } else if (origin === 'remote') { fields.repeat = 'none'; fields.skip = null; }
+  } else if (origin === 'remote' && !(rich && !m?.series)) { fields.repeat = 'none'; fields.skip = null; }
   else { delete fields.repeat; delete fields.skip; }
   if (cur?.remind === 'alarm' && fields.remind === 'notify') fields.remind = 'alarm';
   if (!m) fields.deleted = 0; // esiste dall'altra parte

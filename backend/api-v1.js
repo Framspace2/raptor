@@ -7,28 +7,21 @@ const express = require('express');
 const crypto = require('crypto');
 const Parse = require('./public/js/parse.js');
 const Plan = require('./public/js/plan.js');
-const { nextAfterDone, childrenAfterDone, computeRemindAt, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone, computeRemindAt, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase } = require('./public/js/model.js');
 
-module.exports = function apiV1({ db, requireAuth, notify, comment }) {
+module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req, res, next) => next() }) {
   const r = express.Router();
   r.use(requireAuth);
 
-  // Il cestino non si vede; gli archiviati sì, con archived: true.
-  const visible = (userId) => {
-    const s = db.changesSince(userId, 0);
-    const projects = s.projects.filter((p) => !p.deleted && !p.trashed_at);
-    const ids = new Set(projects.map((p) => p.id));
-    return { tasks: s.tasks.filter((t) => !t.deleted && (!t.project_id || ids.has(t.project_id))), projects, sections: s.sections.filter((x) => !x.deleted && ids.has(x.project_id)) };
-  };
   const project = (p) => ({ id: p.id, name: p.name, color: p.color, parent_id: p.parent_id || null, description: p.description || '', status: p.status || null,
     target_date: p.target_date || null, archived: !!p.archived_at, role: p.role, owner: p.owner || null, people: p.people || [], inbox_project: !!p.inbox_project });
   const task = (t) => ({ id: t.id, title: t.title, notes: t.notes, status: t.status, project_id: t.project_id, parent_id: t.parent_id, due_date: t.due_date, due_time: t.due_time,
-    start_date: t.start_date, deadline: t.deadline, priority: t.priority, labels: t.labels || [], assignees: t.assignees || [], repeat: t.repeat, section_id: t.section_id || null,
+    start_date: t.start_date, deadline: t.deadline, duration: t.duration, duration_unit: t.duration_unit, priority: t.priority, labels: t.labels || [], assignees: t.assignees || [], assigned_by: t.assigned_by, created_by: t.created_by, repeat: t.repeat, repeat_from: t.repeat_from || null, repeat_step: t.repeat_step || null, repeat_text: t.repeat_text || null, section_id: t.section_id || null,
     position: t.position, completed_at: t.completed_at, created_at: t.created_at, updated_at: t.updated_at });
   const section = (x, userId) => ({ id: x.id, project_id: x.project_id, name: x.name, position: x.position, archived: !!x.archived, archived_at: x.archived_at || null,
     config: x.config, collapsed: db.isSectionCollapsed(userId, x.id), created_at: x.created_at, updated_at: x.updated_at });
   const raw = (id) => db.raw.prepare('SELECT * FROM tasks WHERE id = ?').get(String(id));
-  const find = (req) => (db.canAccessTask(req.user.id, req.params.id) ? visible(req.user.id).tasks.find((t) => t.id === req.params.id) : null);
+  const find = (req) => db.liveTask(req.user.id, req.params.id);
 
   // Scrive una riga (nuova o con i campi cambiati) con i controlli di sempre.
   // L'ora del promemoria la calcola chi scrive (come l'app): se cambiano data,
@@ -61,64 +54,77 @@ module.exports = function apiV1({ db, requireAuth, notify, comment }) {
   const NEST_DENIED = 'Il padre è in un progetto in sola lettura';
   // Padre che l'utente non vede: come inesistente, senza rivelare che c'è.
   const NO_PARENT = 'Padre non trovato';
-  const FIELDS = ['title', 'notes', 'status', 'project_id', 'parent_id', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'labels', 'assignees', 'repeat', 'section_id'];
+  const FIELDS = ['title', 'notes', 'status', 'project_id', 'parent_id', 'due_date', 'due_time', 'start_date', 'deadline', ...DURATION_FIELDS, 'priority', 'labels', 'assignees', 'repeat', 'repeat_from', 'repeat_step', 'repeat_text', 'section_id'];
   const pick = (b) => Object.fromEntries(FIELDS.filter((k) => b && k in b).map((k) => [k, b[k]]));
+  // Ricorrenza (C2): solo RRULE, mai i valori di prima. Cambiando solo la regola,
+  // passo e «dal completamento» restano se vanno ancora d'accordo con lei.
+  const badRepeat = (f, cur) => (!REPEAT_FIELDS.some((k) => k in f) ? null : repeatError({ repeat: cur.repeat, ...Object.fromEntries(REPEAT_FIELDS.filter((k) => k in f).map((k) => [k, f[k]])) }));
   // position (ordine nel progetto, comune): un numero; più piccolo viene prima.
   const badPosition = (b) => !!b && 'position' in b && (b.position === null || b.position === '' || typeof b.position === 'boolean' || !Number.isFinite(Number(b.position)));
   const POSITION_ERROR = 'position non valida: serve un numero';
   // section_id richiesto: una sezione viva e non archiviata dello stesso progetto, e solo su una radice (B3 sez. 6).
   const SECTION_ERROR = 'section_id non valido: la sezione deve esistere, non essere archiviata o eliminata, essere del progetto del task, e il task non avere un padre';
-  function badSection(f, cur, sections) {
+  function badSection(f, cur, sections, alive = Boolean) {
     if (f.section_id === undefined || f.section_id === null || f.section_id === '' || (cur && f.section_id === cur.section_id)) return false;
     const x = sections.find((y) => y.id === String(f.section_id));
     const parent = 'parent_id' in f ? f.parent_id : cur?.parent_id;
     const pid = 'project_id' in f ? f.project_id : cur?.project_id;
-    return !x || x.archived || parent || (x.project_id ?? null) !== (pid ?? null);
+    return !x || x.archived || alive(parent) || (x.project_id ?? null) !== (pid ?? null);
   }
 
   r.get('/me', (req, res) => res.json({ id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username, scope: req.apiKey?.scope || 'session' }));
-  r.get('/projects', (req, res) => res.json({ projects: visible(req.user.id).projects.map(project) }));
+  r.get('/projects', (req, res) => res.json({ projects: db.liveProjects(req.user.id).map(project) }));
   r.get('/sections', (req, res) => {
-    const { sections } = visible(req.user.id);
+    const sections = db.liveSections(req.user.id);
     const q = req.query;
     const list = sortSections(sections.filter((x) => (!q.project_id || x.project_id === String(q.project_id)) && (q.include_archived === '1' || !x.archived)));
     res.json({ sections: list.map((x) => section(x, req.user.id)) });
   });
   r.get('/sections/:id', (req, res) => {
-    const x = visible(req.user.id).sections.find((y) => y.id === req.params.id);
+    const x = db.liveSections(req.user.id).find((y) => y.id === req.params.id);
     if (!x) return res.status(404).json({ error: 'Sezione non trovata' });
     res.json({ section: section(x, req.user.id) });
   });
   const act = (fn, code = 200) => (req, res) => {
     try { res.status(code).json(fn(req)); } catch (e) { if (!e.status) throw e; res.status(e.status).json({ error: e.message }); }
   };
+  r.get('/filters', (req, res) => res.json({ filters: db.filtersFor(req.user.id) }));
+  r.get('/filters/:id', act((req) => {
+    const filter = db.getFilter(req.user.id, req.params.id);
+    if (!filter) throw Object.assign(new Error('Filtro non trovato'), { status: 404 });
+    return { filter };
+  }));
+  r.post('/filters', act((req) => ({ filter: db.writeFilter(req.user.id, null, req.body || {}) }), 201));
+  r.patch('/filters/:id', act((req) => ({ filter: db.writeFilter(req.user.id, req.params.id, req.body || {}) })));
+  r.delete('/filters/:id', act((req) => { db.writeFilter(req.user.id, req.params.id, {}, true); return { ok: true }; }));
   r.post('/sections', act((req) => ({ section: section(db.createSection(req.user.id, req.body || {}), req.user.id) }), 201));
   r.patch('/sections/:id', act((req) => ({ section: section(db.updateSection(req.user.id, req.params.id, req.body || {}), req.user.id) })));
   r.post('/sections/:id/archive', act((req) => ({ section: section(db.archiveSection(req.user.id, req.params.id), req.user.id) })));
   r.post('/sections/:id/unarchive', act((req) => ({ section: section(db.unarchiveSection(req.user.id, req.params.id), req.user.id) })));
   r.delete('/sections/:id', act((req) => { db.deleteSection(req.user.id, req.params.id); return { ok: true }; }));
-  r.get('/labels', (req, res) => {
+  r.get('/labels', slot, (req, res) => {
     const n = new Map();
-    for (const t of visible(req.user.id).tasks) for (const l of t.labels || []) n.set(l.toLowerCase(), n.get(l.toLowerCase()) || l);
+    for (const l of db.liveLabels(req.user.id)) n.set(l.toLowerCase(), n.get(l.toLowerCase()) || l);
     res.json({ labels: [...n.values()].sort() });
   });
   // Filtri: project_id (con i sottoprogetti), status, label, assignee (id o «me»), due_before, updated_since (ms).
-  r.get('/tasks', (req, res) => {
+  r.get('/tasks', slot, (req, res) => {
     const q = req.query;
-    const { tasks, projects } = visible(req.user.id);
     let fam = null;
     if (q.project_id) {
+      const projects = db.liveProjects(req.user.id);
       fam = new Set([String(q.project_id)]);
       let grew = true;
       while (grew) { grew = false; for (const p of projects) if (p.parent_id && fam.has(p.parent_id) && !fam.has(p.id)) { fam.add(p.id); grew = true; } }
     }
     const who = q.assignee === 'me' ? req.user.id : Number(q.assignee) || null;
-    const out = tasks.filter((t) => (!fam || fam.has(t.project_id)) && (!q.status || t.status === q.status)
-      && (!q.label || (t.labels || []).some((l) => l.toLowerCase() === String(q.label).toLowerCase()))
-      && (!who || (t.assignees || []).includes(who)) && (!q.due_before || (t.due_date && t.due_date <= String(q.due_before)))
+    const list = (v) => { try { return JSON.parse(v || '[]') || []; } catch { return []; } };
+    const { tasks, total } = db.liveTasks(req.user.id, (t) => (!fam || fam.has(t.project_id)) && (!q.status || t.status === q.status)
+      && (!q.label || list(t.labels).some((l) => l.toLowerCase() === String(q.label).toLowerCase()))
+      && (!who || list(t.assignees).includes(who)) && (!q.due_before || (t.due_date && t.due_date <= String(q.due_before)))
       && (!q.section_id || (q.section_id === 'none' ? !t.section_id : t.section_id === String(q.section_id)))
-      && (!q.updated_since || t.updated_at > Number(q.updated_since)));
-    res.json({ tasks: out.slice(0, 2000).map(task), total: out.length });
+      && (!q.updated_since || t.updated_at > Number(q.updated_since)), 2000);
+    res.json({ tasks: tasks.map(task), total });
   });
   r.get('/tasks/:id', (req, res) => {
     const t = find(req);
@@ -126,28 +132,32 @@ module.exports = function apiV1({ db, requireAuth, notify, comment }) {
     res.json({ task: task(t) });
   });
   // Nuovo task: i campi, oppure «text» scritto come nell'app
-  // («domani alle 9 chiama Mario #progetto @luca *urgente»).
+  // («domani alle 9 chiama Mario #progetto +luca %urgente»).
   r.post('/tasks', (req, res) => {
     const b = req.body || {};
     let f = pick(b);
     const explicit = explicitFields(f);
     if (typeof b.text === 'string' && b.text.trim()) {
-      const seen = visible(req.user.id), projects = seen.projects.filter((p) => !p.archived_at), { sections } = seen;
-      const people = [...new Map(projects.flatMap((p) => p.people || []).map((x) => [x.id, x])).values()];
-      const p = Parse.parse(b.text.slice(0, 500), { projects, sections, project_id: b.project_id ? String(b.project_id) : null, people, me: req.user.id, labels: [] });
-      f = { title: p.title || b.text.trim().slice(0, 500), due_date: p.due_date, due_time: p.due_time, project_id: p.project_id, priority: p.priority, repeat: p.repeat,
+      const projects = db.liveProjects(req.user.id).filter((p) => !p.archived_at), sections = db.liveSections(req.user.id);
+      const context = b.project_id ? String(b.project_id) : projects.find((project) => project.inbox_project && project.role === 'owner')?.id;
+      const p = Parse.parse(b.text.slice(0, 500), { projects, sections: f.parent_id ? [] : sections,
+        project_id: context, peopleForProject: (pid) => projects.find((project) => project.id === pid)?.people || [], me: req.user.id, labels: [] });
+      f = { title: p.title || b.text.trim().slice(0, 500), due_date: p.due_date, due_time: p.due_time, deadline: p.deadline, ...(!hasDurationFields(f) ? settleDuration(p) : {}), project_id: p.project_id, priority: p.priority, repeat: p.repeat, repeat_from: p.repeat_from, repeat_step: p.repeat_step, repeat_text: p.repeat_text,
         assignees: p.assignees, labels: p.labels, remind: p.remind, remind_offset: p.remind_offset, section_id: p.section_id || null, ...f };
       // Quello che il testo ha scritto prevale sulle regole della sezione.
       if (p.due_date) explicit.push('due_date', 'due_time');
-      if (p.priority) explicit.push('priority');
+      if (p.tokens.some((t) => t.kind === 'priority')) explicit.push('priority');
       if (p.remind && p.remind !== 'none') explicit.push('remind', 'remind_offset');
       if ((p.assignees || []).length) explicit.push('assignees');
       if ((p.labels || []).length) explicit.push('labels');
     }
     if (!f.title || !String(f.title).trim()) return res.status(400).json({ error: 'Serve un titolo (title) o un testo (text)' });
+    const wrong = repeatError(f) || durationError(f);
+    if (wrong) return res.status(400).json({ error: wrong });
     if (badPosition(b)) return res.status(400).json({ error: POSITION_ERROR });
     const id = crypto.randomUUID();
-    const { tasks: seen, sections } = visible(req.user.id);
+    const seen = f.parent_id ? db.liveBranch(req.user.id, [f.parent_id]) : [];
+    const sections = f.section_id ? db.liveSections(req.user.id) : [];
     // Senza progetto ma con una sezione: il task sta nel progetto della sezione.
     if (f.section_id && !f.project_id) f.project_id = sections.find((x) => x.id === String(f.section_id))?.project_id || f.project_id;
     if (badSection(f, null, sections)) return res.status(400).json({ error: SECTION_ERROR });
@@ -163,26 +173,30 @@ module.exports = function apiV1({ db, requireAuth, notify, comment }) {
     after();
     const t = raw(id);
     if (!t) return res.status(400).json({ error: 'Task non creato' });
-    res.status(201).json({ task: task(visible(req.user.id).tasks.find((x) => x.id === id)) });
+    res.status(201).json({ task: task(db.liveTask(req.user.id, id)) });
   });
   r.patch('/tasks/:id', (req, res) => {
     const cur = find(req);
     if (!cur) return res.status(404).json({ error: 'Task non trovato' });
     if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
-    const { tasks, sections } = visible(req.user.id);
     const pid = req.body?.parent_id;
+    const tasks = db.liveBranch(req.user.id, [cur.id, pid]);
+    const sections = req.body?.section_id ? db.liveSections(req.user.id) : [];
     if (pid && pid !== cur.parent_id && !tasks.some((t) => t.id === String(pid))) return res.status(404).json({ error: NO_PARENT });
     if (pid && pid !== cur.parent_id && !canNest(cur.id, String(pid), tasks)) return res.status(400).json({ error: NEST_ERROR });
     if (pid && pid !== cur.parent_id && !db.canNestUnder(req.user.id, String(pid))) return res.status(403).json({ error: NEST_DENIED });
     const f = pick(req.body);
-    if (badSection(f, cur, sections)) return res.status(400).json({ error: SECTION_ERROR });
+    const alive = (id) => !!id && tasks.some((t) => t.id === id && !t.deleted); // col padre eliminato è una radice
+    if (badSection(f, cur, sections, alive)) return res.status(400).json({ error: SECTION_ERROR });
+    const wrong = badRepeat(f, cur) || durationError(f);
+    if (wrong) return res.status(400).json({ error: wrong });
     if (badPosition(req.body)) return res.status(400).json({ error: POSITION_ERROR });
+    if (hasDurationFields(f)) Object.assign(f, settleDuration(f));
     const placed = !!req.body && 'position' in req.body;
     if (placed) f.position = Number(req.body.position);
-    const next = { ...cur, ...f, id: cur.id, updated_at: Math.max(Date.now(), cur.updated_at + 1) };
+    const next = { ...dropPhrase(cur, { ...cur, ...f }), id: cur.id, updated_at: Math.max(Date.now(), cur.updated_at + 1) };
     // Cambia progetto senza indicare la sezione: «Senza sezione»; un sottotask non ne ha; chi esce a radice nello stesso progetto prende quella dell'ex-radice.
     if (!('section_id' in f) && ('project_id' in f && f.project_id !== cur.project_id)) next.section_id = null;
-    const alive = (id) => !!id && tasks.some((t) => t.id === id && !t.deleted); // col padre eliminato è una radice
     if (alive(next.parent_id)) next.section_id = null;
     else if (alive(cur.parent_id) && !('section_id' in f) && next.project_id === cur.project_id) {
       let up = cur;
@@ -212,7 +226,7 @@ module.exports = function apiV1({ db, requireAuth, notify, comment }) {
     const next = { ...cur, ...nextAfterDone(cur), id: cur.id, updated_at: at };
     // Ricorrenza spuntata: la data cambia e il task si ripiazza con la regola (F1).
     write(req, next, cur, true);
-    const { tasks } = visible(req.user.id);
+    const tasks = db.liveBranch(req.user.id, [cur.id]);
     const kids = descendants(cur.id, tasks);
     for (const c of childrenAfterDone(cur, kids)) { const k = kids.find((x) => x.id === c.id); if (k) write(req, { ...k, ...c, updated_at: Math.max(at, k.updated_at + 1) }, k); }
     // Un ricorrente già fatto riparte da fare: come una riapertura.
@@ -225,13 +239,13 @@ module.exports = function apiV1({ db, requireAuth, notify, comment }) {
     if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
     // Tutto il ramo (A2 §6); chi dipendeva da uno di questi non lo aspetta più.
     // Un discendente in sola lettura (dati fuori regola) non si scrive.
-    const { tasks } = visible(req.user.id);
+    const tasks = db.liveBranch(req.user.id, [cur.id]);
     const can = (t) => db.canEditTask(req.user.id, t.id);
     const gone = [cur, ...descendants(cur.id, tasks).filter(can)];
     const ids = new Set(gone.map((t) => t.id));
     const at = Math.max(Date.now(), cur.updated_at + 1);
     for (const t of gone) write(req, { ...t, deleted: 1, updated_at: Math.max(at, t.updated_at + 1) }, t);
-    for (const d of tasks.filter((t) => !ids.has(t.id) && can(t) && Plan.deps(t).some((x) => ids.has(x)))) {
+    for (const d of db.liveWithDeps(req.user.id).filter((t) => !ids.has(t.id) && can(t) && Plan.deps(t).some((x) => ids.has(x)))) {
       write(req, { ...d, deps: Plan.deps(d).filter((x) => !ids.has(x)), updated_at: Math.max(at, d.updated_at + 1) }, d);
     }
     res.json({ ok: true });

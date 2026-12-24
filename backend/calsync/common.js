@@ -26,12 +26,25 @@ function fieldsFromSpan(startMs, endMs, allDay) {
 }
 
 const DOW2 = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+// La ripetizione dell'evento come «ogni n unità» dal suo giorno d'inizio (unit
+// anche 'weekdays'), o null se è più ricca. Le altre forme: ticket #140.
+function simpleOf(e) {
+  const rule = M.readRule(M.upgradeRepeat(e.repeat, e.start_date));
+  if (!rule || M.stepOf({ ...e, repeat: rule.text }) > 1) return null;
+  if (rule.plain && !rule.until) return { n: rule.n, unit: { DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' }[rule.freq] };
+  if (M.isWeekdays(rule) && !rule.until) return { n: 1, unit: 'weekdays' };
+  const unit = { DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' }[rule.freq];
+  return M.everyRule(rule.n, unit, e.start_date) === rule.text ? { n: rule.n, unit } : null;
+}
+// Si ripete, ma fuori non si sa scrivere (#140): la ripetizione che c'è di là
+// non si tocca, e quella di Raptor non si cambia con quella di là.
+const richOf = (e) => M.isRepeat(e.repeat) && !simpleOf(e);
 // Ripetizione di Raptor → RRULE (senza «RRULE:»), null se non si ripete.
 function rruleOf(e) {
   if (!M.isRepeat(e.repeat)) return null;
-  const ev = M.parseEvery(e.repeat);
-  const unit = ev ? ev.unit : { daily: 'day', weekdays: 'weekdays', weekly: 'week', monthly: 'month', yearly: 'year' }[e.repeat];
-  const n = ev ? ev.n : 1;
+  const simple = simpleOf(e);
+  if (!simple) return null;
+  const { n, unit } = simple;
   const d = M.parseYmd(e.start_date);
   const iv = n > 1 ? `;INTERVAL=${n}` : '';
   if (unit === 'day') return `FREQ=DAILY${iv}`;
@@ -75,4 +88,4 @@ class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
-module.exports = { TZ, pad, localParts, localStamp, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, HttpError };
+module.exports = { TZ, pad, localParts, localStamp, localMs, span, fieldsFromSpan, simpleOf, richOf, rruleOf, repeatFromRRule, HttpError };

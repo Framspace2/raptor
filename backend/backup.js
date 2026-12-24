@@ -10,6 +10,12 @@ const src = process.env.DB_PATH || '/app/data/raptor.db';
 const dir = process.env.BACKUP_DIR || '/app/backups';
 const keep = Number(process.env.BACKUP_KEEP || 30);
 fs.mkdirSync(dir, { recursive: true });
+// «docker exec» gira come root, il backup notturno come node: a mano si scrive
+// con l'utente dei dati, o di notte node non potrebbe più toccare questi file.
+if (process.getuid?.() === 0) {
+  const data = fs.statSync(path.dirname(src)), to = fs.statSync(dir);
+  if (data.uid && (to.uid === data.uid || to.mode & 2)) { process.setgroups([]); process.setgid(data.gid); process.setuid(data.uid); }
+}
 const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
 let out = path.join(dir, `raptor-${stamp}.db`);
 // Lanciato due volte nello stesso secondo: il secondo file prende un suffisso.

@@ -8,7 +8,8 @@
 const ICAL = require('ical.js');
 const M = require('../public/js/model.js');
 const { guard, safeFetch } = require('../reti');
-const { TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, HttpError, pad } = require('./common');
+const { TZ, localMs, span, fieldsFromSpan, richOf, rruleOf, repeatFromRRule, HttpError, pad } = require('./common');
+const { vtimezone } = require('../vtimezone');
 
 // L'indirizzo lo scrive l'utente, e il server risponde con altri indirizzi: si
 // controllano tutti (docs/adr/0013-caldav-in-rete-privata.md). L'errore non ha
@@ -60,12 +61,8 @@ function tms(t) {
 }
 const tdate = (t) => (t.isDate ? `${t.year}-${pad(t.month)}-${pad(t.day)}` : M.ymd(new Date(tms(t))));
 
-// VTIMEZONE per i fusi europei con le regole UE (CET/CEST), altrimenti UTC.
-const EU = /^Europe\/(Rome|Berlin|Paris|Madrid|Vienna|Zurich|Amsterdam|Brussels|Luxembourg|Monaco|San_Marino|Vatican|Malta|Ljubljana|Zagreb|Belgrade|Budapest|Prague|Bratislava|Warsaw|Copenhagen|Stockholm|Oslo|Andorra|Gibraltar|Tirane|Sarajevo|Skopje|Podgorica|Busingen)$/;
-const useTzid = EU.test(TZ);
-const VTIMEZONE = ['BEGIN:VTIMEZONE', `TZID:${TZ}`, 'BEGIN:DAYLIGHT', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0200', 'TZNAME:CEST', 'DTSTART:19700329T020000',
-  'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU', 'END:DAYLIGHT', 'BEGIN:STANDARD', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100', 'TZNAME:CET', 'DTSTART:19701025T030000',
-  'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', 'END:STANDARD', 'END:VTIMEZONE'];
+// Con il fuso scritto nel file una serie resta alla sua ora locale.
+const useTzid = !!vtimezone();
 const compact = (d) => d.replace(/-/g, '');
 const utcStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 const localCompact = (ms) => { const d = new Date(ms); return `${compact(M.ymd(d))}T${pad(d.getHours())}${pad(d.getMinutes())}00`; };
@@ -88,8 +85,9 @@ function eventLines(e, { changed = null, series = false, keepDates = new Set() }
   }
   if (series && (want('repeat', 'skip') || timeChanged)) {
     const r = rruleOf(e);
-    out.rrule = r ? [`RRULE:${r}`] : [];
-    out.exdate = r ? String(e.skip || '').split(',').filter((d) => d && !keepDates.has(d))
+    const rich = richOf(e);
+    if (!rich) out.rrule = r ? [`RRULE:${r}`] : [];
+    out.exdate = r || rich ? String(e.skip || '').split(',').filter((d) => d && !keepDates.has(d))
       .map((d) => (e.start_time ? timeProp('EXDATE', localMs(d, e.start_time), false) : `EXDATE;VALUE=DATE:${compact(d)}`)) : [];
   }
   if (want('remind', 'remind_offset')) out.valarm = e.remind && e.remind !== 'none' ? [Number(e.remind_offset) || 0] : [];
@@ -105,6 +103,7 @@ function applyLines(vevent, lines) {
       continue;
     }
     vevent.removeAllProperties(name);
+    if (name === 'exdate' && !vevent.hasProperty('rrule')) continue; // fuori è un evento singolo
     for (const v of vals) vevent.addProperty(ICAL.Property.fromString(v));
   }
   vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true));
@@ -113,7 +112,7 @@ function applyLines(vevent, lines) {
 }
 function ensureTimezone(cal) {
   if (!useTzid || cal.getAllSubcomponents('vtimezone').some((z) => z.getFirstPropertyValue('tzid') === TZ)) return;
-  const vtz = new ICAL.Component(ICAL.parse(VTIMEZONE.join('\r\n')));
+  const vtz = new ICAL.Component(ICAL.parse(vtimezone().join('\r\n')));
   const first = cal.getFirstSubcomponent('vevent');
   cal.addSubcomponent(vtz);
   // VTIMEZONE prima degli eventi, per i server più pignoli.
@@ -191,7 +190,7 @@ function parseObject(href, ics, etag) {
 // ── Scrittura ────────────────────────────────────────────────
 function newObject(e) {
   const sp = span(e);
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ranzaWARE//Raptor//IT', 'CALSCALE:GREGORIAN', ...(useTzid && e.start_time ? VTIMEZONE : []),
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ranzaWARE//Raptor//IT', 'CALSCALE:GREGORIAN', ...(useTzid && e.start_time ? vtimezone() : []),
     'BEGIN:VEVENT', `UID:${e.id}@raptor`, `DTSTAMP:${utcStamp(Date.now())}`, timeProp('DTSTART', sp.start, !e.start_time, e.start_date), timeProp('DTEND', sp.end, !e.start_time, M.addDays(M.evEnd(e), 1)),
     `SUMMARY:${esc(e.title || 'Evento')}`];
   if (e.notes) lines.push(`DESCRIPTION:${esc(e.notes)}`);
@@ -402,5 +401,5 @@ module.exports = {
     if (!res.ok && res.status !== 404 && res.status !== 410) throw new HttpError(res.status, `CalDAV: DELETE → HTTP ${res.status}`);
     rememberEtag(ctx, href, undefined);
   },
-  _internal: { parseObject, newObject, responses, xfirst, wallMs, discover },
+  _internal: { eventLines, parseObject, newObject, responses, xfirst, wallMs, discover },
 };

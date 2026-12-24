@@ -7,12 +7,13 @@ const path = require('path');
 const vm = require('vm');
 const M = require('../public/js/model.js');
 const Plan = require('../public/js/plan.js');
+const Calendar = require('../public/js/calendario.js');
 
 const src = fs.readFileSync(path.join(__dirname, '../public/js/store.js'), 'utf8');
 let S;
 beforeEach(() => {
   const mem = new Map();
-  const window = { RaptorModel: M, RaptorPlan: Plan, dispatchEvent() {}, addEventListener() {} };
+  const window = { RaptorModel: M, RaptorPlan: Plan, RaptorCalendario: Calendar, dispatchEvent() {}, addEventListener() {} };
   const localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
   vm.runInNewContext(src, { window, localStorage, navigator: { onLine: true }, document: {}, console, queueMicrotask, setTimeout, clearTimeout, crypto });
   S = window.RaptorStore;
@@ -102,4 +103,71 @@ test('A2 §8: Esplodi su Documenti e su Viaggio con model.explodePatch, poi Annu
   assert.deepEqual(field([c.Viaggio, c.Documenti, c.Passaporto], 'parent_id'), [null, null, c.Documenti]);
   for (const f of undo) S.saveTask(f);
   assert.deepEqual(field([c.Documenti, c.Passaporto], 'parent_id'), [c.Viaggio, c.Documenti]);
+});
+
+test('D4: estrarre una volta futura conserva il ramo, la sezione e le dipendenze interne', () => {
+  const day = M.today(), occurrence = M.addDays(day, 2);
+  const p = S.saveProject({ name: 'Lavoro' }).id;
+  const section = S.saveSection({ project_id: p, name: 'Verifica' }).id;
+  const ids = albero(
+    ['R', null, { project_id: p, section_id: section, repeat: 'daily', due_date: day, due_time: '09:00', duration: 90, duration_unit: 'minute', deadline: occurrence }],
+    ['Controllo', 'R', { status: 'done' }],
+    ['Firma', 'Controllo']
+  );
+  S.saveTask({ id: ids.Firma, deps: [ids.Controllo] });
+  S.saveSection({ id: section, config: { rules: { status: 'done', subs: ['Nuovo modello'] } } });
+
+  const moved = S.moveTaskOccurrence(ids.R, occurrence, { due_date: M.addDays(day, 5), due_time: '14:00' });
+  assert.equal(moved.repeat, 'none');
+  assert.equal(moved.due_time, '14:00');
+  const tail = S.tasks().find((row) => row.title === 'R' && row.id !== moved.id && row.id !== ids.R);
+  assert.equal(tail.due_date, M.addDays(day, 3));
+  assert.equal(M.nextDue(M.addDays(day, 1), get(ids.R).repeat), null);
+  assert.equal(get(ids.Controllo).status, 'done');
+  for (const root of [moved, tail]) {
+    assert.equal(root.section_id, section);
+    assert.equal(root.status, 'todo');
+    assert.equal(root.duration, 90);
+    assert.equal(root.deadline, occurrence);
+    const [check, sign] = S.descendants(root.id);
+    assert.equal(S.descendants(root.id).length, 2);
+    assert.equal(check.title, 'Controllo');
+    assert.notEqual(check.id, ids.Controllo);
+    assert.equal(check.parent_id, root.id);
+    assert.equal(check.status, 'todo');
+    assert.equal(sign.parent_id, check.id);
+    assert.equal(sign.deps[0], check.id);
+  }
+  assert.notEqual(S.children(moved.id)[0].id, S.children(tail.id)[0].id);
+});
+
+test('D4: spostare la prossima volta mantiene il ramo originale per la continuazione', () => {
+  const day = M.today();
+  const ids = albero(['R', null, { repeat: 'daily', due_date: day, due_time: '09:00' }], ['Già fatto', 'R', { status: 'done' }]);
+  const moved = S.moveTaskOccurrence(ids.R, day, { due_date: day, due_time: '14:00' });
+  assert.equal(get(ids.R).due_date, M.addDays(day, 1));
+  assert.equal(get(ids['Già fatto']).status, 'todo');
+  assert.equal(S.children(moved.id)[0].status, 'done');
+});
+
+test('D4: spostare ogni! conserva il ramo e aspetta la spunta per la prossima data', () => {
+  const today = M.today(), movedDay = M.addDays(today, 5);
+  const ids = albero(
+    ['R', null, { repeat: 'FREQ=DAILY;INTERVAL=2', repeat_from: 'completion', repeat_text: 'ogni! 2 giorni', due_date: today, due_time: '09:00' }],
+    ['Controllo', 'R', { status: 'done' }]
+  );
+  const before = get(ids.R);
+  const moved = S.moveTaskOccurrence(ids.R, today, { due_date: movedDay, due_time: '14:00' });
+  assert.equal(moved.id, ids.R);
+  assert.equal(moved.due_date, movedDay);
+  assert.equal(moved.due_time, '14:00');
+  for (const field of M.REPEAT_FIELDS) assert.equal(moved[field], before[field]);
+  assert.equal(S.tasks().length, 2);
+  assert.equal(get(ids.Controllo).parent_id, ids.R);
+  assert.equal(get(ids.Controllo).status, 'done');
+
+  S.toggleDone(ids.R);
+  assert.equal(get(ids.R).due_date, M.addDays(M.today(), 2));
+  assert.equal(get(ids.R).due_time, '14:00');
+  assert.equal(get(ids.Controllo).status, 'todo');
 });

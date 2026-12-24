@@ -1,13 +1,13 @@
-// Inserimento rapido: dal testo scritto a parole ricava titolo, data, ora,
-// progetto, ripetizione e promemoria. «domani alle 9 chiama Mario #lavoro
-// avvisami 30 min prima» → titolo «Chiama Mario», domani 09:00, progetto
-// Lavoro, notifica 30 minuti prima. Il testo tra virgolette resta com'è.
+// Parser di inserimento rapido, Scrivi in blocco, API v1 e posta.
+// «domani alle 9 chiama Mario #lavoro %telefono p1 !30m prima».
+// Il testo tra virgolette resta com'è.
 // Condiviso da browser, app Android e test (Node).
 (function (root, factory) {
-  const m = factory();
-  if (typeof module === 'object' && module.exports) module.exports = m;
+  const node = typeof module === 'object' && module.exports;
+  const m = factory(node ? require('./model.js') : root.RaptorModel, node ? require('./ricorrenza.js') : root.RaptorRicorrenza);
+  if (node) module.exports = m;
   else root.RaptorParse = m;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (M, Ricorrenza) {
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const hm = (h, m) => `${pad(h)}:${pad(m)}`;
@@ -20,10 +20,8 @@
   const AP = "['’]";
 
   const GIORNI = ['domenica', 'luned[iì]', 'marted[iì]', 'mercoled[iì]', 'gioved[iì]', 'venerd[iì]', 'sabato'];
-  const GIORNI_PL = ['domeniche', 'luned[iì]', 'marted[iì]', 'mercoled[iì]', 'gioved[iì]', 'venerd[iì]', 'sabati'];
-  // Abbreviati: «15 mar» resta marzo, perché vince la regola che parte prima.
-  // Restano testo in un intervallo o prima di un anno: «gio-ven», «mar 2027». «lun - standup» invece è lunedì.
-  const AB = '(?:lun|mar|mer|gio|ven|sab|dom)';
+  // «mar» resta marzo. Per martedì si scrive «mart» (D5).
+  const AB = '(?:lun|mart|mer|giov?|ven|sab|dom)';
   const GIORNI_AB = `(?<!${AB}\\.?\\s*-\\s*)${AB}\\.?(?!\\s*-\\s*${AB}\\.?(?![\\p{L}\\p{N}])|\\s+\\d{4})`;
   const GIORNO = `(${GIORNI.join('|')}|${GIORNI_AB})`;
   const dayIndex = (w) => { const f = fold(w); return ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'].findIndex((p) => f.startsWith(p)); };
@@ -33,7 +31,9 @@
   const ORDINALI = ['primo', 'secondo', 'terzo', 'quarto', 'quinto', 'sesto', 'settimo', 'ottavo', 'nono', 'decimo'];
 
   const NUMERI = { un: 1, uno: 1, una: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10, undici: 11, dodici: 12, tredici: 13, quattordici: 14, quindici: 15, sedici: 16, diciassette: 17, diciotto: 18, diciannove: 19, venti: 20, ventuno: 21, ventidue: 22, ventitre: 23, trenta: 30, quaranta: 40, quarantacinque: 45, novanta: 90 };
-  const NUM = `(\\d{1,3}|${Object.keys(NUMERI).sort((a, b) => b.length - a.length).join('|')})`;
+  const NUM_WORDS = Object.keys(NUMERI).sort((a, b) => b.length - a.length).join('|');
+  const NUM = `(\\d{1,3}|${NUM_WORDS})`;
+  const REMIND_NUM = `(\\d{1,5}|${NUM_WORDS})`;
   // Ore scritte a parole: «una» e da «due» a «ventitré».
   const ORE_PAROLE = [...Object.keys(NUMERI).filter((k) => NUMERI[k] < 23 && !/^uno?$/.test(k)), 'ventitr[eéè]'].sort((a, b) => b.length - a.length).join('|');
   const num = (s) => (/^\d+$/.test(s) ? Number(s) : NUMERI[fold(s)]);
@@ -56,7 +56,7 @@
   };
 
   // Parti del giorno con le ore di Todoist.
-  const PARTI = 'mattina|mattino|mattinata|pomeriggio|pom\\.?|sera|serata|notte|nottata';
+  const PARTI = 'mattina|mattino|mattinata|pomeriggio|sera|serata|notte|nottata';
   const PARTE_CONN_LIST = 'in|di|la|al|del|nel|nella';
   const PARTE_CONN = `(?:(?:${PARTE_CONN_LIST})\\s+)?`;
   // Un gruppo con lo spazio iniziale: la sua lunghezza serve a lasciarla nel titolo.
@@ -67,59 +67,85 @@
   const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(PARTE_CONN_HEAD, '').replace(/\.$/, ''); return { mattino: 'mattina', mattinata: 'mattina', pom: 'pomeriggio', serata: 'sera', nottata: 'notte' }[f] || f; };
   const CONN = `(?:(?:entro|per|fino\\s+a|da|di|il|lo|la|nel|nella)\\s+|l${AP}\\s*){0,2}`;
 
-  const OFFSET = `(?:${NUM}\\s*(minuti|minuto|min|m|ore|ora|h|giorni|giorno)|(mezz${AP}|un${AP})\\s*ora|(il|un)\\s+giorno)\\s+prima`;
+  const OFFSET = `(?:${REMIND_NUM}\\s*(minuti|minuto|min|m|ore|ora|h|giorni|giorno)|(mezz${AP}|un${AP})\\s*ora|(il|un)\\s+giorno)\\s+prima`;
   const offsetMin = (m, i) => {
     if (m[i]) return num(m[i]) * unitMinutes(m[i + 1]);
     if (m[i + 2]) return fold(m[i + 2]).startsWith('mezz') ? 30 : 60;
     return 1440;
   };
 
+  const DURATION = 'per\\s+(?:(\\d+)\\s*h\\s*(\\d+)\\s*m|(\\d+|' + NUM_WORDS +
+    ')\\s*(minuti|minuto|min|m|ore|ora|h)|(mezz' + AP + '|un' + AP + ')\\s*ora)';
+  const durationMinutes = (m) => {
+    const n = m[1] ? Number(m[1]) * 60 + Number(m[2])
+      : m[3] ? num(m[3]) * unitMinutes(m[4]) : fold(m[5]).startsWith('mezz') ? 30 : 60;
+    return n >= 1 && n <= M.MAX_QUICK_DURATION ? n : null;
+  };
+  const timeMinute = (digits, words) => {
+    if (!words) return Number(digits || 0);
+    const f = fold(words).replace(/\s+/g, ' ');
+    return /^mezz/.test(f) ? 30 : f === 'un quarto' ? 15 : f === 'tre quarti' ? 45 : Number(f);
+  };
+  const interval = (h, min, h2, min2) => {
+    if (![h, h2].every((n) => n >= 0 && n <= 23) || ![min, min2].every((n) => n >= 0 && n <= 59)) return { invalid: true };
+    const duration = (1440 + (h2 - h) * 60 + min2 - min) % 1440;
+    return duration ? { h, min, duration } : { invalid: true };
+  };
+
   // Ogni regola: espressione, tipo e cosa ricava. Il tipo decide i conflitti:
   // vince la prima data, la prima ora, e così via.
+  // «1/2 kg», «2-3 mele» e «capitoli 3-4» non sono date. Senza l'anno il
+  // trattino vale solo dopo «il»; la barra vale sempre, tranne prima di una
+  // misura e per le frazioni comuni (1/2, 3/4…) in mezzo a una frase, dove
+  // serve un segno: un giorno o un'ora accanto, un simbolo, «con», «da».
+  const MISURA = new RegExp(`^\\s*(?:di|del|dell[oaie]|dei|degli|kg|hg|gr?|mg|[mcd]?l|[mck]?m|litr[oi]|ett[oi]|tazz[ae]|cucchiai\\w*|bicchier[ei]|or[ae]|minut[oi]|giornat[ae]|d${AP}ora)(?![\\p{L}\\p{N}])`, 'iu');
+  const PRIMA = new RegExp(`(?:^|[,;:(]|(?<![${W}])(?:dal|al|del|${GIORNO}|scade|scadenza|(?:alle|ore|h)\\s*\\d{1,2}|\\d{1,2}[:.]\\d{2}))\\s*$`, 'iu');
+  const DOPO = new RegExp(`^\\s*(?:$|[,;:.!?)#%+{/@*&]|[-–]\\s|(?:[-–]|e|o)\\s*\\d{1,2}/\\d|h\\s*\\d|\\d+\\s*(?:h|min|ore|or[ae])(?![${W}])|p[1-4](?!\\S)|\\d{1,2}[:.]\\d{2}|(?:alle|dalle|all${AP}|dall${AP}|ore\\s+\\d+|al|ogni|con|da|per|${PARTE_CONN}(?:${PARTI}))(?![${W}]))`, 'iu');
+  function isDayMonth(m) {
+    const after = m.input.slice(m.index + m[0].length);
+    if (!m[0].includes('/')) return new RegExp(`(?:^|\\s)(?:il|l${AP})\\s*\\d`, 'iu').test(m[0]);
+    if (/^\s*per\s/i.test(m[0])) return !MISURA.test(after);
+    if (!/^\s*\d/.test(m[0])) return true;
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    const sempre = a === 24 && b === 7; // «assistenza 24/7»
+    if ((a > b && !sempre) || DOPO.test(after)) return true;
+    if (MISURA.test(after)) return false;
+    return !(sempre || (a < b && b <= 4)) || PRIMA.test(m.input.slice(0, m.index));
+  }
+
   const RULES = [
-    // ── Ripetizioni ──
-    { kind: 'repeat', re: rx(`ogni\\s+${NUM}\\s+(giorni|settimane|mesi|anni)`), get: (m) => {
-      const n = num(m[1]);
-      const unit = { g: 'day', s: 'week', m: 'month', a: 'year' }[fold(m[2])[0]];
-      if (!n || n > 999) return null;
-      return { repeat: n === 1 ? { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' }[unit] : `every:${n}:${unit}` };
+    { kind: 'duration', re: rx(DURATION), get: (m) => ({ duration: durationMinutes(m) }) },
+    { kind: 'time', re: rx('(\\d{1,2}):(\\d{2})\\s*[-–]\\s*(\\d{1,2}):(\\d{2})'), get: (m) => interval(...m.slice(1).map(Number)) },
+    // «Ogni sera» e «ogni mattina» fissano anche un'ora. Le altre frasi
+    // devono essere riconosciute interamente dalla grammatica condivisa.
+    { kind: 'repeat', re: rx('ogni\\s+(mattina|sera)'), get: (m) => ({ repeat: 'FREQ=DAILY', part: partOf(m[1]), repeat_text: m[0] }) },
+
+    // ── Promemoria: !ora, !30m prima, !30m; con ! finale è una sveglia ──
+    { kind: 'remind', re: /(?<!\S)!(\d{1,2}):(\d{2})(!?)(?!\S)/gu, get: (m) => {
+      const h = Number(m[1]), min = Number(m[2]);
+      return h < 24 && min < 60 ? { remind: m[3] ? 'alarm' : 'notify', hour: { h, min } } : null;
     } },
-    { kind: 'repeat', re: rx(`(?:ogni|tutti\\s+i|tutte\\s+le)\\s+(${GIORNI_PL.join('|')}|${GIORNI.join('|')}|${GIORNI_AB})${PARTE}?`), get: (m) => ({ repeat: 'weekly', weekday: dayIndex(m[1]), allowToday: true, part: partOf(m[2]), partLen: m[2]?.length }) },
-    { kind: 'repeat', re: rx('(?:nei\\s+|tutti\\s+i\\s+)?giorni\\s+feriali|ogni\\s+giorno\\s+feriale|dal\\s+(?:luned[iì]|lun\\.?)\\s+al\\s+(?:venerd[iì]|ven\\.?)|(?:luned[iì]|lun)\\s*-\\s*(?:venerd[iì]|ven)'), get: () => ({ repeat: 'weekdays' }) },
-    { kind: 'repeat', re: rx('ogni\\s+giorno|tutti\\s+i\\s+giorni|giornalmente|quotidianamente|ogni\\s+mattina|ogni\\s+sera'), get: (m) => ({ repeat: 'daily', part: /mattina/i.test(m[0]) ? 'mattina' : /sera/i.test(m[0]) ? 'sera' : null }) },
-    { kind: 'repeat', re: rx('ogni\\s+settimana|tutte\\s+le\\s+settimane|settimanalmente'), get: () => ({ repeat: 'weekly' }) },
-    { kind: 'repeat', re: rx('ogni\\s+mese|tutti\\s+i\\s+mesi|mensilmente'), get: () => ({ repeat: 'monthly' }) },
-    { kind: 'repeat', re: rx('ogni\\s+anno|tutti\\s+gli\\s+anni|annualmente'), get: () => ({ repeat: 'yearly' }) },
+    { kind: 'remind', re: /(?<!\S)!(ogni [^!\n]+?)\s+(?:alle\s+)?(\d{1,2})(?::(\d{2}))?!(?!\S)/giu, get: (m) => {
+      if (Number(m[2]) > 23 || Number(m[3] || 0) > 59 || !Ricorrenza.read(m[1])) return null;
+      return { remind: 'alarm', hour: { h: Number(m[2]), min: Number(m[3] || 0) }, phrase: m[1] };
+    } },
+    { kind: 'remind', re: new RegExp(`(?<![^\\s])!(?:\\s*${OFFSET}|\\s*${NUM}\\s*(minuti|minuto|min|m|ore|ora|h))(!?)(?![^\\s])`, 'giu'), get: (m) => {
+      const delay = m[5] == null ? null : num(m[5]) * unitMinutes(m[6]);
+      const offset = delay == null ? offsetMin(m, 1) : 0;
+      return offset <= 43200 ? { remind: m[7] ? 'alarm' : 'notify', offset, delay } : null;
+    } },
 
-    // ── Promemoria ──
-    { kind: 'remind', re: rx(`(?:ricordami|ricordamelo|ricordatelo|avvisami|notificami)(?:\\s+(?:di|che))?(?:\\s+${OFFSET})?`), get: (m) => ({ remind: 'notify', offset: m[1] || m[3] || m[4] ? offsetMin(m, 1) : null }) },
-    { kind: 'remind', re: rx(`svegliami(?:\\s+${OFFSET})?`), get: (m) => ({ remind: 'alarm', offset: m[1] || m[3] || m[4] ? offsetMin(m, 1) : null }) },
-    { kind: 'remind', re: rx(`(?:(?:con|metti)\\s+(?:la\\s+|una\\s+)?)?(sveglia|allarme)\\s+${OFFSET}|(?:con|metti)\\s+(?:la\\s+|una\\s+)?(?:sveglia|allarme)`), get: (m) => ({ remind: 'alarm', offset: m[1] ? offsetMin(m, 2) : null }) },
-    { kind: 'remind', re: rx(`(?:(?:con|manda(?:mi)?)\\s+(?:la\\s+|una\\s+)?)?(notifica|promemoria|avviso)\\s+${OFFSET}|(?:con|manda(?:mi)?)\\s+(?:la\\s+|una\\s+|un\\s+)?(?:notifica|promemoria|avviso)`), get: (m) => ({ remind: 'notify', offset: m[1] ? offsetMin(m, 2) : null }) },
-    { kind: 'remind', re: new RegExp(`(?<![^\\s])(!!?)(?:\\s*${OFFSET})?(?![^\\s])`, 'giu'), get: (m) => ({ remind: m[1] === '!!' ? 'alarm' : 'notify', offset: m[2] || m[4] || m[5] ? offsetMin(m, 2) : null }) },
-    { kind: 'offset', re: rx(OFFSET), get: (m) => ({ offset: offsetMin(m, 1) }) },
-
-    // ── Luogo: «quando arrivo a casa», «quando esco dall'ufficio» ──
-    { kind: 'place', re: rx(`(?:avvisami\\s+|ricordamelo\\s+)?quando\\s+(arrivo|sono|torno|entro|esco|lascio|parto)\\s+(?:(?:a|al|alla|allo|in|nel|nella|dal|dalla|dallo|da|ad|il|la|lo)\\s+|(?:all|dall|l)${AP}\\s*)?([\\p{L}\\p{N}]+)`), get: (m) => ({ on: /^(esco|lascio|parto)$/i.test(m[1]) ? 'leave' : 'arrive', name: m[2] }) },
-
-    // ── Priorità ──
-    { kind: 'priority', re: new RegExp('(?<![^\\s])(?:!([123])|[pP]([123]))(?![^\\s])', 'gu'), get: (m) => ({ priority: Number(m[1] || m[2]) }) },
-    { kind: 'priority', re: rx('(?:con\\s+)?priorit[aà]\\s+(alta|media|bassa)|urgente'), get: (m) => ({ priority: m[1] ? { alta: 1, media: 2, bassa: 3 }[fold(m[1])] : 1 }) },
-
-    // ── Assegnato a: «@luca», «@io» (non le email: «mario@ditta.it» resta testo) ──
-    { kind: 'assign', re: /(?<![\p{L}\p{N}_.@-])@([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ who: m[1] }) },
-
-    // ── Etichette: «*urgente» (come Vikunja), più d'una ──
-    { kind: 'label', re: /(?<![\p{L}\p{N}_*])\*([\p{L}\p{N}][\p{L}\p{N}_\-]{0,39})(?![\p{L}\p{N}_\-*])/gu, get: (m) => ({ label: m[1] }) },
+    { kind: 'priority', re: /(?<!\S)p([1-4])(?!\S)/giu, get: (m) => ({ priority: Number(m[1]) % 4 }) },
+    { kind: 'assign', re: /(?<!\S)\+([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ who: m[1] }) },
+    { kind: 'label', re: /(?<![\p{L}\p{N}_%])%([\p{L}\p{N}][\p{L}\p{N}_\-]{0,39})(?![\p{L}\p{N}_\-%])/gu, get: (m) => ({ label: m[1] }) },
 
     // ── Sezione: «/Fatture» (dopo inizio testo o spazio: date, URL, «1/2» e «/etc/hosts» non contano) ──
     { kind: 'section', re: /(?<!\S)\/([\p{L}\p{N}_\-.]*[\p{L}\p{N}])(?![\p{L}\p{N}_\-.\/])/gu, get: (m) => ({ section: m[1] }) },
 
     // ── Progetto ──
     // «#In arrivo» con lo spazio è un alias di In arrivo (i nomi a più parole usano «_»: #In_arrivo, #inarrivo).
-    { kind: 'project', re: /(?<![\p{L}\p{N}])#in\s+arrivo(?![\p{L}\p{N}_\-.#])/giu, get: () => ({ project: 'In_arrivo' }) },
-    // «#madre#figlio»: sottoprogetto (anche più livelli).
-    { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}](?:#[\p{L}\p{N}_\-.]*[\p{L}\p{N}])*)/gu, get: (m) => ({ project: m[1] }) },
+    { kind: 'project', re: /(?<![\p{L}\p{N}\/?=&])#in\s+arrivo(?![\p{L}\p{N}_\-.#])/giu, get: () => ({ project: 'In_arrivo' }) },
+    { kind: 'project', re: /(?<![\p{L}\p{N}#\/?=&])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}])(?![\p{L}\p{N}_\-#])/gu, get: (m) => ({ project: m[1] }) },
 
     // ── Date ──
     { kind: 'date', re: rx(`${CONN}(oggi|dopodomani|dopo\\s+domani|domani)(?:${PARTE}|\\s+(\\d{1,2})(?:[:.](\\d{2}))?(?![\\d/.:\\-]|\\s*${UNITA}(?![${W}])))?`), get: (m) => {
@@ -130,28 +156,34 @@
       const hour = m[3] !== undefined && Number(m[3]) < 24 && (!m[4] || Number(m[4]) < 60) ? { h: Number(m[3]), min: Number(m[4] || 0) } : null;
       return { days, part, partLen: m[2]?.length, hour };
     } },
-    { kind: 'date', re: rx(`${CONN}(?:(prossim[oa]|quest[oa])\\s+)?${GIORNO}(?:\\s+(\\d{1,2})(?![:.]\\d)(?:°|º)?(?:\\s+${MESE}(?:\\s+(\\d{4}))?)?)?(?:\\s+(prossim[oa]))?${PARTE}?`), get: (m) => {
-      // cut: dove inizia il numero
-      if (m[3]) return { day: Number(m[3]), month: m[4] ? monthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: partOf(m[7]), partLen: m[7]?.length, wd: dayIndex(m[2]), cut: m.index + m[0].search(/\d/) };
-      // abbr: «gio» da solo, che cede a qualsiasi altra data («chiama Gio domani»)
-      return { weekday: dayIndex(m[2]), allowToday: /^quest/i.test(m[1] || ''), nextWeek: /^pross/i.test(m[1] || m[6] || ''), part: partOf(m[7]), partLen: m[7]?.length, abbr: !m[1] && !m[6] && !m[7] && m[2].length <= 4 };
-    } },
+    { kind: 'date', re: rx(`${CONN}(?:(prossim[oa]|quest[oa])\\s+)?${GIORNO}(?:\\s+(prossim[oa]))?${PARTE}?`), get: (m) => ({
+      weekday: dayIndex(m[2]), nextWeek: /^pross/i.test(m[1] || m[3] || ''),
+      part: partOf(m[4]), partLen: m[4]?.length, abbr: !m[1] && !m[3] && !m[4] && m[2].length <= 5,
+    }) },
+    { kind: 'date', re: rx(`${CONN}(${GIORNI.join('|')})\\s+(\\d{1,2})(?![:.]\\d)(?:°|º)?(?:\\s+${MESE}(?:\\s+(\\d{4}))?)?${PARTE}?`), get: (m) => ({
+      day: Number(m[2]), month: m[3] ? monthIndex(m[3]) : null, year: m[4] ? Number(m[4]) : null,
+      part: partOf(m[5]), partLen: m[5]?.length, wd: dayIndex(m[1]), cut: m.index + m[0].search(/\d/),
+    }) },
     { kind: 'date', re: rx(`${CONN}(\\d{1,2})(?:°|º)?\\s+(?:di\\s+)?${MESE}(?:\\s+(\\d{4}))?${PARTE}?`), get: (m) => ({ day: Number(m[1]), month: monthIndex(m[2]), year: m[3] ? Number(m[3]) : null, part: partOf(m[4]), partLen: m[4]?.length }) },
     // «il primo dicembre», «il terzo del mese»: solo col mese per esteso, «terzo set» resta testo.
     { kind: 'date', re: rx(`(?<!ogni\\s+)${CONN}(${ORDINALI.join('|')})\\s+(?:di\\s+)?(?:(${MESI.join('|')})(?:\\s+(\\d{4}))?|del\\s+(?:mese(\\s+prossimo)?|(prossimo)\\s+mese))${PARTE}?`), get: (m) => ({ day: ORDINALI.indexOf(fold(m[1])) + 1, month: m[2] ? monthIndex(m[2]) : null, year: m[3] ? Number(m[3]) : null, nextMonth: !!(m[4] || m[5]), part: partOf(m[6]), partLen: m[6]?.length }) },
     { kind: 'date', re: rx(`${CONN}(?<![.\\-])(\\d{4})-(\\d{1,2})-(\\d{1,2})(?![-\\d])`), get: (m) => ({ day: Number(m[3]), month: Number(m[2]) - 1, year: Number(m[1]) }) },
     { kind: 'date', re: rx(`${CONN}(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?|${CONN}(\\d{1,2})\\.(\\d{1,2})\\.(\\d{2,4})`), get: (m) => {
       const y = m[3] || m[6];
+      if (!y && !isDayMonth(m)) return null;
       return { day: Number(m[1] || m[4]), month: Number(m[2] || m[5]) - 1, year: y ? (y.length === 2 ? 2000 + Number(y) : Number(y)) : null };
     } },
     { kind: 'date', re: rx(`(?:entro\\s+|per\\s+)?(?:il|l${AP})\\s*(\\d{1,2})(?:°|º)?(?!\\s*(?:[:.]\\d|${UNITA}(?![${W}])))`), get: (m) => ({ day: Number(m[1]), month: null, year: null }) },
     { kind: 'date', re: rx(`(?:tra|fra|entro)\\s+${QUANTO}`), get: (m) => ({ rel: quanto(m, 1) }) },
+    { kind: 'date', re: rx(`met[aà]\\s+(?:di\\s+)?${MESE}`), get: (m) => ({ day: 15, month: monthIndex(m[1]), year: null }) },
+    { kind: 'date', re: rx(`un giorno|${NUM}\\s+mesi`), get: (m) => ({ rel: { n: m[1] ? num(m[1]) : 2, unit: 'mese' } }) },
+    { kind: 'date', re: rx('pi[uù] tardi in settimana'), get: () => ({ saturday: true }) },
     { kind: 'date', re: rx('(?:(?:la|il|l)\\s*[\'’]?\\s*)?(?:(settimana|mese|anno)\\s+prossim[oa]|prossim[oa]\\s+(settimana|mese|anno))'), get: (m) => ({ next: fold(m[1] || m[2]) }) },
-    { kind: 'date', re: rx(`(?:(?:nel|questo|per\\s+il|entro\\s+il|il)\\s+)?(?:weekend|week-end|fine\\s+settimana)`), get: () => ({ weekend: true }) },
+    { kind: 'date', re: rx(`(?:(nel|questo|prossimo|per\\s+il|entro\\s+il|il)\\s+)?(?:weekend|week-end|fine\\s+settimana)`), get: (m) => ({ weekend: true, nextWeekend: /^pross/i.test(m[1] || '') }) },
     { kind: 'date', re: rx('(?:(?:a|per|entro)\\s+)?fine\\s+mese'), get: () => ({ endOfMonth: true }) },
-    { kind: 'date', re: rx(`(?:(?:a|per|entro|il\\s+giorno\\s+di)\\s+)?(?:la\\s+)?(vigilia\\s+di\\s+natale|natale|santo\\s+stefano|capodanno|epifania|befana|ferragosto|san\\s+valentino)`), get: (m) => {
+    { kind: 'date', re: rx(`(?:(?:a|per|entro|il\\s+giorno\\s+di)\\s+)?(?:la\\s+)?(capodanno|ferragosto|san\\s+valentino)`), get: (m) => {
       const f = fold(m[1]).replace(/\s+/g, ' ');
-      const [day, month] = { 'vigilia di natale': [24, 11], natale: [25, 11], 'santo stefano': [26, 11], capodanno: [1, 0], epifania: [6, 0], befana: [6, 0], ferragosto: [15, 7], 'san valentino': [14, 1] }[f];
+      const [day, month] = { capodanno: [1, 0], ferragosto: [15, 7], 'san valentino': [14, 1] }[f];
       return { day, month, year: null };
     } },
 
@@ -163,33 +195,32 @@
       const MIN = (n) => `(?:\\s*[:.]\\s*(${n ? `?<${n}>` : '?:'}\\d{2})|\\s+e\\s+(${n ? `?<${n}e>` : '?:'}mezza|mezzo|un\\s+quarto|tre\\s+quarti|\\d{1,2}))?`;
       // L'intervallo solo dopo «dalle».
       const DAL = `(?<=(?<![${W}])dal(?:le|l${AP})\\s*${ORA}${MIN()})`;
-      return rx(`(?<intro>alle|all${AP}|ore|h|dalle|dall${AP})\\s*(?<h>${ORA})(?!\\s*${UNITA}(?![${W}]))${MIN('m')}(?:${DAL}(?:\\s+alle\\s+|\\s*-\\s*)(?<h2>${ORA})${MIN()})?`);
+      return rx(`(?<intro>alle|all${AP}|ore|h|dalle|dall${AP})\\s*(?<h>${ORA})(?!\\s*${UNITA}(?![${W}]))${MIN('m')}(?:${DAL}(?:\\s+alle\\s+|\\s*-\\s*)(?<h2>${ORA})${MIN('n')})?`);
     })(), get: (m) => {
       const g = m.groups;
       // Ore in lettere solo dopo «alle» e «dalle»: «2 ore tre volte» resta testo.
       if (!/^\d+$/.test(g.h) && /^(ore|h)$/i.test(g.intro)) return null;
-      if (g.h2 && num(g.h2) > 23) return null; // «dalle 10 alle 25»: resta testo
-      let min = 0;
-      if (g.m) min = Number(g.m);
-      else if (g.me) { const f = fold(g.me); min = /^mezz/.test(f) ? 30 : f === 'un quarto' ? 15 : f === 'tre quarti' ? 45 : Number(f); }
-      return { h: num(g.h), min };
+      const h = num(g.h), min = timeMinute(g.m, g.me);
+      return g.h2 ? interval(h, min, num(g.h2), timeMinute(g.n, g.ne)) : { h, min };
     } },
     // «nel pomeriggio», «in serata» (niente «di»: «turno di notte» resta testo): senza giorno vale oggi, o domani se già passata.
     { kind: 'part', re: rx(`(?:nel|nella|in|al)\\s+(${PARTI})`), get: (m) => ({ part: partOf(m[1]) }) },
-    { kind: 'time', re: rx('(\\d{1,2}):(\\d{2})'), get: (m) => ({ h: Number(m[1]), min: Number(m[2]) }) },
+    { kind: 'part', re: rx('di (mattina|pomeriggio|sera)'), get: (m) => ({ part: partOf(m[1]) }) },
+    { kind: 'time', re: rx('(?<!!)(\\d{1,2}):(\\d{2})(?!!)'), get: (m) => ({ h: Number(m[1]), min: Number(m[2]) }) },
     { kind: 'time', re: rx('(?:(?:a|verso|per)\\s+)?(mezzogiorno|mezzanotte)'), get: (m) => (fold(m[1]) === 'mezzogiorno' ? { h: 12, min: 0 } : { h: 23, min: 59 }) },
   ];
 
   // Parti tra virgolette: non si toccano.
   function quoted(text) {
     const out = [];
-    const re = /"[^"]*"|«[^»]*»|“[^”]*”/g;
+    // Un indirizzo resta intero: #ancora, date e % al suo interno non contano.
+    const re = /(?<!\S)[a-z][a-z\d+.\-]*:\/\/\S+|"[^"]*"|«[^»]*»|“[^”]*”|(?<!\S)(?:[@*][\p{L}\p{N}_\-.]+|#[\p{L}\p{N}_\-.]+#[\p{L}\p{N}_\-.#]+)/gu;
     let m;
     while ((m = re.exec(text))) out.push([m.index, m.index + m[0].length]);
     return out;
   }
 
-  // Persona da «@nome»: nome utente, nome completo senza spazi o solo il nome.
+  // Persona da «+nome»: nome utente, nome completo senza spazi o solo il nome.
   function findPerson(key, people, me) {
     const k = fold(key).replace(/\s+/g, '');
     if ((k === 'io' || k === 'me') && me) return people.find((p) => p.id === me) || null;
@@ -202,21 +233,6 @@
       if (h.length > 1) return null; // ambiguo: resta nel titolo
     }
     return null;
-  }
-  // Percorso «madre#figlio»: il primo nome fra tutti i progetti (prima quelli
-  // senza madre), gli altri fra i figli del precedente. found: il progetto
-  // intero, o la parte che esiste (parent) e i nomi che mancano (missing).
-  function resolvePath(path, projects) {
-    const names = String(path).split('#').filter(Boolean);
-    if (names.length === 1) { const p = findProject(names[0], projects); return p ? { found: p, missing: [] } : { found: null, parent: null, missing: names }; }
-    let cur = findProject(names[0], projects.filter((p) => !p.parent_id)) || findProject(names[0], projects);
-    if (!cur) return { found: null, parent: null, missing: names };
-    for (let i = 1; i < names.length; i++) {
-      const next = findProject(names[i], projects.filter((p) => p.parent_id === cur.id));
-      if (!next) return { found: null, parent: cur, missing: names.slice(i) };
-      cur = next;
-    }
-    return { found: cur, missing: [] };
   }
   // Solo lettere e cifre: «Casa (prova)» e «Casa_prova», «L'orto» e «Lorto» coincidono (è ciò che scrive il menu #).
   // Vale solo se ne combacia uno: con «Casa (prova)» e «Casa-prova» non si sceglie a caso.
@@ -234,6 +250,34 @@
   const OFFSET_LABEL = (min) => (min === 0 ? "all'ora" : min % 1440 === 0 ? `${min / 1440 === 1 ? '1 giorno' : min / 1440 + ' giorni'} prima` : min % 60 === 0 ? `${min / 60 === 1 ? '1 ora' : min / 60 + ' ore'} prima` : `${min} min prima`);
   const GG = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
   const MM = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+
+  const REPEAT_START = rx(`ogni!?|(?:nei\\s+)?giorni\\s+feriali|tutt[ie]\\s+(?:i|le|gli)|giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente|(?:il|la)\\s+${GIORNO}|(?:dal|da)\\s+${GIORNO}\\s+al?\\s+${GIORNO}|(?:lun\\.?|luned[iì])\\s*-\\s*(?:ven\\.?|venerd[iì])`);
+  const REPEAT_PART = new RegExp('^' + PARTE, 'iu');
+  const REPEAT_MORE = new RegExp(`^\\s*(?:per\\s+${QUANTO}|fino\\s|(?:a partire )?(?:dal|dalla|da)\\s|,\\s*\\d|e\\s+${GIORNO})`, 'iu');
+
+  function repeatTokens(text, inShield, today) {
+    const tokens = [], literals = [];
+    for (const match of text.matchAll(REPEAT_START)) {
+      const start = match.index;
+      if (inShield(start, start + match[0].length) || /^!/.test(text[start - 1] || '') || tokens.some((t) => start < t.end) || literals.some(([a, b]) => start >= a && start < b)) continue;
+      const source = text.slice(start, start + 200).split(/\s+(?=[#%+/!{])|\n/)[0];
+      const ends = [...source.matchAll(/[^\s,;]+/g)].map((word) => word.index + word[0].length).reverse();
+      const read = ends.map((end) => source.slice(0, end).replace(/[,;]+$/, '')).find((phrase) => Ricorrenza.read(phrase, today));
+      if (!read || (REPEAT_MORE.test(source.slice(read.length)) &&
+          !new RegExp('^\\s*' + DURATION + '(?![\\p{L}\\p{N}])', 'iu').test(source.slice(read.length)))) {
+        // Anche una frase fuori grammatica resta insieme nel titolo. Non
+        // interpretarvi date singole o una serie più corta (C3).
+        if (/^ogni(?:!|\s)/i.test(source) && !/^ogni\s+(mattina|sera)\b/i.test(source)) literals.push([start, start + source.length]);
+        continue;
+      }
+      const part = REPEAT_PART.exec(source.slice(read.length));
+      const end = start + read.length + (part?.[1].length || 0);
+      if (!inShield(start, end)) tokens.push({ kind: 'repeat', start, end, order: -1, v: {
+        phrase: read, part: partOf(part?.[1]), partLen: part?.[1].length,
+      } });
+    }
+    return { tokens, literals };
+  }
 
   /**
    * text: quello che ha scritto la persona.
@@ -253,6 +297,25 @@
     const ignore = new Map();
     for (const s of opts.ignore || []) { const k = fold(s.trim()); ignore.set(k, (ignore.get(k) || 0) + 1); }
     const shield = quoted(text);
+    const deadlines = [];
+    if (!opts.deadlineOnly) {
+      let depth = 0, start = 0;
+      for (let i = 0; i < text.length; i++) {
+        if (shield.some(([a, b]) => i >= a && i < b)) continue;
+        if (text[i] === '{') { if (depth++ === 0) start = i; }
+        if (text[i] !== '}' || !depth || --depth) continue;
+        const end = i + 1;
+        shield.push([start, end]);
+        const inner = text.slice(start + 1, i).trim();
+        if (/[{}]/.test(inner)) continue;
+        const parsed = parse(inner, { now, deadlineOnly: true });
+        if (parsed.due_date && !parsed.due_time && !parsed.title &&
+            parsed.tokens.length === 1 && parsed.tokens[0].kind === 'date') {
+          deadlines.push({ kind: 'deadline', start, end, v: { date: parsed.due_date }, order: -1 });
+        }
+      }
+      if (depth) shield.push([start, text.length]);
+    }
     const inShield = (a, b) => shield.some(([s, e]) => a < e && b > s);
 
     const today = at(now, 0);
@@ -271,7 +334,7 @@
     {
       const firstP = RULES.map((r, order) => ({ r, order })).filter(({ r }) => r.kind === 'project').flatMap(({ r }) => { r.re.lastIndex = 0; return [...text.matchAll(r.re)].map((m) => ({ start: m.index, v: r.get(m) })); })
         .filter((x) => !inShield(x.start, x.start + 1)).sort((a, b) => a.start - b.start)[0];
-      if (firstP) { sectionProject = resolvePath(firstP.v.project, projects).found?.id || null; newProject = !sectionProject && !!opts.newProjects; }
+      if (firstP) { sectionProject = findProject(firstP.v.project, projects)?.id || null; newProject = !sectionProject && !!opts.newProjects; }
     }
 
     const nextWeekday = (wd, allowToday) => {
@@ -290,12 +353,13 @@
       }
       let y = year ?? now.getFullYear();
       let d = new Date(y, month, day);
-      if (year === null && d < today) d = new Date(y + 1, month, day);
+      if (year === null && d < today && !opts.calendarYear) d = new Date(y + 1, month, day);
       return d.getMonth() === month ? d : null;
     };
 
     // Tutte le corrispondenze; poi vince la più lunga che parte prima.
-    let found = [];
+    const { tokens: repeats, literals } = repeatTokens(text, inShield, ymd(today));
+    let found = [...repeats, ...deadlines];
     RULES.forEach((r, order) => {
       r.re.lastIndex = 0;
       let m;
@@ -305,12 +369,14 @@
         const lead = m[0].length - m[0].trimStart().length;
         const start = m.index + lead;
         const end = m.index + m[0].trimEnd().length;
-        if (inShield(start, end)) continue;
+        if (inShield(start, end) || literals.some(([a, b]) => start < b && end > a)) continue;
         const v = r.get(m);
         if (v) found.push({ kind: r.kind, start, end, v, order });
       }
     });
-    // Giorno della settimana che non combacia con la data: resta nel titolo.
+    // Un giorno completo che non combacia con la data resta nel titolo.
+    const datedWeekdays = new Set(found.filter((f) => f.v.wd !== undefined).map((f) => f.start));
+    found = found.filter((f) => f.v.weekday === undefined || !datedWeekdays.has(f.start));
     for (const f of found) {
       if (f.v.wd === undefined) continue;
       const d = fromDayMonth(f.v.day, f.v.month, f.v.year);
@@ -331,22 +397,23 @@
       // Un'«ogni lunedì» conta come ripetizione e data: niente seconda data.
       const k = f.kind;
       if (k === 'assign') {
-        const who = findPerson(f.v.who, people, opts.me);
+        const who = findPerson(f.v.who, opts.peopleForProject ? opts.peopleForProject(sectionProject) : people, opts.me);
         if (!who || assigned.some((a) => a.p.id === who.id)) continue;
         assigned.push({ f, p: who });
         taken.push(f);
         continue;
       }
       if (k === 'label') {
-        // Prima il nome dell'etichetta esistente, poi i doppioni su quel nome (*ab *a-b è una sola).
+        // Prima il nome dell'etichetta esistente, poi i doppioni su quel nome (%ab %a-b è una sola).
         const name = (opts.labels || []).find((x) => fold(x) === fold(f.v.label)) || unicoPerLettere(f.v.label, opts.labels || [], (x) => x) || f.v.label;
         if (labels.some((l) => fold(l.name) === fold(name))) continue;
         labels.push({ f, name });
         taken.push(f);
         continue;
       }
+      if (f.v.invalid || (k === 'duration' && !f.v.duration)) { taken.push(f); continue; }
       if (first[k]) continue;
-      if (k === 'project' && !resolvePath(f.v.project, projects).found && !opts.newProjects) continue;
+      if (k === 'project' && !findProject(f.v.project, projects) && !opts.newProjects) continue;
       if (k === 'section') {
         const r = sectionOf(f.v.section, sectionProject);
         if (!r.found && !r.create) continue;
@@ -356,13 +423,14 @@
       taken.push(f);
     }
 
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_parent_id: null, project_missing: [], repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, section_id: null, section_name: null, section_missing: null, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_missing: [], repeat: 'none', repeat_from: null, repeat_step: null, repeat_text: null,
+      priority: 0, place: null, remind: 'none', remind_offset: 0, section_id: null, section_name: null, section_missing: null, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
     let date = null; let time = null; let part = null;
     const D = first.date?.v;
     if (D) {
       if (D.days !== undefined) date = at(now, D.days);
       else if (D.nextWeek) date = at(nextMonday(), (D.weekday + 6) % 7); // «venerdì prossimo»: quello della settimana dopo
-      else if (D.weekday !== undefined) date = nextWeekday(D.weekday, D.allowToday);
+      else if (D.weekday !== undefined) date = nextWeekday(D.weekday, true);
       else if (D.nextMonth) date = fromDayMonth(D.day, (now.getMonth() + 1) % 12, now.getFullYear() + (now.getMonth() === 11 ? 1 : 0));
       else if (D.day !== undefined) date = fromDayMonth(D.day, D.month, D.year);
       else if (D.rel) {
@@ -376,6 +444,8 @@
       } else if (D.next === 'settimana') date = nextMonday();
       else if (D.next === 'mese') date = addMonths(1);
       else if (D.next === 'anno') date = new Date(now.getFullYear() + 1, 0, 1);
+      else if (D.nextWeekend) date = at(nextMonday(), 5);
+      else if (D.saturday) date = nextWeekday(6, true);
       else if (D.weekend) date = now.getDay() === 6 || now.getDay() === 0 ? today : nextWeekday(6, true);
       else if (D.endOfMonth) date = new Date(now.getFullYear(), now.getMonth() + 1, 0);
       part = D.part || null;
@@ -383,13 +453,10 @@
     }
 
     const R = first.repeat?.v;
-    if (R) {
-      out.repeat = R.repeat;
-      if (!date && R.weekday !== undefined) date = nextWeekday(R.weekday, true);
-      if (R.part && !part) part = R.part;
-    }
+    if (R?.part && !part) part = R.part;
 
-    let T = first.time?.v || first.date?.v.hour;
+    const Q = first.remind?.v;
+    let T = first.time?.v || first.date?.v.hour || Q?.hour;
     // «alle 25»: resta testo
     if (T && (T.h > 23 || T.min > 59)) { delete first.time; T = null; }
     // Orologio a 24 ore: con un'ora scritta la parte del giorno non conta e resta nel titolo.
@@ -402,38 +469,43 @@
     } else if (first.part && !part) part = first.part.v.part;
     if (!time && part) time = PARTE_ORA[fold(part)];
 
+    if (Q?.delay != null && !date && !time) {
+      const target = new Date(now.getTime() + Q.delay * 60000);
+      date = at(target, 0);
+      time = [target.getHours(), target.getMinutes()];
+    }
     // Un'ora senza giorno: oggi se non è passata, altrimenti domani.
     if (time && !date) {
       const cand = at(now, 0); cand.setHours(time[0], time[1], 0, 0);
       date = cand.getTime() > now.getTime() ? at(now, 0) : at(now, 1);
     }
-    if (!date && out.repeat !== 'none') date = today;
-
-    if (first.priority) out.priority = first.priority.v.priority;
-    if (first.place) {
-      const want = fold(first.place.v.name);
-      const known = (opts.places || []).find((p) => fold(p.name) === want) || (opts.places || []).find((p) => want.length >= 3 && fold(p.name).startsWith(want));
-      out.place = known ? { name: known.name, lat: known.lat, lng: known.lng, radius: known.radius || 200, on: first.place.v.on }
-        : { name: first.place.v.name.charAt(0).toUpperCase() + first.place.v.name.slice(1), on: first.place.v.on };
+    const phrase = R?.phrase || Q?.phrase;
+    if (phrase) {
+      const reference = ymd(date || today);
+      const recurrence = Ricorrenza.read(phrase, reference, reference);
+      if (recurrence) {
+        Object.assign(out, M.settleRepeat(recurrence));
+        if (!D) date = M.parseYmd(recurrence.date);
+      } else if (R) delete first.repeat;
+    } else if (R) {
+      Object.assign(out, M.settleRepeat(R));
+      if (!date) date = today;
     }
 
-    const Q = first.remind?.v;
-    const O = first.offset?.v;
-    if (Q || O) {
-      out.remind = Q ? Q.remind : 'notify';
-      out.remind_offset = Q?.offset ?? O?.offset ?? 0;
+    if (first.priority) out.priority = first.priority.v.priority;
+    if (Q) {
+      out.remind = Q.remind;
+      out.remind_offset = Q.offset || 0;
       if (!date) date = today;
     }
 
     if (first.project) {
-      const r = resolvePath(first.project.v.project, projects);
-      const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
-      if (r.found) { out.project_id = r.found.id; out.project_name = r.found.name; }
+      const name = first.project.v.project;
+      const project = findProject(name, projects);
+      if (project) { out.project_id = project.id; out.project_name = project.name; }
       else {
-        out.project_missing = r.missing.map((x) => cap(x.replace(/[_]+/g, ' ')));
-        out.project_parent_id = r.parent ? r.parent.id : null;
-        out.project_parent_name = r.parent ? r.parent.name : null;
-        out.project_name = r.missing[r.missing.length - 1].replace(/[_]+/g, ' ');
+        out.project_name = name.replace(/[_]+/g, ' ');
+        out.project_missing = [out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)];
       }
     }
 
@@ -443,6 +515,10 @@
       else { out.section_missing = (opts.createSections || []).find((n) => soloLettere(n) === soloLettere(f.v.section)); out.section_name = out.section_missing; }
     }
 
+    if (T?.duration) delete first.duration;
+    out.duration = T?.duration || first.duration?.v.duration || null;
+    out.duration_unit = out.duration ? 'minute' : null;
+    out.deadline = first.deadline?.v.date || null;
     if (date) out.due_date = ymd(date);
     if (time) out.due_time = hm(time[0], time[1]);
 
@@ -452,26 +528,24 @@
       return diff === 0 ? 'Oggi' : diff === 1 ? 'Domani' : `${GG[d.getDay()]} ${d.getDate()} ${MM[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : ''}`;
     };
     const label = {
+      duration: () => M.durationLabel(out),
+      deadline: () => 'Scadenza ' + relDay(M.parseYmd(out.deadline)),
       date: () => relDay(date) + ((first.date.v.rel || (first.date.v.hour && !first.time)) && out.due_time ? ' ' + out.due_time : ''),
-      time: () => (first.date ? '' : relDay(date) + ' ') + out.due_time,
-      repeat: () => ({ daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' })[out.repeat] ||
-        out.repeat.replace(/^every:(\d+):(\w+)$/, (x, n, u) => `Ogni ${n} ${{ day: 'giorni', week: 'settimane', month: 'mesi', year: 'anni' }[u]}`),
-      priority: () => 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority],
-      place: () => (out.place.on === 'leave' ? 'Uscendo da ' : 'Arrivando a ') + out.place.name + (out.place.lat == null ? ' (da impostare)' : ''),
+      time: () => (first.date ? '' : relDay(date) + ' ') + M.taskTimeLabel(out),
+      repeat: () => M.repeatLabel(out.repeat, { ...out, repeat_text: null }),
+      priority: () => out.priority ? 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority] : 'Nessuna priorità',
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
       part: () => label.time(),
-      offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
       section: () => (out.section_id ? 'Sezione ' : 'Nuova sezione «') + out.section_name + (out.section_id ? '' : '»'),
       project: () => {
         if (out.project_id) { const chain = []; let p = projects.find((x) => x.id === out.project_id); while (p && chain.length < 6) { chain.unshift(p.name); p = projects.find((x) => x.id === p.parent_id); } return chain.join(' › '); }
-        const where = out.project_parent_name ? ` in «${out.project_parent_name}»` : '';
-        return out.project_missing.length > 1 ? `Nuovi progetti «${out.project_missing.join(' › ')}»${where}` : `Nuovo progetto «${out.project_missing[0]}»${where}`;
+        return `Nuovo progetto «${out.project_missing[0]}»`;
       },
     };
     // Già passata: la chip si colora come i task scaduti.
     const due = date && new Date(date.getFullYear(), date.getMonth(), date.getDate(), ...(time || [23, 59]));
     const past = due && due < now;
-    for (const k of ['date', 'time', 'part', 'repeat', 'priority', 'place', 'remind', 'offset', 'project', 'section']) {
+    for (const k of ['date', 'time', 'part', 'repeat', 'priority', 'remind', 'project', 'section', 'duration', 'deadline']) {
       const f = first[k];
       if (!f) continue;
       const tok = { kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() };
@@ -487,15 +561,17 @@
     let i = 0;
     for (const k of out.tokens) { t += text.slice(i, k.start) + ' '; i = k.end; }
     t += text.slice(i);
+    const braceLiterals = [];
+    t = t.replace(/\{[^]*?(?:\}|$)/g, (value) => '\u0001' + (braceLiterals.push(value) - 1) + '\u0002');
     t = t.replace(/\s+/g, ' ').trim();
     if (out.tokens.length) {
-      t = t.replace(/\s+([,.;:!?])/g, '$1').replace(/([,;:])(?=[,;:])/g, '');
+      t = t.replace(/\s+([,.;:?])/g, '$1').replace(/([,;:])(?=[,;:])/g, '');
       t = t.replace(TITLE_HEAD, '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
       if (t) t = t.charAt(0).toUpperCase() + t.slice(1);
     }
     // Solo istruzioni: sveglie e promemoria hanno un titolo, il resto resta vuoto (non si crea).
     if (!t) t = out.remind === 'alarm' ? 'Sveglia' : out.remind === 'notify' ? 'Promemoria' : '';
-    out.title = t;
+    out.title = t.replace(/\u0001(\d+)\u0002/g, (_, n) => braceLiterals[Number(n)]);
     return out;
   }
 
