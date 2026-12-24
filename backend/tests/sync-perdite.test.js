@@ -1,0 +1,180 @@
+// Nessuna modifica si perde o viene coperta in silenzio durante il sync: store
+// vero e server vero, con la rete che cade quando lo decide la prova (#209, #210).
+const { test, before, after } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raptor-perdite-'));
+process.env.DB_PATH = path.join(dir, 'raptor.db');
+process.env.SESSION_SECRET = 'x'.repeat(32);
+process.env.CERT_PATH = path.join(dir, 'none.crt');
+process.env.API_RATE_PER_MIN = '100000';
+const { app } = require('../server');
+const db = require('../db');
+const M = require('../public/js/model.js');
+const Plan = require('../public/js/plan.js');
+const Activity = require('../public/js/activity.js');
+
+let server, base;
+before(async () => { await new Promise((r) => { server = app.listen(0, r); }); base = `http://127.0.0.1:${server.address().port}`; });
+after(() => { server.close(); server.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+const src = fs.readFileSync(path.join(__dirname, '../public/js/store.js'), 'utf8');
+let users = 0;
+const newcomer = () => { const name = `persona${++users}`; db.createUser({ username: name, password: 'password-lunga' }); return db.getUserByUsername(name).id; };
+const pause = () => new Promise((r) => setTimeout(r, 3)); // modifiche in millisecondi diversi
+const row = (k, id) => db.raw.prepare(`SELECT * FROM ${k} WHERE id = ?`).get(id);
+const offline = () => { throw new TypeError('Rete assente'); };
+// Un'app collegata. net.lost: il server riceve, la risposta no. net.down: non parte.
+function device(uid, mem = new Map()) {
+  if (uid) mem.set('raptor.server', JSON.stringify({ url: base, token: db.createDevice(uid, 'prova') }));
+  const net = { lost: 0, down: false, sent: [], timers: [] };
+  const localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorNative: {}, dispatchEvent() {}, addEventListener() {} };
+  vm.runInNewContext(src, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, location: {}, console, queueMicrotask, Event, URLSearchParams,
+    setTimeout: (fn, ms) => { net.timers.push(ms); return 0; }, clearTimeout() {}, setInterval() {}, AbortController, crypto,
+    fetch: async (url, o) => {
+      if (net.down) offline();
+      if (url.endsWith('/api/sync') && o.body) net.sent.push(JSON.parse(o.body));
+      const res = await fetch(url, { ...o, signal: undefined });
+      if (net.lost) { net.lost--; await res.text(); offline(); }
+      return res;
+    } });
+  if (!uid) window.RaptorStore.start();
+  return Object.assign(window.RaptorStore, { mem, net });
+}
+// Due dispositivi della stessa persona con lo stesso task.
+async function pair(fields = {}) {
+  const uid = newcomer(), A = device(uid), B = device(uid);
+  const { id } = B.saveTask({ title: 'Titolo', notes: 'v5', ...fields });
+  await B.syncAll(); await A.syncAll(); await pause();
+  return { uid, A, B, id };
+}
+
+test('risposta persa: la seconda modifica allo stesso campo non cede alla prima (#210)', async () => {
+  const { A, B, id } = await pair();
+  B.saveTask({ id, notes: 'v6' });
+  B.net.lost = 1; await B.sync();
+  assert.equal(row('tasks', id).notes, 'v6', 'preparazione: il server l\'ha salvata');
+  await pause(); B.saveTask({ id, notes: 'v9' });
+  await pause(); await A.syncAll(); A.saveTask({ id, title: 'Di A' }); await A.syncAll();
+  await B.syncAll();
+  assert.deepEqual([row('tasks', id).notes, row('tasks', id).title, B.conflicts().length], ['v9', 'Di A', 0]);
+  await A.syncAll();
+  assert.deepEqual([A.task(id).notes, B.task(id).title], ['v9', 'Di A']);
+  assert.deepEqual(B.snapshot().tries.tasks, {});
+});
+
+test('risposta persa: vale anche per più invii, per chi torna al valore di prima e per la ricorrenza', async () => {
+  for (const [first, last] of [[{ notes: 'v6' }, { notes: 'v5' }], [{ repeat: 'daily', due_date: '2027-01-10' }, { repeat: 'weekly', due_date: '2027-01-11' }], [{ labels: ['a'] }, { labels: ['a', 'b'] }], [{ deleted: 1 }, { deleted: 0 }]]) {
+    const { A, B, id } = await pair();
+    B.saveTask({ id, ...first });
+    B.net.lost = 1; await B.sync(); await pause();
+    // Altri invii che non arrivano, con altri valori.
+    B.net.down = true;
+    for (let i = 0; i < 8; i++) { B.saveTask({ id, priority: i % 4, notes: 'bozza ' + i }); await B.sync(); await pause(); }
+    B.saveTask({ id, notes: 'v5', ...last });
+    assert.ok(B.snapshot().tries.tasks[id].length <= 5);
+    db.patchTask(row('tasks', id).user_id, id, { priority: 0 });
+    B.net.down = false; await pause();
+    if (!first.deleted) { await A.syncAll(); A.saveTask({ id, title: 'Di A' }); await A.syncAll(); }
+    await B.syncAll();
+    const now = db.getTask(row('tasks', id).user_id, id);
+    for (const k in last) assert.deepEqual(now[k] ?? 0, last[k], k);
+    if (!first.deleted) assert.equal(now.title, 'Di A');
+  }
+});
+
+test('risposta persa per un task nuovo: la modifica di un altro dispositivo non si copre', async () => {
+  const uid = newcomer(), A = device(uid), B = device(uid);
+  const { id } = B.saveTask({ title: 'Nuovo' });
+  B.net.lost = 1; await B.sync();
+  await A.syncAll(); await pause(); A.saveTask({ id, title: 'Corretto da A' }); await A.syncAll();
+  await pause(); B.saveTask({ id, notes: 'Di B' });
+  await B.syncAll();
+  assert.deepEqual([row('tasks', id).title, row('tasks', id).notes], ['Corretto da A', 'Di B']);
+});
+
+test('risposta persa e app chiusa subito: riaprendola la modifica dopo parte da lì', async () => {
+  const { uid, A, B, id } = await pair();
+  B.saveTask({ id, notes: 'v6' });
+  B.net.lost = 1; const run = B.sync();
+  const mem = new Map(B.mem); // la memoria com'è mentre la risposta non è ancora arrivata
+  await run;
+  const C = device(uid, mem);
+  C.saveTask({ id, notes: 'v9' }); await pause();
+  await A.syncAll(); A.saveTask({ id, title: 'Di A' }); await A.syncAll();
+  await C.syncAll();
+  assert.deepEqual([row('tasks', id).notes, row('tasks', id).title], ['v9', 'Di A']);
+});
+
+test('due modifiche davvero diverse allo stesso campo restano un conflitto', async () => {
+  const { A, B, id } = await pair();
+  B.saveTask({ id, notes: 'v6' });
+  B.net.lost = 1; await B.sync(); await pause();
+  await A.syncAll(); A.saveTask({ id, notes: 'Di A' }); await A.syncAll(); await pause();
+  B.saveTask({ id, notes: 'v9' }); await B.syncAll();
+  assert.equal(row('tasks', id).notes, 'v9');
+  assert.deepEqual(B.conflicts().map((c) => [c.field, c.mine, c.theirs, c.kept]), [['notes', 'v9', 'Di A', 'mine']]);
+});
+
+test('risposta persa per una riga nuova: resta anche un campo che alla creazione non c\'era', async () => {
+  const uid = newcomer(), B = device(uid); await B.syncAll();
+  const persa = async () => { B.net.lost = 1; await B.sync(); assert.equal(B.net.lost, 0); await pause(); };
+  const fields = { priority: 2, labels: ['casa'], place: { name: 'Casa', lat: 1, lng: 2, radius: 200, on: 'leave' }, deadline: '2027-01-02', start_date: '2027-01-01', time_spent: 60, due_date: '2027-01-05' };
+  for (const [f, v] of [...Object.entries(fields), ['tutti']]) {
+    const patch = f === 'tutti' ? fields : { [f]: v };
+    const { id } = B.saveTask({ title: 'Nuovo' }); await persa();
+    B.saveTask({ id, ...patch }); await B.syncAll();
+    const now = db.getTask(uid, id);
+    for (const k in patch) for (const got of [now[k], B.task(id)[k]]) assert.deepEqual(got, patch[k], `${f}: ${k}`);
+  }
+  const p = B.saveProject({ name: 'P' }), e = B.saveEvent({ title: 'E', start_date: '2027-01-01' }), a = B.saveAlarm({ time: '07:00' }); for (let i = 0; i < 3; i++) await persa();
+  B.saveProject({ id: p.id, description: 'D', target_date: '2027-02-02', status: 'run' }); B.archiveProject(p.id, true);
+  B.saveEvent({ id: e.id, location: 'L', notes: 'N' }); B.saveAlarm({ id: a.id, label: 'L' });
+  const q = B.saveProject({ name: 'Q' }); await B.syncAll();
+  const now = row('projects', p.id);
+  assert.deepEqual([now.description, now.target_date, now.status, now.archived_at > 0], ['D', '2027-02-02', 'run', true]);
+  assert.deepEqual([row('events', e.id).location, row('events', e.id).notes, row('alarms', a.id).label], ['L', 'N', 'L']);
+  B.saveProject({ id: q.id, name: 'Q2' }); const r = B.saveProject({ name: 'R' }); await persa(); B.trashProject(r.id, true); await B.syncAll();
+  assert.ok(row('projects', r.id).trashed_at);
+});
+
+test('riga nuova che il server ha già in una versione di prima, di cui questa app non sa: vale la più recente', async () => {
+  // L'app di prima non teneva le versioni partite: si aggiorna fra la risposta persa e l'invio dopo.
+  const uid = newcomer(), B = device(uid), { id } = B.saveTask({ title: 'Nuovo', notes: 'v1' });
+  B.net.lost = 1; await B.sync(); B.snapshot().tries.tasks = {}; await pause();
+  B.saveTask({ id, notes: 'v2' }); B.net.down = true; await B.sync(); B.net.down = false; await B.syncAll();
+  assert.deepEqual([row('tasks', id).notes, B.task(id).notes], ['v2', 'v2']);
+});
+
+// Due dispositivi, ognuno con i suoi campi: chi scrive un campo è uno solo, quindi alla
+// fine deve valere la sua ultima versione. Un invio su quattro perde la risposta. Il task
+// c'è già dappertutto, o nasce qui senza i campi che si scrivono dopo.
+for (const born of [false, true]) test(`sequenze casuali con risposte perse, ${born ? 'riga nuova' : 'riga già arrivata'}: l'ultima versione di ogni campo resta`, async () => {
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+  const day = () => `2027-0${1 + rnd(9)}-${10 + rnd(18)}`, words = () => ['a', 'b', 'c'].slice(rnd(3));
+  const FIELDS = [{ title: (x) => 'title ' + x, deadline: day, time_spent: () => rnd(1000) }, { notes: (x) => 'notes ' + x, priority: () => rnd(4), labels: words, start_date: day }];
+  for (let run = 0; run < 40; run++) {
+    const uid = newcomer(), A = device(uid), B = device(uid), want = {};
+    await A.syncAll();
+    const { id } = B.saveTask({ title: 'Titolo' });
+    if (!born) { await B.syncAll(); await A.syncAll(); await pause(); }
+    const edit = (S, x) => {
+      const mine = FIELDS[S === A ? 0 : 1], field = Object.keys(mine)[rnd(Object.keys(mine).length)];
+      if (S.task(id)) S.saveTask({ id, [field]: want[field] = mine[field](x) });
+    };
+    for (let step = 0; step < 12; step++) {
+      const S = rnd(2) ? A : B;
+      if (rnd(3)) { edit(S, `${run}.${step}`); await pause(); }
+      if (rnd(2)) { S.net.lost = rnd(4) ? 0 : 1; const going = S.sync(); if (!rnd(3)) edit(S, `${run}.${step} dopo`); await going; S.net.lost = 0; }
+    }
+    for (const S of [A, B, A]) await S.syncAll();
+    for (const f in want) for (const x of [db.getTask(uid, id), A.task(id), B.task(id)]) assert.deepEqual(x[f], want[f], `sequenza ${run}: ${f}`);
+    assert.equal(A.conflicts().length + B.conflicts().length, 0);
+  }
+});

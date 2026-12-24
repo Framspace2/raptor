@@ -1098,19 +1098,23 @@ function applyReshare(before) {
 // quello che ha cambiato solo un altro dispositivo resta. Se entrambi hanno
 // cambiato lo stesso campo vince la modifica più recente, e il client riceve
 // il conflitto per poter scegliere l'altra.
+// Con _base può mandare _sent: le versioni partite senza sapere com'è finita
+// (ADR 0018). bases le comprende tutte: un campo che qui vale come in una di
+// quelle non l'ha cambiato un altro.
 const REMIND_KEYS = ['due_date', 'due_time', 'remind', 'remind_offset'];
 const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'position']);
 const same = (a, b) => (a ?? null) === (b ?? null) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // Un orologio avanti di ore non deve bloccare la riga per tutti gli altri.
 const MAX_SKEW = 5 * 60 * 1000;
-function merge3(table, cols, cur, row, base, out) {
+function merge3(table, cols, cur, row, bases, out) {
+  const [base] = bases;
   const mineNewer = row.updated_at >= cur.updated_at;
   const merged = { id: row.id };
   let mineTouched = false;
   for (const c of cols) {
-    const mine = row[c], b = base[c], theirs = cur[c];
-    if (same(mine, b)) merged[c] = theirs;
-    else if (same(theirs, b) || same(theirs, mine)) { merged[c] = mine; mineTouched = true; }
+    const mine = row[c], theirs = cur[c];
+    if (bases.every((b) => same(mine, b[c]))) merged[c] = theirs;
+    else if (bases.some((b) => same(theirs, b[c])) || same(theirs, mine)) { merged[c] = mine; mineTouched = true; }
     else {
       merged[c] = mineNewer ? mine : theirs;
       mineTouched = true;
@@ -1135,7 +1139,10 @@ function merge3(table, cols, cur, row, base, out) {
 }
 
 const ADMIN_COLS = new Set(['name', 'color', 'parent_id', 'position', 'description', 'status', 'target_date', 'archived_at']);
-function upsert(table, cols, userId, row, base = null, conflicts = [], notices = null, rejected = null) {
+function upsert(table, cols, userId, row, base = null, conflicts = [], notices = null, rejected = null, sent = []) {
+  // Riga nuova mai toccata dopo l'invio: le versioni partite sono tutte uguali a questa e non
+  // dicono da dove viene quella del server, che può essere più vecchia. Vale la più recente.
+  const bases = base ? [base, ...sent] : sent.some((b) => cols.some((c) => c !== 'updated_at' && !same(b[c], row[c]))) ? sent : [];
   const ahead = row.updated_at > Date.now() + MAX_SKEW;
   row.updated_at = Math.min(row.updated_at, Date.now() + MAX_SKEW);
   const cur = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(row.id);
@@ -1202,9 +1209,9 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     const a = cleanAssignees(row.assignees).filter((u) => who.has(u));
     row.assignees = a.length ? JSON.stringify(a) : null;
   }
-  if (cur && base) {
+  if (cur && bases.length) {
     const found = [];
-    const m = merge3(table, cols, cur, row, base, found);
+    const m = merge3(table, cols, cur, row, bases, found);
     conflicts.push(...found);
     // Nulla da cambiare e il client ha già la stessa riga: niente scrittura.
     // Se invece il client ha una versione diversa, si riscrive con un rev
@@ -1336,6 +1343,10 @@ function activityFor(userId, { before = null, limit = 200, kind = null, item = n
 const purgeActivity = (now = Date.now()) => db.prepare('DELETE FROM activity_log WHERE at < ?').run(now - 366 * 86400000).changes;
 
 const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clean({ ...x._base, id: x.id }) : null);
+// Ogni versione porta solo i campi diversi dalla base. Di una riga nuova li porta tutti: uno
+// che manca allora non c'era. Vuota: la riga com'è adesso.
+const sentOf = (x, clean) => (Array.isArray(x?._sent) && x._base !== undefined ? x._sent.slice(0, 5) : [])
+  .filter((v) => v && typeof v === 'object').map((v) => clean({ ...(x._base || (Object.keys(v).length ? {} : x)), ...v, id: x.id }));
 // Un progetto nuovo dentro un altro nuovo: la madre va scritta prima, altrimenti
 // il figlio la cerca e non la trova.
 function mothersFirst(rows) {
@@ -1366,12 +1377,12 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
   const sent = mothersFirst(projects.slice(0, 5000)).filter((p) => isId(p?.id));
   // Uno eliminato che torna conta come nuovo: può essere la madre di uno nuovo.
   const known = new Set(sent.filter((p) => { const cur = db.prepare('SELECT deleted FROM projects WHERE id = ?').get(p.id); return cur && (!cur.deleted || p.deleted); }));
-  const putProject = (p) => { if (upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected)) applied++; };
+  const putProject = (p) => { if (upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, rejected, sentOf(p, cleanProject))) applied++; };
   sent.filter((p) => !known.has(p)).forEach(putProject);
-  for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts, null, rejected)) applied++;
-  for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, rejected)) applied++;
+  for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts, null, rejected, sentOf(e, cleanEvent))) applied++;
+  for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, rejected, sentOf(a, cleanAlarm))) applied++;
   known.forEach(putProject);
-  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices, rejected)) applied++;
+  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices, rejected, sentOf(t, cleanTask))) applied++;
   // Dopo i task: la 0.1 li manda eliminati nella stessa richiesta del progetto.
   for (const [pid, at] of batch.revive) reviveContents(userId, pid, at);
   breakTaskLoops(userId, conflicts);

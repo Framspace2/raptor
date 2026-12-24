@@ -47,15 +47,15 @@
     try {
       const d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (d && d.tasks && d.projects) {
-        d.base = d.base || {}; d.dirty = d.dirty || {}; d.conflicts = d.conflicts || [];
-        for (const k of KINDS) { d[k] = d[k] || {}; d.base[k] = d.base[k] || {}; d.dirty[k] = d.dirty[k] || {}; }
+        d.base = d.base || {}; d.dirty = d.dirty || {}; d.tries = d.tries || {}; d.conflicts = d.conflicts || [];
+        for (const k of KINDS) { d[k] = d[k] || {}; d.base[k] = d.base[k] || {}; d.dirty[k] = d.dirty[k] || {}; d.tries[k] = d.tries[k] || {}; }
         // Più utenti: una volta si riprende tutto per avere permessi e persone dei progetti.
         if (!d.mu) { d.since = 0; d.mu = 1; }
         d.prefs = cleanPrefs(d.prefs);
         return d;
       }
     } catch {}
-    return { ...emptyKinds(), since: 0, dirty: emptyKinds(), base: emptyKinds(), conflicts: [], lastSync: 0, prefs: cleanPrefs(null) };
+    return { ...emptyKinds(), since: 0, dirty: emptyKinds(), base: emptyKinds(), tries: emptyKinds(), conflicts: [], lastSync: 0, prefs: cleanPrefs(null) };
   }
   // Preferenze dei progetti, di questa persona: preferiti (in ordine), vista
   // con cui si apre ogni progetto, sottoprogetti chiusi nella barra, madri che
@@ -193,12 +193,28 @@
   // La riga da cui si è partiti. 1: la base è la riga stessa, ripristinata
   // senza server e non più toccata (una copia intera raddoppierebbe lo spazio).
   const baseOf = (kind, id) => (data.base[kind][id] === 1 ? data[kind][id] : data.base[kind][id]);
+  // Partita senza sapere com'è finita (rete caduta, risposta persa): il server può
+  // avere già una di queste versioni, e la modifica dopo parte da lì (ADR 0018).
+  // tries: { tipo: { id: [versione, …] } }; di ogni versione solo i campi diversi dalla
+  // base, o tutti se la riga è nuova. 1: la riga com'è adesso, non più toccata.
+  const MAX_TRIES = 5;
+  const changes = (row, base) => Object.fromEntries(Object.entries(row).filter(([k, v]) => k !== 'updated_at' && (!base || JSON.stringify(v ?? null) !== JSON.stringify(base[k] ?? null))));
+  function rememberTry(kind, id) {
+    const tries = data.tries[kind][id] || [];
+    if (tries.includes(1)) return;
+    // Oltre il limite restano la prima, partita quando la rete è caduta, e le ultime.
+    data.tries[kind][id] = [...tries.slice(0, 1), ...tries.slice(1).slice(2 - MAX_TRIES), 1];
+  }
+  // Non c'è più niente in sospeso per questa riga.
+  function settle(kind, id) { for (const x of [data.dirty, data.base, data.tries]) delete x[kind][id]; }
   // Nella coda (dirty) 1 è una modifica normale, 2 una riga della copia (copy)
   // che nessuno ha più toccato: il server le tratta con regole diverse.
   function touch(kind, row, flush = true, copy = false) {
     const prev = data[kind][row.id];
+    const tries = data.tries[kind][row.id];
+    if (prev && tries?.includes(1)) data.tries[kind][row.id] = tries.map((x) => (x === 1 ? changes(prev, baseOf(kind, row.id)) : x));
     // Prima modifica dopo l'ultimo sync: si ricorda com'era, per l'unione sul server.
-    if (!data.dirty[kind][row.id]) data.base[kind][row.id] = prev ? { ...prev } : null;
+    if (!data.dirty[kind][row.id]) { settle(kind, row.id); data.base[kind][row.id] = prev ? { ...prev } : null; }
     // _copy: quella base viene da una copia, non da un server.
     else if (data.base[kind][row.id] === 1) data.base[kind][row.id] = { ...prev, _copy: 1 };
     row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
@@ -471,7 +487,7 @@
     const old = Date.now() - 30 * 86400000, alone = !hasServer() && !data.me && !data.home;
     for (const k of KINDS) for (const id in data[k]) {
       const r = data[k][id];
-      if (r.deleted && ((alone && !data.base[k][id]) || !data.dirty[k][id]) && (r.updated_at || 0) < old) { delete data[k][id]; delete data.base[k][id]; delete data.dirty[k][id]; }
+      if (r.deleted && ((alone && !data.base[k][id]) || !data.dirty[k][id]) && (r.updated_at || 0) < old) { delete data[k][id]; settle(k, id); }
     }
   }
   function emit() { for (const fn of listeners) try { fn(); } catch (e) { console.error(e); } }
@@ -511,7 +527,7 @@
     const before = data, log = connected ? null : readLog();
     if (!connected) {
       const copyKinds = (from) => Object.fromEntries(KINDS.map((k) => [k, { ...from[k] }]));
-      data = { ...before, ...copyKinds(before), dirty: copyKinds(before.dirty), base: copyKinds(before.base) };
+      data = { ...before, ...copyKinds(before), dirty: copyKinds(before.dirty), base: copyKinds(before.base), tries: copyKinds(before.tries) };
       localLog = [...log];
     }
 
@@ -521,7 +537,10 @@
         // was non viene dal server: resta finché il progetto non torna mio (vedi sync).
         const was = data[kind][row.id]?.was && { was: 1 };
         touch(kind, { ...row, ...was }, connected, connected);
-        if (connected && bases && (fresh || !bases[kind][row.id])) data.base[kind][row.id] = bases[kind][row.id] ? { ...bases[kind][row.id], ...was } : null;
+        if (connected && bases && (fresh || !bases[kind][row.id])) {
+          data.base[kind][row.id] = bases[kind][row.id] ? { ...bases[kind][row.id], ...was } : null;
+          delete data.tries[kind][row.id];
+        }
         // Senza server non si sa se altrove è già cambiata: al collegamento
         // conta solo quello che si modifica da qui in poi.
         if (added) data.base[kind][row.id] = 1;
@@ -574,7 +593,7 @@
     }
     for (const kind of KINDS) for (const { id } of rows[kind] || []) {
       if (!data[kind][id]) continue;
-      if (!data.dirty[kind][id] || !bases[kind][id]) data.base[kind][id] = bases[kind][id] ? { ...bases[kind][id] } : null;
+      if (!data.dirty[kind][id] || !bases[kind][id]) { settle(kind, id); data.base[kind][id] = bases[kind][id] ? { ...bases[kind][id] } : null; }
       data.dirty[kind][id] = data.dirty[kind][id] || 1;
     }
     persist();
@@ -623,11 +642,12 @@
       // Lo stesso oggetto: chi tiene aperta la riga la segue da solo.
       data[kind][id].id = next;
       for (const rows of [data[kind], data.base[kind], data.dirty[kind]]) if (id in rows) { rows[next] = rows[id]; delete rows[id]; }
+      delete data.tries[kind][id]; // con l'id nuovo non è mai partita
     }
     // I riferimenti cambiano solo nelle righe in coda: in una già allineata
     // quell'id può essere la riga di un altro, ricevuta dal server.
     const deps = (list) => (Array.isArray(list) ? list.map((x) => to('tasks', x)) : list);
-    for (const kind of KINDS) for (const id in data.dirty[kind]) for (const row of [data[kind][id], data.base[kind][id]]) {
+    for (const kind of KINDS) for (const id in data.dirty[kind]) for (const row of [data[kind][id], data.base[kind][id], ...(data.tries[kind][id] || [])]) {
       if (!row || typeof row !== 'object') continue;
       row.id = id;
       if (row.project_id) row.project_id = to('projects', row.project_id);
@@ -699,7 +719,7 @@
     const foreign = new Set(all.filter((p) => !fullRole(p) && !p.theirs && !lost(p.id)).map((p) => p.id));
     // La riga viene da un server, non da una copia né da questo telefono.
     const arrived = (k, id) => { const b = data.base[k][id]; return b !== null && b !== 1 && !b?._copy; };
-    const drop = (k, id) => { gone.add(id); for (const x of [data[k], data.base[k], data.dirty[k]]) delete x[id]; };
+    const drop = (k, id) => { gone.add(id); delete data[k][id]; settle(k, id); };
     const copy = (k, id, to) => {
       moves[k][id] = to && !data[k][to] ? to : newId(id);
       delete data[k][id].was;
@@ -802,7 +822,7 @@
       // Un avviso di «non più visibile» (vedi isRow) non è un'eliminazione: non si manda.
       // Si tolgono tutti insieme, o un task tornato visibile sembrerebbe senza il suo progetto.
       for (const k of KINDS) for (const id in data.dirty[k]) {
-        if (data[k][id] && !isRow(k, data[k][id])) { delete data.dirty[k][id]; delete data.base[k][id]; }
+        if (data[k][id] && !isRow(k, data[k][id])) settle(k, id);
       }
       const sent = emptyKinds(), copied = emptyKinds();
       // Una riga ricevuta e saltata perché era in coda: a coda vuota si rilegge da lì.
@@ -827,13 +847,15 @@
         ids.sort((a, b) => level(a) - level(b) || data.dirty[kind][b] - data.dirty[kind][a]);
         for (const id of ids) {
           const row = data[kind][id];
-          if (!row) { delete data.dirty[kind][id]; continue; }
+          if (!row) { settle(kind, id); continue; }
           const copy = data.dirty[kind][id] === 2;
           if (restore !== null && copy !== restore) { more = true; break queue; }
           const isNew = fresh[kind]?.has(id), base = isNew ? null : baseOf(kind, id);
           // Senza una riga di partenza (_base null) è nuova: il server non la mette
           // sopra quella di un altro. Se la voce manca del tutto, non si dice nulla.
           const out = isNew || id in data.base[kind] ? { ...row, _base: base || null } : row;
+          const tries = !isNew && '_base' in out && data.tries[kind][id];
+          if (tries) out._sent = tries.map((x) => (x === 1 ? {} : x));
           const entrySize = JSON.stringify(out).length + 1;
           if ((size && size + entrySize > MAX_SEND) || body[kind].length >= MAX_ROWS[kind]) { more = true; break; }
           size += entrySize;
@@ -844,6 +866,10 @@
         }
       }
       if (restore) body.restore = 1;
+      // Si segna prima di partire, e sul disco: l'app può chiudersi mentre aspetta.
+      let noted = false;
+      for (const k of KINDS) for (const id in sent[k]) if (id in data.base[k]) { rememberTry(k, id); noted = true; }
+      if (noted) persist();
       try {
         const res = await api('/api/sync', { body });
         // Nel frattempo il server è cambiato: questa risposta non riguarda più la coda.
@@ -875,21 +901,20 @@
           const before = baseOf(kind, id);
           if (before) data[kind][id] = before;
           else delete data[kind][id];
-          delete data.dirty[kind][id];
-          delete data.base[kind][id];
+          settle(kind, id);
         }
         for (const kind of KINDS) {
           // Inviato e non più modificato nel frattempo: non è più "sporco"
-          for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) { delete data.dirty[kind][id]; delete data.base[kind][id]; }
+          for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) settle(kind, id);
           // Inviato e poi modificato ancora: il server ha già la prima versione, quindi
           // è da quella che si riparte. Con la base di prima riproporrebbe come sue
           // anche le modifiche già mandate.
           const refused = new Set((res.rejected || []).filter((x) => x.kind === kind).map((x) => x.id));
-          for (const { _base, ...row } of body[kind]) if (data.dirty[kind][row.id] && !refused.has(row.id)) data.base[kind][row.id] = row;
+          for (const { _base, _sent, ...row } of body[kind]) if (data.dirty[kind][row.id] && !refused.has(row.id)) { data.base[kind][row.id] = row; delete data.tries[kind][row.id]; }
           for (const row of res[kind] || []) {
             const local = data[kind][row.id];
             // Toccata qui quando non si vedeva: non c'è niente da unire, vale quella che arriva.
-            if (vanished(kind, local)) { delete data.dirty[kind][row.id]; delete data.base[kind][row.id]; }
+            if (vanished(kind, local)) settle(kind, row.id);
             // Cambiata qui e non ancora partita: andrà con la sua base (null se
             // è nata qui), e le due modifiche le unisce il server.
             const waiting = (row.id in data.base[kind] || fresh[kind]?.has(row.id)) && !(row.id in sent[kind]);
