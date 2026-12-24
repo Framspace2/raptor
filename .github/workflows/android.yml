@@ -9,7 +9,7 @@ on:
   pull_request:
     paths: ['android/**', 'backend/public/**', '.github/workflows/android.yml']
   # Ogni modifica all'app su main pubblica da sola la release android-v<versione>
-  # (patch successiva). Da Actions › App Android › Run workflow si può
+  # (minore con un «feat» o un «!», se no patch). Da Actions › App Android › Run workflow si può
   # forzare una versione (es. 1.0.0).
   workflow_dispatch:
     inputs:

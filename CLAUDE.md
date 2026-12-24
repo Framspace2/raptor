@@ -2,7 +2,12 @@
 
 ## Convenzioni del progetto
 - Tutto in italiano: testi dell'interfaccia, commenti, messaggi di commit, README. (Perché: è la lingua del prodotto e della storia del repo.)
-- Messaggi di commit: titolo di una riga, «Area: cosa cambia» o una frase descrittiva; se serve, una riga vuota e un corpo che spiega il perché. Il `(#N)` in fondo al titolo lo aggiunge GitHub con lo squash ed è il numero della PR, non chiude issue. (Perché: le note di release automatiche si costruiscono dai titoli dei commit e, per i merge, dalla prima riga del corpo.)
+- Titoli di commit e PR: `tipo(area): cosa cambia`, su una riga, minuscolo e senza punto finale, per esempio `fix(android): la sveglia suona anche dopo un riavvio`. Se serve, una riga vuota e un corpo che spiega il perché.
+  - Tipi: `feat` funzione nuova, `fix` correzione, `perf`, `refactor`, `docs`, `test`, `chore` tutto il resto.
+  - Aree: `server`, `web` (`backend/public/`), `android`, `sync`, `ci`. Se la modifica ne tocca più d'una, la principale; se non ce n'è una, `tipo: cosa cambia`.
+  - `!` prima dei due punti (`feat(server)!: …`) se chi usa o gestisce Raptor deve fare qualcosa per aggiornare; il corpo dice che cosa.
+  - Il `(#N)` in fondo al titolo lo aggiunge GitHub con lo squash ed è il numero della PR. Non scrivere mai il numero di un'issue subito dopo il tipo (`fix: #12`): GitHub la chiuderebbe. Il tipo `fix` da solo non chiude niente.
+- Rami: `tipo/descrizione-breve`, con gli stessi tipi dei commit, per esempio `fix/sveglia-dopo-riavvio`. Niente prefissi che indicano chi o che cosa ha scritto il codice (`ai/`, `claude/`, `codex/`). (Perché: il nome dice che cosa cambia, non con quale strumento.)
 
 ## Quando il lavoro è finito
 1. Se il container di sviluppo non è acceso o sono cambiate le dipendenze, avvialo con `docker compose -f compose.dev.yml up -d --build -V`.
@@ -33,7 +38,27 @@ Indice:
 ## Lavoro su GitHub
 - Prima di aprire un ramo o scrivere codice per l'issue N, leggi con `gh issue view N` l'assegnatario e la riga «Sviluppatore:» nel corpo. Se una delle due indica una persona diversa da te (`gh api user -q .login`), chiedi prima di iniziare. Se l'issue è libera, assegnala a te con `gh issue edit N --add-assignee @me`. (Perché: un'issue aperta e non assegnata è libera, come fissa la mappa #66, e due persone non lavorano sulla stessa issue senza saperlo.)
 - Un agente non fa il merge di una PR e non pusha su `main` di sua iniziativa: lascia il lavoro pronto e scrivi nel resoconto chi lo unirà. Il merge spetta a chi è assegnato alla PR o, se non è assegnata, al proprietario del repo (ranzaWARE); l'agente lo fa solo se quella persona lo chiede nella sessione. (Perché: ogni modifica al server o all'app che arriva su `main` pubblica da sola la release, `main` non ha protezioni su GitHub, e chi la unisce ne risponde.)
-- Se una PR aggiunge una funzione visibile a chi usa Raptor, nella stessa PR alza la minore della versione base, oltre l'ultima pubblicata (0.1.44 → 0.2.0). Server: `version` in `backend/package.json` e nei due punti in testa a `backend/package-lock.json`. App: il valore di riserva di `versionName` in `android/app/build.gradle.kts`. Se la funzione sta in `backend/public/` si alzano entrambe. Correzioni e lavori interni non toccano la base. (Perché: `.github/scripts/prossima-versione.sh` pubblica la base solo se supera l'ultima release, altrimenti alza da solo la patch: senza questo passo una funzione nuova esce come una correzione.)
+- La versione la decide il titolo della PR: con `feat` o `!` esce la minore successiva (0.2.4 → 0.3.0), altrimenti la patch. Una funzione visibile a chi usa Raptor è quindi sempre `feat`. La versione base si alza a mano solo per una maggiore o per un numero preciso. Server: `version` in `backend/package.json` e nei due punti in testa a `backend/package-lock.json`. App: il valore di riserva di `versionName` in `android/app/build.gradle.kts`. (Perché: `.github/scripts/prossima-versione.sh` legge i titoli e usa la base solo se è più alta; una funzione nuova intitolata `fix` uscirebbe come una correzione.)
+- Le note di una release curata stanno in `docs/note-di-versione/<tag>.md` (`v0.3.0.md` per il server, `android-v0.3.0.md` per l'app), nella PR che la pubblica e con questo formato. Le sezioni vuote si tolgono. (Perché: `prossima-versione.sh` usa quel file se esiste; altrimenti divide da solo i titoli nelle stesse sezioni, senza introduzione né autori, e mette in «Altre modifiche» quelli senza `feat`, `fix` o `!`.)
+
+  ```markdown
+  Due o tre frasi per chi usa Raptor: che cosa porta la versione e che cosa bisogna fare per aggiornare.
+
+  ## Cosa cambia
+
+  ### Modifiche incompatibili
+  - feat(server)!: cosa cambia di @autore in #N
+
+  ### Novità
+  - feat(web): cosa cambia di @autore in #N
+
+  ### Correzioni
+  - fix(android): cosa cambia di @autore in #N
+
+  **Elenco completo**: https://github.com/ranzaWARE/raptor/compare/<tag precedente>...<tag>
+  ```
+
+  Ogni voce è il titolo della PR, con il suo autore e il suo numero. `refactor`, `test` e `chore` senza effetti per chi usa Raptor restano fuori: li copre l'elenco completo.
 - Un'issue con un punto esplicito da verificare nell'app Todoist si chiude solo con una di queste prove, scritta nell'issue:
   1. conferma esplicita dello sviluppatore dell'issue che la verifica è stata fatta;
   2. verifica fatta dall'agente stesso: passi seguiti nell'app Todoist (ad esempio sull'emulatore di #40) e risultato osservato; pagine d'aiuto e memoria non contano;
