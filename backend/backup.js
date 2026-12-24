@@ -31,6 +31,7 @@ const oldest = day ? Date.parse(`${day}T${h}:${m}:${s}Z`) : 0;
 // Allegati: un file per id. Si copiano quelli nuovi e quelli cambiati dopo l'ultima
 // copia (un ripristino può riscriverli), purché interi: uno troncato non prende il
 // posto di quello buono. Il file di prima resta come «.<id>.<ora>.gone».
+// Uno che non si legge si segnala, e il resto va avanti.
 const attSrc = path.join(path.dirname(src), 'attachments');
 const attDst = path.join(dir, 'attachments');
 let copied = 0, removed = 0;
@@ -39,18 +40,27 @@ if (fs.existsSync(attSrc)) {
   const live = new Set(fs.readdirSync(attSrc));
   const now = new Date();
   for (const f of live) {
-    const to = path.join(attDst, f);
-    const old = fs.statSync(to, { throwIfNoEntry: false });
-    if (old) {
-      const cur = fs.statSync(path.join(attSrc, f), { throwIfNoEntry: false });
-      if (!cur || (cur.mtimeMs <= old.mtimeMs && cur.size === old.size) || cur.size !== sizes.get(f)) continue;
-      const prev = path.join(attDst, `.${f}.${now.getTime()}.gone`);
-      fs.copyFileSync(to, prev);
-      fs.utimesSync(prev, now, now);
+    const from = path.join(attSrc, f), to = path.join(attDst, f);
+    try {
+      const old = fs.statSync(to, { throwIfNoEntry: false });
+      if (old) {
+        const cur = fs.statSync(from, { throwIfNoEntry: false });
+        if (!cur || (cur.mtimeMs <= old.mtimeMs && cur.size === old.size) || cur.size !== sizes.get(f)) continue;
+        // Cambiata solo la data: la si prende, così domani non si rilegge.
+        if (cur.size === old.size && fs.readFileSync(from).equals(fs.readFileSync(to))) { fs.utimesSync(to, cur.atime, cur.mtime); continue; }
+      }
+      fs.copyFileSync(from, to + '.tmp');
+      if (old) {
+        const prev = path.join(attDst, `.${f}.${now.getTime()}.gone`);
+        fs.copyFileSync(to, prev);
+        fs.utimesSync(prev, now, now);
+      }
+      fs.renameSync(to + '.tmp', to);
+      copied++;
+    } catch (e) {
+      console.error(`[backup] allegato ${f} non copiato: ${e.message}`);
+      process.exitCode = 1;
     }
-    fs.copyFileSync(path.join(attSrc, f), to + '.tmp');
-    fs.renameSync(to + '.tmp', to);
-    copied++;
   }
   // Tolto dal server: diventa «.gone» con la data di oggi, e si cancella
   // quando tutte le copie del DB rimaste sono state fatte dopo.

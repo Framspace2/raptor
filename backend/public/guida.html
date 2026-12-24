@@ -436,6 +436,9 @@ docker compose run --rm --no-deps --entrypoint sh raptor -c '
   done'
 docker compose start raptor</code></pre>
   <p>Gli allegati tolti dopo il backup sono in <code>backups/attachments</code> con l’estensione <code>.gone</code>: il ciclo li rimette al loro posto.</p>
+  <p>Se un allegato è stato riscritto, la versione di prima resta nella stessa cartella come file nascosto <code>.&lt;id&gt;.&lt;ora&gt;.gone</code>
+  (si vede con <code>ls -lA backups/attachments</code>, e la data dice quando è stata sostituita). Il ciclo non la rimette: se serve quella, a Raptor acceso, con il nome che hai trovato:</p>
+  <pre><code>docker compose exec raptor cp /app/backups/attachments/.ID.ORA.gone /app/data/attachments/ID</code></pre>
   <p><strong>Per prima cosa ricontrolla le condivisioni dei progetti</strong>: tornano quelle di allora, e chi era stato tolto vede di nuovo il progetto e quello che vi arriva dopo.</p>
   <p>Un dispositivo già collegato può mostrare ancora i dati più recenti, che sul server non ci sono. Le modifiche che non aveva ancora inviato partono da sole alla prossima sincronizzazione.
   Quelle che erano già arrivate al server dopo il backup no: chi le ha ancora sul suo dispositivo esporta i propri dati e poi usa «Ripristina da una copia» con quel file,
