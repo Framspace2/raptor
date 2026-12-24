@@ -57,14 +57,6 @@ jobs:
         run: |
           docker build -t raptor:ci backend
           .github/scripts/avvio-di-prova.sh raptor:ci
-      - uses: softprops/action-gh-release@v2
-        if: env.PUBBLICA == 'si'
-        with:
-          tag_name: ${{ env.TAG }}
-          target_commitish: ${{ github.sha }}
-          name: Raptor ${{ env.V }}
-          body_path: ${{ runner.temp }}/note.md
-          make_latest: true
       # Immagine Docker pronta (ghcr.io/ranzaware/raptor): per chi usa Portainer,
       # Watchtower o WUD invece di installa.sh.
       - uses: docker/setup-buildx-action@v3
@@ -92,3 +84,13 @@ jobs:
             org.opencontainers.image.version=${{ env.V }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Per ultima: crea il tag, e con il tag un nuovo tentativo non pubblica più
+      # niente. Se fallisce un passo prima, basta rilanciare il job.
+      - uses: softprops/action-gh-release@v2
+        if: env.PUBBLICA == 'si'
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Raptor ${{ env.V }}
+          body_path: ${{ runner.temp }}/note.md
+          make_latest: true
