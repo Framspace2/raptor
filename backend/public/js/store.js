@@ -455,12 +455,13 @@
     queueMicrotask(() => { flushQueued = false; persist(); emit(); scheduleNative(); });
   }
   // Cancellazioni già sincronizzate e vecchie di 30 giorni: il server le
-  // conserva, sul dispositivo non servono più.
+  // conserva, sul dispositivo non servono più. Se un server non c'è mai stato non
+  // le aspetta nessuno: senza questo la memoria del telefono crescerebbe sempre.
   function dropOldTombstones() {
-    const old = Date.now() - 30 * 86400000;
+    const old = Date.now() - 30 * 86400000, alone = !hasServer() && !data.me && !data.home;
     for (const k of KINDS) for (const id in data[k]) {
       const r = data[k][id];
-      if (r.deleted && !data.dirty[k][id] && (r.updated_at || 0) < old) { delete data[k][id]; delete data.base[k][id]; }
+      if (r.deleted && (alone || !data.dirty[k][id]) && (r.updated_at || 0) < old) { delete data[k][id]; delete data.base[k][id]; delete data.dirty[k][id]; }
     }
   }
   function emit() { for (const fn of listeners) try { fn(); } catch (e) { console.error(e); } }
@@ -866,6 +867,11 @@
         for (const kind of KINDS) {
           // Inviato e non più modificato nel frattempo: non è più "sporco"
           for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) { delete data.dirty[kind][id]; delete data.base[kind][id]; }
+          // Inviato e poi modificato ancora: il server ha già la prima versione, quindi
+          // è da quella che si riparte. Con la base di prima riproporrebbe come sue
+          // anche le modifiche già mandate.
+          const refused = new Set((res.rejected || []).filter((x) => x.kind === kind).map((x) => x.id));
+          for (const { _base, ...row } of body[kind]) if (data.dirty[kind][row.id] && !refused.has(row.id)) data.base[kind][row.id] = row;
           for (const row of res[kind] || []) {
             const local = data[kind][row.id];
             // Toccata qui quando non si vedeva: non c'è niente da unire, vale quella che arriva.
@@ -873,7 +879,9 @@
             // Cambiata qui e non ancora partita: andrà con la sua base (null se
             // è nata qui), e le due modifiche le unisce il server.
             const waiting = (row.id in data.base[kind] || fresh[kind]?.has(row.id)) && !(row.id in sent[kind]);
-            if (local && data.dirty[kind][row.id] && (waiting || local.updated_at > row.updated_at)) {
+            // Lo stesso se è stata toccata dopo l'invio: l'ora non conta, l'altro
+            // dispositivo può avere l'orologio avanti.
+            if (local && data.dirty[kind][row.id] && (waiting || row.id in sent[kind] || local.updated_at > row.updated_at)) {
               // Con una base basta l'invio: il server unisce e rimanda la riga giusta.
               // Si rilegge se una base non c'è, se qui non è più visibile, e per i
               // progetti, che portano anche ruolo e persone.
@@ -912,6 +920,8 @@
         emit();
         scheduleNative();
         if (more || (data.again != null && !queued())) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 0); }
+        // Arrivato in coda durante l'invio: chi ha chiamato sync() allora ha avuto questo giro.
+        else if (queued()) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 700); }
         return res.rejected;
       } catch (e) {
         if (link !== from) return;
