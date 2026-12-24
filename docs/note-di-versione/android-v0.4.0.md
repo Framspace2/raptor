@@ -22,4 +22,4 @@ Sveglie e promemoria più affidabili: suonano dopo un riavvio, senza rete e in v
 
 Scarica `raptor.apk` qui sotto e installalo sul telefono: Raptor ti avviserà quando sarà disponibile un aggiornamento.
 
-**Elenco completo**: https://github.com/ranzaWARE/raptor/compare/android-v0.3.0...android-v0.3.1
+**Elenco completo**: https://github.com/ranzaWARE/raptor/compare/android-v0.3.0...android-v0.4.0
