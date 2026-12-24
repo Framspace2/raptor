@@ -18,6 +18,7 @@ Sveglie e promemoria più affidabili: suonano dopo un riavvio, senza rete e in v
 - fix(android): il riquadro degli aggiornamenti compare solo quando ce n'è uno
 - fix(android): le parole riconosciute mentre scrivi un task hanno uno sfondo neutro
 - fix(android): avvisi e conferme non mostrano più l'indirizzo della pagina
+- fix(android): cambiare la dimensione del carattere o la lingua del telefono non fa più perdere le ultime modifiche
 
 Scarica `raptor.apk` qui sotto e installalo sul telefono: Raptor ti avviserà quando sarà disponibile un aggiornamento.
 
