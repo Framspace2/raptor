@@ -1384,7 +1384,7 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 @media (prefers-reduced-motion: reduce){ html.app .pull.gira svg.i{ animation-duration: 2.4s; } }
 
 /* Aggiunta rapida nell'app (#96, T8 #46): foglio basso sulla tastiera col
-   #composer della barra, parole capite in rosso nello specchio sotto il campo
+   #composer della barra, parole capite evidenziate nello specchio sotto il campo
    (testo del campo trasparente), un solo pulsante (microfono, poi invio), chip
    sotto, menu # e * sopra il campo, snackbar sopra il foglio. Il + trascinato
    e il punto dove lo si lascia. */
@@ -1397,7 +1397,7 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
   html.app #qaSheet .qInput{ position: relative; color: transparent; caret-color: var(--text); }
   html.app #qaSheet .qInput:focus-visible{ box-shadow: none; }   /* il campo è tutto il foglio: niente anello */
   html.app #qaSheet .qSpecchio{ display: block; position: absolute; inset: 0; line-height: 48px; white-space: pre; overflow: hidden; color: var(--text); pointer-events: none; }
-  html.app #qaSheet .qSpecchio mark{ background: rgb(214 69 69 / .12); color: #d64545; border-radius: 3px; }
+  html.app #qaSheet .qSpecchio mark{ background: rgba(128, 128, 128, .36); color: inherit; border-radius: 3px; }
   html.app #qaSheet #qMore{ display: none; }
   html.app #qaSheet.scritto #qMic, html.app #qaSheet:not(.scritto) #qMic:not([hidden]) ~ #qAdd{ display: none; }
   html.app #qaSheet #qMic, html.app #qaSheet #qAdd{ width: 42px; height: 42px; border-radius: 50%; }
