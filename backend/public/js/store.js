@@ -119,6 +119,7 @@
 
   // network: il server non è stato raggiunto (diverso da un suo rifiuto).
   const unreachable = (e) => Object.assign(new Error(e.name === 'AbortError' ? 'Il server non risponde' : 'Server non raggiungibile', { cause: e }), { network: true });
+  const notRaptor = () => Object.assign(new Error('Il server non ha risposto come previsto'), { network: true });
   async function api(path, opts = {}) {
     checkOwner();
     const s = server();
@@ -138,10 +139,13 @@
     } catch (e) {
       throw unreachable(e);
     } finally { clearTimeout(timer); }
-    const json = await res.json().catch(() => ({}));
+    // Un proxy o la pagina di accesso di una rete Wi-Fi possono rispondere 200 al
+    // posto del server, e una risposta può arrivare troncata: non è un esito.
+    const json = await res.json().catch(() => (res.ok ? null : {}));
     checkOwner(); // può essere cambiato mentre si aspettava
     if (res.status === 401 && !isApp && !path.startsWith('/api/login')) { location.href = '/login.html'; throw new Error('Sessione scaduta'); }
     if (!res.ok) throw Object.assign(new Error(json.error || `Errore ${res.status}`), { status: res.status });
+    if (!json || typeof json !== 'object') throw notRaptor();
     return json;
   }
 
@@ -660,7 +664,7 @@
         tasks: inside('tasks'), events: inside('events'), alarms: rows('alarms').map((a) => a.id),
       } });
       // Un 200 può venire da altro, come la pagina d'accesso di un Wi-Fi.
-      if (!here?.ids || (view && !view.tasks)) throw new Error('Il server non ha risposto come previsto');
+      if (!here?.ids || (view && !view.tasks)) throw notRaptor();
     } catch (e) {
       if (link !== from) return null;
       if (e.status === 404) return {}; // server di prima: gli id restano questi
@@ -829,6 +833,8 @@
         const res = await api('/api/sync', { body });
         // Nel frattempo il server è cambiato: questa risposta non riguarda più la coda.
         if (link !== from) return;
+        // Senza rev non è l'esito di un invio: la coda resta com'è.
+        if (!res.taken?.length && !Number.isFinite(res.rev)) throw notRaptor();
         // Id già di un altro: il server non ha scritto nulla di questo invio. Con
         // gli id nuovi si rimanda tutto com'è, e si rilegge dall'inizio: la riga
         // dell'altro può essere già arrivata qui, sotto la mia.
