@@ -2245,11 +2245,12 @@
     const ps = people(project_id).map((x) => x.id);
     const assignees = (r.assignees || []).filter((id) => ps.includes(id));
     if (r.assignees?.length > assignees.length) setTimeout(() => toast(project_id ? 'Si assegna solo a chi è nel progetto' : 'Per assegnare scegli un progetto condiviso (#progetto)'), 2600);
+    const notes = qa.open ? $('#qaNotes').value.trim() : '';
     // Dal + lasciato sulla linea del livello: subito dopo il fratello sopra (d.after).
     // Con l'ordine manuale (F1) il task nasce nel punto della lista dove è stato lasciato il + (d.place): S.placeNew.
     const pl = placeValid(d, { due_date: due, parent_id: par ? par.id : null, project_id, section_id }) ? d.place : null;
     const pos = !pl && 'after' in d ? M.positionAfter(par ? par.id : null, d.after, S.tasks(), { projectId: project_id }) : null;
-    const fields = { title: r.title, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: r.deadline || d.deadline || null, ...M.settleDuration(d.durationDalChip ? d : r.duration ? r : d), status: d.status || 'todo',
+    const fields = { title: r.title, notes, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: r.deadline || d.deadline || null, ...M.settleDuration(d.durationDalChip ? d : r.duration ? r : d), status: d.status || 'todo',
       ...M.settleRepeat(r, due), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, remind, remind_offset, assignees, labels: r.labels || [],
       ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
     const options = r.tokens.some((t) => t.kind === 'priority') ? { explicit: [...M.explicitFields(fields), 'priority'] } : undefined;
@@ -2258,7 +2259,7 @@
     // dalla linea, il task seguente va dopo quello appena aggiunto.
     if (qa.open && 'after' in qaInizio) qaInizio.after = saved.id;
     if (qa.open && pl && qaInizio.place) qaInizio.place = { ...pl, ids: [...pl.ids.slice(0, pl.index), saved.id, ...pl.ids.slice(pl.index)], index: pl.index + 1 };
-    if (qa.open) qaScelte = { ...qaInizio };
+    if (qa.open) { qaScelte = { ...qaInizio }; $('#qaNotes').value = ''; qaStato('meta'); }
     $('#quick').value = ''; qKeep = []; paintQuick();
     const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`;
     if (qa.open) { $('#quick').focus(); toast(msg, 'Mostra', () => qaMostra(saved.id)); }
@@ -2298,12 +2299,21 @@
   // toglie dal testo le parole di quel tipo, così vale una cosa sola.
   // Fuori dall'app il + apre il pannello del task, come prima.
   const qa = $('#qaSheet');
-  let qaScelte = {}, qaInizio = {};
+  let qaScelte = {}, qaInizio = {}, qaEsteso = false;
+  function qaStato(s) {
+    qaEsteso = s === 'tutto';
+    qa.classList.toggle('qaEsteso', qaEsteso);
+    const ex = $('#qaExtra');
+    ex.setAttribute('aria-hidden', String(!qaEsteso));
+    if (!qaEsteso && qa.open && ex.contains(document.activeElement)) $('#quick').focus();
+  }
   const QA_PROMEMORIA = [['notify', 0, 'Notifica all\'ora'], ['notify', 15, 'Notifica 15 min prima'], ['notify', 60, 'Notifica 1 ora prima'], ['alarm', 0, 'Sveglia all\'ora'], ['none', 0, 'Nessuno']];
   const qaPrima = (m) => (!m ? '' : m % 60 ? ` ${m} min prima` : ` ${m / 60} h prima`);
   function apriAggiunta(def) {
     qaInizio = { ...def };
     qaScelte = { ...def };
+    qaStato('meta');
+    $('#qaNotes').value = '';
     $('#qaChiedi').hidden = true;
     $('#qaCampo').append($('#composer'));
     document.body.classList.add('qaOpen');
@@ -2347,6 +2357,7 @@
       + `<button type="button" class="qaChip${prio ? ' on pr' + prio : ''}" id="qaPriorita" data-qa="priorita"${prio ? ` aria-label="Priorità ${M.PRIORITY_LABEL[prio].toLowerCase()}"` : ''}>${ic('flag')}${prio ? 'P' + prio : 'Priorità'}</button>`
       + (deadline ? `<button type="button" class="qaChip on" id="qaScadenza" data-qa="scadenza">${ic('clock')}Entro ${esc(relDate(deadline).toLowerCase())}</button>` : '')
       + (par ? '' : `<button type="button" class="qaChip${p || nuovo ? ' on' : ''}" id="qaProgetto" data-qa="progetto">${p ? `<i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}` : `# ${esc(nuovo || 'In arrivo')}`}</button>`);
+    $('#qaExtraScadenza').hidden = !!s.deadline;
   }
   // Giorno e ora: vince il testo. Il giorno scelto dal chip Data vale anche con
   // un'ora scritta senza giorno («alle 9»), che il parser metterebbe a oggi o
@@ -2444,17 +2455,18 @@
   function qaChiudi(indietro) {
     if (!$('#qaMenu').hidden) { $('#qaMenu').hidden = true; return; }
     if (!$('#qaChiedi').hidden) { if (indietro) { $('#qaChiedi').hidden = true; $('#quick').focus(); } return; }
-    if ($('#quick').value.trim()) { $('#qaChiedi').hidden = false; return; }
+    if ($('#quick').value.trim() || $('#qaNotes').value.trim()) { $('#qaChiedi').hidden = false; return; }
     qa.close();
   }
   function qaMostra(id) {
-    if ($('#quick').value.trim()) return qaChiudi();
+    if ($('#quick').value.trim() || $('#qaNotes').value.trim()) return qaChiudi();
     qa.close();
     openTask(S.task(id));
   }
-  // Descrizione, Tutti i dettagli, Allegato: il task si salva con tutte le
-  // scelte e si apre nel pannello completo (sul campo che serve).
+  // Tutti i dettagli, Allegato: il task si salva con tutte le scelte e si apre
+  // nel pannello completo (sul campo che serve).
   function qaDettagli(campo) {
+    const notes = $('#qaNotes').value.trim();
     if (!$('#quick').value.trim()) {
       if (campo === '#fFileIn') { toast('Scrivi prima il nome del task'); return $('#quick').focus(); }
       // Al pannello vanno le scelte dei chip che accetta; il padre no (il
@@ -2463,6 +2475,7 @@
       qa.close();
       openTask(null, { due_date: par ? null : s.due_date ?? (s.remind && s.remind !== 'none' ? M.today() : null), project_id: par ? par.project_id : s.project_id ?? null,
         priority: s.priority, remind: s.remind, remind_offset: s.remind_offset, deadline: s.deadline });
+      if (notes) { $('#fNotes').value = notes; sheet.classList.add('show-notes'); }
     } else {
       const saved = quickSave();
       if (!saved?.id) return;
@@ -2526,16 +2539,24 @@
     if (k === 'priorita') pickSheet('Priorità', prioOpts((v) => { qaTogli(['priority']); s.priority = v; torna(); }));
     if (k === 'progetto') pickSheet('Progetto', projOpts((p) => { qaTogli(['project']); delete s.progMenu; s.project_id = p.id; torna(); }));
     if (k === 'scadenza') qaScadenza();
+    if (k === 'dettagli') qaDettagli();
     if (k === 'altro') {
       const r = () => ($('#quick').value.trim() ? qParse() : {});
+      // Sveglia e Scrivi in blocco non hanno una descrizione: se c'è, il foglio resta aperto invece di perderla.
+      const senzaNote = (cosa) => {
+        if (!$('#qaNotes').value.trim()) return true;
+        qaStato('tutto');
+        toast(`${cosa} non ha una descrizione: cancellala per continuare`);
+        return false;
+      };
       pickSheet('Altre azioni', [
-        { label: 'Descrizione', run: () => qaDettagli('#fNotes') },
+        { label: 'Descrizione', run: () => { qaStato('tutto'); $('#qaNotes').focus(); } },
         { label: 'Scadenza', run: qaScadenza },
         { label: 'Tutti i dettagli', run: () => qaDettagli() },
         ...(S.hasServer() ? [{ label: 'Allegato', run: () => qaDettagli('#fFileIn') }] : []),
-        { label: 'Evento', run: () => { const x = r(); qa.close(); openEvent(null, { title: x.title || '', start_date: x.due_date || s.due_date || M.today(), start_time: x.due_time || null }); } },
-        { label: 'Sveglia', run: () => { const x = r(); qa.close(); openAlarm(null, { label: x.title || '', time: x.due_time || undefined }); } },
-        { label: 'Scrivi in blocco', run: () => { const t = $('#quick').value; qa.close(); openBulk(t.trim() ? { text: t } : {}); } },
+        { label: 'Evento', run: () => { const x = r(), notes = $('#qaNotes').value.trim(); qa.close(); openEvent(null, { title: x.title || '', notes, start_date: x.due_date || s.due_date || M.today(), start_time: x.due_time || null }); } },
+        { label: 'Sveglia', run: () => { if (!senzaNote('La sveglia')) return; const x = r(); qa.close(); openAlarm(null, { label: x.title || '', time: x.due_time || undefined }); } },
+        { label: 'Scrivi in blocco', run: () => { if (!senzaNote('Scrivi in blocco')) return; const t = $('#quick').value; qa.close(); openBulk(t.trim() ? { text: t } : {}); } },
       ]);
     }
   });
@@ -2551,6 +2572,8 @@
     document.body.classList.remove('qaOpen');
     $('.dock').append($('#composer'));
     $('#quick').value = ''; qKeep = []; paintQuick();
+    $('#qaNotes').value = '';
+    qaStato('meta');
     $('#qaMenu').hidden = true;
     $('#qaChiedi').hidden = true;
     qaScelte = {};
@@ -4388,7 +4411,7 @@
     sideParent = null; sidePath = false; sideTitle = ''; paintSide();
     const t = $('.toast', side);
     if (t) (qa.open ? qa : fg.on && sheet.open ? sheet : document.body).append(t);
-    setTimeout(() => { if (qa.open && !side.open) $('#quick').focus(); });
+    setTimeout(() => { if (qa.open && !side.open && document.activeElement !== $('#qaNotes')) $('#quick').focus(); });
   });
   function sideBack() {
     if (sideParent) sideParent();
@@ -4444,56 +4467,88 @@
   // RaptorGesto. Chiudere col gesto è close(), come la X, Indietro e il tocco
   // fuori. Solo il Foglio del task dell'app (#97) ha la metà schermo: parte lì
   // e tirato su va a tutto schermo.
+  // Tirando su l'Aggiunta rapida si mostra la Descrizione (#219).
   // Foglio dal basso con la maniglia: stessa soglia del CSS (app.css,
   // @media (min-width: 700px) → finestra centrata e .grab nascosta): la
   // negazione esatta di quella regola, senza ripetere 699 a mano.
   const foglioBasso = matchMedia('not all and (min-width: 700px)');
   for (const dlg of [sheet, side, qa, spiegSheet]) {
     let d = null;
-    const meta = () => dlg === sheet && fg.on;
-    const stato = () => (meta() ? fg.stato : 'tutto');
+    const meta = () => (dlg === sheet && fg.on) || dlg === qa;
+    const stato = () => (dlg === qa ? (qaEsteso ? 'tutto' : 'meta') : meta() ? fg.stato : 'tutto');
+    const scorrevole = () => dlg !== qa;
+    const extra = dlg === qa ? $('#qaExtra') : null;
+    const resetExtra = () => { if (extra) extra.style.transition = extra.style.maxHeight = extra.style.opacity = extra.style.visibility = extra.style.marginTop = ''; };
     dlg.addEventListener('touchstart', (e) => {
       d = null;
       if (desk() || !foglioBasso.matches || e.touches.length !== 1 || dlg.classList.contains('pagina')) return;
-      // Tocco sullo sfondo, fuori dal foglio: resta il tocco fuori.
+      // Il menu dell’Aggiunta rapida scorre per conto suo quando supera la sua altezza massima.
+      const menuEl = dlg === qa ? e.target.closest('.qaMenu') : null;
+      if (menuEl && menuEl.scrollHeight > menuEl.clientHeight) return;
+      // Tocco sullo sfondo, fuori dal foglio: resta il tocco fuori; su #qaSheet
+      // un trascinamento sullo sfondo non deve comunque spostare la schermata dietro.
       const r = dlg.getBoundingClientRect(), p0 = e.touches[0];
-      if (e.target === dlg && (p0.clientX < r.left || p0.clientX > r.right || p0.clientY < r.top || p0.clientY > r.bottom)) return;
+      if (e.target === dlg && (p0.clientX < r.left || p0.clientX > r.right || p0.clientY < r.top || p0.clientY > r.bottom)) {
+        if (dlg === qa) d = { sfondo: true, x0: p0.clientX, y0: p0.clientY, preso: false };
+        return;
+      }
       // Il contenuto è in cima se lo sono il foglio e ogni parte che scorre sotto il dito.
       let scrollTop = 0;
       for (let el = e.target; el; el = el === dlg ? null : el.parentElement) scrollTop += el.scrollTop;
       const t = e.touches[0];
+      const campoEl = !e.target.closest('.grab') ? e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') : null;
       d = { x0: t.clientX, y0: t.clientY, y: t.clientY, ts: e.timeStamp, dy: 0, vy: 0, preso: false, scrollTop,
         origine: e.target.closest('.grab') ? 'maniglia' : 'contenuto',
-        campo: !e.target.closest('.grab') && !!e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') };
+        campo: !!campoEl,
+        // Solo nell'Aggiunta rapida: negli altri fogli il gesto da un campo resta del campo.
+        rigaSingola: dlg === qa && campoEl?.tagName === 'INPUT' };
     }, { passive: true });
     dlg.addEventListener('touchmove', (e) => {
       if (!d) return;
+      if (d.sfondo) {
+        const t = e.touches[0];
+        if (!d.preso && Math.abs(t.clientX - d.x0) < G.PRESA && Math.abs(t.clientY - d.y0) < G.PRESA) return;
+        d.preso = true;
+        e.preventDefault();
+        return;
+      }
       // Trascinamento a pressione lunga di un task in corso: il foglio resta al suo posto.
-      if (drag.active) { d = null; dlg.style.transition = ''; dlg.style.transform = ''; return; }
+      if (drag.active) { d = null; resetExtra(); dlg.style.transition = ''; dlg.style.transform = ''; return; }
       const t = e.touches[0];
       const dx = t.clientX - d.x0, dy = t.clientY - d.y0;
       if (!d.preso) {
-        if (Math.abs(dx) < G.PRESA && Math.abs(dy) < G.PRESA) return;
-        // In orizzontale (file di chip), da un campo di testo o se il gesto è del contenuto, il foglio non si muove.
-        if (Math.abs(dx) > Math.abs(dy) || d.campo || G.esito({ stato: stato(), origine: d.origine, dy, scrollTop: d.scrollTop, meta: meta() }) === 'scorri') { d = null; return; }
+        const p = G.prendi({ dx, dy, campo: d.campo, rigaSingola: d.rigaSingola });
+        if (p === 'presto') return;
+        // In orizzontale (file di chip), da un campo multilinea o se il gesto è del contenuto, il foglio non si muove.
+        if (p === 'no' || G.esito({ stato: stato(), origine: d.origine, dy, scrollTop: d.scrollTop, meta: meta(), scorrevole: scorrevole() }) === 'scorri') { d = null; return; }
         d.preso = true;
         dlg.style.transition = 'none';
       }
       e.preventDefault();
       if (e.timeStamp > d.ts) d.vy = (t.clientY - d.y) / (e.timeStamp - d.ts);
       d.y = t.clientY; d.ts = e.timeStamp; d.dy = dy;
-      dlg.style.transform = `translateY(${Math.max(0, dy)}px)`;
+      // Nell'Aggiunta rapida su apre la parte estesa e giù dal contenuto la richiude, seguendo il dito.
+      if (extra && (qaEsteso ? dy > 0 && d.origine === 'contenuto' : dy < 0)) {
+        const extraH = extra.scrollHeight || 140;
+        const h = Math.max(0, Math.min(extraH, qaEsteso ? extraH - dy / zoom() : -dy / zoom()));
+        Object.assign(extra.style, { transition: 'none', visibility: 'visible', marginTop: '0', maxHeight: h + 'px', opacity: String(h / extraH) });
+        dlg.style.transform = '';
+      } else {
+        resetExtra();
+        dlg.style.transform = `translateY(${Math.max(0, dy)}px)`;
+      }
     }, { passive: false });
     // Al rilascio l'esito; un gesto interrotto dal sistema riporta il foglio com'era.
     const end = (e) => {
       const g = d;
       d = null;
-      if (!g?.preso) return;
+      if (!g?.preso || g.sfondo) return;
       g.vy = G.velocita(g.vy, e.timeStamp - g.ts);
       // L'Aggiunta rapida con del testo chiede prima di chiudersi.
-      const es = e.type === 'touchend' ? G.esito({ stato: stato(), origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop, meta: meta() }) : null;
+      const es = e.type === 'touchend' ? G.esito({ stato: stato(), origine: g.origine, dy: g.dy, vy: g.vy, scrollTop: g.scrollTop, meta: meta(), scorrevole: scorrevole() }) : null;
+      resetExtra();
       if (es === 'chiudi') { if (dlg === qa) qaChiudi(); else dlg.close(); }
-      else if (meta() && (es === 'meta' || es === 'tutto')) fgStato(es);
+      else if (es === 'meta' || es === 'tutto') { if (dlg === qa) qaStato(es); else if (meta()) fgStato(es); }
       dlg.style.transition = '';
       dlg.style.transform = '';
     };
@@ -7986,6 +8041,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const m = /^\s*(sveglia|evento|appuntamento)\b[\s:,-]*/i.exec(text);
     if (!m) return false;
     const kind = m[1].toLowerCase() === 'sveglia' ? 'alarm' : 'event';
+    const notes = qa.open ? $('#qaNotes').value.trim() : '';
     let rest = text.slice(m[0].length);
     let range = null;
     if (kind === 'event') {
@@ -8006,10 +8062,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     } else {
       const start = range ? range[0] : r.due_time;
       const e = S.saveEvent({ title: title || 'Evento', start_date: r.due_date || qContesto().due_date || M.today(), start_time: start || null, project_id: qContesto().project_id || null,
-        end_time: range ? range[1] : start ? addHour(start) : null, repeat: r.repeat, repeat_step: r.repeat_step, repeat_text: r.repeat_from ? null : r.repeat_text, remind: r.remind, remind_offset: r.remind_offset });
+        end_time: range ? range[1] : start ? addHour(start) : null, repeat: r.repeat, repeat_step: r.repeat_step, repeat_text: r.repeat_from ? null : r.repeat_text, remind: r.remind, remind_offset: r.remind_offset, notes });
+      $('#qaNotes').value = '';
       toast(`Evento ${relDate(e.start_date).toLowerCase()}${e.start_time ? ' ' + e.start_time : ''}: ${e.title}`, 'Apri', () => openEvent(S.event(e.id)));
     }
     $('#quick').value = ''; qKeep = []; paintQuick();
+    // La sveglia non ha una descrizione: quella scritta resta in vista, così non finisce di nascosto sul task dopo.
+    if (qa.open) qaStato(kind === 'alarm' && notes ? 'tutto' : 'meta');
     return true;
   }
 

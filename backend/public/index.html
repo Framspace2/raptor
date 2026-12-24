@@ -246,6 +246,13 @@
     <div class="grab"></div>
     <div class="qaMenu" id="qaMenu" role="group" hidden></div>
     <div class="qaCampo" id="qaCampo"></div>
+    <div class="qaExtra" id="qaExtra" aria-hidden="true">
+      <textarea class="inp qaNotes" id="qaNotes" rows="3" maxlength="20000" placeholder="Descrizione…" aria-label="Descrizione"></textarea>
+      <div class="qaExtraBar">
+        <button type="button" class="qaChip" id="qaExtraScadenza" data-qa="scadenza">Scadenza</button>
+        <button type="button" class="qaChip" data-qa="dettagli">Tutti i dettagli</button>
+      </div>
+    </div>
     <div class="qaChips" id="qaChips"></div>
     <div class="qaChiedi" id="qaChiedi" role="alert" hidden><span>Vuoi chiudere? Il testo scritto andrà perso</span><button type="button" class="btn sm" data-qa="continua">Continua</button><button type="button" class="btn sm danger" data-qa="chiudi">Chiudi</button></div>
   </div>
