@@ -329,8 +329,12 @@
   }
   // Permessi sul progetto: proprietario (o progetto solo su questo telefono),
   // admin (gestisce), scrittura, lettura.
-  const owns = (p) => !!p && (!p.role || p.role === 'owner');
-  const manages = (p) => !!p && (owns(p) || p.role === 'admin');
+  // Un sottoprogetto creato da un altro dentro un mio progetto ha role «owner»
+  // (il permesso viene dalla madre) ma anche owner, il nome di chi l'ha creato:
+  // lo gestisco, ma non è mio e non lo elimino.
+  const fullRole = (p) => !!p && (!p.role || p.role === 'owner');
+  const owns = (p) => fullRole(p) && !p.owner;
+  const manages = (p) => fullRole(p) || p?.role === 'admin';
   // Archivia (on) o ripristina, con i sottoprogetti. Ripristinato dentro una
   // madre ancora nascosta, sale in cima.
   function archiveProject(id, on) {
@@ -351,10 +355,11 @@
     if (!on && p.parent_id && hidden(data.projects[p.parent_id])) touch('projects', { ...data.projects[id], parent_id: null });
     return data.projects[id];
   }
-  // Elimina per sempre: progetto, sottoprogetti, task ed eventi.
+  // Elimina per sempre: progetto, sottoprogetti, task ed eventi. I sottoprogetti
+  // di altri restano: il server li fa salire in cima.
   function destroyProject(id) {
     if (!owns(data.projects[id])) return deny(null);
-    const ids = new Set(family(id));
+    const ids = new Set(family(id).filter((x) => owns(data.projects[x])));
     for (const t of Object.values(data.tasks)) if (!t.deleted && ids.has(t.project_id)) touch('tasks', { ...t, deleted: 1 });
     for (const e of Object.values(data.events)) if (!e.deleted && ids.has(e.project_id)) touch('events', { ...e, deleted: 1 });
     for (const x of ids) touch('projects', { ...data.projects[x], deleted: 1 });
@@ -408,6 +413,7 @@
   function deleteProject(id) {
     const p = data.projects[id];
     if (!p) return;
+    if (!owns(p)) return deny(null);
     for (const t of allTasks()) if (t.project_id === id) touch('tasks', { ...t, project_id: null });
     // I sottoprogetti salgono al posto della madre eliminata.
     for (const c of allProjects()) if (c.parent_id === id) touch('projects', { ...c, parent_id: p.parent_id || null });
@@ -625,7 +631,7 @@
     // cita: un mio task già arrivato si corregge, come modifica normale.
     for (const t of allTasks()) {
       const p = t.project_id && data.projects[t.project_id];
-      if (data.dirty.tasks[t.id] || (p && !owns(p)) || !Array.isArray(t.deps) || !t.deps.some((x) => to('tasks', x) !== x)) continue;
+      if (data.dirty.tasks[t.id] || (p && !fullRole(p)) || !Array.isArray(t.deps) || !t.deps.some((x) => to('tasks', x) !== x)) continue;
       touch('tasks', { ...t, deps: deps(t.deps) }, false);
     }
     const p = data.prefs, swap = (x) => to('projects', x);
@@ -683,7 +689,7 @@
     // Era mio (was) il progetto, o uno di quelli che lo contengono.
     const lost = (pid) => { for (let p = data.projects[pid], n = 0; p && n < 10; p = data.projects[p.parent_id], n++) if (p.was) return true; return false; };
     // Arrivati da un server, di un'altra persona: non diventano copie mie.
-    const foreign = new Set(all.filter((p) => !owns(p) && !p.theirs && !lost(p.id)).map((p) => p.id));
+    const foreign = new Set(all.filter((p) => !fullRole(p) && !p.theirs && !lost(p.id)).map((p) => p.id));
     // La riga viene da un server, non da una copia né da questo telefono.
     const arrived = (k, id) => { const b = data.base[k][id]; return b !== null && b !== 1 && !b?._copy; };
     const drop = (k, id) => { gone.add(id); for (const x of [data[k], data.base[k], data.dirty[k]]) delete x[id]; };

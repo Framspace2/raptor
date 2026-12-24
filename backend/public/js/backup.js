@@ -422,7 +422,7 @@
     for (const p of [...doc.projects].sort((a, b) => depth(a) - depth(b))) {
       if (blocked('projects', p)) continue;
       const pid = to(p.id), prev = live('projects', pid);
-      const mine = !prev || !prev.role || prev.role === 'owner';
+      const mine = !prev || ((!prev.role || prev.role === 'owner') && !prev.owner);
       const row = { ...p, id: pid, parent_id: ref('projects', p.parent_id), board: boardHere(p.board, pid, prev) };
       if (people) delete row.theirs; // col server lo dice lui
       if (prev && unseen('projects', prev.parent_id)) row.parent_id = prev.parent_id;
@@ -431,7 +431,7 @@
       if (!mine || (prev && row.trashed_at)) row.trashed_at = stamp(prev.trashed_at);
       else if (row.trashed_at) row.trashed_at = now;
       keepSafeParent(row, prev);
-      put('projects', row, !mine && prev.role !== 'admin');
+      put('projects', row, !mine && !['admin', 'owner'].includes(prev.role));
     }
     // Anche la catena attraverso progetti già presenti può cambiare durante il ripristino.
     for (const [pid, p] of rows.projects) keepSafeParent(p, live('projects', pid));

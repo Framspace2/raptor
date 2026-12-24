@@ -1981,11 +1981,11 @@ for (const overwrite of [false, true]) test(`sottoprogetto creato da un altro ne
     assert.deepEqual((await B.check(X, doc)).here.ids, {});
   }
 });
-for (const all of [false, true]) test(`sottoprogetto creato da un altro nel mio progetto, eliminato ${all ? 'con il progetto' : 'da solo'}: con «Riporta» torna una volta sola, con i suoi task`, async () => {
-  const { anna, A, p, q } = await subOfBob(), doc = await B.read((await B.exportAll(A)).blob);
-  A.deleteProject(all ? p.id : q.id);
+test('sottoprogetto creato da un altro nel mio progetto, eliminato con il progetto: con «Riporta» torna una volta sola, con i suoi task', async () => {
+  const { anna, A, p } = await subOfBob(), doc = await B.read((await B.exportAll(A)).blob);
+  A.deleteProject(p.id);
   await A.syncAll();
-  assert.equal(count(A).projects, all ? 0 : 1, 'preparazione');
+  assert.equal(count(A).projects, 0, 'preparazione');
   for (let n = 0; n < 2; n++) {
     const r = await B.restore(A, doc, { overwrite: true }), X = device(anna);
     await X.syncAll();
@@ -1993,9 +1993,28 @@ for (const all of [false, true]) test(`sottoprogetto creato da un altro nel mio 
     assert.deepEqual(count(X), { projects: 2, tasks: 2, events: 0, alarms: 0 });
     const sub = X.projects().find((x) => x.name === 'Sotto, di Bob');
     assert.equal(sub.parent_id, p.id);
-    assert.ok(X.owns(sub));
+    assert.ok(X.owns(sub)); // quello di Bob non lo vedo più: questa è una copia mia
     assert.deepEqual(live(X, 'tasks').map((x) => x.project_id), [sub.id, sub.id]);
   }
+});
+test('sottoprogetto creato da un altro nel mio progetto: non lo elimino, e «Riporta» non lo toglie dal cestino di chi è', async () => {
+  const { anna, bob, A, q, t } = await subOfBob(), doc = await B.read((await B.exportAll(A)).blob), O = device(bob);
+  A.deleteProject(q.id);
+  assert.deepEqual([queued(A), A.owns(A.project(q.id))], [[], false]);
+  A.saveTask({ id: t.id, title: 'Cambiato' });
+  await A.syncAll();
+  await O.syncAll();
+  O.trashProject(q.id, true);
+  await O.syncAll();
+  await A.syncAll();
+  const { trashed_at } = inDb('projects', q.id);
+  assert.ok(trashed_at, 'preparazione');
+  const r = await B.restore(A, doc, { overwrite: true }), X = device(anna);
+  await X.syncAll();
+  assert.deepEqual([r.failed, r.stats.projects.locked, r.stats.tasks.locked], [[], 0, 0]);
+  const p = inDb('projects', q.id);
+  assert.deepEqual([p.user_id, p.deleted, p.trashed_at, inDb('tasks', t.id).title], [bob, 0, trashed_at, 'Di Anna']);
+  for (const S of [A, X]) assert.deepEqual([S.project(q.id).trashed_at, live(S, 'projects').length], [trashed_at, 2]);
 });
 test('sottoprogetto creato da un altro nel mio progetto, copia su un dispositivo senza server: si modifica e resta di chi era', async () => {
   const { anna, bob, A, q, t } = await subOfBob(), doc = await B.read((await B.exportAll(A)).blob), X = device();

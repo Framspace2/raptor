@@ -995,6 +995,34 @@ function takeBack(pid, userId, audience) {
     for (const id of events) markGone(u, 'events', id, nextRev());
   }
 }
+// All'avvio, dopo repairOrphans: righe rimaste in un progetto che nel database
+// non c'è proprio più. Le lasciava deleteUser, che cancellava anche il progetto
+// (docs/adr/0016-eredita-dei-progetti.md). Ripara quello che c'è, poi non fa nulla.
+function repairMissing() {
+  return db.transaction(() => {
+    const now = Date.now();
+    const lost = (t, col) => db.prepare(`SELECT * FROM ${t} x WHERE deleted = 0 AND ${col} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = x.${col})`).all();
+    const projects = lost('projects', 'parent_id'), tasks = lost('tasks', 'project_id'), events = lost('events', 'project_id');
+    if (!projects.length && !tasks.length && !events.length) return 0;
+    for (const p of projects) db.prepare('UPDATE projects SET parent_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), p.id);
+    for (const t of tasks) db.prepare('UPDATE tasks SET project_id = NULL, assignees = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), t.id);
+    for (const t of tasks) db.prepare('UPDATE attachments SET user_id = ? WHERE task_id = ?').run(t.user_id, t.id);
+    for (const e of events) db.prepare('UPDATE events SET project_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), e.id);
+    // Fuori dal progetto ognuno vede solo i suoi: un sottotask non resta appeso al padre di un altro.
+    const ids = new Set(tasks.map((t) => t.id));
+    for (const c of db.prepare('SELECT c.id, c.parent_id FROM tasks c JOIN tasks p ON p.id = c.parent_id WHERE c.deleted = 0 AND c.user_id != p.user_id').all()) {
+      if (ids.has(c.id) || ids.has(c.parent_id)) db.prepare('UPDATE tasks SET parent_id = NULL, updated_at = ?, rev = ? WHERE id = ?').run(now, nextRev(), c.id);
+    }
+    // Resta l'elenco con i valori di prima, per poter rimettere a posto a mano un caso sbagliato.
+    setSetting(`senza-progetto:${now}`, JSON.stringify({
+      projects: projects.map((p) => ({ id: p.id, parent_id: p.parent_id })),
+      tasks: tasks.map((t) => ({ id: t.id, project_id: t.project_id, parent_id: t.parent_id, assignees: t.assignees })),
+      events: events.map((e) => ({ id: e.id, project_id: e.project_id })),
+    }));
+    console.log(`[raptor] progetti che non ci sono più: ${projects.length} sottoprogetti portati in cima, ${tasks.length} task e ${events.length} eventi rimasti senza progetto`);
+    return projects.length + tasks.length + events.length;
+  })();
+}
 // Le persone che hanno messo qualcosa in un progetto di un altro.
 const AUTHORS = `SELECT user_id, project_id FROM tasks UNION SELECT user_id, project_id FROM events
   UNION SELECT a.user_id, t.project_id FROM attachments a JOIN tasks t ON t.id = a.task_id`;
@@ -1108,6 +1136,7 @@ function merge3(table, cols, cur, row, base, out) {
 
 const ADMIN_COLS = new Set(['name', 'color', 'parent_id', 'position', 'description', 'status', 'target_date', 'archived_at']);
 function upsert(table, cols, userId, row, base = null, conflicts = [], notices = null, rejected = null) {
+  const ahead = row.updated_at > Date.now() + MAX_SKEW;
   row.updated_at = Math.min(row.updated_at, Date.now() + MAX_SKEW);
   const cur = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(row.id);
   // Permessi (come Vikunja): sola lettura non cambia nulla, scrittura
@@ -1125,8 +1154,14 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   } else if (table === 'projects') {
     if (cur && cur.user_id !== userId) {
       const r = projectRight(userId, cur.id);
+      // Eliminare il progetto di un altro non si può, qualunque sia il permesso.
+      if (row.deleted && !cur.deleted) batch?.revive.push([cur.id, ahead ? 0 : row.updated_at]);
       if (r < (rejected ? 3 : 2)) return denied();
-      for (const c of cols) if (!(c === 'board' || c === 'updated_at' || (r >= 3 && ADMIN_COLS.has(c)))) row[c] = cur[c];
+      for (const c of cols) {
+        if (c === 'board' || c === 'updated_at' || (r >= 3 && ADMIN_COLS.has(c))) continue;
+        if (!same(row[c], (base || cur)[c])) resend = true; // chi l'ha cambiato deve sapere che non è passato
+        row[c] = cur[c];
+      }
     }
     // Madre: si mette dentro un progetto dove si scrive, senza giri e al massimo a 5 livelli.
     if (row.parent_id && row.parent_id !== cur?.parent_id) {
@@ -1215,6 +1250,27 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     for (const u of cleanAssignees(row.assignees)) if (!had.has(u) && u !== userId) notices.push({ user: u, by: userId, task: row });
   }
   return true;
+}
+
+// Rifiutata l'eliminazione del progetto di un altro. Le app già installate mandano
+// anche i task e gli eventi eliminati, insieme al progetto o in una richiesta
+// prima: quelli che la stessa persona ha eliminato con il progetto tornano
+// (docs/adr/0017-eliminazioni-rifiutate.md). Uno eliminato prima resta eliminato.
+// at: l'ora del progetto eliminato, 0 se l'orologio del dispositivo non è
+// attendibile. L'eliminazione deve comunque essere arrivata qui da meno di un giorno.
+const REVIVE_MARGIN = 2000, REVIVE_WINDOW = 86400000;
+function reviveContents(userId, pid, at) {
+  const from = Math.min(at, Date.now()) - REVIVE_MARGIN;
+  for (const t of ['tasks', 'events']) {
+    const rows = db.prepare(`SELECT * FROM ${t} x WHERE project_id = ? AND deleted = 1 AND updated_at >= ?
+      AND (SELECT CASE WHEN at >= ? THEN user_id END FROM activity_log WHERE item_id = x.id AND kind = '${t}' AND action = 'deleted' ORDER BY id DESC LIMIT 1) = ?`)
+      .all(pid, from, Date.now() - REVIVE_WINDOW, userId);
+    for (const x of rows) {
+      const back = { ...x, deleted: 0, updated_at: Math.max(Date.now(), x.updated_at + 1) };
+      db.prepare(`UPDATE ${t} SET deleted = 0, updated_at = ?, rev = ? WHERE id = ?`).run(back.updated_at, nextRev(), x.id);
+      logAll(userId, x.user_id, t, x, back);
+    }
+  }
 }
 
 // Un progetto appena eliminato. L'app, eliminandolo, sposta i sottoprogetti
@@ -1315,12 +1371,14 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
   for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, rejected)) applied++;
   known.forEach(putProject);
   for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices, rejected)) applied++;
+  // Dopo i task: la 0.1 li manda eliminati nella stessa richiesta del progetto.
+  for (const [pid, at] of batch.revive) reviveContents(userId, pid, at);
   breakTaskLoops(userId, conflicts);
   return applied;
 });
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null) {
   source = from;
-  batch = { cand: new Map(), count: 0 };
+  batch = { cand: new Map(), count: 0, revive: [] };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
@@ -1520,6 +1578,8 @@ function linkByToken(token) {
   const l = db.prepare('SELECT * FROM link_shares WHERE token_hash = ?').get(sha256(token));
   if (!l || (l.expires_at && l.expires_at < Date.now())) return null;
   if (!projectOwner(l.project_id) || !canManageProject(l.created_by, l.project_id)) return null;
+  // Nel cestino il link non risponde; ripristinando il progetto torna valido.
+  if (db.prepare('SELECT trashed_at FROM projects WHERE id = ?').get(l.project_id).trashed_at) return null;
   const u = getUser(l.created_by);
   return u && u.is_active ? l : null;
 }
@@ -1646,9 +1706,11 @@ function listTeams(userId, all = false) {
 }
 const teamMembers = (id) => db.prepare(`SELECT u.id, u.username, u.display_name, m.is_admin FROM team_members m JOIN users u ON u.id = m.user_id
   WHERE m.team_id = ? ORDER BY u.username`).all(id);
+// Aggiungere di nuovo chi c'è già non gli toglie il ruolo di admin: per quello
+// c'è setTeamAdmin, che non lascia il team senza admin.
 const addTeamMember = (teamId, userId, isAdmin = false) => db.transaction(() => reshare(teamProjects(teamId), () => {
   db.prepare(`INSERT INTO team_members (team_id, user_id, is_admin, added_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(team_id, user_id) DO UPDATE SET is_admin = excluded.is_admin`).run(teamId, userId, isAdmin ? 1 : 0, Date.now());
+    ON CONFLICT(team_id, user_id) DO UPDATE SET is_admin = MAX(is_admin, excluded.is_admin)`).run(teamId, userId, isAdmin ? 1 : 0, Date.now());
 }))();
 function removeTeamMember(teamId, userId) {
   const admins = db.prepare('SELECT user_id FROM team_members WHERE team_id = ? AND is_admin = 1').all(teamId).map((r) => r.user_id);
@@ -1664,20 +1726,42 @@ function setTeamAdmin(teamId, userId, on) {
 }
 
 // ── Eliminare un utente ──────────────────────────────────────
-// I suoi dati personali spariscono. I progetti che condivideva passano a un
-// altro membro (prima chi è admin, poi chi scrive), così il lavoro comune
-// resta; i suoi task ed eventi nei progetti condivisi passano al proprietario.
+// I suoi dati personali spariscono. I progetti che vedeva anche qualcun altro
+// passano a una di quelle persone (docs/adr/0016-eredita-dei-progetti.md), così
+// il lavoro comune resta; i suoi task ed eventi nei progetti condivisi passano
+// al proprietario.
+// Chi eredita: prima gli attivi, poi il permesso più alto (anche da un team o da
+// una madre), poi il proprietario della madre più vicina, poi chi è membro
+// proprio di questo progetto, poi chi c'è da più tempo.
+function heirOf(pid, leaving) {
+  const chain = ancestors(pid);
+  const since = db.prepare(`SELECT MIN(at) AS at FROM (
+    SELECT added_at AS at FROM project_members WHERE user_id = @u AND project_id IN (SELECT value FROM json_each(@chain))
+    UNION ALL SELECT MAX(tm.added_at, pt.added_at) FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id
+      WHERE tm.user_id = @u AND pt.project_id IN (SELECT value FROM json_each(@chain)))`);
+  const owners = chain.map(projectOwner);
+  const near = (u) => { const i = owners.indexOf(u); return i < 0 ? owners.length : i; };
+  const direct = db.prepare('SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ?');
+  return projectAudience(pid).filter((u) => u !== leaving).map((u) => ({
+    id: u, active: getUser(u).is_active ? 1 : 0, right: projectRight(u, pid), near: near(u), direct: direct.get(pid, u) ? 1 : 0,
+    at: since.get({ u, chain: JSON.stringify(chain) }).at ?? 0,
+  })).sort((a, b) => b.active - a.active || b.right - a.right || a.near - b.near || b.direct - a.direct || a.at - b.at || a.id - b.id)[0]?.id ?? null;
+}
 const deleteUser = db.transaction((id) => {
   const owned = db.prepare('SELECT id FROM projects WHERE user_id = ? AND deleted = 0').all(id).map((r) => r.id);
   const sharedIn = db.prepare(`SELECT project_id AS id FROM (${AUTHORS}) WHERE user_id = ? AND project_id IS NOT NULL`).all(id).map((r) => r.id);
   const pids = [...new Set([...owned, ...sharedIn])];
   reshare(pids, () => {
-    for (const pid of owned) {
-      const heir = db.prepare(`SELECT user_id FROM project_members WHERE project_id = ? AND user_id != ?
-        ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'write' THEN 1 ELSE 2 END, added_at LIMIT 1`).get(pid, id)?.user_id
-        ?? db.prepare(`SELECT tm.user_id FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id
-          WHERE pt.project_id = ? AND tm.user_id != ? ORDER BY CASE pt.role WHEN 'admin' THEN 0 WHEN 'write' THEN 1 ELSE 2 END, tm.added_at LIMIT 1`).get(pid, id)?.user_id;
-      if (!heir) continue;
+    // Prima le madri: chi ne eredita una vede, e quindi eredita, anche i sottoprogetti.
+    const depth = new Map(owned.map((pid) => [pid, ancestors(pid).length]));
+    for (const pid of owned.sort((a, b) => depth.get(a) - depth.get(b))) {
+      const heir = heirOf(pid, id);
+      if (!heir) {
+        // Non lo vede nessun altro: sparisce. Un sottoprogetto che resta sale in cima.
+        db.prepare('UPDATE projects SET parent_id = NULL, updated_at = ?, rev = ? WHERE parent_id = ? AND deleted = 0').run(Date.now(), nextRev(), pid);
+        continue;
+      }
+      console.log(`[raptor] utente ${id} eliminato: il progetto ${pid} passa all'utente ${heir}`);
       db.prepare('UPDATE projects SET user_id = ? WHERE id = ?').run(heir, pid);
       db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run(pid, heir);
     }
@@ -1919,7 +2003,7 @@ module.exports = {
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairLeft, visibleTaskCount, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
+  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairMissing, repairLeft, visibleTaskCount, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
   listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, eventHidden, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,

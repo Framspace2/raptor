@@ -3582,7 +3582,7 @@
         ${kids.length ? tgl('subs', 'Mostra i task dei sottoprogetti', `Kanban, Elenco e Gantt di ${esc(p.name)} includono ${esc(kids.map((k) => k.name).join(', '))}`, v.subs) : ''}
         ${tgl('fav', 'Preferito', "In cima alla barra e all'elenco dei progetti", v.fav)}
         <div class="pFoot">${isNew ? `<button type="button" class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>`
-          : `${can ? `<button type="button" class="btn sm" data-parch="1">${ic('archive')}Archivia</button>` : ''}${S.owns(p) ? `<button type="button" class="btn sm danger" data-pdel="1">${ic('trash')}Elimina…</button>` : S.hasServer() ? `<button type="button" class="btn sm danger" data-pleave="1">${ic('exit')}Lascia</button>` : ''}`}
+          : `${can ? `<button type="button" class="btn sm" data-parch="1">${ic('archive')}Archivia</button>` : ''}${S.owns(p) ? `<button type="button" class="btn sm danger" data-pdel="1">${ic('trash')}Elimina…</button>` : S.hasServer() && p.role !== 'owner' ? `<button type="button" class="btn sm danger" data-pleave="1">${ic('exit')}Lascia</button>` : ''}`}
           <span class="grow"></span><button class="btn primary" type="submit">${isNew ? 'Crea progetto' : 'Salva'}</button></div>
       </form>`;
       $('#pForm', body).onsubmit = submit;
@@ -3684,7 +3684,8 @@
   function openDeleteProject(pid) {
     const p = S.project(pid);
     if (!p || !S.owns(p)) return;
-    const fam = new Set(S.family(pid));
+    // Nel cestino ci vanno solo i miei: i sottoprogetti di altri restano.
+    const all = S.family(pid), fam = new Set(all.filter((x) => S.owns(S.project(x))));
     const nT = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
     const nK = fam.size - 1;
     const what = [`${nT} ${nT === 1 ? 'task' : 'task'}`, nK ? `${nK} ${nK === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''].filter(Boolean).join(' e ');
@@ -3692,7 +3693,7 @@
     body.oninput = null; body.onchange = null;
     body.innerHTML = head(`Eliminare «${esc(p.name)}»?`) + `<div class="setList delChoice">
       <button type="button" class="delOpt danger" data-dch="trash">${ic('trash')}<span><b>Sposta nel cestino</b><small>Il progetto con ${esc(what)}. Si recupera dal cestino per ${S.TRASH_DAYS} giorni, poi sparisce.</small></span></button>
-      <button type="button" class="delOpt" data-dch="only">${ic('close')}<span><b>Elimina solo il progetto</b><small>I task restano, senza progetto${nK ? '; i sottoprogetti salgono di un livello' : ''}.</small></span></button>
+      <button type="button" class="delOpt" data-dch="only">${ic('close')}<span><b>Elimina solo il progetto</b><small>I task restano, senza progetto${all.length > 1 ? '; i sottoprogetti salgono di un livello' : ''}.</small></span></button>
       <div class="btns"><button type="button" class="btn grow" data-side-close>Annulla</button></div></div>`;
     body.onclick = (e) => {
       const b = e.target.closest('[data-dch]');
@@ -3788,7 +3789,8 @@
       { sep: 1 },
       ...(m ? [{ key: 'arch', label: 'Archivia', icon: 'archive', run: () => archiveWithUndo(p.id) }] : []),
       ...(own ? [{ key: 'del', label: 'Elimina…', icon: 'trash', danger: true, run: () => openDeleteProject(p.id) }]
-        : S.hasServer() ? [{ key: 'leave', label: 'Lascia il progetto', icon: 'exit', danger: true, run: () => leaveProject(p.id) }] : []),
+        // Il progetto di un altro dentro uno mio: lo vedo dalla madre, non c'è niente da lasciare.
+        : S.hasServer() && p.role !== 'owner' ? [{ key: 'leave', label: 'Lascia il progetto', icon: 'exit', danger: true, run: () => leaveProject(p.id) }] : []),
     ]);
   }
   // Dal ⋯: sul PC il menu sotto il pulsante, al tocco il foglio dal basso.

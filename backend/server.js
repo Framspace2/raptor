@@ -867,7 +867,7 @@ app.post('/api/admin/users/:id/password', requireAuth, requireAdmin, (req, res) 
   changePassword(req, res, u, req.body.password);
 });
 
-// Eliminare un utente: i progetti che condivideva passano a un altro membro.
+// Eliminare un utente: i progetti che vedeva anche qualcun altro passano a lui.
 app.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   const u = db.getUser(Number(req.params.id));
   if (!u) return res.status(404).json({ error: 'Utente non trovato' });
@@ -955,6 +955,7 @@ function start() {
   usage.start();
   try { db.purgeTrash(); } catch (e) { console.error('[raptor] cestino:', e.message); }
   try { const n = db.repairOrphans(); if (n) console.log(`[raptor] ${n} progetti eliminati: sottoprogetti e task rimasti dentro sistemati`); } catch (e) { console.error('[raptor] riparazione progetti:', e.message); }
+  try { db.repairMissing(); } catch (e) { console.error('[raptor] riparazione righe senza progetto:', e.message); }
   try { const n = db.repairLeft(); if (n) console.log(`[raptor] persone uscite da un progetto: ${n}; quello che vi avevano creato è passato al proprietario`); } catch (e) { console.error('[raptor] riparazione condivisioni:', e.message); }
   push.init();
   push.startScheduler();
