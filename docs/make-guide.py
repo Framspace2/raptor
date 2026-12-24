@@ -204,7 +204,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <a href="#scrivere">Scrivere come parli</a><a href="#task">Il task</a><a href="#progetti">Progetti e Kanban</a>
     <a href="#gantt">Dipendenze e Gantt</a><a href="#calendario">Eventi e sveglie</a><a href="#insieme">Lavorare insieme</a>
     <a href="#blocco">Scrivi in blocco</a><a href="#registro">Registro attività</a><a href="#cerca">Cercare</a>
-    <a href="#android">App Android</a><a href="#tasti">Scorciatoie</a><a href="#schermate">Schermate</a><a href="#problemi">Problemi</a>
+    <a href="#android">App Android</a><a href="#copia">Copia dei dati</a><a href="#tasti">Scorciatoie</a><a href="#schermate">Schermate</a><a href="#problemi">Problemi</a>
     <span class="sep"></span>
     <a href="#installare">Installare</a><a href="#configurare">Configurare</a><a href="#utenti">Utenti e accessi</a>
     <a href="#backup">Backup</a><a href="#ripristino">Ripristino</a><a href="#aggiornare">Aggiornare</a><a href="#it">Per l’IT</a>
@@ -398,7 +398,32 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <p>Per sincronizzare: Impostazioni › Server, indirizzo e utente/password. Con l’SSO: dal browser Impostazioni › Collega l’app Android › Crea codice, e incolla il codice nell’app.</p>
   <p>Al primo promemoria l’app chiede il permesso per le notifiche; da Impostazioni si controllano sveglie esatte, sveglia a schermo intero e posizione
   (per i promemoria per luogo). C’è anche il widget «Raptor · Oggi».</p>
-  <div class="warn">Senza server i task esistono solo sul telefono: niente backup. Collega un server appena puoi.</div>
+  <div class="warn">Senza server i task esistono solo sul telefono: collega un server appena puoi, o almeno <a href="#copia">fai una copia</a> ogni tanto.</div>
+</section>
+
+<section id="copia">
+  <h2>Copia dei tuoi dati</h2>
+  <p>Impostazioni › <strong>Esporta i miei dati</strong> scarica un file <code>.zip</code> con tutto quello che vedi: task (anche fatti), progetti, eventi, sveglie,
+  commenti, allegati e i progetti che altri condividono con te. Funziona nel browser e nell’app Android, anche senza server. Password, chiavi e collegamenti ad altri servizi
+  non ci sono, ma i dati sono leggibili da chi apre il file: conservalo in un posto sicuro.</p>
+  <p>Impostazioni › <strong>Ripristina da una copia</strong> rilegge quel file e mostra cosa cambierà prima di farlo. Aggiunge quello che manca; gli elementi cambiati nel frattempo,
+  anche dagli altri nei progetti condivisi, tornano come nella copia solo se lo scegli. Non elimina nulla, e se si interrompe si può ripetere con lo stesso file. I progetti che vedi in sola lettura non si toccano;
+  un progetto condiviso che non c’è più, o che non vedi più, torna come tuo.</p>
+  <ul>
+    <li><strong>Copie nuove</strong>: se un elemento della copia sul server ora è di un’altra persona, il suo resta com’è e a te ne torna uno nuovo. Alla fine Raptor dice quanti sono.</li>
+    <li><strong>Commenti</strong>: tornano quelli che mancano. Un commento modificato dopo la copia resta com’è adesso: il testo di prima non torna.</li>
+  </ul>
+  <p>Nell’app senza server commenti, allegati e modelli restano nel file: collegato un server, ripeti il ripristino.</p>
+  <h3>Se ripristini senza server e poi ne colleghi uno</h3>
+  <p>Vince il lavoro più recente. Quello che sul server non c’è ancora arriva tutto. Quello che c’è già resta com’è sul server, e dal telefono arriva solo ciò che hai modificato
+  dopo il ripristino. Quello che era stato eliminato resta eliminato. Se un elemento era già sul telefono quando hai ripristinato, vince la versione cambiata per ultima,
+  e il ripristino conta come un cambiamento. Il server ricorda le eliminazioni per 180 giorni:
+  un elemento eliminato da più tempo può tornare.</p>
+  <h3>Se colleghi l’app a un altro account</h3>
+  <p>Quello che c’è sul telefono passa al nuovo account. Se sul server quegli elementi sono di un’altra persona, o del tuo account di prima, gli originali restano dove sono e tu ne ricevi di nuovi, uguali.
+  I progetti condivisi che il nuovo account non può vedere si tolgono dal telefono, con le modifiche non ancora inviate. Un tuo task mai inviato che stava lì resta, senza progetto. L’app ti dice quanti elementi ha copiato e quanti ha tolto.
+  Se torni all’account di prima, alcuni elementi possono risultare doppi: controlla di usare l’account giusto prima di collegarti.
+  Se invece colleghi un server nuovo e vuoto, i progetti condivisi arrivano lì come tuoi.</p>
 </section>
 
 <section id="tasti">
@@ -479,6 +504,7 @@ cd raptor</code></pre></li>
 
 <section id="backup" class="it">
   <h2>Backup</h2>
+  <p>Questo è il backup di tutto il server. La copia dei dati di una persona sola è in <a href="#copia">Copia dei tuoi dati</a>.</p>
   <p>Ogni notte (<code>BACKUP_CRON</code>, di default alle 02:00) Raptor copia il database in <code>backups/raptor-AAAA-MM-GG-HH-MM-SS.db</code>
   e gli allegati in <code>backups/attachments/</code>. La copia è coerente anche mentre l’app lavora e viene verificata
   (controllo di integrità di SQLite) prima di cancellare le più vecchie: se ne tengono <code>BACKUP_KEEP</code> (30).
@@ -508,8 +534,12 @@ docker compose run --rm --no-deps --entrypoint sh raptor -c '
     [ -e "/app/data/attachments/$n" ] || cp "$f" "/app/data/attachments/$n"
   done'
 docker compose start raptor</code></pre>
-  <p>Gli allegati tolti dopo il backup sono in <code>backups/attachments</code> con l’estensione <code>.gone</code>: il ciclo li rimette al loro posto.
-  Dopo il ripristino browser e app scaricano di nuovo i dati; le modifiche fatte sul telefono senza rete dopo il backup vengono rimandate al server alla prossima sincronizzazione.</p>
+  <p>Gli allegati tolti dopo il backup sono in <code>backups/attachments</code> con l’estensione <code>.gone</code>: il ciclo li rimette al loro posto.</p>
+  <p><strong>Per prima cosa ricontrolla le condivisioni dei progetti</strong>: tornano quelle di allora, e chi era stato tolto vede di nuovo il progetto e quello che vi arriva dopo.</p>
+  <p>Un dispositivo già collegato può mostrare ancora i dati più recenti, che sul server non ci sono. Le modifiche che non aveva ancora inviato partono da sole alla prossima sincronizzazione.
+  Quelle che erano già arrivate al server dopo il backup no: chi le ha ancora sul suo dispositivo esporta i propri dati e poi usa «Ripristina da una copia» con quel file,
+  <strong>prima di modificare di nuovo quegli elementi</strong>: altrimenti le modifiche fatte dopo il backup si possono perdere.
+  I commenti, gli allegati e i modelli aggiunti dopo il backup non tornano nemmeno così, e quello che era stato eliminato dopo il backup va eliminato di nuovo.</p>
   <h3>Su un server nuovo</h3>
   <ol class="steps">
     <li>Installa Raptor come sopra, copiando prima il vecchio <code>.env</code> e <code>certs/</code> nella cartella.</li>

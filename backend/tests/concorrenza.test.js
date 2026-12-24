@@ -279,3 +279,39 @@ test('sync completi in fila: tutti rispondono, chi chiude mentre aspetta non blo
   // E i sync normali non aspettano la fila.
   assert.equal((await cs[0]('/api/sync', { body: { since: Date.now() } })).status, 200);
 });
+
+test('una riga con _base null non entra in un id di un altro; senza _base come prima', async () => {
+  const [anna, bea] = ['id-anna', 'id-bea'].map((n) => db.createUser({ username: n, password: 'password-lunga' }).id);
+  const at = Date.now(), row = (x) => ({ id: id(), title: 'Riga', name: 'Riga', start_date: '2026-12-22', created_at: at, updated_at: at, ...x });
+  const get = (k, x) => db.raw.prepare(`SELECT * FROM ${k} WHERE id = ?`).get(x);
+  const shared = row({}), hers = { tasks: row({ project_id: shared.id }), events: row({ project_id: shared.id }), projects: shared, gone: row({ project_id: shared.id, deleted: 1 }), alarms: row({ time: '07:00' }) };
+  db.applyChanges(anna, { projects: [shared] });
+  db.applyChanges(anna, { tasks: [hers.tasks, hers.gone], events: [hers.events], alarms: [hers.alarms] });
+  db.shareProject(anna, shared.id, bea, 'write');
+  // Un'app che non manda _base modifica come prima quello che è condiviso.
+  const taken = [];
+  assert.equal(db.applyChanges(bea, { tasks: [{ ...hers.tasks, title: 'Modificata da Bea', updated_at: at + 1000 }] }, [], [], null, null, taken), 1);
+  assert.deepEqual([get('tasks', hers.tasks.id).title, get('tasks', hers.tasks.id).user_id, taken], ['Modificata da Bea', anna, []]);
+  // Un id libero, o già mio, passa anche con _base null.
+  const mine = row({ _base: null });
+  assert.equal(db.applyChanges(bea, { tasks: [mine] }, [], [], null, null, taken), 1);
+  assert.equal(db.applyChanges(bea, { tasks: [{ ...mine, title: 'Ancora mia', updated_at: at + 1 }] }, [], [], null, null, taken), 1);
+  assert.deepEqual(taken, []);
+  // Nuova per chi la manda, ma l'id è di un altro: non si scrive nulla di tutta la richiesta.
+  for (const restore of [false, true]) for (const [name, old] of Object.entries(hers)) {
+    const kind = name === 'gone' ? 'tasks' : name, before = get(kind, old.id), found = [];
+    const p = row({ _base: null }), inside = row({ project_id: p.id, _base: null }), changes = { projects: [p], tasks: [inside], events: [], alarms: [] };
+    changes[kind].push(row({ ...old, deleted: 0, title: 'Nuova', name: 'Nuova', updated_at: at + 5000, _base: null }));
+    db.applyChanges(bea, changes, [], [], null, restore ? [] : null, found);
+    assert.deepEqual(get(kind, old.id), before, `${name}: la riga dell'altro resta com'era`);
+    assert.deepEqual([get('projects', p.id), get('tasks', inside.id)], [undefined, undefined], `${name}: nient'altro è scritto`);
+    assert.deepEqual(found, [{ kind, id: old.id }], name);
+  }
+  // Lo stesso dal sync: solo gli id occupati, con quello da usare.
+  const c = client();
+  await c('/api/login', { body: { username: 'id-bea', password: 'password-lunga' } });
+  const other = row({ _base: null }), { json } = await c('/api/sync', { body: { since: 0, tasks: [other, { ...hers.tasks, title: 'Nuova', updated_at: at + 5000, _base: null }] } });
+  assert.deepEqual(Object.keys(json), ['taken']);
+  assert.deepEqual(json.taken.map((x) => [x.kind, x.id, typeof x.to]), [['tasks', hers.tasks.id, 'string']]);
+  assert.deepEqual([get('tasks', json.taken[0].to), get('tasks', other.id)], [undefined, undefined]);
+});

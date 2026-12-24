@@ -27,9 +27,13 @@ In Raptor di solito lo è una scelta che:
 
 Un indice, una colonna aggiunta, un ritocco dell'interfaccia o una dipendenza solo di sviluppo non chiedono un ADR. (Perché: server e app si aggiornano da soli in momenti diversi, quindi un APK vecchio parla con un server nuovo e viceversa, e i dati già salvati non si riscrivono a posteriori.)
 
+Indice:
+- [0005 · Copia dei propri dati](docs/adr/0005-backup-utente.md): formato del file, ripristino, e righe nuove in `/api/sync` (`_base: null`, `taken`).
+
 ## Lavoro su GitHub
 - Prima di aprire un ramo o scrivere codice per l'issue N, leggi con `gh issue view N` l'assegnatario e la riga «Sviluppatore:» nel corpo. Se una delle due indica una persona diversa da te (`gh api user -q .login`), chiedi prima di iniziare. Se l'issue è libera, assegnala a te con `gh issue edit N --add-assignee @me`. (Perché: un'issue aperta e non assegnata è libera, come fissa la mappa #66, e due persone non lavorano sulla stessa issue senza saperlo.)
 - Un agente non fa il merge di una PR e non pusha su `main` di sua iniziativa: lascia il lavoro pronto e scrivi nel resoconto chi lo unirà. Il merge spetta a chi è assegnato alla PR o, se non è assegnata, al proprietario del repo (ranzaWARE); l'agente lo fa solo se quella persona lo chiede nella sessione. (Perché: ogni modifica al server o all'app che arriva su `main` pubblica da sola la release, `main` non ha protezioni su GitHub, e chi la unisce ne risponde.)
+- Se una PR aggiunge una funzione visibile a chi usa Raptor, nella stessa PR alza la minore della versione base, oltre l'ultima pubblicata (0.1.44 → 0.2.0). Server: `version` in `backend/package.json` e nei due punti in testa a `backend/package-lock.json`. App: il valore di riserva di `versionName` in `android/app/build.gradle.kts`. Se la funzione sta in `backend/public/` si alzano entrambe. Correzioni e lavori interni non toccano la base. (Perché: `.github/scripts/prossima-versione.sh` pubblica la base solo se supera l'ultima release, altrimenti alza da solo la patch: senza questo passo una funzione nuova esce come una correzione.)
 - Un'issue con un punto esplicito da verificare nell'app Todoist si chiude solo con una di queste prove, scritta nell'issue:
   1. conferma esplicita dello sviluppatore dell'issue che la verifica è stata fatta;
   2. verifica fatta dall'agente stesso: passi seguiti nell'app Todoist (ad esempio sull'emulatore di #40) e risultato osservato; pagine d'aiuto e memoria non contano;

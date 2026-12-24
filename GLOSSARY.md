@@ -65,3 +65,9 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Confine: non è una notifica di sistema (quella di un promemoria), né un avviso che resta visibile, né una Spiegazione; con l'Aggiunta rapida aperta compare sopra il foglio, e col Foglio del task aperto compare dentro di lui quando da lì si passa a un altro task.
 - Evita: «toast», «popup», «notifica» per questo messaggio in spec, issue e testi; `toast` resta solo come nome nel codice.
 - Ambiguità risolta: «snackbar» come in Material e in Todoist per Android (revisione di #96).
+
+## Copia
+- Definizione: il file `.zip` che una persona esporta con i propri dati e da cui li ripristina («Esporta i miei dati», «Ripristina da una copia»).
+- Confine: non è il Backup, cioè la copia notturna di tutto il server fatta da `backend/backup.js`; non è nemmeno il duplicato di un Task o di un progetto.
+- Evita: «backup» per il file di una persona nei testi dell'interfaccia. Nel codice restano `public/js/backup.js`, `user-backup.js` e `/api/backup`. Resta anche «(dal backup)» dopo il nome, nei commenti ripristinati.
+- Ambiguità risolta: «Ripristina da una copia» aggiunge quello che manca e non elimina nulla; gli elementi diversi tornano come nella Copia solo se lo si sceglie.

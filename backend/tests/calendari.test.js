@@ -394,3 +394,84 @@ test('CalDAV: oggetti di altri programmi letti senza errori', () => {
   const allDay = parseObject('/y.ics', ics('BEGIN:VEVENT', 'UID:y', 'DTSTAMP:20261201T000000Z', 'DTSTART;VALUE=DATE:20261224', 'DTEND;VALUE=DATE:20261227', 'SUMMARY:Chiusura', 'END:VEVENT'), '"1"');
   assert.deepStrictEqual([allDay[0].fields.start_date, allDay[0].fields.end_date, allDay[0].fields.start_time], ['2026-12-24', '2026-12-26', null]);
 });
+
+// ── Eventi nati in un calendario esterno e tornati da una copia ──
+// Il loro id dice da dove vengono (eventIdFor): senza abbinamento non si creano
+// di nuovo nel calendario di chi lo collega, perché lì ci sono già.
+const day3 = M.addDays(M.today(), 3);
+const SERVICES = [
+  ['outlook', fakeGraph, 'POST /me/events', (g) => g.add({ id: 'NATO', subject: 'Nato fuori', start: { dateTime: `${day3}T14:00:00`, timeZone: 'Europe/Rome' }, end: { dateTime: `${day3}T15:00:00`, timeZone: 'Europe/Rome' } })],
+  ['google', fakeGoogle, 'POST /calendars/primary/events', (g) => g.add({ id: 'NATO', summary: 'Nato fuori', start: { dateTime: `${day3}T14:00:00+01:00`, timeZone: 'Europe/Rome' }, end: { dateTime: `${day3}T15:00:00+01:00` } })],
+];
+// Un evento nato fuori e arrivato in Raptor; copy è la riga come sta nella copia.
+async function bornOutside(name, [provider, make, post, born]) {
+  const g = make(), uid = db.createUser({ username: `${name}-${provider}`, password: 'password123' }).id;
+  cal._setFetch(g.fetch);
+  born(g);
+  await connectOAuth(uid, provider);
+  await cal.syncUser(uid);
+  const [copy, ...more] = rows(uid);
+  assert.deepStrictEqual([copy?.title, more.length, g.events.size], ['Nato fuori', 0, 1], 'preparazione');
+  assert.match(copy.id, M.EXTERNAL_ID);
+  g.log.length = 0;
+  // Collega il calendario e fa due giri: fuori resta un evento solo.
+  const once = async (who) => {
+    await connectOAuth(who, provider);
+    await cal.syncUser(who);
+    await cal.syncUser(who);
+    assert.strictEqual(statusOf(who, provider).error, null);
+    assert.deepStrictEqual([g.log.filter((l) => l === post), g.events.size], [[], 1], 'nel calendario resta un evento solo');
+  };
+  return { g, uid, copy, once };
+}
+const restored = (uid, copy, id = copy.id) => { db.applyChanges(uid, { events: [{ ...copy, id, deleted: 0, updated_at: Date.now() + 10 }] }); assert.strictEqual(row(id)?.user_id, uid, 'preparazione: ripristinato'); };
+
+for (const service of SERVICES) {
+  const [provider] = service;
+  test(`${provider}: scollega, ripristina, ricollega: un solo evento, di qua e di là`, async () => {
+    const { g, uid, copy, once } = await bornOutside('ricollega', service);
+    cal.disconnect(uid, provider);
+    assert.strictEqual(rows(uid).length, 0, 'preparazione: scollegando la copia sparisce');
+    restored(uid, copy);
+    await once(uid);
+    assert.deepStrictEqual(rows(uid).map((e) => e.id), [copy.id]);
+    // È di nuovo abbinato: una modifica fatta qui arriva sullo stesso evento.
+    edit(uid, copy.id, { title: 'Cambiato in Raptor' });
+    await cal.syncUser(uid);
+    assert.deepStrictEqual([...g.events.values()].map((o) => o.subject ?? o.summary), ['Cambiato in Raptor']);
+  });
+
+  test(`${provider}: cambio di server, poi si collega lo stesso calendario: un solo evento di là`, async () => {
+    const { uid, copy, once } = await bornOutside('server-prima', service), later = db.createUser({ username: `server-dopo-${provider}`, password: 'password123' }).id;
+    // Sul server nuovo non c'è niente di quello di prima, nemmeno l'abbinamento.
+    cal.disconnect(uid, provider);
+    db.raw.prepare('DELETE FROM events WHERE user_id = ?').run(uid);
+    restored(later, copy);
+    await once(later);
+  });
+
+  test(`${provider}: copia di un'altra persona collegata con il mio account, poi lo stesso calendario: un solo evento di là`, async () => {
+    const { uid, copy, once } = await bornOutside('copia-di', service), bea = db.createUser({ username: `copia-a-${provider}`, password: 'password123' }).id, before = row(copy.id);
+    const { ids } = require('../user-backup')(db).check(bea, { link: 1, user: null, people: [], projects: [], tasks: [], events: [[copy.id, null]], alarms: [], comments: [], attachments: [] });
+    assert.match(ids[copy.id], M.EXTERNAL_ID);
+    restored(bea, copy, ids[copy.id]);
+    await once(bea);
+    assert.deepStrictEqual(row(copy.id), before, 'quello dell\'altra persona resta com\'era');
+    assert.strictEqual(rows(uid).length, 1);
+  });
+}
+
+test('evento di un\'altra persona nato in Google, in un progetto condiviso: arriva nel mio calendario', async () => {
+  const { g: google, uid: anna, copy } = await bornOutside('condiviso', SERVICES[1]), graph = fakeGraph();
+  cal._setFetch((url, o) => (/microsoft/.test(url) ? graph : google).fetch(url, o));
+  const bea = db.createUser({ username: 'condiviso-con', password: 'password123' }).id, project_id = M.uuid();
+  db.applyChanges(anna, { projects: [{ id: project_id, name: 'Comune', updated_at: Date.now() }] });
+  edit(anna, copy.id, { project_id });
+  db.shareProject(anna, project_id, bea, 'write');
+  db.setNotifyPrefs(bea, { calShared: true });
+  await connectOAuth(bea, 'outlook');
+  await cal.syncUser(bea);
+  await cal.syncUser(bea);
+  assert.deepStrictEqual([...graph.events.values()].map((o) => o.subject), ['Nato fuori']);
+  assert.strictEqual(google.events.size, 1);
+});

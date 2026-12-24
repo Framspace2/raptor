@@ -3,7 +3,11 @@
 process.env.TZ = 'Europe/Rome';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const RC = require('../public/js/calendario.js');
+const MODEL = path.join(__dirname, '../public/js/model.js');
+const M = require(MODEL);
 
 test('lunediDi: lunedì, infrasettimanali, domenica, cambio mese e cambio anno', () => {
   assert.strictEqual(RC.lunediDi('2026-12-14'), '2026-12-14'); // lunedì
@@ -116,4 +120,35 @@ test('serveRicentrare: bordi e zona centrale', () => {
   assert.strictEqual(RC.serveRicentrare(3, 25, 3), false);
   assert.strictEqual(RC.serveRicentrare(21, 25, 3), false);
   assert.strictEqual(RC.serveRicentrare(22, 25, 3), true);
+});
+
+// Prossimi chiede un giorno alla volta, per 60 giorni. In un processo a parte:
+// un ciclo lungo fermerebbe anche il limite di tempo di node:test.
+for (const repeat of ['none', 'daily', 'yearly']) for (const [end, last] of [['4000-12-31', '4000-12-31'], ['9999-12-31', '9999-12-31']]) {
+  test(`evento dal 2000 al ${end.slice(0, 4)}, ${repeat === 'none' ? 'singolo' : `ripetuto (${repeat})`}: 60 giorni in meno di un secondo`, () => {
+    const code = `
+      const M = require(process.argv[1]), e = { start_date: '2000-01-01', end_date: process.argv[2], repeat: process.argv[3] };
+      const from = performance.now(), days = [];
+      for (let i = 0; i < 60; i++) days.push(M.occursOn(e, M.addDays('2026-12-23', i)));
+      const ms = performance.now() - from;
+      console.log(JSON.stringify({ ms, days, edges: [M.occursOn(e, '2000-01-01'), M.occursOn(e, process.argv[2])] }));`;
+    const r = spawnSync(process.execPath, ['-e', code, MODEL, end, repeat], { timeout: 10000, encoding: 'utf8' });
+    assert.strictEqual(r.error?.code, undefined, 'il calcolo non finisce: la pagina resterebbe ferma');
+    assert.strictEqual(r.status, 0, r.stderr);
+    const { ms, days, edges } = JSON.parse(r.stdout);
+    assert.deepStrictEqual([days[0], days[59]], ['2026-12-23', '2027-02-20'].map((date) => ({ date, start: '2000-01-01', first: false, last: false })));
+    assert.ok(days.every(Boolean));
+    assert.deepStrictEqual(edges, [{ date: '2000-01-01', start: '2000-01-01', first: true, last: false }, { date: last, start: '2000-01-01', first: false, last: true }]);
+    assert.ok(ms < 1000, `${ms} ms`);
+  });
+}
+
+test('eventDays: volte che si sovrappongono, primo e ultimo giorno', () => {
+  const e = { start_date: '2026-12-01', end_date: '2026-12-10', repeat: 'weekly' };
+  assert.deepStrictEqual(M.eventDays(e, '2026-12-14', '2026-12-17').map((d) => [d.date, d.start, d.first, d.last]), [
+    ['2026-12-14', '2026-12-08', false, false], ['2026-12-15', '2026-12-08', false, false], ['2026-12-16', '2026-12-08', false, false], ['2026-12-17', '2026-12-08', false, true],
+    ['2026-12-15', '2026-12-15', true, false], ['2026-12-16', '2026-12-15', false, false], ['2026-12-17', '2026-12-15', false, false],
+  ]);
+  assert.strictEqual(M.occursOn({ start_date: '2026-12-01', end_date: '2026-12-03' }, '2026-12-04'), null);
+  assert.strictEqual(M.occursOn({ start_date: '2026-12-01', end_date: '2026-12-03' }, '2026-11-30'), null);
 });

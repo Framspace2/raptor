@@ -17,8 +17,10 @@ import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.util.Base64
 import android.location.LocationManager
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
@@ -39,6 +41,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.io.OutputStream
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 
@@ -67,6 +70,43 @@ class MainActivity : ComponentActivity() {
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
         fileCallback = null
+    }
+
+    // Salvataggio di un file creato dalla pagina (copia dei dati): si sceglie
+    // dove, poi la pagina lo manda a pezzi con saveChunk.
+    private var saveUri: Uri? = null
+    private var saveOut: OutputStream? = null
+    private val pickSave = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val uri = if (r.resultCode == RESULT_OK) r.data?.data else null
+        val ok = uri != null && synchronized(this) {
+            saveUri = uri
+            saveOut = try { contentResolver.openOutputStream(uri, "wt") } catch (e: Exception) { android.util.Log.w("Raptor", "saveFile", e); null }
+            saveOut != null
+        }
+        if (uri != null && !ok) endSave(false)
+        val answer = if (ok) "ok" else if (uri == null) "cancel" else "error"
+        // Se nel frattempo la pagina è ripartita non c'è più nessuno che scrive: via il file vuoto.
+        web.evaluateJavascript("window.raptorSave ? (raptorSave('$answer'), true) : false") { if (ok && it != "true") endSave(false) }
+    }
+
+    fun startSave(name: String, mime: String) {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mime.ifEmpty { "application/octet-stream" }).putExtra(Intent.EXTRA_TITLE, name)
+        try { pickSave.launch(i) } catch (e: ActivityNotFoundException) { js("window.raptorSave && raptorSave('error')") }
+    }
+
+    @Synchronized
+    fun writeSave(data: ByteArray): Boolean = try { saveOut!!.write(data); true } catch (e: Exception) { android.util.Log.w("Raptor", "saveFile", e); false }
+
+    /** Chiude il file; se qualcosa è andato storto lo cancella, così non resta una copia a metà. */
+    @Synchronized
+    fun endSave(ok: Boolean): Boolean {
+        val closed = try { saveOut?.close(); saveOut != null } catch (e: Exception) { false }
+        val done = ok && closed
+        if (!done) saveUri?.let { try { DocumentsContract.deleteDocument(contentResolver, it) } catch (_: Exception) {} }
+        saveOut = null
+        saveUri = null
+        return done
     }
 
     // Dettatura con il riconoscimento vocale di sistema (italiano)
@@ -381,6 +421,16 @@ class Bridge(activity: MainActivity) {
 
     @JavascriptInterface
     fun locate() = ui { it.locate() }
+
+    /** Salva un file creato dalla pagina: la risposta a saveStart è window.raptorSave('ok' | 'cancel' | 'error'). */
+    @JavascriptInterface
+    fun saveStart(name: String, mime: String) = ui { it.startSave(name, mime) }
+
+    @JavascriptInterface
+    fun saveChunk(base64: String): Boolean = ref.get()?.writeSave(Base64.decode(base64, Base64.DEFAULT)) ?: false
+
+    @JavascriptInterface
+    fun saveEnd(ok: Boolean): Boolean = ref.get()?.endSave(ok) ?: false
 
     /** Condividi un testo (registro delle attività): mail, Drive, note… */
     @JavascriptInterface
