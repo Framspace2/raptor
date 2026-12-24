@@ -54,10 +54,16 @@ self.addEventListener('notificationclick', (e) => {
   n.close();
   e.waitUntil((async () => {
     if (id && (e.action === 'done' || e.action === 'snooze')) {
-      await fetch(`/api/tasks/${encodeURIComponent(id)}/${e.action}`, {
+      const r = await fetch(`/api/tasks/${encodeURIComponent(id)}/${e.action}`, {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(e.action === 'snooze' ? { minutes: 10 } : {}),
-      }).catch(() => {});
+      }).catch(() => null);
+      if (!r || !r.ok) {
+        await self.registration.showNotification(n.title, {
+          body: r && r.status === 403 ? 'Non salvato: puoi solo leggere questo task.' : r && r.status === 404 ? 'Non salvato: il task non c’è più.' : 'Non salvato: apri Raptor e riprova.',
+          tag: n.tag, icon: '/icons/icon-192.png', badge: '/icons/badge.png', data: { taskId: id },
+        });
+      }
       const cs = await self.clients.matchAll({ type: 'window' });
       for (const c of cs) c.postMessage({ type: 'sync' });
       return;

@@ -2,14 +2,17 @@
 # Prepara una release: versione, tag e note.
 # Uso: prossima-versione.sh <prefisso tag> <versione base> <percorsi...>
 #
-# Con VERSIONE impostata (avvio manuale o tag spinto) usa quella. Altrimenti:
+# Con VERSIONE impostata (avvio manuale o tag spinto) usa quella, ma si ferma se
+# il tag non c'è ancora e l'ultima release è già più avanti. Altrimenti:
 # la minore successiva se tra le modifiche c'è un «feat» o un «!»
 # (1.1.4 → 1.2.0), se no la patch (1.1.4 → 1.1.5). La versione base vince se è
 # più alta: si alza a mano solo per una maggiore o per un numero preciso.
 # In automatico non pubblica se dall'ultima release non è cambiato niente
-# nei percorsi. Le note sono docs/note-di-versione/<tag>.md se c'è, se no
-# i titoli delle modifiche ai percorsi, divisi per tipo («tipo(area): …»; quelli
-# senza tipo vanno in «Altre modifiche»), seguiti da NOTE_EXTRA.
+# nei percorsi, o se l'ultima release contiene già questo commit (job vecchio
+# rilanciato dopo che main è andato avanti).
+# Le note sono docs/note-di-versione/<tag>.md se c'è, se no i titoli delle
+# modifiche ai percorsi, divisi per tipo («tipo(area): …»; quelli senza tipo
+# vanno in «Altre modifiche»), seguiti da NOTE_EXTRA.
 # Scrive V, TAG e PUBBLICA (si/no) in $GITHUB_ENV, le note in $RUNNER_TEMP/note.md.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -47,6 +50,11 @@ if [ -n "${VERSIONE:-}" ]; then
     echo "::error::Il tag $tag esiste già su un altro commit"; exit 1
   fi
   prec=$(ultimo "$tag")
+  # Con il tag già su questo commit è il rilancio della stessa release.
+  if [ -n "$prec" ] && ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null &&
+     [ "$(git rev-list -n1 "$prec")" != "$(git rev-parse HEAD)" ] && git merge-base --is-ancestor HEAD "$prec"; then
+    echo "::error::Questo commit è già in $prec: $tag pubblicherebbe codice più vecchio. Non rilanciare questo job: avvia di nuovo il workflow da main con la versione $V."; exit 1
+  fi
   leggi_modifiche "$@"
 else
   prec=$(ultimo)
@@ -61,6 +69,9 @@ else
   if [ -n "$prec" ] && git diff --quiet "$prec" HEAD -- "$@"; then
     pubblica=no
     echo "Nessuna modifica da $prec: niente release."
+  elif [ -n "$prec" ] && git merge-base --is-ancestor HEAD "$prec"; then
+    pubblica=no
+    echo "Questo commit è già in $prec: niente release."
   fi
 fi
 

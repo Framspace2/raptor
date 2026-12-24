@@ -16,40 +16,7 @@ const zip = require('./zip');
 
 const raw = db.raw;
 const DB_PATH = raw.name;
-raw.exec(`
-CREATE TABLE IF NOT EXISTS usage_daily (
-  day     TEXT NOT NULL,
-  user_id INTEGER NOT NULL,
-  client  TEXT NOT NULL,
-  route   TEXT NOT NULL,
-  n       INTEGER NOT NULL DEFAULT 0,
-  e4      INTEGER NOT NULL DEFAULT 0,
-  e5      INTEGER NOT NULL DEFAULT 0,
-  ms      REAL NOT NULL DEFAULT 0,
-  ms_max  REAL NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, user_id, client, route)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS usage_latency (
-  day    TEXT NOT NULL,
-  route  TEXT NOT NULL,
-  bucket INTEGER NOT NULL,
-  n      INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, route, bucket)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS usage_samples (
-  at        INTEGER PRIMARY KEY,
-  rss_mb    REAL, heap_mb REAL, cpu_pct REAL,
-  loop_p99  REAL, loop_max REAL,
-  req_min   REAL, users    INTEGER,
-  db_mb     REAL, wal_mb   REAL
-);
-CREATE TABLE IF NOT EXISTS server_log (
-  id      INTEGER PRIMARY KEY,
-  at      INTEGER NOT NULL,
-  level   TEXT NOT NULL,
-  message TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS server_log_at ON server_log(at);`);
+// Le tabelle usage_* e server_log nascono in db.js, con le altre.
 
 // Fasce dei tempi (ms, limite superiore): il percentile si legge come «entro».
 const BUCKETS = [2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, Infinity];
@@ -319,7 +286,9 @@ function recentLog({ level = null, limit = 200 } = {}) {
 // ── Esportazione ─────────────────────────────────────────────
 const cell = (v) => {
   if (v == null) return '';
-  const s = typeof v === 'number' ? String(v).replace('.', ',') : String(v);
+  let s = typeof v === 'number' ? String(v).replace('.', ',') : String(v);
+  // Un testo che comincia così per Excel è una formula: con l'apostrofo resta testo.
+  if (typeof v !== 'number' && /^\s*[=+\-@]|^[\t\r]/.test(s)) s = "'" + s;
   return /[";\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 };
 // CSV col punto e virgola e la virgola decimale: si apre direttamente in Excel italiano.
@@ -384,4 +353,4 @@ async function exportZip(q = {}) {
   return { name: `raptor-statistiche-${from}_${to}${anon ? '-anonime' : ''}.zip`, data: await zip.build(files) };
 }
 
-module.exports = { middleware, start, flush, sample, prune, summary, capacity, recentLog, exportZip, logLine, dayOf, BUCKETS, pctFrom };
+module.exports = { middleware, start, flush, sample, prune, summary, capacity, recentLog, exportZip, logLine, dayOf, BUCKETS, pctFrom, cell };

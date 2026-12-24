@@ -19,6 +19,7 @@ const cfg = () => ({
   every: Math.max(30, Number(process.env.MAIL_POLL_SECONDS || 60)) * 1000,
   rejectUnauthorized: process.env.MAIL_TLS_REJECT_UNAUTHORIZED !== 'false',
   requireAuth: process.env.MAIL_REQUIRE_AUTH === 'true',
+  authserv: String(process.env.MAIL_AUTHSERV_ID || '').trim().toLowerCase(),
   maxAttach: Number(process.env.MAX_ATTACHMENT_MB || 25) * 1024 * 1024,
 });
 const enabled = () => { const c = cfg(); return !!(c.host && c.user && c.pass); };
@@ -56,15 +57,51 @@ function cleanBody(text) {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 5000);
 }
 
+// Toglie commenti (anche annidati) e testo fra virgolette, rispettando le barre
+// inverse: lì dentro può esserci quello che ha scelto chi spedisce. Una passata
+// sola: l'intestazione può essere lunga e il controllo gira su mail di chiunque.
+// Una virgoletta dentro un commento lascia il dubbio su dove finisce: da lì in
+// poi non si crede più a niente, compreso l'esito a metà.
+function bareHeader(v) {
+  let out = '', depth = 0, quoted = false;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if ((quoted || depth) && c === '\\') i++;
+    else if (c === '"') {
+      if (depth) return out.includes(';') ? out.slice(0, out.lastIndexOf(';')) : out;
+      quoted = !quoted;
+      if (quoted) out += '""';
+    }
+    else if (quoted) continue;
+    else if (c === '(') depth++;
+    else if (c === ')' && depth) { if (!--depth) out += ' '; }
+    else if (!depth) out += c;
+  }
+  return out;
+}
+// Il mittente è davvero lui? Serve DMARC superato, o una firma DKIM del suo
+// stesso dominio: SPF da solo parla di un altro indirizzo, quello della busta.
+// L'esito lo scrive il nostro server di posta in cima alla mail; un
+// Authentication-Results più in basso può averlo messo chi spedisce. Con
+// MAIL_AUTHSERV_ID si leggono solo quelli firmati col nome del nostro server.
+function verified(mail, domain, authserv) {
+  const all = (mail.headerLines || []).filter((h) => h.key === 'authentication-results')
+    .map((h) => bareHeader(String(h.line).slice(String(h.line).indexOf(':') + 1)).toLowerCase().split(';').map((x) => x.trim()));
+  const ours = authserv ? all.filter((r) => r[0].split(/\s/)[0] === authserv) : all;
+  const val = (r, k) => new RegExp(`(?:^|\\s)${k}\\s*=\\s*@?([^\\s]+)`).exec(r)?.[1];
+  return (ours[0] || []).some((r) => (/^dmarc\s*=\s*pass(\s|$)/.test(r) && [undefined, domain].includes(val(r, 'header\\.from')))
+    || (/^dkim\s*=\s*pass(\s|$)/.test(r) && (val(r, 'header\\.d') ?? val(r, 'header\\.i')?.split('@').pop()) === domain)); // Gmail scrive header.i=@dominio
+}
+
 // Da una mail già letta (mailparser) al task. Restituisce il task o null.
 function taskFromMail(mail, { now = new Date() } = {}) {
   const c = cfg();
   const from = mail.from?.value?.[0]?.address;
   const user = userForSender(from);
-  if (!user) return { skipped: 'mittente non registrato: ' + (from || '?') };
+  // Senza un indirizzo leggibile si riporta il testo del mittente, su una riga.
+  if (!user) return { skipped: 'mittente non registrato: ' + (from || String(mail.from?.text || '?').replace(/[\s\p{Cc}]+/gu, ' ').slice(0, 200)) };
   if (c.requireAuth) {
-    const ar = String(mail.headers?.get?.('authentication-results') || '');
-    if (!/\b(dmarc|spf|dkim)=pass\b/i.test(ar)) return { skipped: 'mittente non verificato (SPF/DKIM/DMARC): ' + from };
+    if (mail.from.value.length !== 1 || !verified(mail, norm(from).split('@')[1], c.authserv)) return { skipped: 'mittente non verificato (DMARC o DKIM del suo dominio): ' + from };
   }
   const projects = db.liveRows(user.id).projects;
   const subject = String(mail.subject || '').replace(/^\s*((re|r|fw|fwd|i|inoltra)\s*:\s*)+/i, '').trim() || 'Task da email';
@@ -80,8 +117,10 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   let files = 0;
   for (const a of mail.attachments || []) {
     if (!a.content || a.related || a.content.length > c.maxAttach) continue;
-    db.addAttachment(user.id, t.id, { name: a.filename || 'allegato', mime: a.contentType, data: a.content });
-    files++;
+    try { db.addAttachment(user.id, t.id, { name: a.filename || 'allegato', mime: a.contentType, data: a.content }); files++; } catch (e) {
+      if (e.status !== 413) throw e;
+      console.warn('[mail] allegato saltato, spazio esaurito per', user.username);
+    }
   }
   return { task: db.getTask(user.id, t.id), user: user.username, files };
 }

@@ -21,6 +21,11 @@
   const KINDS = ['projects', 'tasks', 'events', 'alarms'];
   const DAMAGED = 'Il file è rovinato o incompleto: non è stato cambiato nulla';
   const NOT_OURS = 'Questo file non è una copia di Raptor';
+  const REPACKED = 'Questo archivio è stato ricompresso in un modo che non si può leggere: usa il file originale esportato da Raptor';
+  const UNREADABLE = 'Il file non si legge più: controlla che sia ancora al suo posto e sceglilo di nuovo';
+  // Un archivio di pochi MB può dichiararne, o contenerne, migliaia: oltre questo
+  // non si apre. Una copia vera, anche ricompressa, resta molto sotto.
+  const maxExpanded = (size) => Math.max(256 * 2 ** 20, 20 * size);
   const fail = (msg, code = null) => Object.assign(new Error(msg), { code });
   // unchanged: non si è ancora scritto nulla, e il messaggio basta da solo.
   const early = (msg) => Object.assign(fail(msg), { unchanged: true });
@@ -45,16 +50,19 @@
   const repeat = (v) => (M.isRepeat(v) ? v : 'none');
   const array = (v) => { if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return []; } } return Array.isArray(v) ? v : []; };
   const days = (max) => (v) => [...new Set(String(v || '').split(',').map(date).filter(Boolean))].sort().slice(-max).join(',') || null;
-  function place(v) {
+  function place(v, row, whole) {
     if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return null; } }
     if (!v || typeof v !== 'object' || v.lat == null || v.lng == null) return null;
     const lat = Number(v.lat), lng = Number(v.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
     // L'app locale non impone un limite al nome dei luoghi.
-    const name = typeof v.name === 'string' && v.name ? v.name : 'Luogo';
+    const name = (typeof v.name === 'string' && (whole ? v.name : v.name.slice(0, 80))) || 'Luogo';
     return { name, lat, lng, radius: int(50, 5000, 200)(v.radius), on: v.on === 'leave' ? 'leave' : 'arrive' };
   }
   const REMIND = one(['none', 'notify', 'alarm'], 'none');
+  // Una fine prima dell'inizio non si tiene, come in cleanEvent (db.js).
+  const endDate = (v, row) => (date(v) && date(v) > row.start_date ? v : null);
+  const endTime = (v, row) => (time(v) && time(row.start_time) && (endDate(row.end_date, row) || v >= row.start_time) ? v : null);
   const SCHEMA = {
     projects: {
       parent_id: id, name: text(120), color: color('#2f6f9f'), position: num, board: (v) => Board.clean(v), description: (...v) => text(4000)(...v) || null,
@@ -64,12 +72,13 @@
       project_id: id, parent_id: id, title: text(500), notes: text(20000), status: one(['todo', 'doing', 'done'], 'todo'), position: num,
       due_date: date, due_time: time, start_date: date, deadline: date, deps: (v, row) => Plan.clean(v, row.id),
       assignees: (v) => [...new Set(array(v).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20),
-      labels: (v) => array(v).filter((x) => typeof x === 'string').map((x) => x.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40)).filter(Boolean).slice(0, 20),
+      labels: (v) => array(v).slice(0, 1000).filter((x) => typeof x === 'string').map((x) => x.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40))
+        .filter((x, i, all) => x && all.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i).slice(0, 20),
       repeat, priority: int(0, 3), time_spent: int(0, 10 ** 8), place, col: (v) => (typeof v === 'string' && /^[a-z0-9]{1,16}$/i.test(v) ? v : null),
       remind: REMIND, remind_offset: int(0, 43200), remind_at: stamp, reminded_at: stamp, completed_at: stamp, last_done_at: stamp, created_at: stamp,
     },
     events: {
-      project_id: id, title: text(500), notes: text(20000), location: text(300), start_date: date, start_time: time, end_date: date, end_time: time,
+      project_id: id, title: text(500), notes: text(20000), location: text(300), start_date: date, start_time: time, end_date: endDate, end_time: endTime,
       repeat, color: color(null), remind: REMIND, remind_offset: int(0, 43200), skip: days(500), created_at: stamp,
     },
     alarms: {
@@ -130,8 +139,28 @@
     end.setUint32(12, dir.size, true); end.setUint32(16, offset, true);
     return new Blob([...parts, dir, end.buffer], { type: 'application/zip' });
   }
+  // Spostato, cambiato o tolto dopo averlo scelto: il browser lo dice in inglese.
+  const readable = async (fn) => {
+    try { return await fn(); } catch (e) { throw ['NotReadableError', 'NotFoundError'].includes(e?.name) ? fail(UNREADABLE) : e; }
+  };
+  // Espande contando i byte veri, e si ferma appena superano quelli dichiarati.
+  async function inflate(data, size) {
+    let stream;
+    // Le WebView vecchie non hanno DecompressionStream, o non conoscono deflate-raw.
+    try { stream = new DecompressionStream('deflate-raw'); } catch { throw fail(REPACKED); }
+    const reader = data.stream().pipeThrough(stream).getReader(), parts = [];
+    for (let n = 0; ;) {
+      let r;
+      try { r = await reader.read(); } catch (e) { throw e?.name === 'NotReadableError' ? e : fail(DAMAGED); }
+      if (r.done) return new Blob(parts);
+      n += r.value.length;
+      if (n > size) { reader.cancel().catch(() => {}); throw fail(DAMAGED); }
+      parts.push(r.value);
+    }
+  }
   // Blob → Map nome → funzione che legge il file (e controlla che sia integro).
-  async function unpack(blob) {
+  const unpack = (blob) => readable(() => entries(blob));
+  async function entries(blob) {
     const view = async (from, size) => {
       if (from < 0 || from + size > blob.size) throw fail(DAMAGED);
       return new DataView(await blob.slice(from, from + size).arrayBuffer());
@@ -143,30 +172,39 @@
     while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
     if (e < 0) throw fail(DAMAGED);
     const count = tail.getUint16(e + 10, true);
+    // Il valore più alto rimanda ai campi dello zip64, che qui non si legge.
+    if (count === 0xffff || [12, 16].some((x) => tail.getUint32(e + x, true) === 0xffffffff)) throw fail(REPACKED);
     const dir = await view(tail.getUint32(e + 16, true), tail.getUint32(e + 12, true));
     const out = new Map();
+    let expanded = 0;
     for (let n = 0, p = 0; n < count; n++) {
       if (p + 46 > dir.byteLength || dir.getUint32(p, true) !== 0x02014b50) throw fail(DAMAGED);
-      const method = dir.getUint16(p + 10, true), crc = dir.getUint32(p + 16, true), packed = dir.getUint32(p + 20, true), size = dir.getUint32(p + 24, true);
+      const locked = dir.getUint16(p + 8, true) & 1, method = dir.getUint16(p + 10, true), crc = dir.getUint32(p + 16, true), packed = dir.getUint32(p + 20, true), size = dir.getUint32(p + 24, true);
       const nameLen = dir.getUint16(p + 28, true), at = dir.getUint32(p + 42, true);
       if (p + 46 + nameLen > dir.byteLength) throw fail(DAMAGED);
+      if ([packed, size, at].includes(0xffffffff)) throw fail(REPACKED);
       const name = new TextDecoder().decode(new Uint8Array(dir.buffer, p + 46, nameLen));
       p += 46 + nameLen + dir.getUint16(p + 30, true) + dir.getUint16(p + 32, true);
-      out.set(name, async () => {
+      if (name.endsWith('/')) continue; // una cartella
+      expanded += size;
+      if (expanded > maxExpanded(blob.size)) throw fail('Il contenuto del file è troppo grande: non è stato cambiato nulla');
+      out.set(name, () => readable(async () => {
         const head = await view(at, 30);
         if (head.getUint32(0, true) !== 0x04034b50) throw fail(DAMAGED);
         const from = at + 30 + head.getUint16(26, true) + head.getUint16(28, true);
         if (from + packed > blob.size) throw fail(DAMAGED);
         let data = blob.slice(from, from + packed);
-        if (method === 8) {
-          if (typeof DecompressionStream === 'undefined') throw fail('Questo archivio è stato ricompresso: usa il file originale');
-          try { data = await new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob(); } catch { throw fail(DAMAGED); }
-        } else if (method !== 0) throw fail(DAMAGED);
+        if (locked || (method !== 0 && method !== 8)) throw fail(REPACKED);
+        if (method === 8) data = await inflate(data, size);
         if (data.size !== size || await crc32(data) !== crc) throw fail(DAMAGED);
         return data;
-      });
+      }));
     }
-    return out;
+    // Estratto in una cartella e ricompresso con lei: si toglie il suo nome.
+    const inside = out.has('raptor.json') ? null : [...out.keys()].find((x) => /^[^/]+\/raptor\.json$/.test(x));
+    if (!inside) return out;
+    const folder = inside.slice(0, -'raptor.json'.length);
+    return new Map([...out].filter(([x]) => x.startsWith(folder)).map(([x, get]) => [x.slice(folder.length), get]));
   }
 
   // ── Esportare ───────────────────────────────────────────────
@@ -312,11 +350,13 @@
     }
     doc.templates = list('templates').map((t) => Templates.clean(t)).filter(Boolean);
     doc.searches = list('searches').filter((x) => typeof x === 'string' && x.trim());
-    doc.places = list('places').map(place).filter(Boolean);
+    doc.places = list('places').map((p) => place(p, null, true)).filter(Boolean);
     return doc;
   }
 
   // ── Cosa cambierebbe ────────────────────────────────────────
+  // Promemoria già passati: chi ripristina non va avvisato di nuovo.
+  const alreadyRung = (row, now) => (row.remind_at && row.remind_at <= now && !row.reminded_at ? { reminded_at: now } : {});
   // Confronta la copia con i dati di adesso (cur: righe per id, anche
   // cancellate) e prepara le righe da scrivere, senza toccare nulla.
   //   ids        id della copia → id da usare qui (vedi /api/backup/check);
@@ -386,14 +426,14 @@
       if (people) row = { ...row, ...pick(kind, row) }; // i testi come li terrà il server
       const prev = live(kind, row.id), s = stats[kind];
       if (!prev && isLocked) { s.locked++; return; }
-      if (!prev) { s.add++; rows[kind].set(row.id, { ...row, created_at: row.created_at || now, deleted: 0 }); return; }
+      if (!prev) { s.add++; rows[kind].set(row.id, { ...row, ...alreadyRung(row, now), created_at: row.created_at || now, deleted: 0 }); return; }
       const was = current(kind, prev);
       if (!(overwrite && ahead(kind, row.id)) && Object.keys(SCHEMA[kind]).every((k) => QUIET.has(k) || canon(was[k]) === canon(row[k]))) { if (lacks(kind, row.id) && !isLocked) { s.add++; rows[kind].set(row.id, { ...prev }); } else s.same++; return; }
       if (isLocked) { s.locked++; return; }
       if (lacks(kind, row.id) && !overwrite) { s.add++; rows[kind].set(row.id, { ...prev }); return; }
       s.change++;
       if (((kind === 'projects' ? prev : live('projects', prev.project_id))?.people || []).length > 1) others++;
-      if (overwrite) rows[kind].set(row.id, { ...prev, ...row, created_at: prev.created_at || row.created_at || now });
+      if (overwrite) rows[kind].set(row.id, { ...prev, ...row, ...alreadyRung(row, now), created_at: prev.created_at || row.created_at || now });
     }
 
     // Le madri prima dei figli: il server mette un sottoprogetto solo dentro
@@ -422,7 +462,7 @@
     for (const p of [...doc.projects].sort((a, b) => depth(a) - depth(b))) {
       if (blocked('projects', p)) continue;
       const pid = to(p.id), prev = live('projects', pid);
-      const mine = !prev || !prev.role || prev.role === 'owner';
+      const mine = !prev || ((!prev.role || prev.role === 'owner') && !prev.owner);
       const row = { ...p, id: pid, parent_id: ref('projects', p.parent_id), board: boardHere(p.board, pid, prev) };
       if (people) delete row.theirs; // col server lo dice lui
       if (prev && unseen('projects', prev.parent_id)) row.parent_id = prev.parent_id;
@@ -431,7 +471,7 @@
       if (!mine || (prev && row.trashed_at)) row.trashed_at = stamp(prev.trashed_at);
       else if (row.trashed_at) row.trashed_at = now;
       keepSafeParent(row, prev);
-      put('projects', row, !mine && prev.role !== 'admin');
+      put('projects', row, !mine && !['admin', 'owner'].includes(prev.role));
     }
     // Anche la catena attraverso progetti già presenti può cambiare durante il ripristino.
     for (const [pid, p] of rows.projects) keepSafeParent(p, live('projects', pid));
@@ -441,21 +481,47 @@
     // a chi non li ha mai visti.
     const stays = (prev, c) => !!prev && !!c && (unseen('projects', prev.project_id) ? c.project_id === prev.project_id : unseen('tasks', prev.parent_id) && c.parent_id === prev.parent_id);
     const inCopy = new Map(doc.tasks.map((t) => [to(t.id), t]));
+    // Il task sotto cui sta nella copia: quello in cima, perché qui i sottotask hanno
+    // un livello solo. null se il task è in un giro (due task padre l'uno dell'altro) o la
+    // catena non finisce; chi sta sotto un giro resta sotto il primo che incontra.
+    const taskOf = new Map(doc.tasks.map((t) => [t.id, t])), flat = new Set();
+    function topOf(t) {
+      let up = taskOf.get(t.parent_id);
+      for (const seen = new Set([t.id]); up && taskOf.has(up.parent_id); up = taskOf.get(up.parent_id)) {
+        if (up.id === t.id || seen.size > 100) return null;
+        if (seen.has(up.id)) return up;
+        seen.add(up.id);
+      }
+      return up;
+    }
     for (const t of doc.tasks) {
       if (blocked('tasks', t)) continue;
-      const tid = to(t.id), prev = live('tasks', tid), stay = stays(prev, t), pid = stay ? prev.project_id || null : ref('projects', t.project_id);
+      const top = taskOf.has(t.parent_id) ? topOf(t) : undefined, above = top === undefined ? ref('tasks', t.parent_id) : top && ref('tasks', top.id);
+      if (top && top.id !== t.parent_id) flat.add(to(t.id));
+      // Un sottotask sta nel progetto del padre, anche se il file dice altro.
+      const home = top && above && !locked(ref('projects', top.project_id)) ? top.project_id : t.project_id;
+      const tid = to(t.id), prev = live('tasks', tid), stay = stays(prev, t), pid = stay ? prev.project_id || null : ref('projects', home);
       const assignees = people ? assigneesHere(pid, t.assignees) : pick('tasks', prev || { id: tid }).assignees;
-      put('tasks', { ...t, id: tid, project_id: pid, parent_id: stay ? prev.parent_id || null : ref('tasks', t.parent_id), deps: [...new Set([...t.deps.map((d) => ref('tasks', d)).filter(Boolean), ...(prev ? pick('tasks', prev).deps.filter((d) => unseen('tasks', d)) : [])])], assignees },
+      put('tasks', { ...t, id: tid, project_id: pid, parent_id: stay ? prev.parent_id || null : above, deps: [...new Set([...t.deps.map((d) => ref('tasks', d)).filter(Boolean), ...(prev ? pick('tasks', prev).deps.filter((d) => unseen('tasks', d)) : [])])], assignees },
         locked(pid) || (!!prev && locked(prev.project_id)));
     }
     // Sottotask: un livello solo, nel progetto del padre, anche quando il
     // padre (o i figli già presenti) nel frattempo sono stati spostati.
     const taskNow = (x) => rows.tasks.get(x) || live('tasks', x);
+    // Prima si sciolgono i giri nati tra la copia e i dati di adesso, così chi ci sta sotto tiene il padre.
+    for (const t of rows.tasks.values()) {
+      if (stays(live('tasks', t.id), inCopy.get(t.id))) continue;
+      const seen = new Set();
+      let up = taskNow(t.parent_id);
+      while (up && up.id !== t.id && !seen.has(up.id)) { seen.add(up.id); up = taskNow(up.parent_id); }
+      if (up && up.id === t.id) t.parent_id = null;
+    }
     for (const t of rows.tasks.values()) {
       if (stays(live('tasks', t.id), inCopy.get(t.id))) continue;
       let up = taskNow(t.parent_id);
-      for (let n = 0; up && up.parent_id && taskNow(up.parent_id) && n < 10; n++) up = taskNow(up.parent_id);
-      if (!up || up.id === t.id || locked(up.project_id) || unseen('projects', up.project_id)) { t.parent_id = null; continue; }
+      const seen = new Set([t.id]);
+      while (up && !seen.has(up.id) && taskNow(up.parent_id)) { seen.add(up.id); up = taskNow(up.parent_id); }
+      if (!up || seen.has(up.id) || locked(up.project_id) || unseen('projects', up.project_id)) { t.parent_id = null; continue; }
       t.parent_id = up.id;
       t.project_id = up.project_id || null;
     }
@@ -475,7 +541,10 @@
 
     // Commenti e allegati vanno sui task che ci saranno e che posso modificare.
     const writable = (x) => { const t = taskNow(to(x)); return !!t && !locked(t.project_id); };
-    return { rows: Object.fromEntries(KINDS.map((k) => [k, [...rows[k].values()]])), stats, writable, to, projectNow, others };
+    const inTrash = (pid) => { for (let p = projectNow(pid), n = 0; p && n < 10; p = projectNow(p.parent_id), n++) if (p.trashed_at) return true; return false; };
+    const trashed = [...rows.tasks.values()].filter((t) => !live('tasks', t.id) && inTrash(t.project_id)).length;
+    const flattened = [...flat].filter((x) => rows.tasks.has(x)).length;
+    return { rows: Object.fromEntries(KINDS.map((k) => [k, [...rows[k].values()]])), stats, writable, to, projectNow, others, trashed, flattened };
   }
 
   // Le preferenze si possono recuperare anche quando i progetti sono già presenti.
@@ -496,24 +565,28 @@
   }
 
   function savedHere(doc, storage) {
-    const local = {}, localCounts = { searches: 0, places: 0 };
-    if (!storage) return { local, localCounts };
+    const local = {}, localCounts = { searches: 0, places: 0 }, localSkipped = { searches: 0, places: 0 };
+    if (!storage) return { local, localCounts, localSkipped };
     for (const [kind, key, max, identity] of [
       ['searches', 'raptor.saved', 20, (x) => x],
       ['places', 'raptor.places', 30, (x) => x?.name],
     ]) {
       const saved = array(storage.getItem(key)), next = [...saved], seen = new Set(saved.map(identity));
       for (const value of doc[kind]) {
-        if (next.length >= max) break;
         const id = identity(value);
-        if (seen.has(id)) continue;
+        if (seen.has(id)) {
+          // Stesso nome ma un altro posto: resta quello di qui.
+          if (kind === 'places' && !next.some((x) => x?.name === id && Number(x.lat) === value.lat && Number(x.lng) === value.lng)) localSkipped.places++;
+          continue;
+        }
+        if (next.length >= max) { localSkipped[kind]++; continue; }
         next.push(value);
         seen.add(id);
       }
       if (next.length > saved.length) local[key] = JSON.stringify(next);
       localCounts[kind] = next.length - saved.length;
     }
-    return { local, localCounts };
+    return { local, localCounts, localSkipped };
   }
 
   // ── Ripristinare ────────────────────────────────────────────
@@ -527,7 +600,7 @@
       projects: doc.projects.map((p) => (p.theirs ? [at(p.id), 0, p.theirs] : [at(p.id), 1])),
       tasks: doc.tasks.map((t) => [at(t.id), at(t.project_id)]), events: doc.events.map((e) => [at(e.id), at(e.project_id)]),
       alarms: doc.alarms.map((a) => at(a.id)),
-      comments: doc.comments.map((c) => [c.id, at(c.task_id)]), attachments: doc.attachments.map((a) => [a.id, at(a.task_id)]),
+      comments: doc.comments.map((c) => [c.id, at(c.task_id), c.updated_at]), attachments: doc.attachments.map((a) => [a.id, at(a.task_id)]),
     } });
     here.ids = { ...here.ids, ...fixed };
     for (const k of KINDS) {
@@ -814,7 +887,7 @@
       if (lostFiles) failed.push(`allegati non ripristinati sul server: ${lostFiles}`);
       if (Object.keys(first.local).length) S.putBackupLocal(first.local);
     }
-    return { stats: first.stats, copied, comments: addedComments, attachments: files, localCounts: first.localCounts, prefs: !!first.prefs, failed, resent: first.resent, kept: first.kept, templates };
+    return { stats: first.stats, copied, comments: addedComments, attachments: files, localCounts: first.localCounts, localSkipped: first.localSkipped, trashed: first.trashed, edited: here.edited?.length || 0, prefs: !!first.prefs, failed, resent: first.resent, kept: first.kept, templates };
   }
 
   return { FORMAT, KINDS, SCHEMA, pack, unpack, exportAll, read, plan, check, restore };

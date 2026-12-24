@@ -57,8 +57,9 @@ object Updater {
         if (enabled) check(activity)
     }
 
-    /** All'apertura controlla le release. Il banner apre direttamente il dettaglio. */
-    fun check(activity: MainActivity, openDetails: Boolean = false) {
+    enum class Request { AUTOMATIC, MANUAL, DETAILS }
+
+    fun check(activity: MainActivity, request: Request = Request.AUTOMATIC) {
         if (!enabled || prompt != null) return
         val p = prefs(activity)
         val installVersion = p.getString("installVersion", null)
@@ -67,15 +68,18 @@ object Updater {
             release = null
             activity.js("window.raptorUpdateStatus && window.raptorUpdateStatus()")
         }
+        val openDetails = request != Request.AUTOMATIC
         if (!openDetails && !automatic(activity)) return
         val now = System.currentTimeMillis()
         if (running || (!openDetails && now - p.getLong("installAt", 0) < WAIT_INSTALL)) {
             if (openDetails) toast(activity, "Aggiornamento in corso…")
             return
         }
-        if (openDetails) {
+        // Solo il riquadro riusa la release corrente. Il controllo manuale
+        // cerca anche una versione successiva a quella già trovata.
+        if (request == Request.DETAILS) {
             release?.let { showUpdate(activity, it); return }
-        } else if (now - p.getLong("checkedAt", 0) < EVERY) {
+        } else if (!openDetails && now - p.getLong("checkedAt", 0) < EVERY) {
             return
         }
         running = true

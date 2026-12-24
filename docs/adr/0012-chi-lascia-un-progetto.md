@@ -1,0 +1,28 @@
+# 0012 · Chi lascia un progetto lascia lì quello che ha creato
+
+## Stato
+Accettata, dicembre 2026. Issue #160.
+
+## Contesto
+Ogni task ed evento ha un creatore (`user_id`), che manteneva lettura e scrittura anche dopo essere stato tolto dal progetto: leggeva i commenti e gli allegati nuovi, li aggiungeva, e riscriveva il task via `/api/sync`. Era voluto («il mio task resta mio»), ma il task intanto era lavoro comune, e chi toglie una persona si aspetta che non veda più niente.
+
+## Decisione
+- **Dentro un progetto contano solo i permessi del progetto**, anche per chi ha creato la riga: lettura per vedere, scrittura per modificare. Fuori da un progetto, o se il progetto non esiste più, la riga è di chi l'ha creata.
+- **Quando una persona perde l'accesso** (tolta dal progetto o dal team, condivisione col team tolta, sottoprogetto spostato fuori dalla madre da cui lo vedeva) i suoi task, eventi e allegati passano al proprietario del progetto, come già succede quando un utente viene eliminato. Sync, API, notifiche, link `.ics` e calendari collegati guardano il creatore, quindi seguono da soli.
+- **Il proprietario della madre non è «tolto».** Se un sottoprogetto di un altro esce dalla sua madre, o la madre viene eliminata, lui smette di vederlo ma si riprende i propri task ed eventi, senza progetto né assegnati. Altrimenti chi scrive potrebbe portarglieli via spostando un sottoprogetto.
+- **I suoi dispositivi li ricevono come cancellati** al prossimo sync, con lo stesso meccanismo degli altri task del progetto (`gone`). Non serve un'app aggiornata.
+- **Chi era già uscito** si sistema all'avvio del server (`repairLeft`): ripetibile, non è una voce di `MIGRATIONS`.
+
+## Scartate
+- **Solo un controllo in più sui permessi, senza cambiare creatore:** ogni query su `user_id` (sync, `.ics`, promemoria, API) avrebbe dovuto ripeterlo, e una dimenticata riaprirebbe il problema.
+- **Lasciare una copia personale a chi esce:** due versioni dello stesso task che divergono, e i contenuti del progetto restano fuori.
+
+## Conseguenze
+- Chi rientra nel progetto rivede tutto, ma il creatore resta il proprietario: nel proprio calendario ritrova quegli eventi solo con «anche dai progetti condivisi» acceso.
+- Se il progetto viene poi eliminato, quei task tornano al proprietario e non a chi li aveva creati.
+- Le modifiche fatte senza rete a righe del progetto da chi nel frattempo è stato tolto vengono rifiutate e si perdono, e il dispositivo lo dice (ADR 0018); un task nuovo resta suo, senza progetto.
+- Chi è tolto dalla madre vede ancora i sottoprogetti di cui è proprietario, con i task che altri vi aggiungono.
+- Chi è uscito rilegge nel proprio registro le voci di prima, finché non scadono (un anno).
+- Gli allegati che passano al proprietario contano nella sua quota e possono superarla: restano, ma finché non libera spazio non ne carica altri.
+- Commenti e registro delle attività tengono il nome di chi li ha scritti.
+- Il primo avvio toglie questi task dai dispositivi di chi era già uscito da un progetto. Dai dati non si capisce se una persona era stata tolta o se era il proprietario di una madre da cui il sottoprogetto è uscito: vale per tutti la regola di chi è tolto. Il log dice quante righe passano di mano, e l'elenco resta in `settings` (`uscite:<data>`) per rimediare a mano.

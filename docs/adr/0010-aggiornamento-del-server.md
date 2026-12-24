@@ -9,7 +9,8 @@ Accettata, dicembre 2026. Issue #166, #173, #199. I numeri 0001–0009 sono di d
 Tornare indietro non è solo rimettere il codice: le migrazioni del database non si annullano, e una versione vecchia rifiuta uno schema più nuovo.
 
 ## Decisione
-- **Si seguono le release, non i tag.** La versione da installare è `releases/latest` di GitHub, che esce dopo i test e l'avvio di prova dell'immagine. Se GitHub non risponde il giro si salta: niente ripiego sui tag.
+- **Si seguono le release, non i tag.** La versione da installare è `releases/latest` di GitHub, che esce dopo i test, l'avvio di prova dell'immagine e la sua pubblicazione su ghcr.io. Se GitHub non risponde il giro si salta: niente ripiego sui tag.
+- **La release è l'ultimo passo della pubblicazione**, perché crea il tag: se un passo prima fallisce, il tag non c'è e basta rilanciare il job. Un job vecchio, rilanciato quando l'ultima release contiene già il suo commit, non deve riportare indietro `:latest`: in automatico non pubblica niente, con la versione indicata a mano si ferma con un errore. Se il tag di quella versione è già sullo stesso commit, il rilancio pubblica di nuovo la stessa release.
 - **Conta la versione che gira**, non il codice nella cartella. `installa.sh` la scrive nell'etichetta `org.opencontainers.image.version` dell'immagine. Un'immagine senza etichetta si ricostruisce una volta. Chi fa `git pull` senza `./installa.sh` ha chiesto quel codice: al giro dopo si costruisce, anche se è più avanti dell'ultima release.
 - **Build fallita:** il codice torna al commit di prima, il container non si è mai fermato, si ritenta al giro dopo.
 - **Avvio fallito:** la versione nuova ha 15 minuti per rispondere (`RAPTOR_ATTESA`, in secondi), perché una migrazione lunga non è un guasto; si smette prima se il container riparte tre volte. Poi tornano codice e immagine di prima (`raptor:precedente`), per primi: l'immagine nuova può non saper aprire il database. Il ritorno è riuscito solo se la versione di prima risponde.
@@ -27,6 +28,9 @@ Tornare indietro non è solo rimettere il codice: le migrazioni del database non
 ## Conseguenze
 - Le regole valgono dall'aggiornamento successivo: il primo lo fa ancora lo script vecchio.
 - Le scritture arrivate tra la migrazione e il ritorno indietro spariscono da Raptor. Di norma non ce ne sono, perché la versione nuova non rispondeva. Possono esserci se lo script si interrompe dopo un avvio riuscito e al giro dopo Raptor non risponde per un altro motivo; in quel caso stanno nel file `scartato`, da recuperare a mano.
+- Se ghcr.io non accetta l'immagine, la release non esce per nessuno, nemmeno per chi usa `aggiorna.sh`, finché non si rilancia il job o `main` non va avanti.
+- Se fallisce solo la creazione della release, `:latest` è già la versione nuova, provata ma non ancora annunciata. Il numero non è preso: il job rilanciato lo riusa e riscrive l'immagine. Se prima esce la release di un commit successivo, `:latest` passa a quella; se il suo numero è diverso, l'immagine col numero vecchio resta su ghcr.io senza release.
+- Dopo più release fallite di fila si rilancia solo il job più recente, che contiene anche le modifiche precedenti. Il controllo sui job vecchi guarda le release uscite, non le immagini: rilanciarne uno vecchio può riportare indietro `:latest`.
 - Anche un guasto passeggero all'avvio (porta occupata, spazio finito) fa saltare la release.
 - Una correzione a una release rotta deve uscire con un numero nuovo.
 - Serve un `origin` su GitHub: un mirror altrove si aggiorna a mano.

@@ -17,7 +17,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
-import java.util.Calendar
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -71,7 +71,18 @@ object AlarmSync {
     }
 
     fun run(ctx: Context) {
-        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SERVER, null) ?: return
+        // Se intanto l'interfaccia ha passato il suo elenco, la risposta può
+        // essere più vecchia: si richiede.
+        repeat(3) {
+            val seen = Reminders.changes()
+            val asked = System.currentTimeMillis()
+            val clocks = fetch(ctx) ?: return
+            if (Reminders.setClocks(ctx, clocks, asked, seen)) return
+        }
+    }
+
+    private fun fetch(ctx: Context): List<Reminders.Item>? {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SERVER, null) ?: return null
         val cfg = JSONObject(raw)
         val url = URL(cfg.getString("url").trimEnd('/') + "/api/alarms")
         val c = url.openConnection() as java.net.HttpURLConnection
@@ -81,37 +92,22 @@ object AlarmSync {
         c.connectTimeout = 15000
         c.readTimeout = 15000
         val body = try {
-            if (c.responseCode != 200) return
+            if (c.responseCode != 200) return null
             c.inputStream.bufferedReader().use { it.readText() }
         } finally { c.disconnect() }
         val arr = JSONObject(body).optJSONArray("alarms") ?: JSONArray()
         val now = System.currentTimeMillis()
-        val clocks = (0 until arr.length()).mapNotNull { i -> item(arr.getJSONObject(i), now) }
-        // Al posto delle sveglie già programmate; task ed eventi restano.
-        Reminders.setAll(ctx, Reminders.load(ctx).filter { it.kind != "clock" } + clocks)
+        return (0 until arr.length()).mapNotNull { i -> item(arr.getJSONObject(i), now) }
     }
 
-    private val DAYS = arrayOf("", "giorni feriali", "ogni giorno", "fine settimana")
-    private fun daysLabel(d: String) = when (d) { "" -> "una volta"; "12345" -> DAYS[1]; "1234567" -> DAYS[2]; "67" -> DAYS[3]; else -> d.map { "lmmgvsd"[it - '1'] }.joinToString(" ") }
-
-    /** Come RaptorModel.nextAlarm: la prossima volta, o null se spenta. */
+    /** La prossima volta di una sveglia del server, o null se spenta. */
     private fun item(a: JSONObject, now: Long): Reminders.Item? {
         if (a.optInt("deleted") == 1 || a.optInt("enabled", 1) == 0) return null
-        val time = a.optString("time")
-        val days = a.optString("days")
-        val base = Reminders.Item("al:" + a.getString("id"), 0L, a.optString("label").ifEmpty { "Sveglia" }, "Sveglia delle $time · ${daysLabel(days)}", true,
-            "clock", time, days, if (a.isNull("skip")) "" else a.optString("skip"), a.optInt("snooze", 10).coerceIn(1, 60))
-        val at = if (days.isNotEmpty()) Reminders.nextAlarm(base, now) else {
-            val date = if (a.isNull("date")) return null else a.optString("date")
-            val m = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").find(date) ?: return null
-            val t = Regex("^(\\d{2}):(\\d{2})$").find(time) ?: return null
-            val cal = Calendar.getInstance().apply {
-                set(m.groupValues[1].toInt(), m.groupValues[2].toInt() - 1, m.groupValues[3].toInt(), t.groupValues[1].toInt(), t.groupValues[2].toInt(), 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            cal.timeInMillis.takeIf { it > now }
-        }
-        return at?.let { base.copy(at = it) }
+        val text = { k: String -> if (a.isNull(k)) "" else a.optString(k) }
+        val zone = ZoneId.systemDefault()
+        val at = Rules.next(text("time"), text("days"), text("date"), text("skip"), now, zone) ?: return null
+        return Reminders.Item("al:" + a.getString("id"), at, text("label").ifEmpty { "Sveglia" }, Rules.alarmBody(text("time"), text("days")), true,
+            "clock", text("time"), text("days"), text("skip"), a.optInt("snooze", 10).coerceIn(1, 60), Rules.stamp(at, zone))
     }
 
     /**

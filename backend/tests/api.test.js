@@ -330,8 +330,8 @@ test('progetto condiviso: il membro vede e modifica, poi lo perde', async () => 
   assert.equal(r.json.members.length, 0);
   r = await b('/api/sync', { body: { since } });
   assert.equal(r.json.projects.find((p) => p.id === 'shared-p1').deleted, 1);
-  // il task creato dal collega resta suo
-  assert.ok(!r.json.tasks.some((t) => t.id === 'shared-t3' && t.deleted));
+  // anche il task creato dal collega resta al progetto
+  assert.equal(r.json.tasks.find((t) => t.id === 'shared-t3').deleted, 1);
 });
 
 test('task via email: mittente registrato, oggetto letto come la barra', async () => {
@@ -512,6 +512,15 @@ function asUser(name) {
   const c = client();
   return (p, opts = {}) => c(p, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
 }
+
+test('dispositivo: un token casuale che comincia come una chiave API si rigenera', async (t) => {
+  const crypto = require('crypto'), real = crypto.randomBytes;
+  const drawn = [Buffer.from('rk_' + 'A'.repeat(40), 'base64url')];
+  t.mock.method(crypto, 'randomBytes', (...args) => drawn.pop() || real(...args));
+  const c = asUser('marco');
+  assert.equal(drawn.length, 0, 'preparazione: il token rk_ è uscito');
+  assert.equal((await c('/api/sync', { body: { since: 0 } })).status, 200);
+});
 
 test('eventi e sveglie: sync, pulizia, isolamento, unione dei campi', async () => {
   const c = asUser('marco');

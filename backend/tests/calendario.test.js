@@ -122,6 +122,28 @@ test('serveRicentrare: bordi e zona centrale', () => {
   assert.strictEqual(RC.serveRicentrare(22, 25, 3), true);
 });
 
+test('statoTrascinamento: apertura segue il dito e tiene visibile la settimana iniziale', () => {
+  // rowH 48, 5 righe (240px max), maxDelta 192; idxAlto = 14, idxVista = 16
+  const base = { espanso: false, rowH: 48, idxVista: 16, idxAlto: 14, visibili: 5 };
+  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 0 }), { h: 48, scrollTop: 768 });
+  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: -40 }), { h: 48, scrollTop: 768 });
+  // dy = 96 -> metà corsa: h = 144, scrollTop = 15 * 48 = 720; settimana 16 occupa [768, 816] ⊂ [720, 864]
+  const meta = RC.statoTrascinamento({ ...base, dy: 96 });
+  assert.deepStrictEqual(meta, { h: 144, scrollTop: 720 });
+  assert.ok(meta.scrollTop <= 16 * 48 && 16 * 48 + 48 <= meta.scrollTop + meta.h);
+  // Oltre il massimo (192px) si ferma a 240px e idxAlto * 48 = 672
+  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 192 }), { h: 240, scrollTop: 672 });
+  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 300 }), { h: 240, scrollTop: 672 });
+});
+
+test('statoTrascinamento: chiusura riduce altezza da 240px a 48px', () => {
+  const base = { espanso: true, rowH: 48, idxVista: 16, idxAlto: 14, visibili: 5 };
+  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 0 }), { h: 240, scrollTop: null });
+  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 50 }), { h: 240, scrollTop: null });
+  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: -100 }), { h: 140, scrollTop: null });
+  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: -300 }), { h: 48, scrollTop: null });
+});
+
 // Prossimi chiede un giorno alla volta, per 60 giorni. In un processo a parte:
 // un ciclo lungo fermerebbe anche il limite di tempo di node:test.
 for (const repeat of ['none', 'daily', 'yearly']) for (const [end, last] of [['4000-12-31', '4000-12-31'], ['9999-12-31', '9999-12-31']]) {

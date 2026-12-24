@@ -16,9 +16,13 @@ const PREFER = `outlook.timezone="${TZ}", outlook.body-content-type="text"`;
 const cfg = () => ({ tenant: (process.env.MS_TENANT_ID || '').trim(), clientId: (process.env.MS_CLIENT_ID || '').trim(), secret: process.env.MS_CLIENT_SECRET || '' });
 const authBase = () => `https://login.microsoftonline.com/${encodeURIComponent(cfg().tenant)}/oauth2/v2.0`;
 
-async function graph(ctx, method, path, body, prefer) {
+// Il segno delle copie nate in Raptor: una proprietà estesa col nostro nome.
+const MARK = 'String {6f0c1d5e-2b7a-4c39-9e41-8d5a3f7b2c10} Name RaptorEvent';
+const marked = (mark) => ({ singleValueExtendedProperties: [{ id: MARK, value: mark }] });
+
+async function graph(ctx, method, path, body, prefer, opts) {
   const res = await ctx.http(path.startsWith('https://') ? path : GRAPH + path, {
-    method, body: body ? JSON.stringify(body) : undefined,
+    ...opts, method, body: body ? JSON.stringify(body) : undefined,
     headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(prefer ? { Prefer: prefer } : {}) },
   });
   if (!res.ok) {
@@ -110,9 +114,11 @@ async function applySkips(ctx, masterId, skip, prevSkip = '') {
   const before = new Set(String(prevSkip || '').split(',').filter(Boolean));
   for (const d of String(skip || '').split(',').filter(Boolean)) {
     if (before.has(d) || d < M.addDays(M.today(), -PAST_DAYS)) continue;
-    const r = await graph(ctx, 'GET', `${evPath(masterId)}/instances?startDateTime=${d}T00:00:00&endDateTime=${M.addDays(d, 1)}T00:00:00&$select=id,start`, null, PREFER);
+    const r = await graph(ctx, 'GET', `${evPath(masterId)}/instances?startDateTime=${d}T00:00:00&endDateTime=${M.addDays(d, 1)}T00:00:00&$select=id,start,type,originalStart,isAllDay`, null, PREFER);
     for (const o of r?.value || []) {
       if (M.ymd(new Date(msOf(o.start))) !== d) continue;
+      // Una volta di un altro giorno, spostata qui a mano: non è quella saltata.
+      if (o.type === 'exception' && o.originalStart && (o.isAllDay ? o.originalStart.slice(0, 10) : M.ymd(new Date(Date.parse(o.originalStart)))) !== d) continue;
       try { await graph(ctx, 'DELETE', evPath(o.id)); } catch (err) { if (err.status !== 404) throw err; }
     }
   }
@@ -181,10 +187,28 @@ module.exports = {
   async get(ctx, rid) {
     try { return itemOf(await graph(ctx, 'GET', evPath(rid), null, PREFER)); } catch (err) { if (err.status === 404) return null; throw err; }
   },
-  async create(ctx, e) {
-    const body = toGraph(e);
+  calendar: () => process.env.MS_CALENDAR_ID || 'me',
+  async find(ctx, eventId, mark) {
+    const filter = `singleValueExtendedProperties/Any(ep: ep/id eq '${MARK}' and ep/value eq '${mark}')`;
+    // Il filtro vale per tutta la casella, non per un calendario solo: una copia
+    // può essere rimasta in quello che si usava prima.
+    const found = (await graph(ctx, 'GET', `/me/events?$filter=${encodeURIComponent(filter)}&$top=10`, null, PREFER))?.value || [];
+    const want = process.env.MS_CALENDAR_ID;
+    for (const o of found) {
+      if (o.type === 'occurrence' || o.type === 'exception') continue;
+      const c = await graph(ctx, 'GET', `${evPath(o.id)}/calendar?$select=id,isDefaultCalendar`);
+      if (want ? c?.id === want : c?.isDefaultCalendar !== false) return itemOf(o);
+    }
+    return null;
+  },
+  async mark(ctx, m, mark) {
+    // Gli id valgono in tutta la casella: se non c'è, è eliminato.
+    try { return itemOf(await graph(ctx, 'PATCH', evPath(m.remote_id), marked(mark), PREFER)); } catch (err) { throw err.status === 404 ? new HttpError(410, err.message) : err; }
+  },
+  async create(ctx, e, mark) {
+    const body = { ...toGraph(e), ...marked(mark) };
     if (!body.recurrence) delete body.recurrence;
-    const o = await graph(ctx, 'POST', `${calBase()}/events`, body, PREFER);
+    const o = await graph(ctx, 'POST', `${calBase()}/events`, body, PREFER, { once: true });
     if (body.recurrence && e.skip) await applySkips(ctx, o.id, e.skip);
     return { rid: o.id, etag: o.changeKey || null };
   },

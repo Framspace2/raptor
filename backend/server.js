@@ -105,13 +105,22 @@ app.use('/api/', (req, res, next) => {
 });
 
 app.use(express.json({ limit: '20mb' }));
+const sessions = new SQLiteStore({ db: 'sessions.db', dir: DB_DIR });
 app.use(session({
-  store: new SQLiteStore({ db: 'sessions.db', dir: DB_DIR }),
+  store: sessions,
   secret: SESSION_SECRET,
   name: 'raptor.sid',
   resave: false, saveUninitialized: false, rolling: true,
   cookie: { secure: 'auto', httpOnly: true, sameSite: 'lax', maxAge: 30 * 24 * 60 * 60 * 1000 },
 }));
+
+// Browser condiviso: una scheda rimasta aperta manda con la sessione di chi è entrato
+// dopo. Dice di chi sono i suoi dati, e se non è la stessa persona non si scrive nulla.
+app.use('/api/', (req, res, next) => {
+  const of = req.headers['x-raptor-user'];
+  if (!of || !req.session?.userId || of === String(req.session.userId)) return next();
+  res.status(409).json({ error: 'In questo browser è cambiato l\'account: ricarica la pagina', other_user: true });
+});
 
 const loginLimiterRef = () => loginLimiter;
 // Contano solo i tentativi falliti, per indirizzo e nome utente: dietro un
@@ -132,7 +141,12 @@ app.use('/api/', apiLimiter);
 function currentUser(req) {
   const id = req.session?.userId;
   const u = id && db.getUser(id);
-  return u && u.is_active ? u : null;
+  if (!u || !u.is_active) return null;
+  // Si ricontrolla qui, non solo all'arrivo: una richiesta tenuta aperta non
+  // deve sopravvivere alla revoca (password cambiata nel frattempo).
+  if (req.device) return db.deviceAlive(req.device.id) ? u : null;
+  if (req.apiKey) return db.apiKeyAlive(req.apiKey.id) ? u : null;
+  return (req.session.accessRev || 0) === db.accessRev(u.id) ? u : null;
 }
 function requireAuth(req, res, next) {
   const u = currentUser(req);
@@ -149,6 +163,7 @@ function loginSession(req, user, cb) {
   req.session.regenerate((err) => {
     if (err) return cb(err);
     req.session.userId = user.id;
+    req.session.accessRev = db.accessRev(user.id);
     req.session.save(cb);
   });
 }
@@ -158,10 +173,12 @@ function baseUrl(req) {
 }
 
 // Notifica a un utente: push sempre, mail se l'ha attivata per quel tipo.
-function notify(userId, kind, payload, base = PUBLIC_URL) {
+// Il link nella mail è solo PUBLIC_URL: l'indirizzo della richiesta lo sceglie
+// chi la manda (header Host).
+function notify(userId, kind, payload) {
   push.sendToUser(userId, payload).catch(() => {});
   const to = mailer.enabled() && db.mailFor(userId, kind);
-  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: base ? base + '/' : '', org: process.env.ORG_NAME || '' })
+  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: process.env.ORG_NAME || '' })
     .catch((e) => console.warn('[mail] notifica non inviata:', e.message));
 }
 push.setMailer?.((userId, payload) => {
@@ -193,7 +210,8 @@ app.post('/api/login', (req, res) => {
 });
 
 app.post('/api/logout', (req, res) => {
-  if (req.device) return res.json({ ok: true });
+  // Dall'app («Scollega il server»): il suo token non vale più.
+  if (req.device) return res.json({ ok: db.deleteDevice(req.device.user_id, req.device.id) });
   req.session.destroy(() => res.json({ ok: true }));
 });
 
@@ -208,10 +226,19 @@ app.put('/api/me/profile', requireAuth, (req, res) => {
   try { res.json({ user: publicUser(db.updateUser(req.user.id, patch)) }); } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// Cambia la password e chiude ogni altro accesso. Chi la cambia per sé resta
+// dentro, con una sessione nuova.
+function changePassword(req, res, user, password) {
+  let revoked;
+  try { db.setPassword(user.id, password); revoked = db.revokeAccess(user.id, user.id === req.user.id ? req.device?.id : null); } catch (e) { return res.status(400).json({ error: e.message }); }
+  revoked.sessions = sessions.destroyUser(user.id);
+  if (user.id !== req.user.id || req.device) return res.json({ ok: true, revoked });
+  loginSession(req, user, (err) => (err ? res.status(500).json({ error: 'Password cambiata: rientra con quella nuova' }) : res.json({ ok: true, revoked })));
+}
 app.post('/api/me/password', requireAuth, (req, res) => {
   if (req.user.source !== 'local') return res.status(400).json({ error: 'La password si cambia sul provider SSO' });
   if (!db.checkPassword(req.body.current, req.user.password_hash)) return res.status(400).json({ error: 'Password attuale errata' });
-  try { db.setPassword(req.user.id, req.body.password); res.json({ ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+  changePassword(req, res, req.user, req.body.password);
 });
 
 app.get('/auth/oidc', async (req, res) => {
@@ -298,9 +325,11 @@ app.get('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
 });
 app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const since = Number(req.body.since) || 0;
-  const conflicts = [], notices = [], taken = [];
+  // seen: l'ultima revisione vista prima di scollegarsi, per chi si ricollega qui.
+  for (const rev of [since, Number(req.body.seen) || 0]) db.noteSeen(req.user.id, rev);
+  const conflicts = [], notices = [], taken = [], denied = [];
   const rejected = req.body.restore ? [] : null;
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken);
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [], deleting: req.body.deleting }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
   // Righe nuove con un id già di un altro: non è stato scritto nulla. Il
   // dispositivo dà loro un altro id e rimanda tutto.
   if (taken.length) return res.json({ taken: userBackup.substitute(req.user.id, taken) });
@@ -309,11 +338,11 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const by = req.user.display_name || req.user.username;
   // Non per quelli che tornano da una copia: l'avviso l'avevano già avuto.
   for (const n of req.body.restore ? [] : notices.slice(0, 50)) {
-    notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }, baseUrl(req));
+    notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id });
   }
   // Preferenze dei progetti (preferiti, viste, sottoprogetti): arrivano solo se cambiate.
   const prefs = req.body.prefs && typeof req.body.prefs === 'object' ? db.setProjectPrefs(req.user.id, req.body.prefs) : db.projectPrefs(req.user.id);
-  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since), prefs, ...(rejected && { rejected }) });
+  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since), prefs, ...(rejected && { rejected }), ...(denied.length && { denied }) });
 });
 
 // Registro delle attività: le voci più recenti prima (before per le precedenti).
@@ -506,7 +535,10 @@ app.post('/api/tasks/:id/attachments', requireAuth, express.raw({ type: () => tr
   let name = 'file';
   try { name = decodeURIComponent(String(req.headers['x-filename'] || 'file')); } catch {}
   name = name.replace(/[\/\\\0\r\n]/g, '_');
-  res.json({ attachment: db.addAttachment(req.user.id, req.params.id, { name, mime: String(req.headers['x-mime'] || ''), data: req.body }) });
+  try { res.json({ attachment: db.addAttachment(req.user.id, req.params.id, { name, mime: String(req.headers['x-mime'] || ''), data: req.body }) }); } catch (e) {
+    if (e.status !== 413) throw e;
+    res.status(413).json({ error: e.message });
+  }
 });
 const INLINE = /^image\/(png|jpe?g|gif|webp)$|^application\/pdf$|^text\/plain$/;
 app.get('/api/attachments/:id', requireAuth, (req, res) => {
@@ -554,7 +586,11 @@ app.post('/api/backup/check', requireAuth, (req, res) => {
 app.post('/api/backup/comments', requireAuth, (req, res) => res.json(userBackup.restoreComments(req.user.id, req.body?.comments)));
 app.post('/api/backup/attachments/:id', requireAuth, express.raw({ type: () => true, limit: MAX_ATTACH }), (req, res) => {
   const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-  const r = userBackup.restoreAttachment(req.user.id, req.params.id, String(req.query.task || ''), { name: String(req.query.name || 'file').replace(/[\/\\\0\r\n]/g, '_'), mime: String(req.query.mime || ''), at: Number(req.query.at), data });
+  let r;
+  try { r = userBackup.restoreAttachment(req.user.id, req.params.id, String(req.query.task || ''), { name: String(req.query.name || 'file').replace(/[\/\\\0\r\n]/g, '_'), mime: String(req.query.mime || ''), at: Number(req.query.at), data }); } catch (e) {
+    if (e.status !== 413) throw e;
+    return res.status(413).json({ error: e.message });
+  }
   if (!r) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
   if (r.error) return res.status(409).json(r);
   res.json(r);
@@ -595,9 +631,9 @@ app.post('/api/projects/:id/webhooks/:hid/ping', requireAuth, async (req, res) =
   db.webhookResult(h.id, r.ok, r.status);
   res.json({ ok: r.ok, status: r.status, webhooks: db.listWebhooks(req.params.id) });
 });
-app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, baseUrl: (req) => baseUrl(req), comment: (req, taskId, body) => {
+app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, comment: (req, taskId, body) => {
   const c = db.addComment(req.user.id, taskId, body);
-  commentNotices(taskId, c, req.user.id, baseUrl(req));
+  commentNotices(taskId, c, req.user.id);
   return c;
 } }));
 
@@ -619,17 +655,17 @@ app.post('/api/tasks/:id/comments', requireAuth, (req, res) => {
   if (!db.canEditTask(req.user.id, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
   let c;
   try { c = db.addComment(req.user.id, req.params.id, req.body?.body); } catch (e) { return res.status(400).json({ error: e.message }); }
-  commentNotices(req.params.id, c, req.user.id, baseUrl(req));
+  commentNotices(req.params.id, c, req.user.id);
   res.json({ comment: c, comments: db.listComments(req.params.id) });
 });
 // Chi segue il task sa del commento; chi è citato con @nome lo sa anche se
 // non lo segue, con un avviso suo (preferenza mail «menzioni»).
-function commentNotices(taskId, c, by, base) {
+function commentNotices(taskId, c, by) {
   const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(taskId);
   const title = t?.title || 'Task';
   const tagged = new Set(db.mentioned(taskId, c.body));
-  for (const u of tagged) if (u !== by) notify(u, 'mention', { title: `${c.author} ti ha citato in «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
-  for (const u of db.taskFollowers(taskId)) if (u !== by && !tagged.has(u)) notify(u, 'comment', { title: `${c.author} ha commentato «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
+  for (const u of tagged) if (u !== by) notify(u, 'mention', { title: `${c.author} ti ha citato in «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId });
+  for (const u of db.taskFollowers(taskId)) if (u !== by && !tagged.has(u)) notify(u, 'comment', { title: `${c.author} ha commentato «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId });
 }
 // Un commento lo modifica chi l'ha scritto; lo cancella anche chi gestisce il progetto.
 function commentRight(req) {
@@ -666,10 +702,11 @@ app.put('/api/me/notify', requireAuth, (req, res) => {
 const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: (req) => `e:${req.session?.userId || req.ip}`, message: { error: 'Troppe richieste, riprova tra un\'ora' } });
 app.post('/api/me/email', requireAuth, emailLimiter, async (req, res) => {
   if (!mailer.enabled()) return res.status(400).json({ error: 'Mail non configurata sul server (SMTP_HOST e SMTP_FROM nel file .env)' });
+  if (!PUBLIC_URL) return res.status(400).json({ error: NO_PUBLIC_URL });
   let token;
   try { token = db.requestEmail(req.user.id, req.body?.email); } catch (e) { return res.status(400).json({ error: e.message }); }
   try {
-    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${baseUrl(req)}/email/conferma/${token}`, org: process.env.ORG_NAME || '' });
+    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${PUBLIC_URL}/email/conferma/${token}`, org: process.env.ORG_NAME || '' });
   } catch (e) { return res.status(502).json({ error: 'Mail non partita: ' + e.message }); }
   res.json({ ...db.notifyPrefs(req.user.id), smtp: true });
 });
@@ -724,7 +761,7 @@ app.post('/api/link/tasks/:tid/comments', withLink(true), (req, res) => {
   if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
   try {
     const c = db.addComment(null, req.params.tid, req.body?.body, `${req.link.name} (link)`);
-    commentNotices(req.params.tid, c, null, baseUrl(req));
+    commentNotices(req.params.tid, c, null);
     res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...x }) => x) });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -760,19 +797,31 @@ app.post('/api/import/todoist', requireAuth, async (req, res) => {
   } catch (e) { res.status(e.status || 502).json({ error: e.message === 'fetch failed' || e.name === 'TimeoutError' ? 'Todoist non raggiungibile dal server' : e.message }); }
 });
 
-// Azioni dalle notifiche (service worker): fatto e posticipa.
+// Azioni dalle notifiche (service worker): fatto e posticipa. Le riceve anche
+// chi non ha creato il task (assegnati, menzioni): basta poterlo modificare.
+function editableTask(req, res) {
+  const t = db.visibleTask(req.user.id, req.params.id);
+  if (!t) res.status(404).json({ error: 'Task non trovato' });
+  else if (!db.canEditTask(req.user.id, t.id)) res.status(403).json({ error: 'Puoi solo leggere questo task' });
+  else return t;
+}
 app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
-  const t = db.getTask(req.user.id, req.params.id);
-  if (!t) return res.status(404).json({ error: 'Task non trovato' });
-  const task = db.patchTask(req.user.id, t.id, nextAfterDone(t), 'notifica');
-  for (const c of childrenAfterDone(t, db.childrenOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c, 'notifica');
+  const t = editableTask(req, res);
+  if (!t) return;
+  const task = db.inTx(() => {
+    const done = db.patchTask(req.user.id, t.id, nextAfterDone(t), 'notifica');
+    for (const c of childrenAfterDone(t, db.childrenOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c, 'notifica');
+    return done;
+  });
   res.json({ task });
 });
 app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
-  const t = db.getTask(req.user.id, req.params.id);
-  if (!t) return res.status(404).json({ error: 'Task non trovato' });
+  const t = editableTask(req, res);
+  if (!t) return;
   const min = Math.max(1, Math.min(24 * 60, Number(req.body?.minutes) || 10));
-  res.json({ task: db.patchTask(req.user.id, t.id, { remind_at: Date.now() + min * 60000, reminded_at: null }, 'notifica') });
+  // Senza promemoria (arrivava la notifica di un commento) se ne accende uno.
+  const remind = t.remind === 'none' ? 'notify' : t.remind;
+  res.json({ task: db.patchTask(req.user.id, t.id, { remind, remind_at: Date.now() + min * 60000, reminded_at: null }, 'notifica') });
 });
 
 // Stessa regola del client (public/js/model.js): un task ricorrente fatto
@@ -783,7 +832,7 @@ const { nextAfterDone, childrenAfterDone } = require('./public/js/model.js');
 app.get('/api/push/key', requireAuth, (req, res) => res.json({ key: push.publicKey() }));
 app.post('/api/push/subscribe', requireAuth, (req, res) => {
   const s = req.body?.subscription;
-  if (!s?.endpoint || !/^https:\/\//.test(s.endpoint) || !s.keys?.p256dh || !s.keys?.auth) return res.status(400).json({ error: 'Iscrizione non valida' });
+  if (!s?.endpoint || !push.knownEndpoint(s.endpoint) || !s.keys?.p256dh || !s.keys?.auth) return res.status(400).json({ error: 'Iscrizione non valida' });
   db.savePushSub(req.user.id, s, req.body.label || req.headers['user-agent']);
   res.json({ ok: true });
 });
@@ -818,15 +867,17 @@ app.post('/api/admin/users/:id/active', requireAuth, requireAdmin, (req, res) =>
   const id = Number(req.params.id);
   if (id === req.user.id) return res.status(400).json({ error: 'Non puoi disattivare te stesso' });
   db.setUserActive(id, !!req.body.active);
+  // Riattivato, rientra con la password: niente accessi di prima.
+  if (!req.body.active) { db.revokeAccess(id); sessions.destroyUser(id); }
   res.json({ ok: true });
 });
 app.post('/api/admin/users/:id/password', requireAuth, requireAdmin, (req, res) => {
   const u = db.getUser(Number(req.params.id));
   if (!u || u.source !== 'local') return res.status(400).json({ error: 'Solo per account locali' });
-  try { db.setPassword(u.id, req.body.password); res.json({ ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+  changePassword(req, res, u, req.body.password);
 });
 
-// Eliminare un utente: i progetti che condivideva passano a un altro membro.
+// Eliminare un utente: i progetti che vedeva anche qualcun altro passano a lui.
 app.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   const u = db.getUser(Number(req.params.id));
   if (!u) return res.status(404).json({ error: 'Utente non trovato' });
@@ -836,6 +887,7 @@ app.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 // Inviti: un link valido 7 giorni. Con SMTP configurato parte anche la mail.
+const NO_PUBLIC_URL = 'Mail non inviata: serve PUBLIC_URL nel file .env, per il link';
 const inviteUrl = (req, token) => `${baseUrl(req)}/login.html?invito=${token}`;
 app.get('/api/admin/invites', requireAuth, requireAdmin, (req, res) => res.json({ invites: db.listInvites(), smtp: mailer.enabled() }));
 app.post('/api/admin/invites', requireAuth, requireAdmin, async (req, res) => {
@@ -844,7 +896,8 @@ app.post('/api/admin/invites', requireAuth, requireAdmin, async (req, res) => {
   const url = inviteUrl(req, token);
   let sent = false, error = null;
   const email = String(req.body?.email || '').trim();
-  if (email && mailer.enabled()) {
+  if (email && mailer.enabled() && !PUBLIC_URL) error = NO_PUBLIC_URL;
+  else if (email && mailer.enabled()) {
     try { await mailer.sendInvite(email, { url, by: req.user.display_name || req.user.username, org: process.env.ORG_NAME || '' }); sent = true; } catch (e) { error = e.message; }
   }
   res.json({ url, sent, error, invites: db.listInvites() });
@@ -912,9 +965,13 @@ function start() {
   usage.start();
   try { db.purgeTrash(); } catch (e) { console.error('[raptor] cestino:', e.message); }
   try { const n = db.repairOrphans(); if (n) console.log(`[raptor] ${n} progetti eliminati: sottoprogetti e task rimasti dentro sistemati`); } catch (e) { console.error('[raptor] riparazione progetti:', e.message); }
+  try { db.repairMissing(); } catch (e) { console.error('[raptor] riparazione righe senza progetto:', e.message); }
+  try { const n = db.repairLeft(); if (n) console.log(`[raptor] persone uscite da un progetto: ${n}; quello che vi avevano creato è passato al proprietario`); } catch (e) { console.error('[raptor] riparazione condivisioni:', e.message); }
   push.init();
   push.startScheduler();
+  mailer.senderError().then((e) => { if (e) console.error('[mail]', e); });
   require('./digest').start(db, mailer, PUBLIC_URL);
+  if (mailer.enabled() && !PUBLIC_URL) console.warn('[raptor] SMTP attivo senza PUBLIC_URL: le mail partono senza link, e inviti e conferme dell\'indirizzo non si spediscono');
   webhooks.start(db, PUBLIC_URL);
   mail.start();
   calendars.start();

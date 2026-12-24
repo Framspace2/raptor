@@ -22,7 +22,11 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Base64
 import android.location.LocationManager
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -30,6 +34,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -62,14 +67,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    lateinit var web: WebView
+    private lateinit var web: WebView
+    @Volatile internal var pageClosing = false
+        private set
     private val pendingSsl = HashMap<String, MutableList<SslErrorHandler>>()
 
     // Scelta di file dalla pagina (allegati, import da Todoist)
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    /** Chiude la domanda della pagina ancora aperta, rispondendo «Annulla». */
+    private var closeAsk: (() -> Unit)? = null
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        val callback = fileCallback
         fileCallback = null
+        if (!pageClosing) callback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
     }
 
     // Salvataggio di un file creato dalla pagina (copia dei dati): si sceglie
@@ -77,16 +87,24 @@ class MainActivity : ComponentActivity() {
     private var saveUri: Uri? = null
     private var saveOut: OutputStream? = null
     private val pickSave = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (pageClosing) return@registerForActivityResult
         val uri = if (r.resultCode == RESULT_OK) r.data?.data else null
-        val ok = uri != null && synchronized(this) {
-            saveUri = uri
-            saveOut = try { contentResolver.openOutputStream(uri, "wt") } catch (e: Exception) { android.util.Log.w("Raptor", "saveFile", e); null }
-            saveOut != null
+        val out = uri?.let {
+            synchronized(this) {
+                saveUri = it
+                saveOut = try { contentResolver.openOutputStream(it, "wt") } catch (e: Exception) { android.util.Log.w("Raptor", "saveFile", e); null }
+                saveOut
+            }
         }
+        val ok = out != null
         if (uri != null && !ok) endSave(false)
         val answer = if (ok) "ok" else if (uri == null) "cancel" else "error"
         // Se nel frattempo la pagina è ripartita non c'è più nessuno che scrive: via il file vuoto.
-        web.evaluateJavascript("window.raptorSave ? (raptorSave('$answer'), true) : false") { if (ok && it != "true") endSave(false) }
+        evaluate("window.raptorSave ? (raptorSave('$answer'), true) : false") {
+            if (out != null && it != "true") synchronized(this) {
+                if (saveOut === out) endSave(false)
+            }
+        }
     }
 
     fun startSave(name: String, mime: String) {
@@ -96,13 +114,17 @@ class MainActivity : ComponentActivity() {
     }
 
     @Synchronized
-    fun writeSave(data: ByteArray): Boolean = try { saveOut!!.write(data); true } catch (e: Exception) { android.util.Log.w("Raptor", "saveFile", e); false }
+    fun writeSave(data: ByteArray): Boolean {
+        if (pageClosing) return false
+        val out = saveOut ?: return false
+        return try { out.write(data); true } catch (e: Exception) { android.util.Log.w("Raptor", "saveFile", e); false }
+    }
 
     /** Chiude il file; se qualcosa è andato storto lo cancella, così non resta una copia a metà. */
     @Synchronized
     fun endSave(ok: Boolean): Boolean {
         val closed = try { saveOut?.close(); saveOut != null } catch (e: Exception) { false }
-        val done = ok && closed
+        val done = ok && closed && !pageClosing
         if (!done) saveUri?.let { try { DocumentsContract.deleteDocument(contentResolver, it) } catch (_: Exception) {} }
         saveOut = null
         saveUri = null
@@ -163,9 +185,13 @@ class MainActivity : ComponentActivity() {
         }
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                loader.shouldInterceptRequest(request.url)
+                loader.shouldInterceptRequest(request.url)?.apply {
+                    // RaptorNative si vede da ogni frame: la pagina non ne può incorporare nessuno (#197).
+                    responseHeaders = responseHeaders.orEmpty() + ("Content-Security-Policy" to "frame-src 'none'; object-src 'none'; base-uri 'self'")
+                }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (pageClosing) return true
                 if (request.url.host == "appassets.androidplatform.net") return false
                 try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (e: ActivityNotFoundException) {}
                 return true
@@ -176,7 +202,35 @@ class MainActivity : ComponentActivity() {
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            // Quelle di serie hanno nel titolo l'indirizzo della pagina.
+            override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult) = ask(message, result, false)
+
+            override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult) = ask(message, result, true)
+
+            override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
+                val input = EditText(this@MainActivity).apply { setText(defaultValue); setSelection(text.length) }
+                return ask(message, result, true, input) { result.confirm(input.text.toString()) }
+            }
+
+            private fun ask(message: String, result: JsResult, choice: Boolean, input: View? = null, confirm: () -> Unit = { result.confirm() }): Boolean {
+                if (pageClosing || isFinishing || isDestroyed) { result.cancel(); return true }
+                val dialog = AlertDialog.Builder(this@MainActivity)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> closeAsk = null; confirm() }
+                    .apply { if (choice) setNegativeButton(android.R.string.cancel) { _, _ -> closeAsk = null; result.cancel() } }
+                    .setOnCancelListener { closeAsk = null; result.cancel() }
+                    .create()
+                if (input != null) {
+                    val side = (20 * resources.displayMetrics.density).toInt()
+                    dialog.setView(input, side, 0, side, 0)
+                }
+                closeAsk = { result.cancel(); dialog.dismiss() }
+                dialog.show()
+                return true
+            }
+
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                if (pageClosing) return false
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
                 return try {
@@ -194,7 +248,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl("$ORIGIN/index.html")
 
         onBackPressedDispatcher.addCallback(this) {
-            web.evaluateJavascript("window.raptorBack ? raptorBack() : false") { r ->
+            evaluate("window.raptorBack ? raptorBack() : false") { r ->
                 if (r != "true") {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -206,7 +260,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        web.saveState(outState)
+        if (!pageClosing) web.saveState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -252,12 +306,31 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pageClosing = true
         Updater.dismissPrompt(this)
+        // Una domanda della pagina ancora aperta: senza risposta il JavaScript resterebbe fermo.
+        closeAsk?.invoke()
+        closeAsk = null
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        pendingSsl.keys.toList().forEach { resolveSsl(it, false) }
         if (current?.get() === this) current = null
+        if (::web.isInitialized) {
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.destroy()
+        }
+        // Il callback di raptorSave può sparire insieme alla pagina.
+        endSave(false)
         super.onDestroy()
     }
 
-    fun js(code: String) = web.evaluateJavascript(code, null)
+    private fun evaluate(code: String, onResult: ((String?) -> Unit)? = null) {
+        if (pageClosing || !::web.isInitialized) return
+        val callback = onResult?.let { receive -> ValueCallback<String> { if (!pageClosing) receive(it) } }
+        web.evaluateJavascript(code, callback)
+    }
+
+    fun js(code: String) = evaluate(code)
 
     /** I permessi possono cambiare nelle impostazioni di sistema. */
     fun refreshUi() = js("window.RaptorStore && (RaptorStore.takeNativeActions(), RaptorStore.scheduleNative(), window.raptorRender && raptorRender())")
@@ -296,7 +369,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::web.isInitialized) web.evaluateJavascript("window.raptorNight && window.raptorNight(${isNight()})", null)
+        js("window.raptorNight && window.raptorNight(${isNight()})")
     }
 
     @Suppress("DEPRECATION")
@@ -329,6 +402,7 @@ class MainActivity : ComponentActivity() {
 
     // ── Certificati self-signed: si accetta l'impronta la prima volta ──
     private fun trustOnFirstUse(handler: SslErrorHandler, error: SslError) {
+        if (pageClosing) { handler.cancel(); return }
         val cert = error.certificate.x509Certificate
         if (cert == null) { handler.cancel(); return }
         val fp = MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02X".format(it) }
@@ -363,22 +437,31 @@ class Bridge(activity: MainActivity) {
     private val ref = WeakReference(activity)
     private val ctx: Context = activity.applicationContext
 
-    private fun ui(block: (MainActivity) -> Unit) { ref.get()?.let { a -> a.runOnUiThread { block(a) } } }
+    private fun active() = ref.get()?.takeUnless { it.pageClosing }
 
-    @JavascriptInterface
-    fun setReminders(json: String) {
-        try { Reminders.setAll(ctx, Reminders.parse(json)) } catch (e: Exception) { android.util.Log.w("Raptor", "setReminders", e) }
+    private fun ui(block: (MainActivity) -> Unit) {
+        active()?.let { a -> a.runOnUiThread { if (!a.pageClosing) block(a) } }
     }
 
     @JavascriptInterface
-    fun takeActions(): String = Reminders.takeActions(ctx)
+    fun setReminders(json: String, info: String) {
+        if (active() == null) return
+        try {
+            val o = JSONObject(info)
+            val ids = { k: String -> o.getJSONArray(k).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } }
+            Reminders.setFromUi(ctx, Reminders.parse(json), ids("dirty"), ids("off"), o.getLong("synced"))
+        } catch (e: Exception) { android.util.Log.w("Raptor", "setReminders", e) }
+    }
+
+    @JavascriptInterface
+    fun takeActions(): String = if (active() != null) Reminders.takeActions(ctx) else "[]"
 
     /** Server collegato: serve per scaricare le sveglie ad app chiusa. */
     @JavascriptInterface
-    fun setSyncServer(json: String) = AlarmSync.setServer(ctx, json)
+    fun setSyncServer(json: String) { if (active() != null) AlarmSync.setServer(ctx, json) }
 
     @JavascriptInterface
-    fun status(): String = ref.get()?.permissionStatus()?.toString() ?: "{}"
+    fun status(): String = active()?.permissionStatus()?.toString() ?: "{}"
 
     @JavascriptInterface
     fun requestNotifications() = ui { it.requestNotifications() }
@@ -388,6 +471,7 @@ class Bridge(activity: MainActivity) {
 
     @JavascriptInterface
     fun test(alarm: Boolean) {
+        if (active() == null) return
         Reminders.add(ctx, Reminders.Item("test-" + (if (alarm) "alarm" else "notify"), System.currentTimeMillis() + 10_000,
             if (alarm) "Prova sveglia" else "Prova notifica", "Raptor funziona", alarm))
     }
@@ -409,7 +493,10 @@ class Bridge(activity: MainActivity) {
     fun setAutomaticUpdates(enabled: Boolean) = ui { Updater.setAutomatic(it, enabled) }
 
     @JavascriptInterface
-    fun checkUpdate() = ui { Updater.check(it, openDetails = true) }
+    fun checkUpdate() = ui { Updater.check(it, Updater.Request.MANUAL) }
+
+    @JavascriptInterface
+    fun openUpdateDetails() = ui { Updater.check(it, Updater.Request.DETAILS) }
 
     @JavascriptInterface
     fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
@@ -418,22 +505,22 @@ class Bridge(activity: MainActivity) {
     fun setTheme(theme: String) = ui { it.applyTheme(theme) }
 
     @JavascriptInterface
-    fun isNight(): Boolean = ref.get()?.isNight() ?: false
+    fun isNight(): Boolean = active()?.isNight() ?: false
 
     @JavascriptInterface
     fun vibrate(ms: Int) = ui { it.buzz(ms.toLong()) }
 
     @JavascriptInterface
-    fun setWidget(json: String) = Widget.save(ctx, json)
+    fun setWidget(json: String) { if (active() != null) Widget.save(ctx, json) }
 
     @JavascriptInterface
-    fun takeCompose(): Boolean = ref.get()?.let { a -> val v = a.pendingCompose; a.pendingCompose = false; v } ?: false
+    fun takeCompose(): Boolean = active()?.let { a -> val v = a.pendingCompose; a.pendingCompose = false; v } ?: false
 
     @JavascriptInterface
     fun listen() = ui { it.listen() }
 
     @JavascriptInterface
-    fun setPlaces(json: String) = Places.setAll(ctx, json)
+    fun setPlaces(json: String) { if (active() != null) Places.setAll(ctx, json) }
 
     @JavascriptInterface
     fun requestLocation() = ui { it.requestLocation() }
@@ -446,10 +533,10 @@ class Bridge(activity: MainActivity) {
     fun saveStart(name: String, mime: String) = ui { it.startSave(name, mime) }
 
     @JavascriptInterface
-    fun saveChunk(base64: String): Boolean = ref.get()?.writeSave(Base64.decode(base64, Base64.DEFAULT)) ?: false
+    fun saveChunk(base64: String): Boolean = active()?.writeSave(Base64.decode(base64, Base64.DEFAULT)) ?: false
 
     @JavascriptInterface
-    fun saveEnd(ok: Boolean): Boolean = ref.get()?.endSave(ok) ?: false
+    fun saveEnd(ok: Boolean): Boolean = active()?.endSave(ok) ?: false
 
     /** Condividi un testo (registro delle attività): mail, Drive, note… */
     @JavascriptInterface

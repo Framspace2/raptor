@@ -85,7 +85,7 @@ ENV = [
     ("SESSION_SECRET", "Obbligatorio. Segreto delle sessioni (lo genera <code>installa.sh</code>). Cambiarlo disconnette tutti."),
     ("SERVER_IP, SERVER_NAME", "IP e nome DNS del server: entrano nel certificato self-signed."),
     ("RAPTOR_HTTPS_PORT, RAPTOR_HTTP_PORT", "Porte sul server (8443 e 8080)."),
-    ("PUBLIC_URL", "Indirizzo completo con cui si apre Raptor, se diverso da https://host:porta (link nelle mail, calendari, webhook)."),
+    ("PUBLIC_URL", "Indirizzo completo con cui si apre Raptor, se diverso da https://host:porta (calendari, webhook). Con SMTP serve: senza, le mail partono senza link e inviti e conferme non si spediscono."),
     ("TZ", "Fuso orario dei promemoria inviati dal server (Europe/Rome)."),
     ("ORG_NAME", "Nome mostrato nella pagina di accesso."),
     ("TRUST_PROXY", "1 se davanti c'è un reverse proxy che fa HTTPS, altrimenti 0."),
@@ -95,7 +95,10 @@ ENV = [
     ("MAIL_IMAP_*", "Casella da cui leggere i task via email."),
     ("OIDC_*", "Accesso SSO con un provider OIDC esistente."),
     ("MS_*, GOOGLE_*, CALDAV_*", "Calendari esterni in tutte e due le direzioni (facoltativi)."),
-    ("MAX_ATTACHMENT_MB", "Dimensione massima di un allegato (25)."),
+    ("CALDAV_ALLOW_PRIVATE", "true per calendari CalDAV in LAN (es. Nextcloud o un NAS)."),
+    ("MAIL_REQUIRE_AUTH, MAIL_AUTHSERV_ID", "true: task via email solo da mittenti verificati (DMARC, o DKIM del loro dominio). Nome del tuo server di posta in Authentication-Results."),
+    ("MAX_ATTACHMENT_MB, ATTACHMENTS_QUOTA_MB", "Dimensione massima di un allegato (25) e spazio per ogni utente (5000; 0 = senza limite)."),
+    ("PUSH_EXTRA_HOSTS", "Altri servizi push ammessi, oltre a quelli dei browser."),
     ("WEBHOOK_ALLOW_PRIVATE", "true per chiamare webhook in LAN (es. n8n)."),
 ]
 
@@ -411,7 +414,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   un progetto condiviso che non c’è più, o che non vedi più, torna come tuo.</p>
   <ul>
     <li><strong>Copie nuove</strong>: se un elemento della copia sul server ora è di un’altra persona, il suo resta com’è e a te ne torna uno nuovo. Alla fine Raptor dice quanti sono.</li>
-    <li><strong>Commenti</strong>: tornano quelli che mancano. Un commento modificato dopo la copia resta com’è adesso: il testo di prima non torna.</li>
+    <li><strong>Commenti</strong>: tornano quelli che mancano. Un commento modificato dopo la copia resta com’è adesso: il testo di prima non torna, e alla fine Raptor dice quanti sono. Quelli tornati hanno «(dal backup)» dopo il nome, anche i tuoi.</li>
   </ul>
   <p>Nell’app senza server commenti, allegati e modelli restano nel file: collegato un server, ripeti il ripristino.</p>
   <h3>Se ripristini senza server e poi ne colleghi uno</h3>
@@ -456,7 +459,9 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <details><summary>Ho sbagliato una modifica in blocco</summary>
     <p>Subito dopo c’è Annulla. Altrimenti il Registro attività mostra il prima e il dopo di ogni modifica.</p></details>
   <details><summary>Ho dimenticato la password</summary>
-    <p>Con SSO vale la password aziendale. Per un account locale chiedi all’amministratore (Impostazioni › Utenti).</p></details>
+    <p>Con SSO vale la password aziendale. Per un account locale chiedi all’amministratore (Impostazioni › Utenti).
+    Quando la password cambia, browser e app già collegati si scollegano, e chiavi API e link del calendario (.ics) vanno creati di nuovo.
+    Se qualcuno era entrato nell’account, controlla anche i calendari collegati, i mittenti per i task via mail e l’indirizzo email: quelli restano.</p></details>
 </section>
 
 <section id="installare" class="it">
@@ -535,6 +540,9 @@ docker compose run --rm --no-deps --entrypoint sh raptor -c '
   done'
 docker compose start raptor</code></pre>
   <p>Gli allegati tolti dopo il backup sono in <code>backups/attachments</code> con l’estensione <code>.gone</code>: il ciclo li rimette al loro posto.</p>
+  <p>Se un allegato è stato riscritto, la versione di prima resta nella stessa cartella come file nascosto <code>.&lt;id&gt;.&lt;ora&gt;.gone</code>
+  (si vede con <code>ls -lA backups/attachments</code>, e la data dice quando è stata sostituita). Il ciclo non la rimette: se serve quella, a Raptor acceso, con il nome che hai trovato:</p>
+  <pre><code>docker compose exec raptor cp /app/backups/attachments/.ID.ORA.gone /app/data/attachments/ID</code></pre>
   <p><strong>Per prima cosa ricontrolla le condivisioni dei progetti</strong>: tornano quelle di allora, e chi era stato tolto vede di nuovo il progetto e quello che vi arriva dopo.</p>
   <p>Un dispositivo già collegato può mostrare ancora i dati più recenti, che sul server non ci sono. Le modifiche che non aveva ancora inviato partono da sole alla prossima sincronizzazione.
   Quelle che erano già arrivate al server dopo il backup no: chi le ha ancora sul suo dispositivo esporta i propri dati e poi usa «Ripristina da una copia» con quel file,

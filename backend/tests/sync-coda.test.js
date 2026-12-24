@@ -50,7 +50,12 @@ test('una risposta che non viene dal server non svuota la coda (#209)', async ()
 // Un server che tiene un task solo e risponde quando glielo si dice.
 function inAttesa() {
   const g = { corpi: [], via: null };
-  g.fetch = (_, { body }) => new Promise((ok) => { g.corpi.push(JSON.parse(body)); g.via = (o) => { g.via = null; ok(json(o)); }; });
+  g.fetch = (_, { body }) => new Promise((ok) => {
+    const b = JSON.parse(body);
+    // Un giro senza niente da mandare (un timer rimasto indietro) non è un invio.
+    if (!b.tasks.length) return void ok(json({ rev: b.since }));
+    g.corpi.push(b); g.via = (o) => { g.via = null; ok(json(o)); };
+  });
   return g;
 }
 
@@ -98,13 +103,14 @@ test('quello che arriva in coda durante un invio parte subito dopo (#205)', asyn
 
 test('senza server gli eliminati da più di 30 giorni spariscono; dopo un server no (#155)', () => {
   const vecchio = Date.now() - 31 * 86400000;
-  const prova = (extra) => {
+  const prova = (extra, base = null) => {
     const mem = new Map();
     const S = device(null, mem);
     const [a, b, c] = ['Vecchio', 'Recente', 'Vivo'].map((title) => S.saveTask({ title }));
     S.deleteTask(a.id); S.deleteTask(b.id);
     const d = S.snapshot();
     d.tasks[a.id].updated_at = vecchio; d.tasks[c.id].updated_at = vecchio;
+    d.base.tasks[a.id] = base;
     mem.set(KEY, JSON.stringify({ ...d, ...extra }));
     const S2 = device(null, mem);
     S2.start();
@@ -115,4 +121,7 @@ test('senza server gli eliminati da più di 30 giorni spariscono; dopo un server
   assert.deepEqual(prova({}), [[false, false, false], c, c]);
   // Il server di prima li ha ancora: al ricollegamento l'eliminazione deve arrivare.
   assert.deepEqual(prova({ me: 1 }), [c, c, c]);
+  // Arrivato da una copia: è ancora sul server della copia, a cui ci si può collegare.
+  assert.deepEqual(prova({}, 1), [c, c, c]);
+  assert.deepEqual(prova({}, { title: 'Vecchio', _copy: 1 }), [c, c, c]);
 });
