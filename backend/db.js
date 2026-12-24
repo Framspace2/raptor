@@ -1219,8 +1219,8 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   if (table === 'tasks' && cur) {
     // Promemoria spostato: va inviato di nuovo. Se il client non sa che è già
     // partito (reminded_at vuoto), non lo si fa ripartire.
-    // Tornato da una copia a un'ora già passata: reminded_at dice di non avvisare.
-    if (row.remind_at !== cur.remind_at) { if (!(row.remind_at && row.reminded_at >= row.remind_at)) row.reminded_at = null; }
+    // Tornato da una copia (rejected) a un'ora già passata: reminded_at dice di non avvisare.
+    if (row.remind_at !== cur.remind_at) { if (!(rejected && row.remind_at && row.reminded_at >= row.remind_at)) row.reminded_at = null; }
     else if (!row.reminded_at) row.reminded_at = cur.reminded_at;
   }
   const all = ['id', 'user_id', 'rev', ...cols];

@@ -172,6 +172,8 @@
     while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
     if (e < 0) throw fail(DAMAGED);
     const count = tail.getUint16(e + 10, true);
+    // Il valore più alto rimanda ai campi dello zip64, che qui non si legge.
+    if (count === 0xffff || [12, 16].some((x) => tail.getUint32(e + x, true) === 0xffffffff)) throw fail(REPACKED);
     const dir = await view(tail.getUint32(e + 16, true), tail.getUint32(e + 12, true));
     const out = new Map();
     let expanded = 0;
@@ -180,6 +182,7 @@
       const locked = dir.getUint16(p + 8, true) & 1, method = dir.getUint16(p + 10, true), crc = dir.getUint32(p + 16, true), packed = dir.getUint32(p + 20, true), size = dir.getUint32(p + 24, true);
       const nameLen = dir.getUint16(p + 28, true), at = dir.getUint32(p + 42, true);
       if (p + 46 + nameLen > dir.byteLength) throw fail(DAMAGED);
+      if ([packed, size, at].includes(0xffffffff)) throw fail(REPACKED);
       const name = new TextDecoder().decode(new Uint8Array(dir.buffer, p + 46, nameLen));
       p += 46 + nameLen + dir.getUint16(p + 30, true) + dir.getUint16(p + 32, true);
       if (name.endsWith('/')) continue; // una cartella
@@ -479,12 +482,14 @@
     const stays = (prev, c) => !!prev && !!c && (unseen('projects', prev.project_id) ? c.project_id === prev.project_id : unseen('tasks', prev.parent_id) && c.parent_id === prev.parent_id);
     const inCopy = new Map(doc.tasks.map((t) => [to(t.id), t]));
     // Il task sotto cui sta nella copia: quello in cima, perché qui i sottotask hanno
-    // un livello solo. null se due task sono padre l'uno dell'altro (o la catena non finisce).
+    // un livello solo. null se il task è in un giro (due task padre l'uno dell'altro) o la
+    // catena non finisce; chi sta sotto un giro resta sotto il primo che incontra.
     const taskOf = new Map(doc.tasks.map((t) => [t.id, t])), flat = new Set();
     function topOf(t) {
       let up = taskOf.get(t.parent_id);
       for (const seen = new Set([t.id]); up && taskOf.has(up.parent_id); up = taskOf.get(up.parent_id)) {
-        if (seen.has(up.id) || seen.size > 100) return null;
+        if (up.id === t.id || seen.size > 100) return null;
+        if (seen.has(up.id)) return up;
         seen.add(up.id);
       }
       return up;
@@ -503,6 +508,14 @@
     // Sottotask: un livello solo, nel progetto del padre, anche quando il
     // padre (o i figli già presenti) nel frattempo sono stati spostati.
     const taskNow = (x) => rows.tasks.get(x) || live('tasks', x);
+    // Prima si sciolgono i giri nati tra la copia e i dati di adesso, così chi ci sta sotto tiene il padre.
+    for (const t of rows.tasks.values()) {
+      if (stays(live('tasks', t.id), inCopy.get(t.id))) continue;
+      const seen = new Set();
+      let up = taskNow(t.parent_id);
+      while (up && up.id !== t.id && !seen.has(up.id)) { seen.add(up.id); up = taskNow(up.parent_id); }
+      if (up && up.id === t.id) t.parent_id = null;
+    }
     for (const t of rows.tasks.values()) {
       if (stays(live('tasks', t.id), inCopy.get(t.id))) continue;
       let up = taskNow(t.parent_id);

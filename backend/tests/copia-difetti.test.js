@@ -1,7 +1,7 @@
 // Copia e ripristino: archivi rifatti o alterati, autore dei commenti, righe che
 // sembravano sempre diverse, e quello che l'esito deve dire.
 const { test, before, after } = require('node:test');
-const assert = require('node:assert');
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -27,8 +27,7 @@ after(() => { server.close(); server.closeAllConnections(); fs.rmSync(dir, { rec
 
 const src = fs.readFileSync(path.join(__dirname, '../public/js/store.js'), 'utf8');
 // Lo store come gira nell'app Android, collegato al server di prova o no.
-function device(userId = null, native = {}) {
-  const mem = new Map();
+function device(userId = null, native = {}, mem = new Map()) {
   if (userId) mem.set('raptor.server', JSON.stringify({ url: base, token: db.createDevice(userId, 'prova') }));
   const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorNative: native, dispatchEvent() {}, addEventListener() {} };
   const localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
@@ -76,6 +75,7 @@ test('zip ricompresso che non si sa leggere: il messaggio dice perché', async (
   const z = await repack(await copy(device()));
   await assert.rejects(B.read(patchDir(z, 10, 14, 2)), /ricompresso/); // LZMA
   await assert.rejects(B.read(patchDir(z, 8, 0x0801, 2)), /ricompresso/); // con password
+  await assert.rejects(B.read(patchDir(z, 24, 0xffffffff)), /file originale/); // zip64
   const real = globalThis.DecompressionStream;
   t.after(() => { globalThis.DecompressionStream = real; });
   globalThis.DecompressionStream = class { constructor() { throw new TypeError('Unsupported compression format'); } };
@@ -255,4 +255,66 @@ test('notifica ancora a schermo di un task che ha cambiato id: Fatto lo trova', 
   actions = [{ type: 'done', id: old }];
   S.takeNativeActions();
   assert.equal(S.task(mio.id).status, 'done');
+});
+
+test('notifica di un id che ora è il task visibile di un altro: decide l\'ora, e nel dubbio non si tocca nulla', async () => {
+  let actions = [];
+  const native = { takeActions: () => { const a = JSON.stringify(actions); actions = []; return a; } };
+  const u = user('gina'), S = device(u, native), F = device(user('ugo'));
+  const t = S.saveTask({ title: 'Mio' }), old = t.id, p = F.saveProject({ name: 'Comune' });
+  F.saveTask({ id: old, title: 'Di un altro', project_id: p.id, due_date: M.addDays(M.today(), 2), due_time: '09:00', remind: 'notify' });
+  await F.syncAll();
+  await S.syncAll();
+  db.shareProject(db.getUserByUsername('ugo').id, p.id, u, 'write');
+  await S.syncAll();
+  const mio = S.allTasks().find((x) => x.title === 'Mio'), suo = S.task(old);
+  assert.equal(suo.title, 'Di un altro');
+  const act = (a) => { actions = [{ id: old, ...a }]; S.takeNativeActions(); return [S.task(mio.id).status, S.task(old).status]; };
+  assert.deepEqual(act({ type: 'done' }), ['todo', 'todo'], 'senza l\'ora non si sa di chi è');
+  assert.deepEqual(act({ type: 'done', rang: Date.now() - 3600000 }), ['done', 'todo']);
+  S.saveTask({ id: mio.id, status: 'todo' });
+  assert.deepEqual(act({ type: 'done', rang: suo.remind_at }), ['todo', 'done']);
+});
+
+test('id cambiati da più di 3 giorni: si tolgono da soli', async () => {
+  const u = user('ivo'), mem = new Map(), S = device(u, {}, mem);
+  S.saveTask({ title: 'Uno' });
+  await S.syncAll();
+  const key = 'raptor.data.v1', d = JSON.parse(mem.get(key));
+  d.moved = { vecchio: { to: 'x', at: Date.now() - 4 * 86400000 }, recente: { to: 'y', at: Date.now() } };
+  mem.set(key, JSON.stringify(d));
+  await device(u, {}, mem).syncAll();
+  assert.deepEqual(Object.keys(JSON.parse(mem.get(key)).moved), ['recente']);
+});
+
+test('orologio del dispositivo indietro: un promemoria rimandato suona di nuovo', async () => {
+  const u = user('lia'), S = device(u), t = S.saveTask({ title: 'Rimandato', due_date: M.today(), due_time: '00:00', remind: 'notify' });
+  await S.syncAll();
+  // Inviato dal server un'ora avanti; il dispositivo lo riceve, poi manda un'ora più indietro.
+  const sent = Date.now() + 3600000, at = sent - 1800000;
+  db.raw.prepare('UPDATE tasks SET reminded_at = ? WHERE id = ?').run(sent, t.id);
+  const row = { ...S.task(t.id), remind_at: at, reminded_at: sent, updated_at: Date.now() + 1000 };
+  await S.api('/api/sync', { body: { since: 0, tasks: [row], projects: [] } });
+  const now = db.raw.prepare('SELECT remind_at, reminded_at FROM tasks WHERE id = ?').get(t.id);
+  assert.deepEqual([now.remind_at, now.reminded_at], [at, null]);
+});
+
+test('un task sotto un giro tiene il padre: si scioglie solo il giro', async () => {
+  const S = device(), a = S.saveTask({ title: 'A' }), b = S.saveTask({ title: 'B' }), c = S.saveTask({ title: 'C', parent_id: a.id });
+  const D = device();
+  await B.restore(D, await reread(S, (d) => { for (const t of d.tasks) if (t.id !== c.id) t.parent_id = t.id === a.id ? b.id : a.id; }));
+  assert.deepEqual([a, b, c].map((t) => D.task(t.id).parent_id), [null, null, a.id]);
+  // Il giro nasce con i dati di adesso: nella copia A sta sotto B, che adesso sta sotto A e nella copia non c'è.
+  for (const first of [true, false]) {
+    const E = device(), x = E.saveTask({ title: 'X' }), y = E.saveTask({ title: 'Y' }), z = E.saveTask({ title: 'Z', parent_id: x.id });
+    const doc = await reread(E, (d) => {
+      d.tasks = d.tasks.filter((t) => t.id !== y.id).sort((m) => ((m.id === z.id) === first ? -1 : 1));
+      d.tasks.find((t) => t.id === x.id).parent_id = y.id;
+    });
+    E.saveTask({ id: y.id, parent_id: x.id });
+    E.saveTask({ id: z.id, parent_id: null });
+    await B.restore(E, doc, { overwrite: true });
+    assert.equal(E.task(x.id).parent_id, null);
+    assert.equal(E.task(z.id).parent_id, x.id);
+  }
 });

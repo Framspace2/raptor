@@ -79,7 +79,6 @@ Limiti del collegamento:
 - Lo stesso server con un indirizzo diverso conta come un altro, e un dispositivo già scollegato quando si aggiorna l'app non ha `home`: in tutti e due i casi, nel dubbio, un doppione.
 - Un task altrui spostato da scollegati in un progetto che il suo autore non vede si toglie dal dispositivo, con le modifiche non inviate, o diventa una copia; l'avviso lo conta.
 - Un progetto modificato mentre il dispositivo rilegge tutto fa ripartire la lettura, senza perdere dati.
-- Una notifica già a schermo quando un id cambia può non trovare più il suo task.
 - Chi porta fuori da un progetto condiviso un sottoprogetto, e così ne perde l'accesso, perde anche le modifiche ancora in coda ai task e agli eventi di altri che stanno lì dentro; le proprie righe restano.
 
 Limiti dei calendari esterni:

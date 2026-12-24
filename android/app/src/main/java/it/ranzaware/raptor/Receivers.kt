@@ -23,7 +23,7 @@ class ActionReceiver : BroadcastReceiver() {
         when (intent.action) {
             Reminders.ACTION_DONE -> {
                 Reminders.remove(ctx, item.id)
-                Reminders.queueAction(ctx, JSONObject().put("type", "done").put("id", item.id))
+                Reminders.queueAction(ctx, JSONObject().put("type", "done").put("id", item.id).put("rang", item.at))
             }
             Reminders.ACTION_SNOOZE -> {
                 val at = System.currentTimeMillis() + item.snooze * 60_000L
@@ -35,7 +35,7 @@ class ActionReceiver : BroadcastReceiver() {
                     return
                 }
                 Reminders.add(ctx, item.copy(at = at, local = ""))
-                Reminders.queueAction(ctx, JSONObject().put("type", "snooze").put("id", item.id).put("at", at))
+                Reminders.queueAction(ctx, JSONObject().put("type", "snooze").put("id", item.id).put("at", at).put("rang", item.at))
             }
             else -> return
         }

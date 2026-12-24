@@ -467,6 +467,7 @@
   // righe nate qui non le aspetta nessuno: senza questo la memoria del telefono
   // crescerebbe sempre. Quelle di una copia hanno una base: il loro server le ha.
   function dropOldTombstones() {
+    if (data.moved) data.moved = recentMoves();
     const old = Date.now() - 30 * 86400000, alone = !hasServer() && !data.me && !data.home;
     for (const k of KINDS) for (const id in data[k]) {
       const r = data[k][id];
@@ -608,12 +609,12 @@
   // Cambia l'id a righe in coda. moves: { tipo: { vecchio: nuovo } }.
   // Chi conserva un id fuori da data lo aggiorna (onMove), e una riga mai
   // arrivata non si sovrascrive con quella ricevuta (sync).
+  const recentMoves = () => Object.fromEntries(Object.entries(data.moved || {}).filter(([, m]) => m.at > Date.now() - 3 * DAY));
   function moveIds(moves) {
     // I tocchi già fatti sulle notifiche valgono per l'id di prima; quelli su una
     // notifica ancora a schermo si traducono (data.moved), per qualche giorno.
     takeNativeActions();
-    const recent = Object.entries(data.moved || {}).filter(([, m]) => m.at > Date.now() - 3 * DAY)
-      .map(([id, m]) => [id, { ...m, to: moves.tasks?.[m.to] || m.to }]);
+    const recent = Object.entries(recentMoves()).map(([id, m]) => [id, { ...m, to: moves.tasks?.[m.to] || m.to }]);
     data.moved = Object.fromEntries([...recent, ...Object.entries(moves.tasks || {}).map(([id, to]) => [id, { to, at: Date.now() }])]);
     const all = Object.assign({}, ...Object.values(moves));
     const to = (kind, id) => (moves[kind] && moves[kind][id]) || id;
@@ -1008,7 +1009,15 @@
     let actions = [];
     try { actions = JSON.parse(native.takeActions() || '[]'); } catch {}
     for (const a of actions) {
-      const moved = data.moved?.[a.id], id = moved && moved.at > Date.now() - 3 * DAY && data.tasks[moved.to] ? moved.to : a.id;
+      const moved = recentMoves()[a.id], now = data.tasks[a.id];
+      let id = moved ? moved.to : a.id;
+      // L'id di prima è ormai il task di un altro, con le sue notifiche: decide
+      // l'ora a cui è suonata (rang). Se non basta a distinguerli, non si tocca nulla.
+      if (moved && now && !now.deleted) {
+        const mine = a.rang < moved.at, other = a.rang === now.remind_at;
+        if (mine === other) continue;
+        if (other) id = a.id;
+      }
       const t = data.tasks[id];
       if (!t || t.deleted) continue;
       if (a.type === 'done' && t.status !== 'done') toggleDone(id);
