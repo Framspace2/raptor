@@ -11,7 +11,7 @@
 
 ## Quando il lavoro è finito
 1. Se il container di sviluppo non è acceso o sono cambiate le dipendenze, avvialo con `docker compose -f compose.dev.yml up -d --build -V`.
-2. `docker compose -f compose.dev.yml exec -T raptor npm test` passa. (Perché: il container ha lo stesso Node 24 della produzione e `TZ=Europe/Rome`, che serve ai test sulle date; la CI usa ancora Node 20.)
+2. `docker compose -f compose.dev.yml exec -T raptor npm test` passa. (Perché: il container ha lo stesso Node 24 della produzione e `TZ=Europe/Rome`, che serve ai test sulle date; anche la CI prova su Node 24.)
 3. Se la modifica tocca `backend/public/` o `android/`, scrivi nel resoconto (e nella PR, se c'è) se l'hai provata nell'app Android e con quale risultato, oppure «non provato nell'app Android». (Perché: quella interfaccia gira anche nella WebView dell'app senza server e nessun controllo automatico la prova lì; vedi i principi sotto. Per provarla: README › Sviluppo.)
 
 ## Principi di architettura
