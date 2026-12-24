@@ -50,7 +50,12 @@ test('una risposta che non viene dal server non svuota la coda (#209)', async ()
 // Un server che tiene un task solo e risponde quando glielo si dice.
 function inAttesa() {
   const g = { corpi: [], via: null };
-  g.fetch = (_, { body }) => new Promise((ok) => { g.corpi.push(JSON.parse(body)); g.via = (o) => { g.via = null; ok(json(o)); }; });
+  g.fetch = (_, { body }) => new Promise((ok) => {
+    const b = JSON.parse(body);
+    // Un giro senza niente da mandare (un timer rimasto indietro) non è un invio.
+    if (!b.tasks.length) return void ok(json({ rev: b.since }));
+    g.corpi.push(b); g.via = (o) => { g.via = null; ok(json(o)); };
+  });
   return g;
 }
 
