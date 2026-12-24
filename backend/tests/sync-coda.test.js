@@ -98,13 +98,14 @@ test('quello che arriva in coda durante un invio parte subito dopo (#205)', asyn
 
 test('senza server gli eliminati da più di 30 giorni spariscono; dopo un server no (#155)', () => {
   const vecchio = Date.now() - 31 * 86400000;
-  const prova = (extra) => {
+  const prova = (extra, base = null) => {
     const mem = new Map();
     const S = device(null, mem);
     const [a, b, c] = ['Vecchio', 'Recente', 'Vivo'].map((title) => S.saveTask({ title }));
     S.deleteTask(a.id); S.deleteTask(b.id);
     const d = S.snapshot();
     d.tasks[a.id].updated_at = vecchio; d.tasks[c.id].updated_at = vecchio;
+    d.base.tasks[a.id] = base;
     mem.set(KEY, JSON.stringify({ ...d, ...extra }));
     const S2 = device(null, mem);
     S2.start();
@@ -115,4 +116,7 @@ test('senza server gli eliminati da più di 30 giorni spariscono; dopo un server
   assert.deepEqual(prova({}), [[false, false, false], c, c]);
   // Il server di prima li ha ancora: al ricollegamento l'eliminazione deve arrivare.
   assert.deepEqual(prova({ me: 1 }), [c, c, c]);
+  // Arrivato da una copia: è ancora sul server della copia, a cui ci si può collegare.
+  assert.deepEqual(prova({}, 1), [c, c, c]);
+  assert.deepEqual(prova({}, { title: 'Vecchio', _copy: 1 }), [c, c, c]);
 });

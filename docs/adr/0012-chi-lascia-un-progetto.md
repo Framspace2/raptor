@@ -23,5 +23,6 @@ Ogni task ed evento ha un creatore (`user_id`), che manteneva lettura e scrittur
 - Le modifiche fatte senza rete a righe del progetto da chi nel frattempo è stato tolto vengono rifiutate e si perdono; un task nuovo resta suo, senza progetto.
 - Chi è tolto dalla madre vede ancora i sottoprogetti di cui è proprietario, con i task che altri vi aggiungono.
 - Chi è uscito rilegge nel proprio registro le voci di prima, finché non scadono (un anno).
+- Gli allegati che passano al proprietario contano nella sua quota e possono superarla: restano, ma finché non libera spazio non ne carica altri.
 - Commenti e registro delle attività tengono il nome di chi li ha scritti.
 - Il primo avvio toglie questi task dai dispositivi di chi era già uscito da un progetto. Dai dati non si capisce se una persona era stata tolta o se era il proprietario di una madre da cui il sottoprogetto è uscito: vale per tutti la regola di chi è tolto. Il log dice quante righe passano di mano, e l'elenco resta in `settings` (`uscite:<data>`) per rimediare a mano.

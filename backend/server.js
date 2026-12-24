@@ -576,7 +576,11 @@ app.post('/api/backup/check', requireAuth, (req, res) => {
 app.post('/api/backup/comments', requireAuth, (req, res) => res.json(userBackup.restoreComments(req.user.id, req.body?.comments)));
 app.post('/api/backup/attachments/:id', requireAuth, express.raw({ type: () => true, limit: MAX_ATTACH }), (req, res) => {
   const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-  const r = userBackup.restoreAttachment(req.user.id, req.params.id, String(req.query.task || ''), { name: String(req.query.name || 'file').replace(/[\/\\\0\r\n]/g, '_'), mime: String(req.query.mime || ''), at: Number(req.query.at), data });
+  let r;
+  try { r = userBackup.restoreAttachment(req.user.id, req.params.id, String(req.query.task || ''), { name: String(req.query.name || 'file').replace(/[\/\\\0\r\n]/g, '_'), mime: String(req.query.mime || ''), at: Number(req.query.at), data }); } catch (e) {
+    if (e.status !== 413) throw e;
+    return res.status(413).json({ error: e.message });
+  }
   if (!r) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
   if (r.error) return res.status(409).json(r);
   res.json(r);

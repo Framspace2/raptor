@@ -160,6 +160,8 @@ test('allegati: oltre lo spazio a disposizione 413, e la mail crea comunque il t
   assert.strictEqual((await carica(600)).status, 200);
   const r = await carica(600);
   assert.deepStrictEqual([r.status, /Spazio/.test(r.json.error)], [413, true]);
+  const dallaCopia = await chiama('/api/backup/attachments/vf-copia-1?task=vf-task-al&name=c.bin&at=1', { body: Buffer.alloc(600 * 1024, 1), headers: { 'Content-Type': 'application/octet-stream' } });
+  assert.deepStrictEqual([dallaCopia.status, /Spazio/.test(dallaCopia.json.error)], [413, true], 'anche ripristinando si dice il motivo');
   assert.strictEqual((await carica(400)).status, 200, 'fino al limite sì');
   const m = mail.taskFromMail({ from: { value: [{ address: 'anna@azienda.it' }] }, subject: 'Con file', attachments: [{ filename: 'b.bin', contentType: 'x/y', content: Buffer.alloc(600 * 1024) }] });
   assert.deepStrictEqual([!!m.task, m.files], [true, 0]);

@@ -24,4 +24,5 @@ Raptor sapeva quali eventi esterni erano sue copie solo dalla tabella `cal_map`.
 - Outlook non dà il segno insieme alle novità: lì la copia di un evento eliminato in Raptor durante lo scollegamento rientra come evento nuovo.
 - Se due utenti di Raptor usano lo stesso calendario, ognuno riconosce solo le proprie copie; quelle dell'altro sono eventi esterni, come prima. In CalDAV il segno non dice di chi è la copia: per un evento condiviso la riconosce chi si collega per primo.
 - In Google la serie che nasce da «questo e i successivi» eredita il segno: si riconosce dall'id («…_R2027…») e resta un evento esterno.
+- Una volta spostata fuori da una serie, tornata nel calendario dopo archivio e ripristino del progetto, non passa a un altro calendario collegato in seguito: ha l'id di un evento nato fuori, e vale il limite scritto nell'ADR 0005.
 - In Outlook la ricerca vale per tutta la casella, quindi si controlla anche in quale calendario sta la copia trovata.

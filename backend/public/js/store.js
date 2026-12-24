@@ -455,13 +455,14 @@
     queueMicrotask(() => { flushQueued = false; persist(); emit(); scheduleNative(); });
   }
   // Cancellazioni già sincronizzate e vecchie di 30 giorni: il server le
-  // conserva, sul dispositivo non servono più. Se un server non c'è mai stato non
-  // le aspetta nessuno: senza questo la memoria del telefono crescerebbe sempre.
+  // conserva, sul dispositivo non servono più. Se un server non c'è mai stato, le
+  // righe nate qui non le aspetta nessuno: senza questo la memoria del telefono
+  // crescerebbe sempre. Quelle di una copia hanno una base: il loro server le ha.
   function dropOldTombstones() {
     const old = Date.now() - 30 * 86400000, alone = !hasServer() && !data.me && !data.home;
     for (const k of KINDS) for (const id in data[k]) {
       const r = data[k][id];
-      if (r.deleted && (alone || !data.dirty[k][id]) && (r.updated_at || 0) < old) { delete data[k][id]; delete data.base[k][id]; delete data.dirty[k][id]; }
+      if (r.deleted && ((alone && !data.base[k][id]) || !data.dirty[k][id]) && (r.updated_at || 0) < old) { delete data[k][id]; delete data.base[k][id]; delete data.dirty[k][id]; }
     }
   }
   function emit() { for (const fn of listeners) try { fn(); } catch (e) { console.error(e); } }
