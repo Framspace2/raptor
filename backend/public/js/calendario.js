@@ -114,6 +114,23 @@
     return !(-dy >= SOGLIA || (-dy >= SCATTO && vy <= -VELOCE));
   }
 
+  // Altezza del calendario e scorrimento della griglia durante il trascinamento verticale.
+  // In apertura (espanso: false) interpola tra la riga della settimana in vista (idxVista)
+  // e l'inizio del mese (idxAlto) così la settimana di partenza resta sempre visibile.
+  function statoTrascinamento({ espanso, dy, rowH, idxVista = 0, idxAlto = 0, visibili = RIGHE_GRIGLIA }) {
+    const minH = rowH;
+    const maxH = rowH * visibili;
+    const maxDelta = maxH - minH;
+    if (!espanso) {
+      const h = Math.max(minH, Math.min(maxH, minH + Math.max(0, dy)));
+      const p = maxDelta > 0 ? (h - minH) / maxDelta : 1;
+      const scrollTop = (idxVista + (idxAlto - idxVista) * p) * rowH;
+      return { h, scrollTop };
+    }
+    const h = Math.max(minH, Math.min(maxH, maxH + Math.min(0, dy)));
+    return { h, scrollTop: null };
+  }
+
   // True quando lo scorrimento si è avvicinato a un estremo della finestra.
   function serveRicentrare(indice, totale, margine = 3) {
     return indice < margine || indice >= totale - margine;
@@ -134,6 +151,7 @@
     indiceInizioMese,
     mostraTornaOggi,
     esitoManiglia,
+    statoTrascinamento,
     serveRicentrare,
   };
 });

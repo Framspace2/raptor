@@ -118,13 +118,14 @@
   };
   { const d = new Date(); ui.month = { y: d.getFullYear(), m: d.getMonth() }; }
   // Stato effimero del calendario espandibile in Prossimi (solo app < 1280px, #103).
-  const calApp = { exp: false, centro: null, vista: null, scrollY: null, drag: false, ingoia: false, syncing: false, timer: null, win: null, rowH: 48 };
+  const calApp = { exp: false, centro: null, vista: null, idxAlto: 0, scrollY: null, drag: false, ingoia: false, syncing: false, timer: null, win: null, rowH: 48 };
   function resetCalApp(giorno) {
     if (!RC) return;
     clearTimeout(calApp.timer);
     calApp.timer = null;
     calApp.exp = false;
     calApp.centro = calApp.vista = RC.lunediDi(giorno || M.today());
+    calApp.idxAlto = 0;
     calApp.scrollY = null;
     calApp.win = null;
   }
@@ -505,24 +506,28 @@
       return { html: [...evDots, ...tkDots].join(''), tasks: ts.length, events: ec, tot: ts.length + ec };
     };
   }
+  function calWeeksHtml(win, exp) {
+    const t0 = M.today();
+    const dotsOf = dotsIndex(win.da, win.a);
+    const dayBtn = (g) => {
+      const info = dotsOf(g.ymd);
+      const cls = ['calDay', g.ymd < t0 && 'past', g.ymd === t0 && 'today', exp && g.meseAlt && 'mAlt'].filter(Boolean).join(' ');
+      const cosa = [info.tasks ? `${info.tasks} task` : '', info.events ? `${info.events} ${info.events === 1 ? 'evento' : 'eventi'}` : ''].filter(Boolean).join(', ') || 'libero';
+      return `<button type="button" class="${cls}" data-day="${g.ymd}" data-drop="date:${g.ymd}" aria-pressed="${ui.sel === g.ymd}" aria-label="${cap(longDate(g.ymd))}, ${cosa}">${exp ? `<span class="mTag">${g.meseBreve}</span>` : ''}<span class="dn">${g.giorno}</span><span class="dots">${info.html}</span></button>`;
+    };
+    return win.settimane.map((w) => `<div class="calWeek">${w.giorni.map(dayBtn).join('')}</div>`).join('');
+  }
   function calAppHtml() {
     const t0 = M.today();
     if (!calApp.centro || !calApp.vista) resetCalApp(ui.sel || t0);
     const win = calApp.exp ? RC.finestraSettimane(calApp.centro, 16, 24) : RC.finestraSettimane(calApp.centro, 12, 12);
     calApp.win = win;
     const idxAlto = calApp.exp ? calIndiceAlto(win) : -1;
-    if (calApp.exp) calApp.vista = win.settimane[idxAlto].lunedi;
+    if (calApp.exp) { calApp.idxAlto = idxAlto; calApp.vista = win.settimane[idxAlto].lunedi; }
     const meseInfo = calApp.exp ? RC.meseGriglia(win.settimane, idxAlto, RC.RIGHE_GRIGLIA) : RC.meseSettimana(calApp.vista, ui.sel);
     const tornaOggi = RC.mostraTornaOggi({ settimanaVista: calApp.vista, oggi: t0, sel: ui.sel, espanso: calApp.exp, visibili: RC.RIGHE_GRIGLIA });
-    const dotsOf = dotsIndex(win.da, win.a);
     const dowHtml = M.DOW_SHORT.slice(1).map((l) => `<span>${l}</span>`).join('');
-    const dayBtn = (g, exp) => {
-      const info = dotsOf(g.ymd);
-      const cls = ['calDay', g.ymd < t0 && 'past', g.ymd === t0 && 'today', exp && g.meseAlt && 'mAlt'].filter(Boolean).join(' ');
-      const cosa = [info.tasks ? `${info.tasks} task` : '', info.events ? `${info.events} ${info.events === 1 ? 'evento' : 'eventi'}` : ''].filter(Boolean).join(', ') || 'libero';
-      return `<button type="button" class="${cls}" data-day="${g.ymd}" data-drop="date:${g.ymd}" aria-pressed="${ui.sel === g.ymd}" aria-label="${cap(longDate(g.ymd))}, ${cosa}">${exp ? `<span class="mTag">${g.meseBreve}</span>` : ''}<span class="dn">${g.giorno}</span><span class="dots">${info.html}</span></button>`;
-    };
-    const weeksHtml = win.settimane.map((w) => `<div class="calWeek">${w.giorni.map((g) => dayBtn(g, calApp.exp)).join('')}</div>`).join('');
+    const weeksHtml = calWeeksHtml(win, calApp.exp);
     return `<div class="calApp${calApp.exp ? ' exp' : ''}" id="calApp">
       <div class="calBar">
         <button type="button" class="calMese" id="calMese" data-act="calToggle" aria-expanded="${calApp.exp}" aria-controls="calBody"><span class="calMeseTxt">${esc(meseInfo.testo)}</span><span class="calChev" aria-hidden="true">${calApp.exp ? '▴' : '▾'}</span></button>
@@ -543,7 +548,7 @@
     const win = calApp.win;
     let target = calApp.vista || RC.lunediDi(M.today());
     if (win) {
-      const idxAlto = calIndiceAlto(win);
+      const idxAlto = calApp.scrollY !== null ? calIndiceAlto(win) : calApp.idxAlto;
       const da = win.settimane[idxAlto]?.lunedi;
       const fineIdx = Math.min(win.settimane.length - 1, idxAlto + RC.RIGHE_GRIGLIA - 1);
       const a = win.settimane[fineIdx]?.giorni[6]?.ymd;
@@ -599,7 +604,7 @@
       if (grid && grid.clientWidth && rowH) {
         calApp.rowH = rowH;
         const maxIdx = Math.max(0, win.settimane.length - RC.RIGHE_GRIGLIA);
-        const targetY = calApp.scrollY !== null ? calApp.scrollY : calIndiceAlto(win) * rowH;
+        const targetY = calApp.scrollY !== null ? calApp.scrollY : calApp.idxAlto * rowH;
         calApp.syncing = true;
         grid.scrollTop = targetY;
         requestAnimationFrame(() => { calApp.syncing = false; });
@@ -607,6 +612,7 @@
           if (calApp.syncing || !grid.clientWidth || !calApp.rowH) return;
           calApp.scrollY = grid.scrollTop;
           const iAlto = Math.max(0, Math.min(maxIdx, Math.round(grid.scrollTop / calApp.rowH)));
+          calApp.idxAlto = iAlto;
           calApp.vista = win.settimane[iAlto].lunedi;
           aggiornaBarra(RC.meseGriglia(win.settimane, iAlto, RC.RIGHE_GRIGLIA).testo, RC.mostraTornaOggi({ settimanaVista: calApp.vista, oggi: M.today(), sel: ui.sel, espanso: true, visibili: RC.RIGHE_GRIGLIA }));
           clearTimeout(calApp.timer);
@@ -626,55 +632,142 @@
       }
     }
     if (!grab) return;
-    let y0 = 0, lastY = 0, lastT = 0, dy = 0, vy = 0, mosso = false;
-    grab.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) return;
-      const t = e.touches[0];
-      y0 = lastY = t.clientY;
-      lastT = Date.now();
-      dy = 0; vy = 0; mosso = false;
-    }, { passive: true });
-    grab.addEventListener('touchmove', (e) => {
-      if (!e.touches.length) return;
-      const t = e.touches[0], now = Date.now(), z = zoom();
-      dy = (t.clientY - y0) / z;
-      const dt = Math.max(1, now - lastT);
-      vy = ((t.clientY - lastY) / z) / dt;
-      lastY = t.clientY;
-      lastT = now;
-      if (!mosso) {
-        if (Math.abs(dy) < RC.PRESA) return;
-        mosso = true;
-        calApp.drag = true;
-        root.classList.add('dragging');
-      }
-      e.preventDefault();
-      if (!calApp.exp) {
-        grab.style.transform = `translateY(${Math.max(0, Math.min(dy * 0.25, 14))}px)`;
-        root.classList.toggle('pronta', dy >= RC.SOGLIA);
-      } else {
-        body.style.overflow = 'hidden';
-        body.style.maxHeight = `${Math.max(calApp.rowH, RC.RIGHE_GRIGLIA * calApp.rowH + Math.min(0, dy))}px`;
-        root.classList.toggle('pronta', -dy >= RC.SOGLIA);
-      }
-    }, { passive: false });
-    const fine = (e) => {
-      grab.style.transform = '';
-      body.style.maxHeight = '';
-      body.style.overflow = '';
-      root.classList.remove('pronta', 'dragging');
-      if (!mosso) return;
-      e.preventDefault();
-      calApp.drag = false;
-      calApp.ingoia = true;
-      setTimeout(() => { calApp.ingoia = false; }, 400);
-      const v = G.velocita(vy, Date.now() - lastT);
-      const prossimo = e.type === 'touchend' ? RC.esitoManiglia({ espanso: calApp.exp, dy, vy: v }) : calApp.exp;
-      if (prossimo !== calApp.exp) calToggleApp();
-      else if (renderLater) render();
+    const stripEl = !calApp.exp ? $('#calStrip', body) : null;
+    const riduciMoto = matchMedia('(prefers-reduced-motion: reduce)');
+    let settleRaf = 0, settleDone = null;
+    const interrompiSettle = () => {
+      if (settleRaf) { cancelAnimationFrame(settleRaf); settleRaf = 0; }
+      if (settleDone) { const fn = settleDone; settleDone = null; fn(true); }
     };
-    grab.addEventListener('touchend', fine);
-    grab.addEventListener('touchcancel', fine);
+    const aggancia = (el, suStriscia) => {
+      if (!el) return;
+      let x0 = 0, y0 = 0, lastY = 0, lastT = 0, dy = 0, vy = 0;
+      let mosso = false, abbandona = false;
+      let dragGrid = null, idxVista = 0, idxAlto = 0, curH = 0, curS = 0, stripScrollLeft = 0;
+      const pulisciDrag = () => {
+        if (dragGrid) { dragGrid.remove(); dragGrid = null; }
+        if (stripEl) {
+          stripEl.hidden = false;
+          if (!calApp.exp) {
+            calApp.syncing = true;
+            stripEl.scrollLeft = stripScrollLeft;
+            requestAnimationFrame(() => { calApp.syncing = false; });
+          }
+        }
+        body.style.maxHeight = '';
+        body.style.overflow = '';
+        root.classList.remove('pronta');
+      };
+      el.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) return;
+        interrompiSettle();
+        if (!body.isConnected) { abbandona = true; return; }
+        const t = e.touches[0];
+        x0 = t.clientX;
+        y0 = lastY = t.clientY;
+        lastT = Date.now();
+        dy = 0; vy = 0; mosso = false; abbandona = false;
+        dragGrid = null;
+      }, { passive: true });
+      el.addEventListener('touchmove', (e) => {
+        if (abbandona || !e.touches.length || !body.isConnected) return;
+        const t = e.touches[0], now = Date.now(), z = zoom();
+        const dx = (t.clientX - x0) / z;
+        dy = (t.clientY - y0) / z;
+        const dt = Math.max(1, now - lastT);
+        vy = ((t.clientY - lastY) / z) / dt;
+        lastY = t.clientY;
+        lastT = now;
+        if (!mosso) {
+          if (suStriscia) {
+            if ((Math.abs(dx) >= RC.PRESA && Math.abs(dx) >= Math.abs(dy)) || dy <= -RC.PRESA) { abbandona = true; return; }
+            if (dy < RC.PRESA) return;
+          } else if (!calApp.exp) {
+            if (dy <= -RC.PRESA) { abbandona = true; return; }
+            if (dy < RC.PRESA) return;
+          } else {
+            if (dy >= RC.PRESA) { abbandona = true; return; }
+            if (dy > -RC.PRESA) return;
+          }
+          mosso = true;
+          calApp.drag = true;
+          if (!calApp.exp) {
+            const rEl = stripEl?.querySelector('.calWeek');
+            const h = rEl ? rEl.getBoundingClientRect().height : calApp.rowH;
+            if (h) calApp.rowH = h;
+            const expWin = RC.finestraSettimane(calApp.vista || calApp.centro || M.today(), 16, 24);
+            idxVista = expWin.settimane.findIndex((s) => s.lunedi === calApp.vista);
+            if (idxVista < 0) idxVista = expWin.indiceCentro;
+            idxAlto = RC.indiceInizioMese(expWin.settimane, calApp.vista, RC.RIGHE_GRIGLIA);
+            dragGrid = document.createElement('div');
+            dragGrid.className = 'calGrid';
+            dragGrid.id = 'calGridDrag';
+            dragGrid.innerHTML = calWeeksHtml(expWin, true);
+            stripScrollLeft = stripEl ? stripEl.scrollLeft : 0;
+            if (stripEl) stripEl.hidden = true;
+            body.append(dragGrid);
+          }
+          body.style.overflow = 'hidden';
+        }
+        e.preventDefault();
+        const st = RC.statoTrascinamento({ espanso: calApp.exp, dy, rowH: calApp.rowH, idxVista, idxAlto, visibili: RC.RIGHE_GRIGLIA });
+        curH = st.h;
+        body.style.maxHeight = `${st.h}px`;
+        if (!calApp.exp && dragGrid) {
+          curS = st.scrollTop;
+          dragGrid.scrollTop = st.scrollTop;
+          root.classList.toggle('pronta', dy >= RC.SOGLIA);
+        } else {
+          root.classList.toggle('pronta', -dy >= RC.SOGLIA);
+        }
+      }, { passive: false });
+      const fine = (e) => {
+        if (!mosso) return;
+        e.preventDefault();
+        const apertura = !calApp.exp;
+        const v = G.velocita(vy, Date.now() - lastT);
+        const prossimo = e.type === 'touchend' ? RC.esitoManiglia({ espanso: calApp.exp, dy, vy: v }) : calApp.exp;
+        if (!suStriscia) {
+          calApp.ingoia = true;
+          setTimeout(() => { calApp.ingoia = false; }, 400);
+        }
+        const h0 = curH, h1 = prossimo ? RC.RIGHE_GRIGLIA * calApp.rowH : calApp.rowH;
+        const s0 = curS, s1 = prossimo ? idxAlto * calApp.rowH : idxVista * calApp.rowH;
+        const concludi = (interrotto) => {
+          pulisciDrag();
+          calApp.drag = false;
+          if (!interrotto) {
+            if (prossimo !== calApp.exp) calToggleApp();
+            else if (renderLater) render();
+          } else if (prossimo !== calApp.exp) {
+            calToggleApp();
+          }
+        };
+        if (riduciMoto.matches || Math.abs(h1 - h0) < 1 || !body.isConnected) {
+          concludi(false);
+          return;
+        }
+        const inizio = performance.now(), durata = 180;
+        settleDone = concludi;
+        const passo = (now) => {
+          if (!body.isConnected) { settleRaf = 0; settleDone = null; calApp.drag = false; return; }
+          const t = Math.min(1, (now - inizio) / durata);
+          const k = 1 - Math.pow(1 - t, 3);
+          body.style.maxHeight = `${h0 + (h1 - h0) * k}px`;
+          if (apertura && dragGrid) dragGrid.scrollTop = s0 + (s1 - s0) * k;
+          if (t < 1) { settleRaf = requestAnimationFrame(passo); return; }
+          settleRaf = 0;
+          const fn = settleDone;
+          settleDone = null;
+          if (fn) fn(false);
+        };
+        settleRaf = requestAnimationFrame(passo);
+      };
+      el.addEventListener('touchend', fine);
+      el.addEventListener('touchcancel', fine);
+    };
+    aggancia(grab, false);
+    if (stripEl) aggancia(stripEl, true);
   }
 
   // ── Progetti ────────────────────────────────────────────────
