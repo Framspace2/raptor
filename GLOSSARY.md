@@ -48,6 +48,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «chiudere una sezione», «nascondere» per archiviare.
 - Ambiguità risolta: «comprimere» è personale, «archiviare» è comune a tutto il progetto (B3, #71; B4, #107).
 
+## Vista del progetto
+- Definizione: come si apre un progetto: Elenco, Kanban, Gantt o Calendario (`projects.view`: `list`, `kanban`, `gantt`, `calendar`). Un progetto nuovo parte da Elenco.
+- Confine: è del progetto e comune a chi lo vede; la cambia chi può scrivere. Con la sola lettura si cambia solo per sé, sul dispositivo, senza scrivere sul progetto. Non è l'Ordinamento, che è di ognuno.
+- Evita: «si apre in», «vista iniziale», «bacheca» nei testi dell'interfaccia.
+- Ambiguità risolta: vuota vale Elenco (#106). `raptor.projView` e `views` nelle preferenze dei progetti sono di prima: danno solo il valore di partenza.
+
 ## Naviga
 - Definizione: scheda della barra in basso dell'app Android che raccoglie Cerca, In arrivo, Filtri ed etichette, Report, i progetti, Modelli e Guida, con l'ingranaggio delle Impostazioni.
 - Confine: esiste solo nell'app sotto i 1280px (T5, #43); sul PC la stessa funzione la fanno la barra laterale e l'intestazione.

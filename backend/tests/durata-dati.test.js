@@ -49,7 +49,7 @@ test('schema 9 → 10: task esistenti senza durata, con gli stessi timestamp e r
   boot();
   const current = new Database(file);
   try {
-    assert.equal(current.pragma('user_version', { simple: true }), 12);
+    assert.equal(current.pragma('user_version', { simple: true }), 13);
     const task = current.prepare("SELECT * FROM tasks WHERE id = 'task-schema9'").get();
     assert.deepEqual(pair(task), [null, null]);
     assert.deepEqual([task.updated_at, task.rev, task.due_date, task.due_time, task.deadline], [2, 3, '2026-12-20', '09:00', '2026-12-31']);

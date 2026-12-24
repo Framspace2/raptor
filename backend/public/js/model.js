@@ -1166,6 +1166,11 @@
   // (nome, madre, archiviazione, eliminazione, segno): una volta sola per client e server.
   const INBOX_NAME = 'In arrivo', INBOX_COLOR = '#808080';
   const INBOX_LOCKED = ['name', 'parent_id', 'archived', 'archived_at', 'trashed_at', 'deleted', 'inbox_project'];
+  // La vista con cui si apre un progetto (projects.view, #106): comune a chi lo
+  // vede. Vuota vale Elenco: nessuno l'ha ancora scelta.
+  const PROJECT_VIEWS = ['list', 'kanban', 'gantt', 'calendar'];
+  const isProjectView = (v) => PROJECT_VIEWS.includes(v);
+  const projectView = (p) => (isProjectView(p?.view) ? p.view : 'list');
   // Il + dell'Aggiunta rapida lasciato su un task: il task nuovo diventa suo
   // sottotask, ma un task a L4 non ne riceve (A2, #68). get(id): il task con
   // quell'id (S.task); un orfano vale come principale. Un task fatto può fare
@@ -1173,7 +1178,7 @@
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
   return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, legacyParts, parseEvery: legacyParts, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
-    isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
+    isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,

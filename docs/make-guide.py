@@ -258,7 +258,9 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   {fig("prossimi", "Prossimi: i giorni in arrivo, uno sotto l’altro.")}
   <h3>Progetti</h3>
   <p>Quanti task restano in ogni progetto, cosa è in ritardo e cosa viene dopo. I sottoprogetti stanno rientrati sotto la madre.
-  Dentro un progetto si sceglie la vista: <strong>Kanban</strong>, <strong>Elenco</strong> o <strong>Gantt</strong>.</p>
+  Dentro un progetto si sceglie la vista: <strong>Kanban</strong>, <strong>Elenco</strong>, <strong>Gantt</strong> o <strong>Calendario</strong>.
+  Raptor la ricorda per ogni progetto, su tutti i dispositivi; un progetto nuovo parte da Elenco. In un progetto condiviso la vista è la stessa per tutti:
+  la cambia chi può scrivere, mentre con la sola lettura la cambi solo per te, su quel dispositivo.</p>
   <h3>Ordinare a mano</h3>
   <p>Oggi, Prossimi, ogni progetto (anche In arrivo, in Elenco e Kanban) e i sottotask di un task hanno «<strong>Ordinamento: Automatico / Manuale</strong>».
   Automatico, di serie, mette i task per data, ora e priorità; i sottotask restano nell’ordine in cui li hai messi. <strong>Trascinando</strong> un task lo lasci dove vuoi (una linea dice dove entra) e la vista passa a Manuale;
@@ -324,7 +326,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   oppure da Modifica progetto › Dentro a. La freccia accanto al nome chiude e apre i sottoprogetti.</p>
   <h3>Il menu del progetto</h3>
   <p>Il ⋯ accanto a ogni progetto (sul PC anche il tasto destro, sul telefono la pressione lunga) ha tutto: modifica, nuovo sottoprogetto,
-  preferito, condividi, duplica, salva come modello, archivia, elimina. In Modifica progetto ci sono anche stato (pianificato, in corso, in pausa, concluso),
+  preferito, condividi, duplica, salva come modello, archivia, elimina. In Modifica progetto ci sono nome, colore, progetto padre, vista, stato (pianificato, in corso, in pausa, concluso),
   obiettivo e descrizione. I <strong>preferiti</strong> stanno in cima. <strong>Archivia</strong> nasconde il progetto e i suoi task da elenchi,
   calendario e promemoria finché non lo ripristini; <strong>Elimina</strong> lo mette nel <strong>cestino</strong> (si recupera per 30 giorni) con i task,
   le sue sezioni e i sottoprogetti. Sul PC il tasto destro funziona anche su task, sezioni, eventi, sveglie e giorni.</p>

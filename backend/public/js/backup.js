@@ -75,7 +75,7 @@
   const SCHEMA = {
     projects: {
       parent_id: id, name: text(120), color: color('#2f6f9f'), position: num, inbox_project: (v) => (v ? 1 : 0), description: (...v) => text(4000)(...v) || null,
-      status: one(['plan', 'run', 'pause', 'done'], null), target_date: date, archived_at: stamp, trashed_at: stamp,
+      status: one(['plan', 'run', 'pause', 'done'], null), target_date: date, view: one(M.PROJECT_VIEWS, null), archived_at: stamp, trashed_at: stamp,
     },
     sections: {
       project_id: id, name: (v) => M.sectionName(v) || 'Sezione', position: num, archived: (v) => (v ? 1 : 0), archived_at: (v, row) => (row.archived ? stamp(v) : null),
@@ -136,6 +136,14 @@
       r.sections.forEach((x, i) => rows.sections.push(pick('sections', { ...x, id: ids[i], project_id: pid })));
       for (const t of list) if (r.assign.has(t.id)) t.section_id = ids[r.assign.get(t.id)];
     }
+  }
+  // Una copia fatta prima di projects.view (#106): la vista in cui la persona
+  // vedeva i suoi progetti, o Kanban se le sezioni erano colonne. Le stesse
+  // regole della migrazione. Vuota: non lo dice, e resta quella di adesso.
+  // old: id dei progetti senza il campo view; se c'è, anche vuoto, vale quello.
+  function fromPrefs(rows, prefs, old) {
+    const cols = new Set(rows.sections.filter((x) => x.project_id && x.id.startsWith(colPrefix(x.project_id))).map((x) => x.project_id));
+    for (const p of rows.projects) if (old.has(p.id) && !p.theirs) p.view = SCHEMA.projects.view(own(prefs?.views || {}, p.id)) || (cols.has(p.id) ? 'kanban' : null);
   }
   // Le regole dell'albero dentro il file: niente giri, quattro livelli, i
   // sottotask nel progetto della radice, una sezione solo sulle radici e del
@@ -412,6 +420,7 @@
       doc[k] = [...rows.values()];
     }
     if (raw.format === 1) fromBoards(doc, new Map(raw.projects.filter((p) => p.board).map((p) => [p.id, p.board])), new Map(raw.tasks.map((t) => [t.id, t.col])));
+    fromPrefs(doc, doc.prefs, new Set(raw.projects.filter((p) => !('view' in p)).map((p) => p.id)));
     settle(doc);
     doc.collapsed = array(raw.collapsed).filter((x) => isId(x?.id)).map((x) => ({ id: x.id, collapsed: x.collapsed ? 1 : 0 }));
     doc.section_collapsed = array(raw.section_collapsed).filter((x) => isId(x?.id)).map((x) => ({ id: x.id, collapsed: x.collapsed ? 1 : 0 }));
@@ -568,12 +577,12 @@
       const pid = to(p.id), prev = live('projects', pid);
       // Di In arrivo cambiano solo colore e posto; se è uguale non è una riga da contare.
       if (p.inbox_project) {
-        const now = box && pick('projects', box), row = now && { ...now, color: p.color, position: p.position };
+        const now = box && pick('projects', box), row = now && { ...now, color: p.color, position: p.position, view: p.view || now.view };
         if (now && (canon(now) !== canon(row) || (overwrite && ahead('projects', box.id)))) put('projects', row, false);
         continue;
       }
       const mine = !prev || ((!prev.role || prev.role === 'owner') && !prev.owner);
-      const row = { ...p, id: pid, parent_id: ref('projects', p.parent_id) };
+      const row = { ...p, id: pid, parent_id: ref('projects', p.parent_id), view: p.view || SCHEMA.projects.view(prev?.view) };
       if (people) delete row.theirs; // col server lo dice lui
       if (prev && unseen('projects', prev.parent_id)) row.parent_id = prev.parent_id;
       // Dal cestino della copia torna nel cestino, con 30 giorni da oggi. Uno
@@ -670,7 +679,7 @@
     }
     for (const [x, v] of Object.entries(from.views || {})) {
       const pid = to(x);
-      if (isId(x) && projectNow(pid) && ['kanban', 'list', 'gantt', 'calendar'].includes(v) && (overwrite || !own(next.views, pid))) next.views[pid] = v;
+      if (isId(x) && projectNow(pid) && M.isProjectView(v) && (overwrite || !own(next.views, pid))) next.views[pid] = v;
     }
     if (keys.some((k) => next[k].length !== current[k].length) || canon(next.views) !== canon(current.views)) return next;
   }
@@ -752,7 +761,8 @@
       for (const id in v[k]) {
         const a = v[k][id], b = own(out[k], id);
         // Un server che non conosce le sezioni non dice dove sta un task: lo sa il dispositivo.
-        if (!b || b.updated_at <= a.updated_at) out[k][id] = k === 'tasks' && b?.section_id && !('section_id' in a) && (a.project_id || null) === (b.project_id || null) ? { ...a, section_id: b.section_id } : a;
+        if (!b || b.updated_at <= a.updated_at) out[k][id] = k === 'tasks' && b?.section_id && !('section_id' in a) && (a.project_id || null) === (b.project_id || null) ? { ...a, section_id: b.section_id }
+          : k === 'projects' && b?.view && !a.deleted && !('view' in a) ? { ...a, view: b.view } : a; // né com'è la vista di un progetto
         else if (k === 'projects' && !a.deleted) out[k][id] = { ...b, role: a.role, people: a.people, owner: a.owner };
       }
     }

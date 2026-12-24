@@ -55,7 +55,7 @@ function prepara() {
 test('migrazione 6: esempio A (nessun board) e board di serie: 0 sezioni, task senza sezione', () => {
   prepara();
   const db = new Database(file, { readonly: true });
-  assert.equal(db.pragma('user_version', { simple: true }), 12);
+  assert.equal(db.pragma('user_version', { simple: true }), 13);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sections WHERE project_id IN ('casa', 'std')").get().n, 0);
   const t = db.prepare("SELECT id, status, section_id, rev FROM tasks WHERE project_id IN ('casa', 'std')").all();
   assert.equal(t.length, 4);

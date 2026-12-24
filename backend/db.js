@@ -666,6 +666,34 @@ const MIGRATIONS = [
     for (const c of ['oidc_iss', 'oidc_sub']) if (!cols.has(c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} TEXT`);
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_oidc ON users(oidc_iss, oidc_sub) WHERE oidc_sub IS NOT NULL');
   },
+  // 13: vista del progetto (#106), comune a chi lo vede. Vale quella in cui
+  // lo vedeva il proprietario (users.project_prefs.views): il modulo di prima la
+  // scriveva a ogni salvataggio, quindi non è sempre una scelta. Se non c'è,
+  // Kanban per i progetti le cui sezioni erano colonne: board personalizzato
+  // (voce 6) o sezioni con l'id ricavato dalla colonna (columnsOf). Un board di
+  // serie o sezioni nate in Elenco non bastano. Gli altri restano vuoti (Elenco).
+  // Cambia solo rev, così i dispositivi la ricevono. La logica è copiata qui,
+  // come per la voce 3.
+  (db) => {
+    if (!db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'view')) db.exec('ALTER TABLE projects ADD COLUMN view TEXT');
+    const parse = (v) => { try { return JSON.parse(v); } catch { return null; } };
+    const VIEWS = ['list', 'kanban', 'gantt', 'calendar'], COLS = [['todo', 'Da fare'], ['doing', 'In corso'], ['done', 'Fatto']];
+    const chosen = new Map(db.prepare('SELECT id, project_prefs FROM users WHERE project_prefs IS NOT NULL').all().map((u) => [u.id, parse(u.project_prefs)?.views || {}]));
+    const custom = (board) => {
+      const cols = parse(board)?.cols;
+      return Array.isArray(cols) && cols.length > 0 && !(cols.length === 3 && cols.every((c, i) => c && c.id === COLS[i][0] && c.name === COLS[i][1] && c.status === COLS[i][0]
+        && !(c.limit > 0) && !c.pull && !(c.rules && Object.keys(c.rules).length)));
+    };
+    const sections = db.prepare('SELECT id FROM sections WHERE project_id = ? AND deleted = 0');
+    let rev = Math.max(Date.now(), ...['tasks', 'projects', 'events', 'alarms', 'sections', 'filters', 'task_collapsed', 'section_collapsed', 'task_order', 'view_sort']
+      .map((t) => db.prepare(`SELECT COALESCE(MAX(rev), 0) AS r FROM ${t}`).get().r));
+    const set = db.prepare('UPDATE projects SET view = ?, rev = ? WHERE id = ?');
+    for (const p of db.prepare('SELECT id, user_id, board FROM projects WHERE deleted = 0 AND view IS NULL').all()) {
+      const own = chosen.get(p.user_id)?.[p.id], secs = sections.all(p.id);
+      const view = VIEWS.includes(own) ? own : secs.length && (custom(p.board) || secs.some((x) => x.id.startsWith(Model.colPrefix(p.id)))) ? 'kanban' : null;
+      if (view) set.run(view, ++rev, p.id);
+    }
+  },
 ];
 // Le migrazioni non tornano indietro: prima si mette da parte il DB com'è, in
 // <file>.schema-<versione di partenza>. Se la copia non riesce non si migra.
@@ -1029,6 +1057,7 @@ function cleanProject(p) {
     description: str(p.description, 4000) || null,
     status: PROJECT_STATUS.has(p.status) ? p.status : null,
     target_date: date(p.target_date),
+    view: Model.isProjectView(p.view) ? p.view : null,
     archived_at: intOrNull(p.archived_at),
     trashed_at: intOrNull(p.trashed_at),
     updated_at: intOrNull(p.updated_at) || Date.now(),
@@ -1160,7 +1189,7 @@ function noteSeen(userId, rev) {
 
 const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', ...Model.DURATION_FIELDS, 'deps', 'assignees', 'labels', 'repeat', 'repeat_from', 'repeat_step', 'repeat_text', 'priority', 'time_spent', 'place', 'section_id', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'created_by', 'assigned_by', 'updated_at', 'deleted'];
-const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'description', 'status', 'target_date', 'archived_at', 'trashed_at', 'updated_at', 'deleted'];
+const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'description', 'status', 'target_date', 'view', 'archived_at', 'trashed_at', 'updated_at', 'deleted'];
 const SECTION_COLS = ['project_id', 'name', 'position', 'archived', 'archived_at', 'config', 'created_at', 'updated_at', 'deleted'];
 const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'repeat_step', 'repeat_text', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
 const FILTER_COLS = ['name', 'query', 'color', 'description', 'favorite', 'position', 'updated_at', 'deleted'];
@@ -1651,7 +1680,7 @@ function applyReshare(before) {
 // (ADR 0018). bases le comprende tutte: un campo che qui vale come in una di
 // quelle non l'ha cambiato un altro.
 const REMIND_KEYS = ['due_date', 'due_time', 'remind', 'remind_offset'];
-const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'position']);
+const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'position', 'view']);
 const same = (a, b) => (a ?? null) === (b ?? null) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // Un orologio avanti di ore non deve bloccare la riga per tutti gli altri.
 const MAX_SKEW = 5 * 60 * 1000;
@@ -1736,7 +1765,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
       // Eliminare il progetto di un altro non si può, qualunque sia il permesso.
       if (row.deleted && !cur.deleted) batch?.revive.push([cur.id, ahead ? 0 : row.updated_at]);
       if (r < (rejected ? 3 : 2)) return denied();
-      const locked = cols.filter((c) => c !== 'updated_at' && !(r >= 3 && ADMIN_COLS.has(c)) && !same(row[c], cur[c]));
+      const locked = cols.filter((c) => c !== 'updated_at' && c !== 'view' && !(r >= 3 && ADMIN_COLS.has(c)) && !same(row[c], cur[c]));
       if (locked.length) {
         resend = true; // riprende la riga com'è qui, o i suoi dati non sarebbero più quelli degli altri
         // Il posto torna senza dirlo: riordinando i propri, l'app rinumera anche i progetti vicini.
@@ -2201,7 +2230,14 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   const sent = mothersFirst(projects.slice(0, 5000)).filter((p) => isId(p?.id));
   // Uno eliminato che torna conta come nuovo: può essere la madre di uno nuovo.
   const known = new Set(sent.filter((p) => { const cur = db.prepare('SELECT deleted FROM projects WHERE id = ?').get(p.id); return cur && (!cur.deleted || p.deleted); }));
-  const putProject = (p) => { if (upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts, null, false, rejected, sentOf(p, cleanProject))) applied++; };
+  // Una vista che manca o non è valida non cancella quella salvata; un'app vecchia
+  // rimanda quella che ha ricevuto senza sapere cosa sia, e non conta (#106).
+  const inProject = (x) => {
+    const c = cleanProject(x);
+    if (legacy || !c.view) c.view = projectViewOf.get(x.id)?.view ?? null;
+    return c;
+  };
+  const putProject = (p) => { if (upsert('projects', PROJECT_COLS, userId, inProject(p), baseOf(p, inProject), conflicts, null, false, rejected, sentOf(p, inProject))) applied++; };
   sent.filter((p) => !known.has(p)).forEach(putProject);
   for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts, null, false, rejected, sentOf(e, cleanEvent))) applied++;
   for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts, null, false, rejected, sentOf(a, cleanAlarm))) applied++;
@@ -2212,8 +2248,12 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   // Un'app che non conosce le sezioni e si collega adesso porta colonne che qui non
   // sono mai arrivate: diventano sezioni come nella migrazione 6. L'id si ricava dalla
   // colonna, così i suoi task le ritrovano anche in una richiesta dopo.
-  if (legacy) for (const p of sent) if (p.board && !p.deleted) for (const x of columnsOf(p)) upsert('sections', SECTION_COLS, userId, cleanSection(x), null, conflicts, null, false, rejected);
-  // Un task senza progetto (app vecchia, API, mail) va nell'In arrivo di chi scrive (E1, #81),
+  if (legacy) for (const p of sent) if (p.board && !p.deleted) {
+    const cols = columnsOf(p);
+    for (const x of cols) upsert('sections', SECTION_COLS, userId, cleanSection(x), null, conflicts, null, false, rejected);
+    if (cols.length && anySection.get(p.id)) db.prepare("UPDATE projects SET view = 'kanban', rev = ? WHERE id = ? AND view IS NULL").run(nextRev(), p.id);
+  }
+  // Un task senza progetto (app vecchia, API, mail) va nell'In arrivo di chi scrive (E1, #81).
   // salvo quelli che un'app vecchia toglie dal progetto di un altro (keeper).
   // Un'app che non conosce le sezioni non manda section_id: il task tiene la sua.
   const inTask = (x) => {
@@ -2263,6 +2303,7 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   fixSections(userId);
   return applied;
 });
+const projectViewOf = db.prepare('SELECT view FROM projects WHERE id = ?');
 const anySection = db.prepare('SELECT 1 FROM sections WHERE project_id = ?');
 function columnsOf(p) {
   const row = db.prepare('SELECT deleted, inbox_project FROM projects WHERE id = ?').get(p.id);
@@ -2579,10 +2620,11 @@ function changesSince(userId, since = 0) {
   const task_order = db.prepare('SELECT scope, task_id, position, day, updated_at FROM task_order WHERE user_id = @u AND rev > @s ORDER BY rev').all(q);
   const view_sort = db.prepare('SELECT view_key, mode, updated_at FROM view_sort WHERE user_id = @u AND rev > @s ORDER BY rev').all(q);
   // rrule: 1 annuncia che il server legge le ricorrenze come RRULE (C2): senza, l'app non le manda.
+  // views: 1 annuncia che il server salva la vista dei progetti (#106).
   // order: 1 annuncia che il server conosce l'ordine manuale (F1): finché non
   // lo legge, l'app nuova con un server vecchio non offre Manuale.
   const filters = db.prepare('SELECT * FROM filters WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
-  return { tasks, projects, sections, events, alarms, filters, collapsed, section_collapsed, task_order, view_sort, order: 1, rrule: 1, rev: tellRev(), me: userId };
+  return { tasks, projects, sections, events, alarms, filters, collapsed, section_collapsed, task_order, view_sort, order: 1, rrule: 1, views: 1, rev: tellRev(), me: userId };
 }
 
 // Le sezioni vive che l'utente vede (mail, link): senza passare da changesSince.
@@ -3058,13 +3100,13 @@ function purgeAttachments(now = Date.now()) {
 
 // Preferenze dei progetti di una persona (valgono anche nei progetti
 // condivisi, dove gli altri non le vedono): preferiti nell'ordine scelto,
-// vista con cui si apre ogni progetto, sottoprogetti chiusi nella barra,
-// progetti madre che non mostrano i task dei sottoprogetti. Vince la più recente.
-const PROJECT_VIEWS = new Set(['kanban', 'list', 'gantt', 'calendar']);
+// sottoprogetti chiusi nella barra, progetti madre che non mostrano i task dei
+// sottoprogetti. Vince la più recente. views resta per le app che non conoscono
+// ancora projects.view (#106): quelle nuove non la cambiano.
 function cleanPrefs(p) {
   const ids = (a) => [...new Set((Array.isArray(a) ? a : []).filter(isId))].slice(0, 2000);
   const views = {};
-  if (p && typeof p.views === 'object' && p.views) for (const [k, v] of Object.entries(p.views).slice(0, 2000)) if (isId(k) && PROJECT_VIEWS.has(v)) views[k] = v;
+  if (p && typeof p.views === 'object' && p.views) for (const [k, v] of Object.entries(p.views).slice(0, 2000)) if (isId(k) && Model.isProjectView(v)) views[k] = v;
   return { fav: ids(p?.fav), closed: ids(p?.closed), nosubs: ids(p?.nosubs), views, updated_at: intOrNull(p?.updated_at) || 0 };
 }
 function projectPrefs(userId) {

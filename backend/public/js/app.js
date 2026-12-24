@@ -102,7 +102,7 @@
     showNoDate: localStorage.getItem('raptor.noDate') === '1',
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
     project: localStorage.getItem('raptor.openProject') || null,   // id; 'none' (salvato da versioni vecchie) vale In arrivo
-    projView: ['list', 'gantt', 'calendar'].includes(localStorage.getItem('raptor.projView')) ? localStorage.getItem('raptor.projView') : 'kanban',
+    get projView() { return S.projectView(this.project); },   // è del progetto (projects.view, #106)
     swim: localStorage.getItem('raptor.swim') === 'on',
     gZoom: localStorage.getItem('raptor.gZoom') === 'week' ? 'week' : 'day',
     gDone: false,
@@ -1975,11 +1975,9 @@
     return 'Notification' in window && Notification.permission === 'default';
   }
 
-  // Ogni progetto ricorda la sua vista (anche sugli altri dispositivi).
+  // La vista si salva sul progetto, per tutti; in sola lettura solo qui (S.setProjectView).
   function setProjView(v) {
-    ui.projView = v;
-    save('raptor.projView', v);
-    if (ui.tab === 'progetto' && S.project(ui.project) && S.prefs().views[ui.project] !== v) S.setPrefs((pf) => { pf.views[ui.project] = v; });
+    S.setProjectView(ui.project, v);
     render();
   }
   function go(tab, extra = {}) {
@@ -1987,8 +1985,6 @@
     if (tab !== prevTab || extra.project) hourView.day = extra.sel || null;
     sel.clear();
     if (tab !== 'progetti') ui.reorder = false;
-    // Il progetto si apre nella vista che aveva l'ultima volta.
-    if (tab === 'progetto' && extra.project && S.prefs().views[extra.project]) extra = { projView: S.prefs().views[extra.project], ...extra };
     Object.assign(ui, { tab, showDone: false }, extra);
     if (tab === 'prossimi' && prevTab !== 'prossimi' && appNav()) {
       if (!('sel' in extra)) ui.sel = null;
@@ -4588,8 +4584,8 @@
   const openProjectSettings = (pid, tab = 'general') => (tab !== 'general' && S.hasServer() ? openShare(pid, tab) : openProjectForm(pid));
 
   // Nuovo progetto, o la scheda Generale: nome, madre, colore, vista,
-  // obiettivo, stato, descrizione. Preferito, vista e sottoprogetti sono
-  // scelte di chi guarda: le cambia anche chi non gestisce il progetto.
+  // obiettivo, stato, descrizione. Preferito e sottoprogetti sono scelte di chi
+  // guarda. La vista è del progetto: la cambia chi scrive, e chi legge solo per sé.
   function openProjectForm(pid, { parent = null } = {}) {
     const p = pid ? S.project(pid) : null;
     if (pid && (!p || M.isInbox(p))) return;
@@ -4600,7 +4596,7 @@
     const v = {
       name: p ? p.name : '', parent: p ? p.parent_id || '' : mom ? mom.id : '',
       color: (p ? p.color : mom ? mom.color : SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0]).toLowerCase(),
-      view: (p && S.prefs().views[p.id]) || (isNew ? 'kanban' : ui.projView),
+      view: isNew ? 'list' : S.projectView(p.id),
       target: p?.target_date || '', status: p?.status || '', desc: p?.description || '',
       fav: p ? isFav(p.id) : false, subs: p ? withSubs(p.id) : true,
     };
@@ -4632,9 +4628,9 @@
         <div class="grid2 pG"><label class="field"><span>Nome</span><input class="inp" name="name" maxlength="120" required value="${esc(v.name)}" ${dis} placeholder="Es. Ristrutturazione cucina" autocomplete="off"></label>
           <label class="field"><span>Dentro a</span><select class="inp" name="parent" ${dis}><option value="">In cima</option>${parents.map((x) => `<option value="${esc(x.p.id)}" ${x.p.id === v.parent ? 'selected' : ''}>${esc(x.path)}</option>`).join('')}</select></label></div>
         <div class="field"><span>Colore</span>${swatches()}</div>
-        <div class="grid2 pG"><div class="field"><span>Si apre in</span>${seg('pview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt'], ['calendar', 'Calendario']], v.view)}</div>
-          ${isNew ? '' : `<label class="field"><span>Obiettivo (facoltativo)</span><input class="inp" type="date" name="target" value="${esc(v.target)}" ${dis}></label>`}</div>
-        ${isNew ? '' : `<div class="field"><span>Stato</span>${seg('pstatus', Object.entries(PSTATUS), v.status, !can)}</div>
+        <div class="field"><span>Vista</span>${seg('pview', PROJ_VIEWS, v.view)}${!isNew && readOnly(p.id) ? '<small class="hint">Solo per te, su questo dispositivo.</small>' : p?.people?.length > 1 ? '<small class="hint">Uguale per tutti quelli del progetto.</small>' : ''}</div>
+        ${isNew ? '' : `<label class="field"><span>Obiettivo (facoltativo)</span><input class="inp" type="date" name="target" value="${esc(v.target)}" ${dis}></label>
+        <div class="field"><span>Stato</span>${seg('pstatus', Object.entries(PSTATUS), v.status, !can)}</div>
         <label class="field"><span>Descrizione</span><textarea class="inp" name="desc" maxlength="4000" rows="2" ${dis} placeholder="A cosa serve, link utili…">${esc(v.desc)}</textarea></label>`}
         ${kids.length ? tgl('subs', 'Mostra i task dei sottoprogetti', `Kanban, Elenco e Gantt di ${esc(p.name)} includono ${esc(kids.map((k) => k.name).join(', '))}`, v.subs) : ''}
         ${tgl('fav', 'Preferito', "In cima alla barra e all'elenco dei progetti", v.fav)}
@@ -4650,15 +4646,14 @@
       const name = v.name.trim();
       if (can && !name) { $('#pForm', body).name.focus(); return; }
       if (isNew) {
-        const np = S.saveProject({ name, color: v.color, parent_id: v.parent || null });
-        S.setPrefs((pf) => {
-          pf.views[np.id] = v.view;
+        const np = S.saveProject({ name, color: v.color, parent_id: v.parent || null, view: v.view });
+        if (v.fav || v.parent) S.setPrefs((pf) => {
           if (v.fav) pf.fav.push(np.id);
           if (v.parent) pf.closed = pf.closed.filter((x) => x !== v.parent);
         });
         side.close();
         toast(`Creato «${name}»`);
-        go('progetto', { project: np.id, projView: v.view });
+        go('progetto', { project: np.id });
         return;
       }
       const patch = {};
@@ -4671,15 +4666,14 @@
         if ((v.target || null) !== (p.target_date || null)) patch.target_date = v.target || null;
         if (Object.keys(patch).length) S.saveProject({ id: p.id, ...patch });
       }
+      if (v.view !== S.projectView(p.id)) S.setProjectView(p.id, v.view);
       S.setPrefs((pf) => {
-        pf.views[p.id] = v.view;
         const f = pf.fav.includes(p.id);
         if (v.fav && !f) pf.fav.push(p.id);
         if (!v.fav && f) pf.fav = pf.fav.filter((x) => x !== p.id);
         pf.nosubs = pf.nosubs.filter((x) => x !== p.id);
         if (!v.subs) pf.nosubs.push(p.id);
       });
-      if (ui.tab === 'progetto' && ui.project === p.id) ui.projView = v.view;
       side.close();
       if (patch.status === 'done') toast(`«${name}» concluso: archiviarlo?`, 'Archivia', () => archiveWithUndo(p.id));
       else toast('Salvato');
@@ -4700,6 +4694,9 @@
       if (d.pstatus) v.status = v.status === d.pstatus ? '' : d.pstatus;
       if (d.ptgl) v[d.ptgl] = !v[d.ptgl];
       draw();
+      // Il foglio si ridisegna: chi usa la tastiera resta sul pulsante appena premuto.
+      const [k, val] = Object.entries(d)[0];
+      $(`[data-${k}="${val}"]`, body)?.focus();
     };
     draw();
     if (!side.open) side.showModal();
@@ -5230,6 +5227,9 @@
         <details class="apiDoc"><summary>Come si usa</summary><pre>curl -H "Authorization: Bearer rk_…" ${esc(url)}/tasks?assignee=me
 
 GET    /me  /projects  /labels
+POST   /projects       {"name": "Trasloco", "color": "#2f6f9f", "parent_id": null, "view": "list"}
+                       view: list, kanban, gantt o calendar; se manca è list
+PATCH  /projects/:id   {"view": "kanban"}: la vista è la stessa per tutti
 GET    /tasks?project_id=&amp;section_id=&amp;status=&amp;label=&amp;assignee=me&amp;due_before=&amp;updated_since=
                        section_id=none: i task senza sezione
 GET    /tasks/:id
@@ -6691,13 +6691,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <p class="hint" id="impOut" hidden></p>
       <p class="hint">Raptor non è creato, affiliato né supportato da Todoist.</p></div>`;
     const out = (msg) => { const o = $('#impOut', body); o.hidden = false; o.textContent = msg; };
-    const done = (r) => { out(`Importati ${r.n} task in ${r.projects} ${r.projects === 1 ? 'progetto' : 'progetti'}${r.sections ? ` e ${r.sections} ${r.sections === 1 ? 'sezione' : 'sezioni'}` : ''}.${r.skipped ? ` ${r.skipped} c'erano già.` : ''}${r.kanban ? ' La vista a bacheca di Todoist non si importa: la vista si sceglie nel progetto.' : ''}`); toast(`Importati ${r.n} task`); };
+    const done = (r) => { out(`Importati ${r.n} task in ${r.projects} ${r.projects === 1 ? 'progetto' : 'progetti'}${r.sections ? ` e ${r.sections} ${r.sections === 1 ? 'sezione' : 'sezioni'}` : ''}.${r.skipped ? ` ${r.skipped} c'erano già.` : ''}`); toast(`Importati ${r.n} task`); };
     $('#impCsv', body).addEventListener('change', async (e) => {
-      const tot = { n: 0, skipped: 0, projects: 0, sections: 0, kanban: 0 };
+      const tot = { n: 0, skipped: 0, projects: 0, sections: 0 };
       try {
         for (const f of e.target.files) {
           const r = S.importTodoist(RaptorImport.fromCsv(await f.text(), f.name.replace(/\.csv$/i, '').replace(/[_]+/g, ' '), { parse: (x, o) => RaptorParse.parse(x, o) }));
-          tot.n += r.n; tot.skipped += r.skipped; tot.projects += r.projects; tot.sections += r.sections; tot.kanban += r.kanban;
+          tot.n += r.n; tot.skipped += r.skipped; tot.projects += r.projects; tot.sections += r.sections;
         }
         done(tot);
       } catch (err) { out(err.message); }

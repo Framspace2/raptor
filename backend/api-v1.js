@@ -7,14 +7,14 @@ const express = require('express');
 const crypto = require('crypto');
 const Parse = require('./public/js/parse.js');
 const Plan = require('./public/js/plan.js');
-const { nextAfterDone, childrenAfterDone, computeRemindAt, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone, computeRemindAt, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase, isInbox, isProjectView, projectView, PROJECT_VIEWS } = require('./public/js/model.js');
 
 module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req, res, next) => next() }) {
   const r = express.Router();
   r.use(requireAuth);
 
   const project = (p) => ({ id: p.id, name: p.name, color: p.color, parent_id: p.parent_id || null, description: p.description || '', status: p.status || null,
-    target_date: p.target_date || null, archived: !!p.archived_at, role: p.role, owner: p.owner || null, people: p.people || [], inbox_project: !!p.inbox_project });
+    target_date: p.target_date || null, view: projectView(p), archived: !!p.archived_at, role: p.role, owner: p.owner || null, people: p.people || [], inbox_project: !!p.inbox_project });
   const task = (t) => ({ id: t.id, title: t.title, notes: t.notes, status: t.status, project_id: t.project_id, parent_id: t.parent_id, due_date: t.due_date, due_time: t.due_time,
     start_date: t.start_date, deadline: t.deadline, duration: t.duration, duration_unit: t.duration_unit, priority: t.priority, labels: t.labels || [], assignees: t.assignees || [], assigned_by: t.assigned_by, created_by: t.created_by, repeat: t.repeat, repeat_from: t.repeat_from || null, repeat_step: t.repeat_step || null, repeat_text: t.repeat_text || null, section_id: t.section_id || null,
     position: t.position, completed_at: t.completed_at, created_at: t.created_at, updated_at: t.updated_at });
@@ -74,6 +74,46 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
 
   r.get('/me', (req, res) => res.json({ id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username, scope: req.apiKey?.scope || 'session' }));
   r.get('/projects', (req, res) => res.json({ projects: db.liveProjects(req.user.id).map(project) }));
+  // Nome, colore, madre e vista (#106). La vista la cambia chi scrive, il resto
+  // chi gestisce il progetto; In arrivo non si rinomina e non si sposta.
+  const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+  function writeProject(req, cur) {
+    const b = req.body || {}, projects = db.liveProjects(req.user.id), f = {};
+    const old = cur && projects.find((p) => p.id === cur);
+    if (cur && !old) throw bad('Progetto non trovato', 404);
+    if (!old || 'name' in b) {
+      if (typeof b.name !== 'string' || !b.name.trim() || b.name.trim().length > 120) throw bad('Serve un nome (name), al massimo 120 caratteri');
+      f.name = b.name.trim();
+    }
+    if ('color' in b) {
+      if (!/^#[0-9a-f]{6}$/i.test(b.color)) throw bad('color non valido: serve #rrggbb');
+      f.color = b.color;
+    }
+    if ('view' in b) {
+      if (!isProjectView(b.view)) throw bad(`view non valida: ${PROJECT_VIEWS.join(', ')}`);
+      f.view = b.view;
+    }
+    if ('parent_id' in b) {
+      f.parent_id = b.parent_id === null || b.parent_id === '' ? null : String(b.parent_id);
+      if (f.parent_id && !projects.some((p) => p.id === f.parent_id)) throw bad('Progetto padre non trovato', 404);
+      if (f.parent_id && f.parent_id !== old?.parent_id && db.projectRight(req.user.id, f.parent_id) < 2) throw bad('Il progetto padre è in sola lettura', 403);
+      if (f.parent_id && f.parent_id !== old?.parent_id && projects.find((p) => p.id === f.parent_id).archived_at) throw bad('Il progetto padre è archiviato');
+    }
+    if (old) {
+      const right = db.projectRight(req.user.id, old.id);
+      if (right < 2) throw bad('Sola lettura', 403);
+      if (isInbox(old) && ('name' in f || 'parent_id' in f)) throw bad('In arrivo non si rinomina e non si sposta');
+      if (right < 3 && ['name', 'color', 'parent_id'].some((k) => k in f)) throw bad('Nome, colore e padre li cambia chi gestisce il progetto', 403);
+    }
+    const id = old ? old.id : crypto.randomUUID(), now = Date.now();
+    const row = { view: 'list', position: Math.max(0, ...projects.map((p) => p.position)) + 1, ...old, ...f, id, updated_at: Math.max(now, (old?.updated_at || 0) + 1) };
+    // Un padre che fa un giro, troppo profondo o In arrivo il sync lo ignora: qui è un errore, e non si scrive nulla.
+    db.inTx(() => {
+      db.applyChanges(req.user.id, { projects: [row] });
+      if ('parent_id' in f && (db.raw.prepare('SELECT parent_id FROM projects WHERE id = ?').get(id)?.parent_id ?? null) !== f.parent_id) throw bad('parent_id non valido: niente giri, al massimo 5 livelli, e non In arrivo');
+    });
+    return { project: project(db.liveProjects(req.user.id).find((p) => p.id === id)) };
+  }
   r.get('/sections', (req, res) => {
     const sections = db.liveSections(req.user.id);
     const q = req.query;
@@ -97,6 +137,8 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
   r.post('/filters', act((req) => ({ filter: db.writeFilter(req.user.id, null, req.body || {}) }), 201));
   r.patch('/filters/:id', act((req) => ({ filter: db.writeFilter(req.user.id, req.params.id, req.body || {}) })));
   r.delete('/filters/:id', act((req) => { db.writeFilter(req.user.id, req.params.id, {}, true); return { ok: true }; }));
+  r.post('/projects', act((req) => writeProject(req, null), 201));
+  r.patch('/projects/:id', act((req) => writeProject(req, req.params.id)));
   r.post('/sections', act((req) => ({ section: section(db.createSection(req.user.id, req.body || {}), req.user.id) }), 201));
   r.patch('/sections/:id', act((req) => ({ section: section(db.updateSection(req.user.id, req.params.id, req.body || {}), req.user.id) })));
   r.post('/sections/:id/archive', act((req) => ({ section: section(db.archiveSection(req.user.id, req.params.id), req.user.id) })));

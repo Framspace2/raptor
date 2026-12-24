@@ -59,13 +59,14 @@
         d.taskOrder = d.taskOrder || {}; d.dirtyTaskOrder = d.dirtyTaskOrder || {}; d.viewSort = d.viewSort || {}; d.dirtyViewSort = d.dirtyViewSort || {};
         // Più utenti: una volta si riprende tutto per avere permessi e persone dei progetti.
         if (!d.mu) { d.since = 0; d.mu = 1; }
+        d.myViews = d.myViews || {};
         upgradeRules(d);
         d.prefs = cleanPrefs(d.prefs);
         return d;
       }
     } catch {}
     return { ...emptyKinds(), since: 0, dirty: emptyKinds(), base: emptyKinds(), tries: emptyKinds(), conflicts: [], lastSync: 0, collapsed: {}, dirtyCollapsed: {}, sectionCollapsed: {}, dirtySectionCollapsed: {},
-      taskOrder: {}, dirtyTaskOrder: {}, viewSort: {}, dirtyViewSort: {}, prefs: cleanPrefs(null) };
+      taskOrder: {}, dirtyTaskOrder: {}, viewSort: {}, dirtyViewSort: {}, myViews: {}, prefs: cleanPrefs(null) };
   }
   // Le ricorrenze scritte prima delle RRULE, nei dati salvati e in quelli di un
   // server vecchio: stessa conversione del server (M.upgradeRepeat). Non sono
@@ -89,9 +90,10 @@
     if (kind === 'events') delete f.repeat_from;
     return Object.assign(row, M.dropPhrase(prev, { ...row, ...f }));
   };
-  // Preferenze dei progetti, di questa persona: preferiti (in ordine), vista
-  // con cui si apre ogni progetto, sottoprogetti chiusi nella barra, madri che
-  // non mostrano i task dei sottoprogetti. Col server si sincronizzano.
+  // Preferenze dei progetti, di questa persona: preferiti (in ordine),
+  // sottoprogetti chiusi nella barra, madri che non mostrano i task dei
+  // sottoprogetti. Col server si sincronizzano. views è di prima di
+  // projects.view (#106): serve solo come valore di partenza (startView).
   function cleanPrefs(p) {
     const ids = (a) => [...new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string') : [])];
     return { fav: ids(p?.fav), closed: ids(p?.closed), nosubs: ids(p?.nosubs), views: p && typeof p.views === 'object' && p.views ? { ...p.views } : {}, updated_at: p?.updated_at || 0 };
@@ -199,7 +201,8 @@
       // Se non conosceva le sezioni, al ritorno si saprà quando mandare quelle rimaste qui.
       if (data.me) {
         const shared = Object.values(data.projects).filter((p) => p.people?.length > 1 || p.owner || !owns(p)).map(({ id, role, owner, people, was }) => [id, { role, owner, people, ...(was && { was }) }]);
-        data.home = { url: old.url, me: data.me, since: data.since, ...(data.noSections && { noSections: 1 }), shared: Object.fromEntries(shared) };
+        data.home = { url: old.url, me: data.me, since: data.since,
+          ...(data.noSections && { noSections: 1 }), ...(!data.viewsKnown && { noViews: 1 }), shared: Object.fromEntries(shared) };
         known = true;
         persist();
       }
@@ -236,6 +239,11 @@
     // Il nuovo server deve ancora dire se conosce l'ordine manuale.
     data.order = 0;
     data.filtersSupported = 0;
+    // Si rimettono in attesa le viste che il server non aveva mai salvato.
+    if (cfg) {
+      delete data.viewsKnown;
+      data.viewWait = cfg.url !== data.home?.url || data.home.noViews ? localProjectViews() : {};
+    }
     persist();
     if (cfg) write(cfg);
     else {
@@ -267,6 +275,9 @@
     for (const k of ['tasks', 'sections']) for (const r of Object.values(data[k])) {
       if (!r.project_id && isRow(k, r) && !waits(k, r)) data[k][r.id] = { ...r, project_id: box.id };
     }
+    const view = data.boxView;
+    delete data.boxView;
+    if (view && !M.isProjectView(box.view)) saveProject({ id: box.id, view });
     const k = 'project:' + box.id, sort = data.boxSort;
     if (!sort) return false;
     delete data.boxSort;
@@ -285,7 +296,8 @@
     for (const rows of [data.tasks, data.base.tasks, data.sections, data.base.sections]) for (const id in rows) {
       if (rows[id]?.project_id === box.id) rows[id] = { ...rows[id], project_id: null };
     }
-    // L'ordinamento scelto per In arrivo aspetta quello nuovo (vedi fillInbox).
+    // Vista e ordinamento scelti per In arrivo aspettano quello nuovo (vedi fillInbox).
+    if (M.isProjectView(box.view)) data.boxView = box.view;
     const k = 'project:' + box.id;
     if (data.viewSort[k]) data.boxSort = data.viewSort[k];
     delete data.viewSort[k]; delete data.dirtyViewSort[k];
@@ -665,7 +677,55 @@
     // In arrivo non si rinomina, archivia, elimina né ha madre: restano colore, ordine e colonne.
     if (M.isInbox(prev)) fields = Object.fromEntries(Object.entries(fields).filter(([k]) => !M.INBOX_LOCKED.includes(k)));
     const pos = allProjects().reduce((m, p) => Math.max(m, p.position), 0) + 1;
-    return touch('projects', { id: M.uuid(), name: '', color: '#2f6f9f', position: pos, deleted: 0, ...(prev || {}), ...fields });
+    // Un progetto nuovo parte da Elenco (#106).
+    const row = { id: M.uuid(), name: '', color: '#2f6f9f', position: pos, deleted: 0, ...(prev || { view: 'list' }), ...fields };
+    if (!prev || 'view' in fields) waitView(row.id);
+    return touch('projects', row);
+  }
+  // ── Vista del progetto (#106) ───────────────────────────────
+  // projects.view, comune a chi vede il progetto. Chi ha la sola lettura la
+  // cambia per sé, su questo dispositivo (myViews), senza scrivere sul progetto.
+  // viewsKnown: il server la conosce (views: 1), o senza server i progetti di
+  // prima hanno già la loro. Finché non è così vale startView, e le viste scelte
+  // qui (viewWait) si rimandano quando il server si aggiorna.
+  const VIEW_KEY = 'raptor.projView'; // prima: l'ultima vista usata, una per tutti i progetti
+  function startView(p) {
+    const mine = data.prefs.views[p.id], last = localStorage.getItem(VIEW_KEY);
+    let board = p.board;
+    if (typeof board === 'string') { try { board = JSON.parse(board); } catch { board = null; } }
+    return M.isProjectView(mine) ? mine : !M.isDefaultBoard(board) ? 'kanban' : M.isProjectView(last) ? last : null;
+  }
+  function projectView(id) {
+    const p = project(id);
+    if ((!p || !canEdit(id)) && data.myViews[id]) return data.myViews[id];
+    return M.projectView(p && !data.viewsKnown && !M.isProjectView(p.view) ? { view: startView(p) } : p);
+  }
+  const localProjectViews = () => Object.fromEntries(Object.values(data.projects).filter((p) => M.isProjectView(p.view)).map((p) => [p.id, 1]));
+  const waitView = (id) => { if (hasServer() && !data.viewsKnown) (data.viewWait = data.viewWait || {})[id] = 1; };
+  function setProjectView(id, view) {
+    if (!M.isProjectView(view)) return;
+    const p = project(id);
+    if (p && canEdit(id)) { delete data.myViews[id]; if (p.view !== view) saveProject({ id, view }); return; }
+    // Scegliere quella comune vuol dire tornare a seguirla.
+    delete data.myViews[id];
+    if (projectView(id) !== view) data.myViews[id] = view;
+    persist();
+    emit();
+  }
+  // Una volta, quando si sa che la vista si salva: i progetti di prima ne
+  // prendono una e la preferenza del dispositivo sparisce. Col server solo i
+  // miei che non ce l'hanno; in sola lettura resta quella che vedevo io.
+  function adoptViews() {
+    for (const p of Object.values(data.projects)) {
+      if (p.deleted) continue;
+      const mine = data.prefs.views[p.id], view = M.isProjectView(p.view) ? null : startView(p);
+      if (hasServer() && !canEdit(p.id)) { if (M.isProjectView(mine) && mine !== M.projectView(p) && !data.myViews[p.id]) data.myViews[p.id] = mine; }
+      else if (!view) continue;
+      else if (!hasServer()) data.projects[p.id] = { ...p, view };
+      else if (owns(p)) touch('projects', { ...p, view }, false);
+    }
+    data.viewsKnown = 1;
+    try { localStorage.removeItem(VIEW_KEY); } catch {}
   }
   // Il progetto e tutti i suoi sottoprogetti (anche archiviati), lui per primo.
   function family(id) {
@@ -740,7 +800,8 @@
       const p = data.projects[x];
       const row = Object.fromEntries(PROJECT_FIELDS.map((k) => [k, p[k] ?? null]));
       touch('projects', { ...row, id: pmap.get(x), parent_id: x === id ? src.parent_id || null : pmap.get(p.parent_id) || null,
-        name: x === id ? name || `${p.name} (copia)` : p.name, position: x === id ? pos : p.position, archived_at: null, trashed_at: null, deleted: 0 });
+        name: x === id ? name || `${p.name} (copia)` : p.name, position: x === id ? pos : p.position, view: projectView(x), archived_at: null, trashed_at: null, deleted: 0 });
+      waitView(pmap.get(x));
     }
     const all = Object.values(data.tasks).filter((t) => !t.deleted && pmap.has(t.project_id));
     const top = all.filter((t) => !t.parent_id || !all.some((x) => x.id === t.parent_id));
@@ -957,7 +1018,7 @@
     const projByKey = new Map();
     for (const p of I.projects) {
       const same = projects().find((x) => x.name.trim().toLowerCase() === p.name.trim().toLowerCase());
-      projByKey.set(p.key, same ? same.id : saveProject({ name: p.name, color: p.color }).id);
+      projByKey.set(p.key, same ? same.id : saveProject({ name: p.name, color: p.color, ...(p.view && { view: p.view }) }).id);
     }
     const projectOf = (key) => projByKey.get(key) || inbox()?.id || null;
     // Un progetto omonimo in sola lettura non riceve niente: i suoi task finiscono in In arrivo (saveTask).
@@ -1002,8 +1063,7 @@
     }
     for (const x of I.sections || []) if (x.archived && secByKey.has(x.key)) archiveSection(secByKey.get(x.key));
     for (const k of keys) setSort(k, 'manual');
-    // La vista Kanban del progetto non c'è ancora per progetto: non si importa, e lo si dice.
-    return { n, skipped: I.tasks.length - n, projects: I.projects.length, sections: secByKey.size, kanban: I.projects.filter((p) => p.view === 'kanban').length };
+    return { n, skipped: I.tasks.length - n, projects: I.projects.length, sections: secByKey.size };
   }
 
   // ── Sezioni (B2 #70, B3 #71; ticket #126) ──────────────────
@@ -1357,6 +1417,7 @@
       for (const rows of [data[kind], data.base[kind], data.dirty[kind]]) if (id in rows) { rows[next] = rows[id]; delete rows[id]; }
       delete data.tries[kind][id]; // con l'id nuovo non è mai partita
     }
+    for (const rows of [data.viewWait, data.myViews]) for (const id in moves.projects) if (rows && id in rows) { rows[moves.projects[id]] = rows[id]; delete rows[id]; }
     // I riferimenti cambiano solo nelle righe in coda: in una già allineata
     // quell'id può essere la riga di un altro, ricevuta dal server.
     const deps = (list) => (Array.isArray(list) ? list.map((x) => to('tasks', x)) : list);
@@ -1447,7 +1508,11 @@
     if (link !== from) return null;
 
     const { ids, vacant = {}, seen = {} } = here, same = there && data.home.me === here.me;
-    if (!same) forgetHome();
+    if (!same) {
+      forgetHome();
+      // Lo stesso indirizzo può ora usare un altro account.
+      if (there && !data.since) data.viewWait = localProjectViews();
+    }
     seenBefore = same ? data.home.since || 0 : 0;
     // relink può ripetersi fra lotti: si riprende il dato solo prima della prima risposta.
     if (same && !data.since && data.home.noSections) data.noSections = 1;
@@ -1633,12 +1698,17 @@
           if (!row) { settle(kind, id); continue; }
           const copy = data.dirty[kind][id] === 2;
           if (restore !== null && copy !== restore) { more = true; break queue; }
-          const isNew = fresh[kind]?.has(id), base = isNew ? null : baseOf(kind, id);
+          const isNew = fresh[kind]?.has(id);
+          let base = isNew ? null : baseOf(kind, id);
+          // Un server vecchio non ha salvato la vista: se si è aggiornato, per lui è una modifica.
+          const waitingView = kind === 'projects' && base && !data.viewsKnown && data.viewWait?.[id];
+          if (waitingView) { base = { ...base }; delete base.view; }
           // Senza una riga di partenza (_base null) è nuova: il server non la mette
           // sopra quella di un altro. Se la voce manca del tutto, non si dice nulla.
           // Nemmeno di una riga in coda solo perché ci si è scollegati (2): non è una
           // modifica, e se il server è tornato a un Backup la sua è la più vecchia.
-          const out = isNew || (id in data.base[kind] && data.base[kind][id] !== 2) ? { ...row, _base: base || null } : row;
+          // Fa eccezione una vista da far arrivare per la prima volta.
+          const out = isNew || waitingView || (id in data.base[kind] && data.base[kind][id] !== 2) ? { ...row, _base: base || null } : row;
           // Una riga di prima delle sezioni non ha section_id: detto null, il server unisce
           // la sezione invece di credere che la base avesse già la sua.
           if (kind === 'tasks' && out._base) {
@@ -1747,6 +1817,9 @@
         // Senza progetto qui, nell'In arrivo là: è lo stesso posto.
         const theirBox = ((res.projects || []).find((p) => !p.deleted && M.isInbox(p)) || inbox())?.id;
         const theirs = new Map(); // learned: la sezione che ogni task ha sul server
+        // Il server salva la vista dei progetti e fin qui non lo si sapeva: quelle scelte
+        // intanto si rimandano, a partire da quella che ha lui (serverView).
+        const viewsLearned = res.views === 1 && !data.viewsKnown, serverView = {};
         const samePlace = (a, b) => (a.project_id || theirBox || null) === (b.project_id || theirBox || null);
         for (const kind of KINDS) {
           if (kind === 'sections' && noSections) continue;
@@ -1789,8 +1862,29 @@
             if (kind === 'projects' && row.role !== 'owner' && (local?.was || (local?.role === 'owner' && !local.owner && !row.deleted))) row.was = 1;
             if (kind === 'tasks' && (noSections || learned) && !row.deleted && local && samePlace(local, row)
               && (row.section_id ? data.placed?.[row.id] && data.dirty.sections[row.section_id] : local.section_id)) row.section_id = local.section_id || null;
+            // Un server vecchio non manda la vista: resta quella di qui.
+            if (kind === 'projects' && !row.deleted && M.isProjectView(local?.view)) {
+              if (!('view' in row)) row.view = local.view;
+              else if (viewsLearned && row.role !== 'read' && data.viewWait?.[row.id] && !(row.id in sent.projects)) { serverView[row.id] = row.view; row.view = local.view; }
+            }
             data[kind][row.id] = row;
           }
+        }
+        if (viewsLearned) {
+          for (const id in data.viewWait) {
+            const p = project(id), was = serverView[id] ?? null;
+            if (!p || !canEdit(id) || id in sent.projects) continue;
+            if (data.dirty.projects[id]) {
+              // Parte con un altro lotto: anche lì la vista è una modifica.
+              const b = data.base.projects[id], { view, ...rest } = baseOf('projects', id) || {};
+              if (b) data.base.projects[id] = b === 1 ? { ...rest, _copy: 1 } : rest;
+              continue;
+            }
+            if (p.view === was) continue;
+            data.base.projects[id] = { ...p, view: was };
+            data.dirty.projects[id] = 1;
+          }
+          delete data.viewWait;
         }
         if (learned) for (const t of Object.values(data.tasks)) {
           // Il server aggiornandosi ha messo il task nella sezione della sua colonna: si
@@ -1862,6 +1956,12 @@
         if (res.me) data.me = res.me;
         if (prefsSent && data.prefs.updated_at === prefsSent) data.prefsDirty = 0;
         if (res.prefs && !data.prefsDirty && (res.prefs.updated_at || 0) >= (data.prefs.updated_at || 0)) data.prefs = cleanPrefs(res.prefs);
+        // Chi ora può scrivere vede e cambia quella comune.
+        for (const id in data.myViews) if (data.projects[id] && canEdit(id)) delete data.myViews[id];
+        if (res.views === 1) {
+          if (viewsLearned) adoptViews();
+          if (data.home?.url === server().url && data.home.me === res.me) delete data.home.noViews;
+        } else data.viewsKnown = 0;
         data.lastSync = Date.now();
         dropOldTombstones();
         status = { ...status, lastSync: data.lastSync, error: null, online: true };
@@ -1997,7 +2097,7 @@
   }
 
   function start() {
-    if (!hasServer()) { ensureLocalInbox(); migrateLocalSections(); purgeTrash(); dropOldTombstones(); persist(); }
+    if (!hasServer()) { ensureLocalInbox(); migrateLocalSections(); if (!data.viewsKnown) adoptViews(); purgeTrash(); dropOldTombstones(); persist(); }
     tellNativeServer();
     takeNativeActions();
     scheduleNative();
@@ -2044,7 +2144,7 @@
     // Ricorrenti che aspettano un server aggiornato (0 se il server le conosce o non si sa ancora).
     heldByServer: () => (hasServer() && data.rrule === 0 ? heldRows().size : 0),
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
-    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
+    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, projectView, setProjectView, deleteProject, describe,
     manualSupported, sortMode, setSort, sorted, reorder, placeNew, importTodoist,
     sections, section, allSections, archivedSections, sectionTasks, saveSection, moveSection, deleteSection, archiveSection, unarchiveSection, moveSectionToProject, enterTask,
     allTasks, allProjects, archivedProjects, trashedProjects, family, doomed, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
