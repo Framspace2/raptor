@@ -6034,7 +6034,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!box) return;
     box.innerHTML = (r.providers || []).map((p) => {
       const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
-      const txt = p.connected ? `${esc(p.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${p.error ? `<br><span class="warn">${esc(p.error)}</span>` : ''}` : esc(p.hint);
+      const txt = p.connected ? `${esc(p.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${p.error ? `<br><span class="warn">${esc(p.error)}</span>` : ''}${p.warning ? `<br><span class="warn">${esc(p.warning)}</span>` : ''}` : esc(p.hint);
       const btns = p.connected
         ? `<button class="btn sm" data-s="cal:sync:${p.id}">Sincronizza</button><button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>`
         : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Collega</button>`

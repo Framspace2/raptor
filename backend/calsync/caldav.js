@@ -8,7 +8,7 @@
 const ICAL = require('ical.js');
 const M = require('../public/js/model.js');
 const { guard, safeFetch } = require('../reti');
-const { TZ, localMs, span, fieldsFromSpan, richOf, rruleOf, repeatFromRRule, HttpError, pad } = require('./common');
+const { TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, HttpError, pad } = require('./common');
 const { vtimezone } = require('../vtimezone');
 
 // L'indirizzo lo scrive l'utente, e il server risponde con altri indirizzi: si
@@ -69,6 +69,8 @@ const localCompact = (ms) => { const d = new Date(ms); return `${compact(M.ymd(d
 const timeProp = (name, ms, allDay, date) => (allDay ? `${name};VALUE=DATE:${compact(date)}` : useTzid ? `${name};TZID=${TZ}:${localCompact(ms)}` : `${name}:${utcStamp(ms)}`);
 const esc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 
+const exdateLines = (e, keepDates) => String(e.skip || '').split(',').filter((d) => d && !keepDates.has(d))
+  .map((d) => (e.start_time ? timeProp('EXDATE', localMs(d, e.start_time), false) : `EXDATE;VALUE=DATE:${compact(d)}`));
 // Proprietà di tempo, testo e promemoria di un VEVENT dai campi di Raptor.
 function eventLines(e, { changed = null, series = false, keepDates = new Set() } = {}) {
   const want = (...k) => !changed || k.some((x) => changed.includes(x));
@@ -85,10 +87,11 @@ function eventLines(e, { changed = null, series = false, keepDates = new Set() }
   }
   if (series && (want('repeat', 'skip') || timeChanged)) {
     const r = rruleOf(e);
-    const rich = richOf(e);
-    if (!rich) out.rrule = r ? [`RRULE:${r}`] : [];
-    out.exdate = r || rich ? String(e.skip || '').split(',').filter((d) => d && !keepDates.has(d))
-      .map((d) => (e.start_time ? timeProp('EXDATE', localMs(d, e.start_time), false) : `EXDATE;VALUE=DATE:${compact(d)}`)) : [];
+    // Vuota toglierebbe la serie che c'è: solo se in Raptor non si ripete più.
+    if (r || !M.isRepeat(e.repeat)) {
+      out.rrule = r ? [`RRULE:${r}`] : [];
+      out.exdate = r ? exdateLines(e, keepDates) : [];
+    }
   }
   if (want('remind', 'remind_offset')) out.valarm = e.remind && e.remind !== 'none' ? [Number(e.remind_offset) || 0] : [];
   return out;
@@ -103,7 +106,6 @@ function applyLines(vevent, lines) {
       continue;
     }
     vevent.removeAllProperties(name);
-    if (name === 'exdate' && !vevent.hasProperty('rrule')) continue; // fuori è un evento singolo
     for (const v of vals) vevent.addProperty(ICAL.Property.fromString(v));
   }
   vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true));
@@ -142,7 +144,8 @@ function fieldsOf(ev, startT, endT) {
 const modOf = (ev) => { const t = ev.getFirstPropertyValue('last-modified') || ev.getFirstPropertyValue('dtstamp'); return t ? tms(t) : 0; };
 const cancelledOf = (ev) => String(ev.getFirstPropertyValue('status') || '').toUpperCase() === 'CANCELLED';
 
-function parseObject(href, ics, etag) {
+// ctx: gli abbinamenti che ci sono già (known, keeps); senza, si legge e basta.
+function parseObject(href, ics, etag, ctx = null) {
   const cal = new ICAL.Component(ICAL.parse(ics));
   const vevents = cal.getAllSubcomponents('vevent');
   const master = vevents.find((v) => !v.hasProperty('recurrence-id'));
@@ -157,8 +160,12 @@ function parseObject(href, ics, etag) {
   if (!rrules.length && !master.hasProperty('rdate')) { single(master, href); items[0].mark = mark; return items; }
   const startT = master.getFirstPropertyValue('dtstart');
   const base = fieldsOf(master, startT, master.getFirstPropertyValue('dtend'));
-  const rep = rrules.length === 1 && !master.hasProperty('rdate') ? repeatFromRRule(rrules[0].getFirstValue().toString(), base.start_date) : null;
-  if (rep) {
+  const known = ctx?.known(href, mark) || [];
+  const zone = startT.timezone || startT.zone?.tzid;
+  const rep = rrules.length === 1 && !master.hasProperty('rdate') && !master.hasProperty('exrule') && !(base.start_time && !known.length && otherClock(zone, tms(startT)))
+    ? repeatFromRRule(rrules[0].getFirstValue().toString(), base, known) : null;
+  const whole = { rid: href, etag, mark, modifiedAt: modOf(master), cancelled: cancelledOf(master), series: true, skipReplace: true, ...(rep ? {} : { unreadable: true }) };
+  if (rep || ctx?.keeps(whole)) {
     const skip = [];
     for (const p of master.getAllProperties('exdate')) for (const t of p.getValues()) skip.push(tdate(t));
     for (const o of overrides) {
@@ -166,7 +173,7 @@ function parseObject(href, ics, etag) {
       skip.push(d);
       if (!cancelledOf(o)) single(o, `${href}#${d}`);
     }
-    items.unshift({ rid: href, etag, mark, modifiedAt: modOf(master), cancelled: cancelledOf(master), series: true, skipReplace: true, fields: { ...base, repeat: rep, skip: [...new Set(skip)].sort().join(',') } });
+    items.unshift({ ...whole, fields: { ...base, ...(rep ? { repeat: rep } : {}), skip: [...new Set(skip)].sort().join(',') } });
     return items;
   }
   // Serie complessa: le volte nella finestra, ognuna un evento a sé.
@@ -176,6 +183,8 @@ function parseObject(href, ics, etag) {
   const it = event.iterator();
   for (let n = 0, next; (next = it.next()) && n < 20000; n++) {
     const det = event.getOccurrenceDetails(next);
+    // Senza un VTIMEZONE nel file le volte calcolate perdono il fuso dell'inizio.
+    if (zone) for (const t of [det.startDate, det.endDate, det.recurrenceId]) if (!t.isDate && !t.timezone && (!t.zone || t.zone.tzid === 'floating')) t.timezone = zone;
     const s = tms(det.startDate);
     if (s > to) break;
     if (tms(det.endDate) < from) continue;
@@ -330,9 +339,12 @@ module.exports = {
         const data = xdecode(xfirst(r.raw, 'calendar-data'));
         if (!data) continue;
         let items;
-        try { items = parseObject(href, data, xdecode(xfirst(r.raw, 'getetag')) || now[href]); } catch (err) { console.warn('[calendari] caldav: oggetto non letto', href, err.message); continue; }
+        try { items = parseObject(href, data, xdecode(xfirst(r.raw, 'getetag')) || now[href], ctx); } catch (err) { console.warn('[calendari] caldav: oggetto non letto', href, err.message); continue; }
         const keep = new Set(items.map((x) => x.rid));
         for (const it of items) ctx.upsertItem(it);
+        // Le volte di una serie si tolgono solo se c'è la serie che le sostituisce.
+        const whole = items.find((x) => x.rid === href && !x.cancelled);
+        if (whole && !ctx.mapByRemote(href)) continue;
         for (const m of ctx.mapsUnder(href)) if (!keep.has(m.remote_id)) ctx.removeMap(m);
       }
     }
@@ -343,9 +355,10 @@ module.exports = {
     const href = hrefOf(rid);
     let res;
     try { res = await dav(ctx, 'GET', abs(ctx.state.collection, href)); } catch (err) { if (err.status === 404 || err.status === 410) return null; throw err; }
-    return parseObject(href, res.text, etagOf(res)).find((x) => x.rid === rid) || null;
+    return parseObject(href, res.text, etagOf(res), ctx).find((x) => x.rid === rid) || null;
   },
   calendar: (ctx) => ctx.state.collection,
+  canRepeat: (rid) => !rid.includes('#'),
   // L'indirizzo della copia viene dall'id: basta guardare se c'è già.
   find: (ctx, eventId) => module.exports.get(ctx, ownHref(ctx, eventId)),
   async create(ctx, e) {
@@ -358,7 +371,7 @@ module.exports = {
   async update(ctx, m, e, changed) {
     const href = hrefOf(m.remote_id);
     const date = m.remote_id.includes('#') ? m.remote_id.split('#')[1] : null;
-    const series = !date && (m.series || (m.origin === 'raptor' && M.isRepeat(e.repeat)));
+    const series = !date && !!m.series;
     return rewrite(ctx, href, (cal) => {
       const master = masterOf(cal);
       let target = date ? findOverride(cal, date) : master;
@@ -375,8 +388,16 @@ module.exports = {
         changed = null; // tutti i campi
       }
       if (!target) return false;
+      // Comincia ora a ripetersi: l'inizio si riscrive col fuso, o in UTC si sposterebbe con l'ora legale.
+      if (changed?.includes('repeat') && series && M.isRepeat(e.repeat) && !target.hasProperty('rrule')) changed = [...changed, 'start_date'];
       const keepDates = new Set(cal.getAllSubcomponents('vevent').filter((v) => v.hasProperty('recurrence-id')).map((v) => tdate(v.getFirstPropertyValue('recurrence-id'))));
-      applyLines(target, eventLines(e, { changed, series, keepDates }));
+      const lines = eventLines(e, { changed, series, keepDates });
+      const mine = m.keepRule && (!changed || changed.some((k) => /^(repeat|skip|start_|end_)/.test(k))) && target.getFirstProperty('rrule');
+      if (mine) {
+        lines.rrule = [m.keepRule(mine.toICALString())];
+        lines.exdate = exdateLines(e, keepDates);
+      }
+      applyLines(target, lines);
       ensureTimezone(cal);
       return true;
     });

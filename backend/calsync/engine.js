@@ -11,6 +11,7 @@
 //   collegati. Le copie arrivate da un calendario non vanno negli altri.
 // - Esterno → Raptor: ogni evento esterno è un evento di Raptor. Una serie
 //   che Raptor sa ripetere resta una serie; le altre arrivano una volta per volta.
+// - Una ripetizione che fuori non si sa scrivere resta in Raptor, con un avviso.
 // - Conflitti: vince la modifica più recente, come nel resto di Raptor.
 // - Le credenziali (refresh token, password) sono cifrate nel database con una
 //   chiave in DATA_DIR/calendari.key.
@@ -19,7 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db');
 const M = require('../public/js/model.js');
-const { HttpError, richOf } = require('./common');
+const { HttpError, seriesKey, sameSeries, outward, moveTo, rruleOf } = require('./common');
 
 const PAST_DAYS = 30;
 const providers = new Map();
@@ -154,6 +155,8 @@ function makeCtx(link, draft = null) {
     removeMap: (m) => removeLocal(ctx, m),
     addSkip: (masterRid, date) => addSkip(ctx, masterRid, date),
     refresh: (m) => refresh(ctx, m),
+    known: (rid, mark) => knownRules(ctx, rid, mark),
+    keeps: (item) => keeps(ctx, item),
     reconcile: (seen, start, end) => reconcile(ctx, seen, start, end),
   };
   return ctx;
@@ -213,7 +216,7 @@ async function saveConnection(userId, p, secret, tokenResponse, state = {}) {
   // Un altro account, o un altro calendario: si riparte da zero con gli abbinamenti.
   const before = prevState.calendar || prevState.collection, now = p.calendar(ctx);
   if (prev && ((prev.account && prev.account !== account) || (before && before !== now))) restart(ctx);
-  else if (prevState.marked) ctx.saveState({ calendar: before, marked: true });
+  else if (prevState.marked) ctx.saveState({ calendar: before, marked: true, rules: prevState.rules });
   if (prevState.parts) ctx.saveState({ parts: prevState.parts });
   pauses.delete(`${userId}:${p.id}`);
   kick(userId, 0);
@@ -253,7 +256,39 @@ function removeLocal(ctx, m) {
   q.delMap.run(ctx.uid, ctx.p.id, m.event_id);
 }
 
-// item: { rid, etag, modifiedAt, cancelled, series, skipReplace, fields }
+// ── Ripetizioni che di là non ci sono ────────────────────────
+// L'evento si ripete in Raptor ma fuori quella ripetizione non si scrive:
+// nessun calendario la sa esprimere (outward), l'evento è nato di là e il
+// connettore non può farne una serie, o l'abbinamento dice di fermarsi. Quello
+// che c'è fuori resta com'è: giorni, ore e ripetizione non si mandano, il resto
+// sì. L'avviso lo dà status().
+// L'abbinamento dice di fermarsi (snapshot.stop) finché la ripetizione di Raptor
+// non cambia: «foreign» se là ne hanno data una che Raptor non sa leggere,
+// «refused» se il servizio ha rifiutato questa.
+const WHEN = ['start_date', 'start_time', 'end_date', 'end_time'];
+const HELD = [...WHEN, 'repeat', 'skip'];
+const canRepeat = (p, m) => !m || !!m.series || m.origin === 'raptor' || !!p.canRepeat?.(m.remote_id);
+const stopKey = (e, why) => [e.repeat, M.stepOf(e), ...(why === 'refused' ? [e.start_date] : [])].join('|');
+const stopOf = (e, m) => { const s = m?.snapshot && JSON.parse(m.snapshot).stop; return s && s.key === stopKey(e, s.why) ? s.why : null; };
+const held = (p, e, m) => M.isRepeat(e.repeat) && (!outward(e) || !canRepeat(p, m) || !!stopOf(e, m));
+// Com'è fuori un evento appena mandato: una serie può partire più avanti (outward).
+const sentAs = (e, series) => snapshotOf((series && outward(e)) || e, series);
+// Le regole con cui una serie esterna è già abbinata a un evento di Raptor.
+function knownRules(ctx, rid, mark) {
+  const m = ctx.mapByRemote(rid);
+  const e = m ? m.series && q.event.get(m.event_id) : mark && ownCopy(ctx, { rid, mark });
+  return e ? [e.repeat, m?.snapshot && JSON.parse(m.snapshot).repeat].filter(Boolean) : [];
+}
+// Fuori la serie ha una regola che Raptor non sa ripetere. Di solito diventa le
+// sue volte, una per una (in Outlook no: resta, con l'avviso); non se la ripetizione di Raptor è di un altro, è più
+// recente, o già prima non era quella di fuori: allora l'evento resta.
+function keeps(ctx, item) {
+  const m = ctx.mapByRemote(item.rid), cur = m && q.event.get(m.event_id);
+  if (!cur || cur.deleted) return false;
+  return cur.user_id !== ctx.uid || held(ctx.p, cur, m) || (cur.updated_at !== m.raptor_updated && cur.updated_at > (item.modifiedAt || 0));
+}
+
+// item: { rid, etag, modifiedAt, cancelled, series, unreadable, skipReplace, fields }
 function applyIncoming(ctx, eventId, item, m) {
   const { uid, p } = ctx;
   if (m && m.etag && item.etag && m.etag === item.etag) return;
@@ -273,27 +308,56 @@ function applyIncoming(ctx, eventId, item, m) {
   const origin = m?.origin || 'remote';
   const fields = { ...item.fields };
   const series = item.series ? 1 : 0;
-  const rich = !!cur && richOf(cur);
+  const before = m?.snapshot ? JSON.parse(m.snapshot) : {};
+  // Di nuovo una regola che si legge: non c'è più da stare fermi.
+  const apart = !!cur && !!m && (item.unreadable || (held(p, cur, m) && !(series && stopOf(cur, m) === 'foreign')));
+  // Una ripetizione di Raptor ancora da mandare (vedi resendRules). Se intanto
+  // là ne hanno data un'altra, più recente, vale quella. Se manca solo la fine
+  // no: è proprio quella che non era mai stata mandata.
+  const unsent = !!m?.series && m.raptor_updated === 0 && before.repeat === undefined && !before.stop
+    && !(M.isRepeat(fields.repeat) && ![cur?.repeat, cur?.repeat.replace(/;UNTIL=\d+/, '')].some((r) => sameSeries(r, fields.repeat, fields.start_date)));
+  const there = snapshotOf(item.fields, series);
+  if (apart) {
+    // Giorni e ore di fuori contano solo se lì sono cambiati.
+    if (WHEN.every((k) => there[k] === before[k])) for (const k of WHEN) delete fields[k];
+  }
   if (series) {
-    if (rich || !M.isRepeat(fields.repeat)) delete fields.repeat;
+    if (apart || unsent || !M.isRepeat(fields.repeat) || (cur && sameSeries(cur.repeat, fields.repeat, fields.start_date))) delete fields.repeat;
+    else Object.assign(fields, { repeat_step: null, repeat_text: null });
     const mine = cur?.skip ? cur.skip.split(',') : [];
     const theirs = fields.skip ? String(fields.skip).split(',') : [];
-    fields.skip = [...new Set(item.skipReplace ? theirs : [...mine, ...theirs])].filter(Boolean).sort().join(',') || null;
-  } else if (origin === 'remote' && !(rich && !m?.series)) { fields.repeat = 'none'; fields.skip = null; }
+    // La serie di là partiva già da quel giorno, dopo l'inizio di Raptor (outward):
+    // non è uno spostamento.
+    const day = fields.start_date;
+    if (cur && !apart && cur.start_date < day && outward(cur)?.start_date === day) {
+      const back = moveTo({ ...cur, ...fields }, cur.start_date);
+      if (outward({ ...back, repeat: fields.repeat || cur.repeat })?.start_date === day) Object.assign(fields, { start_date: back.start_date, end_date: back.end_date });
+    }
+    fields.skip = [...new Set(item.skipReplace && !apart ? [...mine.filter((d) => d < day), ...theirs] : [...mine, ...theirs])].filter(Boolean).sort().join(',') || null;
+  } else if (origin === 'remote' && (!m || m.series)) { fields.repeat = 'none'; fields.skip = null; }
   else { delete fields.repeat; delete fields.skip; }
   if (cur?.remind === 'alarm' && fields.remind === 'notify') fields.remind = 'alarm';
   if (!m) fields.deleted = 0; // esiste dall'altra parte
   const saved = saveRaptor(uid, eventId, fields);
   if (!saved) return;
   if (saved.deleted) return void q.delMap.run(uid, p.id, eventId);
-  const isSeries = series || (origin === 'raptor' && M.isRepeat(saved.repeat)) ? 1 : 0;
-  const snapshot = snapshotOf(saved, isSeries);
+  const isSeries = series || (origin === 'raptor' && !apart && M.isRepeat(saved.repeat)) ? 1 : 0;
+  const snapshot = sentAs(saved, isSeries);
+  if (series) Object.assign(snapshot, { start_date: there.start_date, end_date: there.end_date });
   // Giorni saltati ancora da mandare fuori (vedi adopt): restano da mandare.
-  const pending = isSeries && origin === 'raptor' && m?.raptor_updated === 0;
-  if (pending) snapshot.skip = JSON.parse(m.snapshot).skip || '';
+  const pending = unsent || (isSeries && origin === 'raptor' && m?.raptor_updated === 0);
+  if (apart) {
+    // Si annota com'è fuori: il giorno che la ripetizione si può scrivere, parte tutto.
+    for (const k of HELD) snapshot[k] = there[k];
+    if (item.unreadable) Object.assign(snapshot, { repeat: undefined, stop: { why: 'foreign', key: stopKey(saved, 'foreign') } });
+    else snapshot.stop = before.stop;
+  } else if (pending) {
+    snapshot.skip = before.skip || '';
+    if (unsent) delete snapshot.repeat;
+  }
   // Giorni saltati in Raptor e mai mandati (vedi pushOne): fuori non ci sono.
   else if (isSeries && m?.snapshot && snapshot.skip) {
-    const out = new Set([JSON.parse(m.snapshot).skip, series && item.fields.skip].filter(Boolean).join(',').split(','));
+    const out = new Set([before.skip, series && item.fields.skip].filter(Boolean).join(',').split(','));
     snapshot.skip = snapshot.skip.split(',').filter((d) => out.has(d)).join(',');
   }
   q.saveMap.run({ user_id: uid, provider: p.id, event_id: eventId, remote_id: item.rid, origin, etag: item.etag || null,
@@ -320,9 +384,14 @@ function ownCopy(ctx, item) {
 // l'abbinamento ricorda com'è fuori, con raptor_updated a 0: da rimandare. Per
 // le serie i giorni saltati si confrontano a parte: fuori possono mancare.
 function adopt(ctx, e, item) {
+  if (item.series && sameSeries(e.repeat, item.fields.repeat, item.fields.start_date)) item = { ...item, fields: { ...item.fields, repeat: e.repeat } };
   const m = { user_id: ctx.uid, provider: ctx.p.id, event_id: e.id, remote_id: item.rid, origin: 'raptor', etag: null, raptor_updated: 0,
     snapshot: JSON.stringify(snapshotOf(item.fields, item.series)), series: item.series ? 1 : 0 };
-  const out = JSON.parse(m.snapshot), here = snapshotOf(e, item.series);
+  const out = JSON.parse(m.snapshot), here = sentAs(e, item.series);
+  if (item.unreadable && e.user_id === ctx.uid) {
+    delete out.repeat;
+    m.snapshot = JSON.stringify({ ...out, stop: { why: 'foreign', key: stopKey(e, 'foreign') } });
+  }
   if (m.snapshot === JSON.stringify(here)) return void q.saveMap.run({ ...m, etag: item.etag || null, raptor_updated: e.updated_at });
   const onlySkip = JSON.stringify({ ...out, skip: '' }) === JSON.stringify({ ...here, skip: '' }) && !item.skipReplace;
   if (onlySkip || e.user_id !== ctx.uid || (item.modifiedAt || 0) <= e.updated_at) return void q.saveMap.run({ ...m, etag: item.etag || null });
@@ -331,16 +400,36 @@ function adopt(ctx, e, item) {
   const snap = now?.series ? JSON.parse(now.snapshot) : null;
   if (snap && snap.skip !== out.skip) q.saveMap.run({ ...now, raptor_updated: 0, snapshot: JSON.stringify({ ...snap, skip: out.skip }) });
 }
+// La serie era diventata le sue volte, una per una, perché fuori aveva una
+// regola che Raptor non sa ripetere: l'evento l'ha eliminato quel passaggio, non
+// l'utente. Lo si sa dalle volte ancora abbinate e da quando è stato eliminato:
+// se lo elimina l'utente con il calendario collegato se ne va anche la copia, e
+// se lo fa da scollegato è successo prima del collegamento.
+const split = (ctx, e) => e.user_id === ctx.uid && e.updated_at >= ctx.link.created_at && (!e.project_id || db.projectRight(ctx.uid, e.project_id) >= 2);
+// La regola si legge di nuovo: torna l'evento di prima, col suo colore e progetto.
+function rejoin(ctx, e, item) {
+  const back = saveRaptor(ctx.uid, e.id, { deleted: 0, ...(item.series ? {} : { repeat: 'none', repeat_step: null, repeat_text: null, skip: null }) });
+  if (back && !back.deleted) applyIncoming(ctx, e.id, { ...item, skipReplace: true }, { user_id: ctx.uid, provider: ctx.p.id, event_id: e.id, remote_id: item.rid, origin: 'raptor', etag: null, raptor_updated: back.updated_at, snapshot: null, series: 1 });
+}
 function upsertItem(ctx, item) {
   const m = ctx.mapByRemote(item.rid);
   if (!m && item.cancelled) return;
-  const mine = !m && ownCopy(ctx, item);
+  const mine = !m && ownCopy(ctx, item), id = m ? m.event_id : eventIdFor(ctx.uid, ctx.p.id, item.rid);
   if (mine) {
-    // Eliminato o nascosto in Raptor mentre il calendario era scollegato: non rientra come nuovo.
-    if (!mine.deleted && !db.eventHidden(mine) && db.canSeeEvent(ctx.uid, mine)) adopt(ctx, mine, item);
-    return;
+    // In Raptor c'erano le sue volte, una per una: chi le sostituisce ci dev'essere.
+    const parts = !item.unreadable && ctx.mapsUnder(item.rid).some((x) => x.remote_id.includes('#'));
+    if (!db.eventHidden(mine) && db.canSeeEvent(ctx.uid, mine)) {
+      if (!mine.deleted) return adopt(ctx, mine, item);
+      if (parts && split(ctx, mine)) rejoin(ctx, mine, item);
+      if (ctx.mapByRemote(item.rid)) return;
+    }
+    // Eliminato o nascosto in Raptor mentre il calendario era scollegato: non
+    // rientra come nuovo. Se però di qua se ne vedevano le volte, o la serie era
+    // già entrata come evento esterno, resta quello: senza il progetto di prima.
+    // La riga di un evento esterno già sostituito dall'originale è più vecchia: non conta.
+    if (!parts && !(q.event.get(id)?.updated_at > mine.updated_at)) return;
   }
-  applyIncoming(ctx, m ? m.event_id : eventIdFor(ctx.uid, ctx.p.id, item.rid), item, m);
+  applyIncoming(ctx, id, item, m);
 }
 
 // Una volta della serie cancellata o spostata dall'altra parte: in Raptor si salta.
@@ -356,7 +445,7 @@ function addSkip(ctx, masterRid, date) {
   if (!saved) return;
   // Una modifica di Raptor ancora da mandare resta da mandare: fuori è cambiato
   // solo quel giorno.
-  const out = m.snapshot ? JSON.parse(m.snapshot) : snapshotOf(saved, 1);
+  const out = m.snapshot ? JSON.parse(m.snapshot) : sentAs(saved, 1);
   out.skip = [...new Set([...String(out.skip || '').split(',').filter(Boolean), date])].sort().join(',');
   const sent = m.raptor_updated === cur.updated_at;
   q.saveMap.run({ ...m, raptor_updated: sent ? saved.updated_at : m.raptor_updated, snapshot: JSON.stringify(out) });
@@ -383,6 +472,8 @@ async function reconcile(ctx, seen, start, end) {
 }
 
 // ── Raptor → esterno ─────────────────────────────────────────
+// L'ultimo giorno in cui l'evento accade; una serie senza fine non ne ha.
+const lastDay = (e) => { const rule = M.readRule(e.repeat); return !rule ? M.evEnd(e) : rule.until ? (rule.until > M.evEnd(e) ? rule.until : M.evEnd(e)) : '9999-12-31'; };
 async function pushOne(ctx, e) {
   const { uid, p } = ctx;
   let m = ctx.mapByEvent(e.id);
@@ -404,7 +495,7 @@ async function pushOne(ctx, e) {
     // Tranne le volte staccate dalla loro serie (keepParts): là non ci sono più.
     if (M.EXTERNAL_ID.test(e.id) && e.user_id === uid && !ctx.state.parts?.includes(e.id)) return;
     // Eventi vecchi già passati non si copiano al primo collegamento.
-    if (!M.isRepeat(e.repeat) && M.evEnd(e) < M.addDays(M.today(), -PAST_DAYS)) return;
+    if (lastDay(e) < M.addDays(M.today(), -PAST_DAYS)) return;
     // Una ricerca rifiutata (non un servizio fermo) non deve impedire di creare.
     const found = await p.find(ctx, e.id, markOf(uid, e.id)).catch((err) => {
       if (!rejected(err)) throw err;
@@ -412,42 +503,62 @@ async function pushOne(ctx, e) {
       return null;
     });
     if (found && !q.taken.get(e.id, p.id, found.rid, uid)) {
+      // Era entrata come evento esterno mentre questo non si vedeva: torna lui.
+      ctx.removeRemote(found.rid);
       adopt(ctx, e, found);
       e = q.event.get(e.id);
       m = ctx.mapByEvent(e.id);
       if (!m || m.raptor_updated === e.updated_at || (m.series && !ctx.pulled)) return;
     }
   }
+  // Resta solo in Raptor: una volta sola, là, sarebbe sbagliata (spec #137).
+  if (!m && held(p, e)) return;
   if (!m) {
     const series = M.isRepeat(e.repeat) ? 1 : 0;
-    const r = await p.create(ctx, norm(e), markOf(uid, e.id));
+    const r = await p.create(ctx, norm(outward(e)), markOf(uid, e.id));
     q.saveMap.run({ user_id: uid, provider: p.id, event_id: e.id, remote_id: r.rid, origin: 'raptor', etag: r.etag || null,
-      raptor_updated: e.updated_at, snapshot: JSON.stringify(snapshotOf(e, series)), series });
+      raptor_updated: e.updated_at, snapshot: JSON.stringify(sentAs(e, series)), series });
     if (ctx.state.parts?.includes(e.id)) ctx.saveState({ parts: ctx.state.parts.filter((id) => id !== e.id) });
     return;
   }
-  const series = m.origin === 'raptor' ? (M.isRepeat(e.repeat) || m.series ? 1 : 0) : m.series;
-  const want = snapshotOf(e, series);
+  const apart = held(p, e, m), repeats = M.isRepeat(e.repeat) && canRepeat(p, m);
+  const series = m.series || repeats ? 1 : 0;
   const before = JSON.parse(m.snapshot || '{}');
-  const changed = Object.keys(want).filter((k) => JSON.stringify(want[k]) !== JSON.stringify(before[k]));
+  // Una serie nata fuori, con la regola che aveva: resta come è scritta là. «Il
+  // 31» che salta i mesi corti in Raptor non si distingue. Se anche l'inizio è
+  // quello, resta pure lui, fuori dalla regola o no.
+  const born = m.origin === 'remote' && !!m.series && !apart && before.repeat ? seriesKey(before.repeat, before.start_date) : null;
+  const asIs = !!born && before.start_date === e.start_date && born === seriesKey(e.repeat, e.start_date);
+  const out = (!asIs && !apart && outward(e)) || e;
+  const keepRule = born && born === seriesKey(e.repeat, out.start_date)
+    ? (line) => line.replace(/UNTIL=[^;]+/i, /UNTIL=[^;]+/.exec(rruleOf(out) || '')?.[0] || '$&') : null;
+  const want = snapshotOf(out, series);
+  const changed = Object.keys(want).filter((k) => !(apart && HELD.includes(k)) && JSON.stringify(want[k]) !== JSON.stringify(before[k]));
   let etag = m.etag, rid = m.remote_id, unsent = [];
   if (changed.length) {
     try {
-      const r = await p.update(ctx, m, norm(e), changed, before);
+      const r = await p.update(ctx, { ...m, series, keepRule }, norm(out), changed, before);
       if (r?.etag !== undefined) etag = r.etag;
       if (r?.rid) rid = r.rid;
       unsent = r?.unsent || [];
     } catch (err) {
       if (err.status === 404 || err.status === 410) return removeLocal(ctx, m); // non c'è più dall'altra parte
       // Modifica rifiutata (es. riunione di un altro): torna la versione esterna.
+      if (rejected(err) && changed.includes('repeat') && M.isRepeat(e.repeat)) {
+        // Forse è la ripetizione: resta in Raptor con l'avviso, e si prova col resto.
+        q.saveMap.run({ ...m, snapshot: JSON.stringify({ ...before, stop: { why: 'refused', key: stopKey(e, 'refused') } }) });
+        return pushOne(ctx, e);
+      }
       if (rejected(err)) return refresh(ctx, m);
       throw err;
     }
   }
-  const nowSeries = m.origin === 'raptor' ? (M.isRepeat(e.repeat) ? 1 : 0) : m.series;
-  const snap = snapshotOf(e, nowSeries);
+  // Di una serie nata fuori si ricorda che era una serie anche quando non si ripete più.
+  const nowSeries = apart ? m.series : repeats || (m.origin === 'remote' && m.series) ? 1 : 0;
+  const snap = snapshotOf(out, nowSeries);
+  if (apart) for (const k of [...HELD, 'stop']) snap[k] = before[k];
   // Giorni saltati che il connettore non ha mandato: fuori non ci sono.
-  if (unsent.length && snap.skip) snap.skip = snap.skip.split(',').filter((d) => !unsent.includes(d)).join(',');
+  if (unsent.length && snap.skip && !apart) snap.skip = snap.skip.split(',').filter((d) => !unsent.includes(d)).join(',');
   q.saveMap.run({ ...m, remote_id: rid, etag, raptor_updated: e.updated_at, snapshot: JSON.stringify(snap), series: nowSeries });
 }
 
@@ -500,7 +611,7 @@ async function pushChanges(ctx) {
 // Quello che fuori è diverso e deve tornare come in Raptor (raptor_updated 0:
 // scritto nel DB, così un giro interrotto non lo dimentica).
 async function pushAgain(ctx) {
-  for (const { event_id: id, raptor_updated: sent } of ctx.mapsOf('raptor')) {
+  for (const { event_id: id, raptor_updated: sent } of [...ctx.mapsOf('raptor'), ...ctx.mapsOf('remote')]) {
     if (sent !== 0) continue;
     const e = q.event.get(id);
     if (!e) continue;
@@ -510,14 +621,35 @@ async function pushAgain(ctx) {
     }
     // Rifiutato: non si riprova a ogni giro, solo quando cambia di nuovo.
     const m = ctx.mapByEvent(id);
-    if (m?.raptor_updated === 0) q.saveMap.run({ ...m, raptor_updated: e.updated_at });
+    if (m?.raptor_updated === 0) q.saveMap.run({ ...m, raptor_updated: q.event.get(id).updated_at });
   }
 }
 
+// Una volta sola, dopo l'aggiornamento: le ripetizioni che le versioni di prima
+// non mandavano («lunedì e giovedì», con una fine) o scrivevano senza i mesi
+// corti (il 29, 30 o 31), o con un inizio fuori dalla regola. L'abbinamento le
+// dava per mandate: si rimandano. Una serie nata fuori solo se la ripetizione è
+// stata cambiata in Raptor: è certo quando ha una forma che quelle versioni non
+// sapevano leggere. Il 29, 30 o 31 no: là può voler dire un'altra cosa.
+function resendRules(ctx) {
+  for (const m of [...ctx.mapsOf('raptor'), ...ctx.mapsOf('remote')]) {
+    const e = m.series && m.snapshot && q.event.get(m.event_id), rule = e && !e.deleted && M.readRule(e.repeat);
+    if (!rule) continue;
+    const unit = { DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' }[rule.freq];
+    const plain = !rule.until && M.stepOf(e) === 1 && (rule.plain || M.isWeekdays(rule) || M.everyRule(rule.n, unit, e.start_date) === rule.text);
+    const short = /BYSETPOS|BYMONTH=2;BYMONTHDAY=-1/.test(M.pinned(rule, e.start_date).text);
+    if (m.origin === 'remote' ? plain || short : plain && !short && (outward(e) || e).start_date === e.start_date) continue;
+    const { repeat, ...snap } = JSON.parse(m.snapshot);
+    q.saveMap.run({ ...m, raptor_updated: 0, snapshot: JSON.stringify(snap) });
+  }
+  ctx.saveState({ rules: true });
+}
 // Abbinamenti da rifare: le copie esterne in Raptor spariscono (tornano dal
 // calendario nuovo), gli eventi di Raptor restano e si rimandano.
 function restart(ctx) {
   dropCopies(ctx);
+  ctx.link.created_at = Date.now(); // un collegamento nuovo: vedi split
+  setLink(ctx.uid, ctx.p.id, { created_at: ctx.link.created_at });
   ctx.link.raptor_rev = 0;
   setLink(ctx.uid, ctx.p.id, { raptor_rev: 0 });
 }
@@ -551,6 +683,7 @@ async function prepare(ctx) {
     if (maps.length && !ctx.state.markFound) { restart(ctx); ctx.state = { defaultReminder: ctx.state.defaultReminder, parts: ctx.state.parts }; }
   }
   if (!ctx.state.marked || !ctx.state.calendar) ctx.saveState({ calendar: now, marked: true, markAfter: undefined, markFound: undefined });
+  if (!ctx.state.rules) resendRules(ctx);
 }
 
 // ── Giro di sincronizzazione ─────────────────────────────────
@@ -628,10 +761,33 @@ function start() {
   console.log('[calendari] attivi:', enabledProviders().map((p) => p.label).join(', '));
 }
 
+// Eventi ripetuti che nel calendario collegato non ci sono, o sono diversi.
+const repeating = db.raw.prepare("SELECT * FROM events WHERE user_id = ? AND deleted = 0 AND repeat <> 'none' ORDER BY start_date, id");
+function warningOf(userId, p) {
+  const only = [], foreign = [], refused = [], late = [];
+  for (const e of repeating.all(userId)) {
+    const m = q.byEvent.get(userId, p.id, e.id);
+    if (!m && (q.isCopy.get(userId, e.id) || M.EXTERNAL_ID.test(e.id))) continue; // non va in questo calendario
+    if (db.eventHidden(e) || lastDay(e) < M.today()) continue;
+    const why = stopOf(e, m);
+    if (why) (why === 'foreign' ? foreign : refused).push(e);
+    else if (held(p, e, m)) only.push(e);
+    else if (e.start_date >= M.today() && outward(e).start_date !== e.start_date && !String(e.skip || '').includes(e.start_date)
+      && !(m?.origin === 'remote' && JSON.parse(m.snapshot || '{}').start_date === e.start_date)) late.push(e);
+  }
+  const names = (l) => l.slice(0, 3).map((e) => `«${e.title || 'Evento'}»`).join(', ') + (l.length > 3 ? ` e altri ${l.length - 3}` : '');
+  return [
+    only.length && `Ripetizioni che restano solo in Raptor, perché qui non si possono scrivere: ${names(only)}. Le copie già nel calendario tengono i giorni che hanno.`,
+    foreign.length && `Qui hanno una ripetizione che Raptor non sa leggere, diversa da quella che vedi in Raptor: ${names(foreign)}.`,
+    refused.length && `Ripetizioni che il calendario ha rifiutato, e che restano solo in Raptor: ${names(refused)}.`,
+    late.length && `Qui manca il primo giorno, che è fuori dalla ripetizione: ${names(late)}.`,
+  ].filter(Boolean).join(' ') || null;
+}
+
 function status(userId) {
   return [...providers.values()].filter((p) => p.enabled()).map((p) => {
     const l = q.link.get(userId, p.id);
-    return { id: p.id, label: p.label, kind: p.oauth ? 'oauth' : 'password', hint: p.hint || '', connected: !!l, account: l?.account || null, lastSync: l?.last_sync || null, error: l?.last_error || null };
+    return { id: p.id, label: p.label, kind: p.oauth ? 'oauth' : 'password', hint: p.hint || '', connected: !!l, account: l?.account || null, lastSync: l?.last_sync || null, error: l?.last_error || null, warning: l ? warningOf(userId, p) : null };
   });
 }
 
