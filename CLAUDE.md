@@ -11,7 +11,7 @@
 
 ## Quando il lavoro è finito
 1. Se il container di sviluppo non è acceso o sono cambiate le dipendenze, avvialo con `docker compose -f compose.dev.yml up -d --build -V`.
-2. `docker compose -f compose.dev.yml exec -T raptor npm test` passa. (Perché: il container ha lo stesso Node 24 della produzione e `TZ=Europe/Rome`, che serve ai test sulle date; la CI usa ancora Node 20.)
+2. `docker compose -f compose.dev.yml exec -T raptor npm test` passa. (Perché: il container ha lo stesso Node 24 della produzione e `TZ=Europe/Rome`, che serve ai test sulle date; anche la CI prova su Node 24.)
 3. Se la modifica tocca `backend/public/` o `android/`, scrivi nel resoconto (e nella PR, se c'è) se l'hai provata nell'app Android e con quale risultato, oppure «non provato nell'app Android». (Perché: quella interfaccia gira anche nella WebView dell'app senza server e nessun controllo automatico la prova lì; vedi i principi sotto. Per provarla: README › Sviluppo.)
 
 ## Principi di architettura
@@ -21,7 +21,7 @@
 - Ogni cambio di schema del DB è una voce nuova in fondo a `MIGRATIONS` in `backend/db.js`; le voci già presenti non si modificano. (Perché: `PRAGMA user_version` registra quante voci un DB installato ha già eseguito, quindi una voce modificata non riparte mai su quei server.)
 
 ## Decisioni architetturali
-Una scelta architetturalmente significativa nel senso di Michael Nygard (tocca struttura, caratteristiche non funzionali, dipendenze, interfacce o tecniche di costruzione) e costosa da annullare va in un ADR: un file per decisione, numerato da 0001, con le sezioni Stato, Contesto, Decisione, Conseguenze, scritto insieme alla modifica. L'issue rimanda all'ADR invece di ripeterne il contenuto. Il primo ADR crea la cartella delle decisioni (adr dentro docs) e aggiunge qui la sua voce d'indice.
+Una scelta architetturalmente significativa nel senso di Michael Nygard (tocca struttura, caratteristiche non funzionali, dipendenze, interfacce o tecniche di costruzione) e costosa da annullare va in un ADR: un file per decisione, numerato da 0001, con le sezioni Stato, Contesto, Decisione, Conseguenze, scritto insieme alla modifica. L'issue rimanda all'ADR invece di ripeterne il contenuto. Ogni ADR ha la sua voce nell'indice qui sotto.
 
 In Raptor di solito lo è una scelta che:
 - cambia forma o significato dei dati già salvati: tabelle e colonne del DB quando una migrazione trasforma o elimina dati, le chiavi `raptor.*` in localStorage, l'origine della WebView;
@@ -32,8 +32,10 @@ In Raptor di solito lo è una scelta che:
 
 Un indice, una colonna aggiunta, un ritocco dell'interfaccia o una dipendenza solo di sviluppo non chiedono un ADR. (Perché: server e app si aggiornano da soli in momenti diversi, quindi un APK vecchio parla con un server nuovo e viceversa, e i dati già salvati non si riscrivono a posteriori.)
 
-Indice:
+Indice (`docs/adr/`):
 - [0005 · Copia dei propri dati](docs/adr/0005-backup-utente.md): formato del file, ripristino, e righe nuove in `/api/sync` (`_base: null`, `taken`).
+- [0010 · Aggiornamento automatico del server](docs/adr/0010-aggiornamento-del-server.md): `aggiorna.sh` segue le release, etichetta di versione dell'immagine, nuovo tentativo, ritorno alla versione di prima, release saltate, lock.
+- [0011 · Copia del database prima delle migrazioni](docs/adr/0011-copia-prima-delle-migrazioni.md): `<database>.schema-<N>` fatta da `migrate()`, quando si rifà, cosa succede se non riesce.
 
 ## Lavoro su GitHub
 - Prima di aprire un ramo o scrivere codice per l'issue N, leggi con `gh issue view N` l'assegnatario e la riga «Sviluppatore:» nel corpo. Se una delle due indica una persona diversa da te (`gh api user -q .login`), chiedi prima di iniziare. Se l'issue è libera, assegnala a te con `gh issue edit N --add-assignee @me`. (Perché: un'issue aperta e non assegnata è libera, come fissa la mappa #66, e due persone non lavorano sulla stessa issue senza saperlo.)

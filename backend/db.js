@@ -321,7 +321,8 @@ CREATE TABLE IF NOT EXISTS templates (
 // ── Versione dello schema ────────────────────────────────────
 // Le modifiche nuove allo schema vanno qui, una per versione, in fondo alla
 // lista: ognuna parte una volta sola (PRAGMA user_version dice a che punto è
-// il file) e dentro una transazione, così un errore non lascia il DB a metà.
+// il file). Quelle da fare girano in una transazione sola: un errore annulla
+// tutto e il DB resta allo schema di partenza (ADR 0011).
 // Le colonne aggiunte sopra con «se manca» restano come sono.
 const MIGRATIONS = [
   // 1: indici per il sync e i permessi. Il sync chiede «righe con rev > N,
@@ -336,17 +337,49 @@ const MIGRATIONS = [
   `ALTER TABLE users ADD COLUMN first_name TEXT;
    ALTER TABLE users ADD COLUMN last_name TEXT;`,
 ];
+// Le migrazioni non tornano indietro: prima si mette da parte il DB com'è, in
+// <file>.schema-<versione di partenza>. Se la copia non riesce non si migra.
+// Si rifà a ogni nuovo tentativo, così contiene le ultime scritture.
+function copyBeforeMigrate(from) {
+  if (!from && !db.prepare('SELECT 1 FROM users LIMIT 1').get()) return; // DB nuovo: niente da salvare
+  const out = `${DB_PATH}.schema-${from}`, tmp = `${out}.tmp`;
+  try {
+    fs.rmSync(tmp, { force: true });
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const copy = new Database(tmp);
+    try {
+      const ok = copy.pragma('integrity_check', { simple: true });
+      if (ok !== 'ok') throw new Error(`copia non integra: ${ok}`);
+    } finally { copy.close(); }
+    // Sul disco prima di darle il nome definitivo: se salta la corrente un file
+    // con quel nome è comunque intero.
+    const fd = fs.openSync(tmp, 'r+');
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, out);
+  } catch (e) {
+    throw new Error(`Aggiornamento dello schema fermato: la copia del database in ${out} non è riuscita (${e.message}). Controlla lo spazio libero e i permessi, poi riavvia.`, { cause: e });
+  }
+  console.log(`[db] copia prima dell'aggiornamento dello schema: ${out}`);
+}
 function migrate() {
   const from = db.pragma('user_version', { simple: true });
   if (from > MIGRATIONS.length) throw new Error(`Il database è di una versione di Raptor più nuova (schema ${from}, questa conosce fino a ${MIGRATIONS.length})`);
-  for (let v = from; v < MIGRATIONS.length; v++) {
-    db.transaction(() => {
+  if (from < MIGRATIONS.length) copyBeforeMigrate(from);
+  if (from === MIGRATIONS.length) return;
+  // Tutte le voci in una transazione sola: se una fallisce il DB resta allo
+  // schema di partenza e la versione di prima lo apre ancora.
+  db.transaction(() => {
+    for (let v = from; v < MIGRATIONS.length; v++) {
       const step = MIGRATIONS[v];
-      if (typeof step === 'function') step(db); else db.exec(step);
-      db.pragma(`user_version = ${v + 1}`);
-    })();
-    console.log(`[db] schema aggiornato alla versione ${v + 1}`);
-  }
+      try {
+        if (typeof step === 'function') step(db); else db.exec(step);
+      } catch (e) {
+        throw new Error(`Aggiornamento dello schema fermato alla versione ${v + 1} (${e.message}): il database resta allo schema ${from}.`, { cause: e });
+      }
+    }
+    db.pragma(`user_version = ${MIGRATIONS.length}`);
+  })();
+  console.log(`[db] schema aggiornato dalla versione ${from} alla ${MIGRATIONS.length}`);
 }
 migrate();
 // Gestione dei progetti: descrizione, stato (plan, run, pause, done) e data

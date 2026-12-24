@@ -1,5 +1,6 @@
 package it.ranzaware.raptor
 
+import android.app.Dialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -18,11 +19,13 @@ import java.security.MessageDigest
 /**
  * Aggiornamento dell'app dalle release di GitHub (tag android-v*, file
  * raptor.apk firmato). Si controlla all'avvio, al massimo ogni 6 ore; la
- * versione nuova si scarica e si installa sopra quella attuale. Solo per
+ * versione nuova viene proposta con le note prima del download. Solo per
  * l'APK firmato: la debug ha una firma diversa a ogni build.
  */
 object Updater {
-    private const val RELEASES = "https://api.github.com/repos/ranzaWARE/raptor/releases?per_page=30"
+    private const val RELEASES = "https://api.github.com/repos/ranzaWARE/raptor/releases"
+    private const val PER_PAGE = 100
+    private const val MAX_PAGES = 10
     private const val TAG_PREFIX = "android-v"
     private const val APK = "raptor.apk"
     private const val EVERY = 6 * 3600_000L
@@ -30,47 +33,120 @@ object Updater {
     const val ACTION_STATUS = "it.ranzaware.raptor.UPDATE_STATUS"
     const val EXTRA_VERSION = "version"
 
-    data class Release(val version: String, val url: String, val size: Long, val sha256: String?)
+    data class ReleaseNotes(val version: String, val text: String)
+    data class Release(
+        val version: String, val url: String, val size: Long, val sha256: String?,
+        val notes: List<ReleaseNotes>
+    )
 
-    @Volatile private var running = false
+    private var running = false
+    private var release: Release? = null
+    private var prompt: Dialog? = null
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("update", Context.MODE_PRIVATE)
 
     val enabled: Boolean get() = !BuildConfig.DEBUG
 
-    /** All'avvio e al ritorno nell'app. force: dal pulsante nelle impostazioni. */
-    fun check(activity: MainActivity, force: Boolean = false) {
-        if (!enabled || running) return
-        val ctx = activity.applicationContext
-        val p = prefs(ctx)
+    fun availableVersion(ctx: Context): String = prefs(ctx).getString("availableVersion", "").orEmpty()
+        .takeIf { enabled && newer(it, BuildConfig.VERSION_NAME) > 0 }.orEmpty()
+
+    fun automatic(ctx: Context): Boolean = prefs(ctx).getBoolean("automatic", true)
+
+    fun setAutomatic(activity: MainActivity, enabled: Boolean) {
+        prefs(activity).edit().putBoolean("automatic", enabled).apply()
+        if (enabled) check(activity)
+    }
+
+    /** All'apertura controlla le release. Il banner apre direttamente il dettaglio. */
+    fun check(activity: MainActivity, openDetails: Boolean = false) {
+        if (!enabled || prompt != null) return
+        val p = prefs(activity)
+        val installVersion = p.getString("installVersion", null)
+        if (installVersion != null && newer(BuildConfig.VERSION_NAME, installVersion) >= 0) {
+            p.edit().remove("installAt").remove("installVersion").remove("availableVersion").apply()
+            release = null
+            activity.js("window.raptorUpdateStatus && window.raptorUpdateStatus()")
+        }
+        if (!openDetails && !automatic(activity)) return
         val now = System.currentTimeMillis()
-        if (!force && now - p.getLong("installAt", 0) < WAIT_INSTALL) return
-        val cached = cachedApk(ctx)
-        val declined = !force && now - p.getLong("declinedAt", 0) < EVERY
-        if (cached == null && !force && now - p.getLong("checkedAt", 0) < EVERY) return
-        if (cached != null && declined) return
+        if (running || (!openDetails && now - p.getLong("installAt", 0) < WAIT_INSTALL)) {
+            if (openDetails) toast(activity, "Aggiornamento in corso…")
+            return
+        }
+        if (openDetails) {
+            release?.let { showUpdate(activity, it); return }
+        } else if (now - p.getLong("checkedAt", 0) < EVERY) {
+            return
+        }
         running = true
         Thread {
-            try {
-                var apk = cached
-                if (apk == null) {
-                    p.edit().putLong("checkedAt", now).apply()
-                    val rel = latest()
-                    if (rel == null || newer(rel.version, BuildConfig.VERSION_NAME) <= 0) {
-                        if (force) toast(activity, "Raptor è aggiornato")
-                        return@Thread
-                    }
-                    toast(activity, "Scarico Raptor ${rel.version}…")
-                    apk = download(ctx, rel)
-                }
-                install(ctx, apk)
-            } catch (e: Exception) {
-                Log.w("Raptor", "aggiornamento", e)
-                if (force) toast(activity, "Aggiornamento non riuscito: ${e.message}")
-            } finally {
+            val result = runCatching { latest() }
+            activity.runOnUiThread {
                 running = false
+                val rel = result.getOrElse {
+                    updateError(activity, openDetails, it)
+                    return@runOnUiThread
+                }?.takeIf { newer(it.version, BuildConfig.VERSION_NAME) > 0 }
+                release = rel
+                p.edit().putString("availableVersion", rel?.version).apply()
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                // Solo ora: senza rete, o con l'app chiusa prima della risposta, si riprova alla prossima apertura.
+                p.edit().putLong("checkedAt", now).apply()
+                activity.js("window.raptorUpdateStatus && window.raptorUpdateStatus()")
+                when {
+                    openDetails && rel != null -> showUpdate(activity, rel)
+                    openDetails -> toast(activity, "Raptor è aggiornato")
+                    rel != null && automatic(activity) && newer(rel.version, p.getString("skipped", "").orEmpty()) > 0 ->
+                        offerUpdate(activity, rel)
+                }
             }
         }.start()
+    }
+
+    private fun offerUpdate(activity: MainActivity, rel: Release) {
+        val offer = UpdateOfferDialog(
+            activity, rel,
+            onLater = { prefs(activity).edit().putString("skipped", rel.version).apply() },
+            onDetails = { showUpdate(activity, rel) },
+            onUpdate = { applyUpdate(activity, rel) }
+        )
+        showPrompt(activity, offer)
+    }
+
+    private fun showUpdate(activity: MainActivity, rel: Release) {
+        showPrompt(activity, UpdateDialog(activity, rel) { applyUpdate(activity, rel) })
+    }
+
+    private fun showPrompt(activity: MainActivity, dialog: Dialog) {
+        prompt = dialog
+        dialog.setOwnerActivity(activity)
+        dialog.setOnDismissListener { if (prompt === dialog) prompt = null }
+        dialog.show()
+    }
+
+    fun dismissPrompt(activity: MainActivity) {
+        prompt?.takeIf { it.ownerActivity === activity }?.dismiss()
+    }
+
+    private fun applyUpdate(activity: MainActivity, rel: Release) {
+        running = true
+        val ctx = activity.applicationContext
+        toast(activity, "Preparo Raptor ${rel.version}…")
+        Thread {
+            try {
+                val cached = cachedApk(ctx, rel.version)
+                install(ctx, cached ?: download(ctx, rel))
+            } catch (e: Exception) {
+                updateError(activity, true, e)
+            } finally {
+                activity.runOnUiThread { running = false }
+            }
+        }.start()
+    }
+
+    private fun updateError(activity: MainActivity, show: Boolean, error: Throwable) {
+        Log.w("Raptor", "aggiornamento", error)
+        if (show) toast(activity, "Aggiornamento non riuscito: ${error.message}")
     }
 
     private fun toast(activity: MainActivity, text: String) =
@@ -78,32 +154,59 @@ object Updater {
 
     /** La release Android più recente con raptor.apk. */
     fun latest(): Release? {
-        val c = URL(RELEASES).openConnection() as HttpURLConnection
+        var best: Release? = null
+        val notes = mutableListOf<ReleaseNotes>()
+        // Le release del server stanno nello stesso elenco e possono riempire
+        // le prime pagine: si va avanti fino a una android-v* già superata.
+        for (page in 1..MAX_PAGES) {
+            val list = try { releases(page) } catch (e: Exception) {
+                if (best == null) throw e
+                break // basta quella già trovata
+            }
+            var reachedInstalled = false
+            for (i in 0 until list.length()) {
+                val r = list.getJSONObject(i)
+                val tag = r.optString("tag_name")
+                if (r.optBoolean("draft") || r.optBoolean("prerelease") || !tag.startsWith(TAG_PREFIX)) continue
+                val version = tag.removePrefix(TAG_PREFIX)
+                if (newer(version, BuildConfig.VERSION_NAME) <= 0) { reachedInstalled = true; continue }
+                notes.add(ReleaseNotes(version, cleanNotes((r.opt("body") as? String).orEmpty())))
+                val assets = r.optJSONArray("assets") ?: continue
+                for (j in 0 until assets.length()) {
+                    val a = assets.getJSONObject(j)
+                    if (a.optString("name") != APK) continue
+                    val digest = a.optString("digest").takeIf { it.startsWith("sha256:") }?.substring(7)
+                    val rel = Release(
+                        version, a.getString("browser_download_url"), a.optLong("size"), digest, emptyList()
+                    )
+                    if (best == null || newer(rel.version, best.version) > 0) best = rel
+                }
+            }
+            if (reachedInstalled || list.length() < PER_PAGE) break
+        }
+        return best?.let { rel ->
+            rel.copy(notes = notes.filter { newer(it.version, rel.version) <= 0 }
+                .sortedWith { a, b -> newer(b.version, a.version) })
+        }
+    }
+
+    private fun releases(page: Int): JSONArray {
+        val c = URL("$RELEASES?per_page=$PER_PAGE&page=$page").openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 15_000
         c.setRequestProperty("Accept", "application/vnd.github+json")
         c.setRequestProperty("User-Agent", "Raptor-Android")
         val body = try {
-            if (c.responseCode != 200) return null
+            if (c.responseCode != 200) error("HTTP ${c.responseCode}")
             c.inputStream.bufferedReader().use { it.readText() }
         } finally { c.disconnect() }
-        val list = JSONArray(body)
-        var best: Release? = null
-        for (i in 0 until list.length()) {
-            val r = list.getJSONObject(i)
-            val tag = r.optString("tag_name")
-            if (r.optBoolean("draft") || r.optBoolean("prerelease") || !tag.startsWith(TAG_PREFIX)) continue
-            val assets = r.optJSONArray("assets") ?: continue
-            for (j in 0 until assets.length()) {
-                val a = assets.getJSONObject(j)
-                if (a.optString("name") != APK) continue
-                val digest = a.optString("digest").takeIf { it.startsWith("sha256:") }?.substring(7)
-                val rel = Release(tag.removePrefix(TAG_PREFIX), a.getString("browser_download_url"), a.optLong("size"), digest)
-                if (best == null || newer(rel.version, best.version) > 0) best = rel
-            }
-        }
-        return best
+        return JSONArray(body)
     }
+
+    private fun cleanNotes(notes: String): String = notes.lineSequence().filterNot { line ->
+        line.trimStart().startsWith("Scarica `raptor.apk` qui sotto e installalo sul telefono") ||
+            line.trimStart().startsWith("`raptor-debug.apk` serve per le prove.")
+    }.joinToString("\n").trim()
 
     /** > 0 se a è più nuova di b (1.2.10 > 1.2.9). */
     fun newer(a: String, b: String): Int {
@@ -118,14 +221,11 @@ object Updater {
 
     private fun dir(ctx: Context) = File(ctx.cacheDir, "update").apply { mkdirs() }
 
-    /** Un APK già scaricato e più nuovo di questa versione; i vecchi si cancellano. */
-    private fun cachedApk(ctx: Context): File? {
-        var keep: File? = null
-        for (f in dir(ctx).listFiles().orEmpty()) {
-            val v = f.name.removePrefix("raptor-").removeSuffix(".apk")
-            if (f.name.endsWith(".apk") && newer(v, BuildConfig.VERSION_NAME) > 0 && keep == null) keep = f else f.delete()
-        }
-        return keep
+    /** Riutilizza solo l'APK della versione proposta. */
+    private fun cachedApk(ctx: Context, version: String): File? {
+        val apk = File(dir(ctx), "raptor-$version.apk")
+        dir(ctx).listFiles()?.filter { it != apk }?.forEach { it.delete() }
+        return apk.takeIf { it.isFile }
     }
 
     private fun download(ctx: Context, rel: Release): File {
@@ -174,7 +274,10 @@ object Updater {
             }
             val intent = Intent(ctx, UpdateReceiver::class.java).setAction(ACTION_STATUS).putExtra(EXTRA_VERSION, version)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            prefs(ctx).edit().putLong("installAt", System.currentTimeMillis()).apply()
+            prefs(ctx).edit()
+                .putLong("installAt", System.currentTimeMillis())
+                .putString("installVersion", version)
+                .apply()
             s.commit(PendingIntent.getBroadcast(ctx, id, intent, flags).intentSender)
         }
     }
@@ -186,18 +289,19 @@ object Updater {
                 val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) ?: return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try { ctx.startActivity(confirm) } catch (e: Exception) {
-                    // App in background: si riprova alla prossima apertura.
-                    prefs(ctx).edit().putLong("installAt", 0).apply()
+                    // Il dettaglio resta disponibile nelle impostazioni se Android blocca la conferma.
+                    prefs(ctx).edit().remove("installAt").remove("installVersion").apply()
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
             PackageInstaller.STATUS_FAILURE_ABORTED ->
-                prefs(ctx).edit().putLong("declinedAt", System.currentTimeMillis()).putLong("installAt", 0).apply()
+                prefs(ctx).edit().remove("installAt").remove("installVersion").apply()
             else -> {
                 Log.w("Raptor", "aggiornamento: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
                 // Firma diversa o file rovinato: si scarica di nuovo al prossimo controllo.
                 dir(ctx).listFiles()?.forEach { it.delete() }
-                prefs(ctx).edit().putLong("installAt", 0).apply()
+                prefs(ctx).edit().remove("installAt").remove("installVersion").apply()
+                Toast.makeText(ctx, "Installazione dell’aggiornamento non riuscita", Toast.LENGTH_LONG).show()
             }
         }
     }

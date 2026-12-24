@@ -252,6 +252,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        Updater.dismissPrompt(this)
         if (current?.get() === this) current = null
         super.onDestroy()
     }
@@ -308,8 +309,17 @@ class MainActivity : ComponentActivity() {
         if (v.hasVibrator()) v.vibrate(VibrationEffect.createOneShot(ms.coerceIn(1L, 200L), VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
+    private fun appearance() = getSharedPreferences("appearance", MODE_PRIVATE)
+
+    internal fun updateDarkTheme(): Boolean = when (appearance().getString("theme", null)) {
+        "dark" -> true
+        "light", "eink" -> false
+        else -> isNight()
+    }
+
     fun applyTheme(theme: String) {
-        val dark = theme == "dark"
+        appearance().edit().putString("theme", theme).apply()
+        val dark = updateDarkTheme()
         window.decorView.setBackgroundColor(Color.parseColor(if (dark) "#15191F" else "#F3F5F7"))
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark
@@ -390,7 +400,16 @@ class Bridge(activity: MainActivity) {
     fun canUpdate(): Boolean = Updater.enabled
 
     @JavascriptInterface
-    fun checkUpdate() = ui { Updater.check(it, force = true) }
+    fun availableUpdateVersion(): String = Updater.availableVersion(ctx)
+
+    @JavascriptInterface
+    fun automaticUpdates(): Boolean = Updater.automatic(ctx)
+
+    @JavascriptInterface
+    fun setAutomaticUpdates(enabled: Boolean) = ui { Updater.setAutomatic(it, enabled) }
+
+    @JavascriptInterface
+    fun checkUpdate() = ui { Updater.check(it, openDetails = true) }
 
     @JavascriptInterface
     fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()

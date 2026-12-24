@@ -1482,9 +1482,7 @@
     const p = ui.tab === 'progetto' ? currentProject() : null;
     // Nell'Aggiunta rapida un segnaposto breve, senza testo d'aiuto (#96).
     $('#quick').placeholder = appNav() ? 'Nome del task' : p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
-    // Il pallino «Impostazioni da controllare» sta sull'ingranaggio e sul pulsante Naviga.
-    const att = needsAttention();
-    for (const el of [$('#settingsDot'), $('#navDot')]) if (el) el.hidden = !att;
+    updateStatus();
     document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView !== 'list');
     if (desk()) { renderRail(); renderPane(); }
     paintGantt();
@@ -4702,6 +4700,26 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     draw();
     if (!side.open) side.showModal();
   }
+  function updateStatus() {
+    const version = S.native?.availableUpdateVersion?.() || '';
+    // Il pallino sta sull'ingranaggio e sul pulsante Naviga: impostazioni da
+    // controllare o, più grande, un aggiornamento pronto.
+    const att = needsAttention();
+    for (const dot of [$('#settingsDot'), $('#navDot')]) if (dot) {
+      dot.hidden = !version && !att;
+      dot.classList.toggle('updateDot', !!version);
+      const sr = $('.sr', dot);
+      if (sr) sr.textContent = version ? ', aggiornamento disponibile' : ', Impostazioni da controllare';
+    }
+    $('#btnSettings').setAttribute('aria-label', version ? 'Impostazioni, aggiornamento disponibile' : 'Impostazioni');
+    const banner = $('#updateBanner');
+    if (banner) {
+      banner.classList.toggle('hasUpdate', !!version);
+      $('b', banner).textContent = version ? 'Aggiornamento disponibile' : 'Controlla aggiornamenti';
+      $('.updateVersion', banner).textContent = version ? `Raptor ${version} è disponibile` : '';
+    }
+  }
+  window.raptorUpdateStatus = updateStatus;
 
   async function openSettings() {
     const body = $('#sideBody');
@@ -4714,6 +4732,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!side.open) sidePath = true;
     let html = head('Impostazioni') + '<div class="setList">';
 
+    if (S.native?.canUpdate?.() && S.native?.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="checkUpdate">
+      <span class="updateBannerIcon" aria-hidden="true">${ic('clock')}</span><span class="txt"><b>Aggiornamento disponibile</b><small class="updateVersion"></small></span><span aria-hidden="true">›</span></button>`;
     html += grp('Account');
     // Account / server
     if (S.isApp) {
@@ -4800,13 +4820,21 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       html += `<div class="setRow"><div class="txt"><b>Esporta i miei dati</b><small>${appNav() ? '' : `Task, progetti, eventi, sveglie${S.hasServer() ? ', commenti e allegati' : ''} in un file da conservare. `}${c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : 'Nessuna copia fatta da qui.'}</small></div><button class="btn sm" data-s="export">Esporta</button></div>
       <div class="setRow"><div class="txt"><b>Ripristina da una copia</b><small>${appNav() ? 'Prima vedi cosa cambierà.' : 'Prima vedi cosa cambierà. Non elimina nulla.'}</small></div><button class="btn sm" data-s="restore">Ripristina</button></div>`; }
     html += grp('Sistema');
+    if (S.native?.canUpdate?.() && S.native?.automaticUpdates) {
+      const automatic = S.native.automaticUpdates();
+      html += `<div class="setRow"><div class="txt"><b>Aggiornamenti automatici</b><small>Controlla all’apertura dell’app.</small></div>
+        <div class="seg" role="group" aria-label="Aggiornamenti automatici" id="automaticUpdates">
+          <button data-auto-update="yes" aria-pressed="${automatic}">Sì</button>
+          <button data-auto-update="no" aria-pressed="${!automatic}">No</button>
+        </div></div>`;
+    }
     if (!appNav()) html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Statistiche e log</b><small>Chi usa Raptor e quanto, tempi ed errori del server, se la configurazione basta. Si scarica tutto in CSV.</small></div><button class="btn sm" data-s="usage">Apri</button></div>`;
-    if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>${appNav() ? 'Si aggiorna da solo.' : 'Si aggiorna da solo quando esce una versione nuova.'}</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
-    else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
+    html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
     html += '</div>';
     body.innerHTML = html;
+    updateStatus();
     if (!side.open) side.showModal();
 
     if (!S.isApp && ui.user) loadDevices();
@@ -4815,6 +4843,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
+      const auto = e.target.closest('[data-auto-update]');
+      if (auto) {
+        S.native.setAutomaticUpdates(auto.dataset.autoUpdate === 'yes');
+        for (const button of $$('[data-auto-update]', body)) button.setAttribute('aria-pressed', String(button === auto));
+        return;
+      }
       const tb = e.target.closest('[data-theme-v]');
       if (tb) { setTheme(tb.dataset.themeV); setSeg2($('#themeSeg', body), tb.dataset.themeV); return; }
       const zb = e.target.closest('[data-zoom-v]');
@@ -4846,7 +4880,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'pushOff') { await disablePush(); openSettings(); }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
         if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? S.native.requestNotifications() : k === 'location' ? S.native.requestLocation() : S.native.openSettings(k); }
-        if (s === 'checkUpdate') { S.native.checkUpdate(); toast('Controllo gli aggiornamenti…'); }
+        if (s === 'checkUpdate') S.native.checkUpdate();
         if (s === 'testNotify' || s === 'testAlarm') { S.native.test(s === 'testAlarm'); toast('Arriva tra 10 secondi'); }
         if (s === 'newDevice') {
           const r = await S.api('/api/devices', { body: { name: 'Android' } });
@@ -4934,7 +4968,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     localStorage.setItem('raptor.theme', v);
     const t = v === 'auto' ? (systemDark() ? 'dark' : 'light') : v;
     document.documentElement.dataset.theme = t;
-    S.native?.setTheme?.(t);
+    S.native?.setTheme?.(v);
   }
 
   async function loadDevices() {

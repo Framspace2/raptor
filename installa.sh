@@ -17,7 +17,22 @@ if [ ! -f .env ]; then
   echo "Creato .env"
 fi
 mkdir -p certs ca backups
-docker compose up -d --build
+# La versione finisce in un'etichetta dell'immagine: aggiorna.sh ci legge cosa gira davvero.
+RAPTOR_VERSIONE=${RAPTOR_VERSIONE:-$(git -c safe.directory="$PWD" describe --tags --match 'v[0-9]*' HEAD 2>/dev/null || true)}
+export RAPTOR_VERSIONE
+if [ -n "${RAPTOR_COSTRUITA:-}" ]; then
+  docker compose up -d --no-build
+else
+  if [ -z "${RAPTOR_DA_AGGIORNA:-}" ]; then
+    # Contiene quello che serve per rimettere il database di prima: non si scavalca.
+    if [ -e .aggiorna-in-corso ]; then
+      echo "C'è un aggiornamento rimasto a metà: lancia prima ./aggiorna.sh, che lo completa o torna indietro." >&2
+      exit 1
+    fi
+    rm -f .aggiorna-scartata # a mano si ritenta anche una release saltata
+  fi
+  docker compose up -d --build
+fi
 
 # Si leggono solo le voci che servono: .env non è uno script (BACKUP_CRON ha spazi).
 leggi() { sed -n "s/^$1=//p" .env | tail -1 | sed 's/^"\(.*\)"$/\1/'; }

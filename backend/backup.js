@@ -21,8 +21,11 @@ const check = new Database(out, { readonly: true });
 const ok = check.pragma('integrity_check', { simple: true });
 check.close();
 if (ok !== 'ok') { console.error(`[backup] ${out} non integro: ${ok}`); process.exit(1); }
-const old = fs.readdirSync(dir).filter((f) => /^raptor-.*\.db$/.test(f)).sort().reverse().slice(keep);
-for (const f of old) fs.unlinkSync(path.join(dir, f));
+const copies = fs.readdirSync(dir).filter((f) => /^raptor-.*\.db$/.test(f)).sort().reverse();
+for (const f of copies.slice(keep)) fs.unlinkSync(path.join(dir, f));
+// Quando è stata fatta la copia più vecchia rimasta: lo dice il nome (UTC).
+const [, day, h, m, s] = /^raptor-(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})-(\d{2})/.exec(copies.slice(0, keep).pop()) || [];
+const oldest = day ? Date.parse(`${day}T${h}:${m}:${s}Z`) : 0;
 
 // Allegati: un file per id, che non cambia mai. Si copiano solo quelli nuovi.
 const attSrc = path.join(path.dirname(src), 'attachments');
@@ -39,13 +42,12 @@ if (fs.existsSync(attSrc)) {
     copied++;
   }
   // Tolto dal server: diventa «.gone» con la data di oggi, e si cancella
-  // quando nessuna copia del DB tenuta lo può più citare.
+  // quando tutte le copie del DB rimaste sono state fatte dopo.
   const now = new Date();
-  const limit = now.getTime() - (keep + 1) * 86400000;
   for (const f of fs.readdirSync(attDst)) {
     const p = path.join(attDst, f);
     if (f.endsWith('.tmp')) fs.rmSync(p, { force: true });
-    else if (f.endsWith('.gone')) { if (fs.statSync(p).mtimeMs < limit) { fs.rmSync(p, { force: true }); removed++; } }
+    else if (f.endsWith('.gone')) { if (fs.statSync(p).mtimeMs < oldest) { fs.rmSync(p, { force: true }); removed++; } }
     else if (!live.has(f)) { fs.renameSync(p, p + '.gone'); fs.utimesSync(p + '.gone', now, now); }
   }
 }

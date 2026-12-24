@@ -19,15 +19,69 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  # L'interfaccia dell'app è backend/public: se i test non passano non si pubblica.
+  # Nelle pull request li fa già test.yml.
+  test:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci && npm test
+        env:
+          TZ: Europe/Rome
+
+  # Pull request: solo la debug, senza segreti e senza permessi di scrittura.
+  prova:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build
+        env:
+          RAPTOR_VERSION_NAME: 0.0.${{ github.run_number }}-pr${{ github.event.number }}
+          RAPTOR_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk raptor-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raptor-android
+          path: android/raptor-debug.apk
+
+  # Firma e pubblica solo da main e dai tag, mai da un ramo di lavoro.
+  release:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/android-v'))
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: android
@@ -44,7 +98,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       # Il keystore di firma è un segreto del repository (vedi android/README.md).
-      # Senza, si pubblica solo l'APK debug.
+      # Senza, resta solo l'APK debug tra i file della run e non si pubblica niente.
       - name: Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.RAPTOR_KEYSTORE_BASE64 }}
@@ -55,18 +109,13 @@ jobs:
           fi
 
       - name: Versione
-        if: github.event_name != 'pull_request'
         working-directory: .
         env:
           VERSIONE: ${{ inputs.versione || (startsWith(github.ref, 'refs/tags/android-v') && github.ref_name || '') }}
-          NOTE_EXTRA: "Scarica `raptor.apk` qui sotto e installalo sul telefono: poi si aggiorna da solo. `raptor-debug.apk` serve per le prove."
+          NOTE_EXTRA: "Scarica `raptor.apk` qui sotto e installalo sul telefono: Raptor ti avviserà quando sarà disponibile un aggiornamento."
         run: |
           BASE=$(sed -n 's/.*RAPTOR_VERSION_NAME") ?: "\([0-9.]*\)".*/\1/p' android/app/build.gradle.kts)
           .github/scripts/prossima-versione.sh android-v "${BASE:-0.1.0}" android backend/public ':(exclude)*.md'
-
-      - name: Versione di prova
-        if: github.event_name == 'pull_request'
-        run: echo "RAPTOR_VERSION_NAME=0.0.${{ github.run_number }}-pr${{ github.event.number }}" >> "$GITHUB_ENV"
 
       - name: Numero di build
         run: |
@@ -94,12 +143,12 @@ jobs:
           path: android/raptor*.apk
 
       - name: Release
-        if: env.PUBBLICA == 'si'
+        if: env.PUBBLICA == 'si' && env.RAPTOR_KEYSTORE != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
           name: Raptor per Android ${{ env.V }}
           body_path: ${{ runner.temp }}/note.md
-          files: android/raptor*.apk
+          files: android/raptor.apk
           make_latest: false

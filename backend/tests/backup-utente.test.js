@@ -1319,7 +1319,8 @@ test('modifiche durante la rilettura: non se ne fa un\'altra a ogni tocco', asyn
   await S.syncAll();
   assert.ok(sent.filter((b) => b.since === 0).length <= 2, JSON.stringify(sent.map((b) => b.since)));
   for (const id of ids) assert.equal(inDb('tasks', id).notes, S.task(id).notes);
-  assert.equal(inDb('tasks', ids[1]).notes, 'Toccato');
+  // Il tocco parte con la base giusta: di letture intere ne basta una.
+  assert.equal(inDb('tasks', ids[0]).notes, 'Toccato');
 });
 
 // ── Sync: due casi rimasti ──────────────────────────────────
