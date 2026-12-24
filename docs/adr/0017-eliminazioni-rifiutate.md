@@ -21,7 +21,7 @@ Un progetto lo elimina solo il suo proprietario. Ma chi possiede la madre ha il 
 - Un task eliminato di proposito meno di 2 secondi prima del progetto torna: si elimina di nuovo.
 - Le dipendenze tolte da altri task e i webhook già partiti non tornano indietro.
 - Eliminando la madre da un'app vecchia, i task che quella persona aveva nel sottoprogetto restano lì e passano al suo proprietario; dall'app nuova se li riprende (ADR 0012).
-- «Elimina solo il progetto», da un'app vecchia, toglie i task dal sottoprogetto altrui invece di eliminarli: oggi finiscono nell'In arrivo di chi elimina, anche quelli degli altri.
+- «Elimina solo il progetto», da un'app vecchia, toglie i task dal sottoprogetto altrui invece di eliminarli. Nell'In arrivo di chi elimina vanno solo i suoi; quelli degli altri restano dove sono, con sezione e assegnati, e tornano al dispositivo. Lo stesso se da un'app vecchia si toglie il progetto a un singolo task. Un sottotask altrui sotto un task di chi scrive si stacca e resta nel progetto; un sottotask di chi scrive sotto un task altrui resta con lui.
 - Il ripristino compare nel registro delle attività e nello storico del task a nome di chi aveva eliminato.
 - Il giorno si conta dall'arrivo al server, quindi una coda rimasta senza rete per settimane vale lo stesso. Se però la rete cade per più di un giorno proprio fra i task e il progetto, i contenuti non tornano. Lo stesso con un orologio avanti di oltre 5 minuti, se fra le due richieste passa circa quanto l'anticipo.
 - Il limite di un giorno serve anche contro chi è stato tolto dal progetto: con una richiesta costruita apposta potrebbe riportarvi solo quello che ha eliminato da poco.

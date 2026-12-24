@@ -3,7 +3,7 @@
 // rifiutate, link di un progetto nel cestino. Le app sono il vero store.js:
 // quello di adesso e quelli già installati (fixtures/store-*.js).
 const { test, before, after } = require('node:test');
-const assert = require('node:assert');
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -248,6 +248,84 @@ test('storico di un task tornato: dopo «eliminato» c’è «ripristinato», an
     manda(anna, { projects: [via(f, { updated_at: poi + 1 })] });
     assert.equal(storico(t).filter(([, a]) => a === 'restored').length, 1);
   }
+});
+// Un'app vecchia toglie il progetto da task che stanno in quello di un altro.
+const dove = (id) => { const t = riga('tasks', id); return [t.deleted, t.user_id, t.project_id, t.parent_id, t.section_id, JSON.parse(t.assignees || '[]')]; };
+const arrivo = (u) => db.raw.prepare('SELECT id FROM projects WHERE user_id = ? AND inbox_project = 1').get(u).id;
+for (const versione of ['0.1.0', '0.2.0', '0.3.0']) {
+  test(`app ${versione}, «Elimina solo il progetto» su F di Bea: ad Anna vanno solo i suoi task`, async () => {
+    const { anna, bea, A, B, m, f, ta, tb, tm } = await famiglia(versione);
+    const s = B.saveSection({ name: 'Sezione', project_id: f }).id;
+    B.saveTask({ id: tb, section_id: s, assignees: [anna, bea] });
+    B.saveTask({ id: ta, section_id: s, assignees: [bea] });
+    // Sotto il task di Anna: uno suo, e uno di Bea che a sua volta ne ha uno di Anna. Sotto quello di Bea, uno di Anna.
+    const sub = (S, title, parent_id, x) => S.saveTask({ title, parent_id, project_id: f, ...x }).id;
+    const bSottoA = sub(B, 'Bea sotto Anna', ta, { assignees: [bea] });
+    await B.tutto(); await A.tutto();
+    const aSottoA = sub(A, 'Anna sotto Anna', ta), aSottoB = sub(A, 'Anna sotto Bea', tb, { assignees: [bea] }), inFondo = sub(A, 'Anna in fondo', bSottoA, { assignees: [bea] });
+    await A.tutto(); await B.tutto();
+    A.deleteProject(f);
+    await A.tutto(); await B.tutto(); await A.tutto();
+    assert.deepEqual([vivo('projects', f), riga('projects', f).user_id, riga('projects', f).parent_id], [true, bea, m]);
+    const attesi = {
+      [tb]: [0, bea, f, null, s, [anna, bea]], [aSottoB]: [0, anna, f, tb, null, [bea]],
+      [bSottoA]: [0, bea, f, null, null, [bea]], [inFondo]: [0, anna, f, bSottoA, null, [bea]],
+      [ta]: [0, anna, arrivo(anna), null, null, []], [aSottoA]: [0, anna, arrivo(anna), ta, null, []],
+      [tm]: [0, anna, m, null, null, []],
+    };
+    for (const [id, x] of Object.entries(attesi)) assert.deepEqual(dove(id), x, riga('tasks', id).title);
+    // I dispositivi dicono lo stesso: Bea non perde i suoi, Anna li ritrova in F.
+    for (const id of Object.keys(attesi)) {
+      const [, , pid, padre] = attesi[id], a = A.task(id), b = B.task(id);
+      assert.deepEqual([!!a.deleted, a.project_id, a.parent_id], [false, pid, padre], `Anna: ${a.title}`);
+      if (pid === arrivo(anna)) assert.ok(!b || b.deleted, `Bea vede ancora ${a.title}`);
+      else assert.deepEqual([!!b.deleted, b.project_id, b.parent_id], [false, pid, padre], `Bea: ${a.title}`);
+    }
+  });
+  test(`app ${versione}: Carla, che scrive nel progetto di Bea, ne toglie solo i propri task`, async () => {
+    const [bea, carla] = ['bea', 'carla'].map(persona), p = progetto(bea, 'uno');
+    db.shareProject(bea, p, carla, 'write');
+    const tb = task(bea, p, { assignees: [carla] }), figlio = task(bea, p, { parent_id: tb }), tc = task(carla, p);
+    const C = device(carla, versione);
+    await C.tutto();
+    for (const id of [tb, tc]) C.saveTask({ id, project_id: null, notes: 'Cambiate' });
+    await C.tutto();
+    assert.deepEqual([tb, figlio, tc].map(dove), [[0, bea, p, null, null, [carla]], [0, bea, p, tb, null, []], [0, carla, arrivo(carla), null, null, []]]);
+    // Il resto della modifica vale, e sul telefono di Carla il progetto torna.
+    assert.deepEqual([tb, tc].map((id) => riga('tasks', id).notes), ['Cambiate', 'Cambiate']);
+    assert.deepEqual([tb, figlio, tc].map((id) => C.task(id).project_id), [p, p, arrivo(carla)]);
+  });
+}
+test('app vecchia: il sottotask altrui resta dov’è anche se arriva in una richiesta dopo il padre', () => {
+  const [anna, bea] = ['anna', 'bea'].map(persona), f = progetto(bea, 'uno');
+  db.shareProject(bea, f, anna, 'write');
+  const padre = task(anna, f), figlio = task(bea, f, { parent_id: padre });
+  // Senza _base, come righe di cui il telefono non ha la versione di partenza.
+  const via = [padre, figlio].map((id) => ({ ...riga('tasks', id), project_id: null, updated_at: Date.now() + 1000 }));
+  for (const t of via) manda(anna, { tasks: [t], legacy: true, place: true });
+  assert.deepEqual([padre, figlio].map((id) => dove(id).slice(1, 4)), [[anna, arrivo(anna), null], [bea, f, null]]);
+});
+test('app nuova: senza progetto il task altrui va ancora nell’In arrivo di chi lo sposta', () => {
+  const [anna, bea] = ['anna', 'bea'].map(persona), f = progetto(bea, 'uno');
+  db.shareProject(bea, f, anna, 'write');
+  const t = task(bea, f), figlio = task(bea, f, { parent_id: t });
+  manda(anna, { tasks: [{ ...riga('tasks', t), project_id: null, updated_at: Date.now() + 1000 }] });
+  assert.deepEqual([t, figlio].map((id) => dove(id).slice(1, 4)), [[anna, arrivo(anna), null], [anna, arrivo(anna), t]]);
+});
+test('eliminazione rifiutata: il task torna senza la sezione che intanto è stata eliminata', () => {
+  const [anna, bea] = ['anna', 'bea'].map(persona), m = progetto(anna, 'madre');
+  db.shareProject(anna, m, bea, 'write');
+  const f = progetto(bea, 'figlio', { parent_id: m }), [via, resta] = ['via', 'resta'].map((name) => {
+    const id = `er-sezione-${++n}`;
+    manda(bea, { sections: [{ id, name, project_id: f, created_at: now, updated_at: now }] });
+    return id;
+  });
+  const righe = [via, resta].map((section_id) => task(bea, f, { section_id })), poi = Date.now();
+  manda(anna, { tasks: righe.map((id) => ({ ...riga('tasks', id), deleted: 1, updated_at: poi })) });
+  manda(bea, { sections: [{ ...riga('sections', via), deleted: 1, updated_at: poi }] });
+  assert.deepEqual(righe.map((id) => dove(id)[0]), [1, 1]);
+  manda(anna, { projects: [{ id: f, name: 'figlio', parent_id: m, deleted: 1, updated_at: poi }] });
+  assert.deepEqual(righe.map((id) => { const t = dove(id); return [t[0], t[4]]; }), [[0, null], [0, resta]]);
 });
 test('orologio avanti di un’ora: i contenuti del progetto altrui tornano lo stesso', () => {
   const [anna, bea] = ['anna', 'bea'].map(persona), m = progetto(anna, 'madre'), avanti = Date.now() + 3600000;

@@ -1227,10 +1227,11 @@ const liveParent = db.prepare('SELECT parent_id, deleted FROM tasks WHERE id = ?
 // Un task cambia progetto con il suo albero solo se chi scrive lo può
 // spostare lì e il proprietario lo vede ancora (come in upsert); un padre
 // senza progetto è personale. Altrimenti si stacca e resta radice dov'è.
-function movable(userId, t, pid, rootOwner) {
+// Un'app vecchia che toglie il progetto non porta via i sottotask degli altri.
+function movable(userId, t, pid, root) {
   if (!canEditTask(userId, t.id)) return false;
-  if (pid && inboxOwner(pid) === userId) return true;
-  return pid ? projectRight(userId, pid) >= 2 && projectAudience(pid).includes(t.user_id) : t.user_id === rootOwner;
+  if (pid && inboxOwner(pid) === userId) return t.user_id === userId || !(batch.noProject.has(root.id) || batch.noProject.has(t.id));
+  return pid ? projectRight(userId, pid) >= 2 && projectAudience(pid).includes(t.user_id) : t.user_id === root.user_id;
 }
 function fixTrees(userId) {
   const rootOf = new Map(), roots = new Set();
@@ -1259,7 +1260,7 @@ function fixTrees(userId) {
     for (const { id, ...patch } of Model.treeFixes(rows[0], rows)) {
       const t = byId.get(id);
       if (underCut(t)) continue;
-      if ('project_id' in patch && !movable(userId, t, patch.project_id, rows[0].user_id)) {
+      if ('project_id' in patch && !movable(userId, t, patch.project_id, rows[0])) {
         fixTask(userId, id, { parent_id: null });
         cut.add(id);
         queue.push(id);
@@ -1800,6 +1801,11 @@ function reviveContents(userId, pid, at) {
     for (const x of rows) {
       const back = { ...x, deleted: 0, updated_at: Math.max(Date.now(), x.updated_at + 1) };
       db.prepare(`UPDATE ${t} SET deleted = 0, updated_at = ?, rev = ? WHERE id = ?`).run(back.updated_at, nextRev(), x.id);
+      // La sua sezione può essere stata eliminata in una richiesta precedente.
+      if (x.section_id && !Model.settleSection(x, false, (sid) => sectionRow.get(sid))) {
+        back.section_id = null;
+        db.prepare('UPDATE tasks SET section_id = NULL WHERE id = ?').run(x.id);
+      }
       logAll(userId, x.user_id, t, x, back);
       if (t === 'tasks') undoneInHistory.run(back.updated_at, x.id);
     }
@@ -2008,6 +2014,22 @@ function mothersFirst(rows) {
   }
   return [...out];
 }
+// Un'app vecchia manda senza progetto un task che sta nel progetto di un altro
+// («Elimina solo il progetto», o il progetto tolto): di chi è l'In arrivo a cui
+// è diretto. Il task di un altro, o sotto quello di un altro, non segue chi
+// scrive: indicando l'In arrivo dell'altro, upsert lo rifiuta, lascia il task
+// dov'è e lo rimanda al dispositivo (docs/adr/0017-eliminazioni-rifiutate.md).
+function keeper(userId, row) {
+  const cur = taskRow.get(row.id), owner = cur && projectOwner(cur.project_id);
+  if (!owner || owner === userId) return userId;
+  batch.noProject.add(row.id);
+  const seen = new Set();
+  for (let t = { ...cur, parent_id: row.parent_id, deleted: 0 }; t && !t.deleted && !seen.has(t.id); t = t.parent_id && taskRow.get(t.parent_id)) {
+    if (t.user_id !== userId) return t.user_id;
+    seen.add(t.id);
+  }
+  return userId;
+}
 const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sections = [], events = [], alarms = [], collapsed = [], section_collapsed = [], task_order = [], view_sort = [], deleting = [], place = false, legacy = false }, conflicts = [], notices = [], rejected = null, taken = null) => {
   let applied = 0;
   // _base null: per chi la manda la riga è nuova. Se quell'id è già di un altro
@@ -2046,11 +2068,12 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   // sono mai arrivate: diventano sezioni come nella migrazione 6. L'id si ricava dalla
   // colonna, così i suoi task le ritrovano anche in una richiesta dopo.
   if (legacy) for (const p of sent) if (p.board && !p.deleted) for (const x of columnsOf(p)) upsert('sections', SECTION_COLS, userId, cleanSection(x), null, conflicts, null, false, rejected);
-  // Un task senza progetto (app vecchia, API, mail) va nell'In arrivo di chi scrive (E1, #81).
+  // Un task senza progetto (app vecchia, API, mail) va nell'In arrivo di chi scrive (E1, #81),
+  // salvo quelli che un'app vecchia toglie dal progetto di un altro (keeper).
   // Un'app che non conosce le sezioni non manda section_id: il task tiene la sua.
   const inTask = (x) => {
     const c = cleanTask(x);
-    if (!c.project_id) c.project_id = ensureInbox(userId);
+    if (!c.project_id) c.project_id = ensureInbox(legacy && !rejected ? keeper(userId, c) : userId);
     // …o rimanda quella che ha ricevuto senza sapere cosa sia: duplicando un progetto la copierebbe.
     if (legacy || !('section_id' in x)) { const cur = taskRow.get(x.id); c.section_id = cur ? cur.section_id : legacy ? columnFor(c, x.col) : null; }
     if (!('position' in x)) { const cur = taskRow.get(x.id); if (cur) c.position = cur.position; }
@@ -2088,7 +2111,7 @@ function columnFor(t, col) {
 }
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
-  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied };
+  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set() };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
