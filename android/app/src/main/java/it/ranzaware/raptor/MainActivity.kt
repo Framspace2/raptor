@@ -22,7 +22,9 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Base64
 import android.location.LocationManager
+import android.view.View
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -31,6 +33,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -68,6 +71,8 @@ class MainActivity : ComponentActivity() {
 
     // Scelta di file dalla pagina (allegati, import da Todoist)
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    /** Chiude la domanda della pagina ancora aperta, rispondendo «Annulla». */
+    private var closeAsk: (() -> Unit)? = null
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
         fileCallback = null
@@ -185,14 +190,25 @@ class MainActivity : ComponentActivity() {
 
             override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult) = ask(message, result, true)
 
-            private fun ask(message: String, result: JsResult, choice: Boolean): Boolean {
-                if (isFinishing) { result.cancel(); return true }
-                AlertDialog.Builder(this@MainActivity)
+            override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
+                val input = EditText(this@MainActivity).apply { setText(defaultValue); setSelection(text.length) }
+                return ask(message, result, true, input) { result.confirm(input.text.toString()) }
+            }
+
+            private fun ask(message: String, result: JsResult, choice: Boolean, input: View? = null, confirm: () -> Unit = { result.confirm() }): Boolean {
+                if (isFinishing || isDestroyed) { result.cancel(); return true }
+                val dialog = AlertDialog.Builder(this@MainActivity)
                     .setMessage(message)
-                    .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                    .apply { if (choice) setNegativeButton(android.R.string.cancel) { _, _ -> result.cancel() } }
-                    .setOnCancelListener { result.cancel() }
-                    .show()
+                    .setPositiveButton(android.R.string.ok) { _, _ -> closeAsk = null; confirm() }
+                    .apply { if (choice) setNegativeButton(android.R.string.cancel) { _, _ -> closeAsk = null; result.cancel() } }
+                    .setOnCancelListener { closeAsk = null; result.cancel() }
+                    .create()
+                if (input != null) {
+                    val side = (20 * resources.displayMetrics.density).toInt()
+                    dialog.setView(input, side, 0, side, 0)
+                }
+                closeAsk = { result.cancel(); dialog.dismiss() }
+                dialog.show()
                 return true
             }
 
@@ -273,6 +289,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         Updater.dismissPrompt(this)
+        // Una domanda della pagina ancora aperta: senza risposta il JavaScript resterebbe fermo.
+        closeAsk?.invoke()
+        closeAsk = null
         if (current?.get() === this) current = null
         super.onDestroy()
     }
