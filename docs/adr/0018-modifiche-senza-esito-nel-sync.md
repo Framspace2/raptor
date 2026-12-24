@@ -31,3 +31,6 @@ Il dispositivo manda ogni riga modificata con `_base`, la versione da cui era pa
 - Se due schede cambiano senza rete lo stesso elemento e una si chiude prima di mandare, resta la versione dell'altra.
 - Con un server vecchio `X-Raptor-User` non viene letto: resta solo il controllo che fa il browser.
 - Il ritorno a un Backup si riconosce dal primo sync di un dispositivo che aveva già visto revisioni successive; se l'orologio del server è tornato indietro, può non riconoscersi, e vale l'unione di sempre. Lo stesso con un Backup fatto da una versione che non teneva `told_rev`, o se l'app con cui ci si era scollegati non conservava `home.since`.
+- Se il server risponde che l'id di una riga nuova è già di un altro (`taken`) mentre una seconda scheda ha in coda la stessa riga, può restarne più di una copia. Non si perde niente e la riga dell'altro non cambia.
+- Se il server parte con l'orologio avanti e l'ora viene corretta dopo, può riconoscere un ritorno a un Backup che non c'è stato. Vale solo per le modifiche di chi ha visto quelle revisioni.
+- Se si perde proprio la risposta che portava `denied`, l'avviso non compare; i dati tornano comunque quelli del server.
