@@ -958,6 +958,7 @@ function start() {
   try { const n = db.repairLeft(); if (n) console.log(`[raptor] persone uscite da un progetto: ${n}; quello che vi avevano creato è passato al proprietario`); } catch (e) { console.error('[raptor] riparazione condivisioni:', e.message); }
   push.init();
   push.startScheduler();
+  mailer.senderError().then((e) => { if (e) console.error('[mail]', e); });
   require('./digest').start(db, mailer, PUBLIC_URL);
   if (mailer.enabled() && !PUBLIC_URL) console.warn('[raptor] SMTP attivo senza PUBLIC_URL: le mail partono senza link, e inviti e conferme dell\'indirizzo non si spediscono');
   webhooks.start(db, PUBLIC_URL);

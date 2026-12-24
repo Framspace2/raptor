@@ -98,7 +98,8 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   const c = cfg();
   const from = mail.from?.value?.[0]?.address;
   const user = userForSender(from);
-  if (!user) return { skipped: 'mittente non registrato: ' + (from || '?') };
+  // Senza un indirizzo leggibile si riporta il testo del mittente, su una riga.
+  if (!user) return { skipped: 'mittente non registrato: ' + (from || String(mail.from?.text || '?').replace(/[\s\p{Cc}]+/gu, ' ').slice(0, 200)) };
   if (c.requireAuth) {
     if (mail.from.value.length !== 1 || !verified(mail, norm(from).split('@')[1], c.authserv)) return { skipped: 'mittente non verificato (DMARC o DKIM del suo dominio): ' + from };
   }

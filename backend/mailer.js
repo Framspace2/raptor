@@ -25,6 +25,21 @@ function transporter() {
   return transport;
 }
 
+// All'avvio: con un mittente che nodemailer rifiuta non parte nessuna mail, e
+// se ne vedrebbe solo un avviso a ogni invio. Lo decide nodemailer stesso, con
+// una mail composta in memoria. Restituisce l'errore da scrivere nel log, o null.
+async function senderError() {
+  if (!enabled()) return null;
+  const { from } = cfg();
+  try {
+    await nodemailer.createTransport({ streamTransport: true, buffer: true }).sendMail({ from, to: 'prova@example.com', text: '' });
+    return null;
+  } catch (e) {
+    const origine = process.env.SMTP_FROM ? 'SMTP_FROM non è un mittente valido' : 'SMTP_FROM è vuoto e SMTP_USER, usato al suo posto, non è un indirizzo';
+    return `${origine}: ${from} (${e.message}). Nessuna mail partirà. Correggi SMTP_FROM nel file .env, per esempio: SMTP_FROM=Raptor <raptor@example.com>`;
+  }
+}
+
 const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 async function sendInvite(to, { url, by, org }) {
   const where = org ? `Raptor di ${org}` : 'Raptor';
@@ -53,4 +68,4 @@ async function sendVerify(to, { url, org }) {
   });
 }
 
-module.exports = { enabled, sendInvite, sendNotice, sendVerify };
+module.exports = { enabled, senderError, sendInvite, sendNotice, sendVerify };
