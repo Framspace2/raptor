@@ -637,7 +637,7 @@
     let settleRaf = 0, settleDone = null;
     const interrompiSettle = () => {
       if (settleRaf) { cancelAnimationFrame(settleRaf); settleRaf = 0; }
-      if (settleDone) { const fn = settleDone; settleDone = null; fn(true); }
+      if (settleDone) { const fn = settleDone; settleDone = null; fn(); }
     };
     const aggancia = (el, suStriscia) => {
       if (!el) return;
@@ -733,18 +733,14 @@
         }
         const h0 = curH, h1 = prossimo ? RC.RIGHE_GRIGLIA * calApp.rowH : calApp.rowH;
         const s0 = curS, s1 = prossimo ? idxAlto * calApp.rowH : idxVista * calApp.rowH;
-        const concludi = (interrotto) => {
+        const concludi = () => {
           pulisciDrag();
           calApp.drag = false;
-          if (!interrotto) {
-            if (prossimo !== calApp.exp) calToggleApp();
-            else if (renderLater) render();
-          } else if (prossimo !== calApp.exp) {
-            calToggleApp();
-          }
+          if (prossimo !== calApp.exp) calToggleApp();
+          else if (renderLater) render();
         };
         if (riduciMoto.matches || Math.abs(h1 - h0) < 1 || !body.isConnected) {
-          concludi(false);
+          concludi();
           return;
         }
         const inizio = performance.now(), durata = 180;
@@ -759,7 +755,7 @@
           settleRaf = 0;
           const fn = settleDone;
           settleDone = null;
-          if (fn) fn(false);
+          if (fn) fn();
         };
         settleRaf = requestAnimationFrame(passo);
       };
