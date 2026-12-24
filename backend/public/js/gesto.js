@@ -1,4 +1,5 @@
-// Gesto dei fogli dal basso nell'app Android (#91, regole di T9 #47): da un
+// Gesto dei fogli dal basso (#91, regole di T9 #47), nell'app Android, nel
+// browser del telefono e nella PWA (#104): da un
 // trascinamento verticale decide se il foglio va a metà schermo, a tutto
 // schermo, si chiude, o se il gesto è dello scorrimento del contenuto.
 //   - su (dalla maniglia o dal contenuto) porta a tutto schermo;

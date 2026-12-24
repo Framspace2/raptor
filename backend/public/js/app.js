@@ -3386,10 +3386,11 @@
   // MutationObserver su #sideBody per iniettare i pulsanti «?» quando si apre una pagina delle Impostazioni
   new MutationObserver(() => spiegazioni($('#sideBody'))).observe($('#sideBody'), { childList: true });
 
-  // Gesto dei fogli dal basso, solo nell'app sotto i 1280px (#91): il foglio
-  // segue il dito e al rilascio decide RaptorGesto. Chiudere col gesto è
-  // close(), come la X, Indietro e il tocco fuori. Solo il Foglio del task
-  // (#97) ha la metà schermo: parte lì e tirato su va a tutto schermo.
+  // Gesto dei fogli dal basso sotto i 1280px, nell'app (#91), nel browser del
+  // telefono e nella PWA (#104): il foglio segue il dito e al rilascio decide
+  // RaptorGesto. Chiudere col gesto è close(), come la X, Indietro e il tocco
+  // fuori. Solo il Foglio del task dell'app (#97) ha la metà schermo: parte lì
+  // e tirato su va a tutto schermo.
   // Foglio dal basso con la maniglia: stessa soglia del CSS (app.css,
   // @media (min-width: 700px) → finestra centrata e .grab nascosta): la
   // negazione esatta di quella regola, senza ripetere 699 a mano.
@@ -3400,7 +3401,7 @@
     const stato = () => (meta() ? fg.stato : 'tutto');
     dlg.addEventListener('touchstart', (e) => {
       d = null;
-      if (!S.isApp || desk() || !foglioBasso.matches || e.touches.length !== 1 || dlg.classList.contains('pagina')) return;
+      if (desk() || !foglioBasso.matches || e.touches.length !== 1 || dlg.classList.contains('pagina')) return;
       // Tocco sullo sfondo, fuori dal foglio: resta il tocco fuori.
       const r = dlg.getBoundingClientRect(), p0 = e.touches[0];
       if (e.target === dlg && (p0.clientX < r.left || p0.clientX > r.right || p0.clientY < r.top || p0.clientY > r.bottom)) return;
