@@ -211,7 +211,7 @@ test('elementi cambiati o eliminati dopo la copia: si aggiungono, si cambiano so
   assert.equal(S.task(x.b.id).deleted, 0);
   assert.deepEqual([...S.task(x.b.id).deps], [x.a.id]);
   const back = db.listComments(x.b.id)[0];
-  assert.deepEqual([back.id, back.author, back.user_id], [com.id, 'carla', carla]);
+  assert.deepEqual([back.id, back.author, back.user_id], [com.id, 'carla (dal backup)', carla]);
 
   await B.restore(S, doc, { overwrite: true });
   const other = device(carla);

@@ -158,9 +158,11 @@ module.exports = (db) => {
 
   const past = (at) => (Number.isFinite(at) && at > 0 ? Math.min(Math.round(at), Date.now()) : Date.now());
 
-  // I commenti tornano con la loro data e senza avvisare nessuno. Quelli
-  // scritti da altri portano il nome ma non sono di quella persona: il file
-  // può averlo modificato chiunque, e deve vedersi da dove vengono.
+  // I commenti tornano con la loro data e senza avvisare nessuno. Il file può
+  // averlo modificato chiunque, quindi dice solo il nome da mostrare: tutti
+  // portano «(dal backup)», anche i propri. L'autore collegato può essere solo chi
+  // ripristina, col nome che ha qui; quelli di altri restano senza.
+  const fromBackup = (name) => String(name || '?').replace(/[\p{Cc}\s\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ').replaceAll(FROM_BACKUP, '').trim().slice(0, 100) + FROM_BACKUP;
   const restoreComments = sql.transaction((userId, rows) => {
     const can = new Map(), get = getter('comments');
     let added = 0, skipped = 0;
@@ -170,10 +172,10 @@ module.exports = (db) => {
       if (!can.has(c.task_id)) can.set(c.task_id, db.canEditTask(userId, c.task_id));
       const { free } = can.get(c.task_id) ? spot(userId, get, c.id, c.task_id) : {};
       if (!free) { skipped++; continue; }
-      const author = c.mine ? db.personOf(userId).name : (String(c.author || '?').slice(0, 100).replace(FROM_BACKUP, '') + FROM_BACKUP);
+      const mine = c.mine === true, author = fromBackup(mine ? db.personOf(userId).name : c.author);
       const at = past(c.created_at);
       sql.prepare('INSERT INTO comments (id, task_id, user_id, author, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(free, c.task_id, c.mine ? userId : null, author, body, at, Math.max(at, past(c.updated_at)));
+        .run(free, c.task_id, mine ? userId : null, author, body, at, Math.max(at, past(c.updated_at)));
       added++;
     }
     return { added, skipped };

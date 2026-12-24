@@ -21,6 +21,11 @@
   const KINDS = ['projects', 'tasks', 'events', 'alarms'];
   const DAMAGED = 'Il file è rovinato o incompleto: non è stato cambiato nulla';
   const NOT_OURS = 'Questo file non è una copia di Raptor';
+  const REPACKED = 'Questo archivio è stato ricompresso in un modo che non si può leggere: usa il file originale esportato da Raptor';
+  const UNREADABLE = 'Il file non si legge più: controlla che sia ancora al suo posto e sceglilo di nuovo';
+  // Un archivio di pochi MB può dichiararne, o contenerne, migliaia: oltre questo
+  // non si apre. Una copia vera, anche ricompressa, resta molto sotto.
+  const maxExpanded = (size) => Math.max(256 * 2 ** 20, 20 * size);
   const fail = (msg, code = null) => Object.assign(new Error(msg), { code });
   // unchanged: non si è ancora scritto nulla, e il messaggio basta da solo.
   const early = (msg) => Object.assign(fail(msg), { unchanged: true });
@@ -130,8 +135,28 @@
     end.setUint32(12, dir.size, true); end.setUint32(16, offset, true);
     return new Blob([...parts, dir, end.buffer], { type: 'application/zip' });
   }
+  // Spostato, cambiato o tolto dopo averlo scelto: il browser lo dice in inglese.
+  const readable = async (fn) => {
+    try { return await fn(); } catch (e) { throw ['NotReadableError', 'NotFoundError'].includes(e?.name) ? fail(UNREADABLE) : e; }
+  };
+  // Espande contando i byte veri, e si ferma appena superano quelli dichiarati.
+  async function inflate(data, size) {
+    let stream;
+    // Le WebView vecchie non hanno DecompressionStream, o non conoscono deflate-raw.
+    try { stream = new DecompressionStream('deflate-raw'); } catch { throw fail(REPACKED); }
+    const reader = data.stream().pipeThrough(stream).getReader(), parts = [];
+    for (let n = 0; ;) {
+      let r;
+      try { r = await reader.read(); } catch (e) { throw e?.name === 'NotReadableError' ? e : fail(DAMAGED); }
+      if (r.done) return new Blob(parts);
+      n += r.value.length;
+      if (n > size) { reader.cancel().catch(() => {}); throw fail(DAMAGED); }
+      parts.push(r.value);
+    }
+  }
   // Blob → Map nome → funzione che legge il file (e controlla che sia integro).
-  async function unpack(blob) {
+  const unpack = (blob) => readable(() => entries(blob));
+  async function entries(blob) {
     const view = async (from, size) => {
       if (from < 0 || from + size > blob.size) throw fail(DAMAGED);
       return new DataView(await blob.slice(from, from + size).arrayBuffer());
@@ -145,28 +170,34 @@
     const count = tail.getUint16(e + 10, true);
     const dir = await view(tail.getUint32(e + 16, true), tail.getUint32(e + 12, true));
     const out = new Map();
+    let expanded = 0;
     for (let n = 0, p = 0; n < count; n++) {
       if (p + 46 > dir.byteLength || dir.getUint32(p, true) !== 0x02014b50) throw fail(DAMAGED);
-      const method = dir.getUint16(p + 10, true), crc = dir.getUint32(p + 16, true), packed = dir.getUint32(p + 20, true), size = dir.getUint32(p + 24, true);
+      const locked = dir.getUint16(p + 8, true) & 1, method = dir.getUint16(p + 10, true), crc = dir.getUint32(p + 16, true), packed = dir.getUint32(p + 20, true), size = dir.getUint32(p + 24, true);
       const nameLen = dir.getUint16(p + 28, true), at = dir.getUint32(p + 42, true);
       if (p + 46 + nameLen > dir.byteLength) throw fail(DAMAGED);
       const name = new TextDecoder().decode(new Uint8Array(dir.buffer, p + 46, nameLen));
       p += 46 + nameLen + dir.getUint16(p + 30, true) + dir.getUint16(p + 32, true);
-      out.set(name, async () => {
+      if (name.endsWith('/')) continue; // una cartella
+      expanded += size;
+      if (expanded > maxExpanded(blob.size)) throw fail('Il contenuto del file è troppo grande: non è stato cambiato nulla');
+      out.set(name, () => readable(async () => {
         const head = await view(at, 30);
         if (head.getUint32(0, true) !== 0x04034b50) throw fail(DAMAGED);
         const from = at + 30 + head.getUint16(26, true) + head.getUint16(28, true);
         if (from + packed > blob.size) throw fail(DAMAGED);
         let data = blob.slice(from, from + packed);
-        if (method === 8) {
-          if (typeof DecompressionStream === 'undefined') throw fail('Questo archivio è stato ricompresso: usa il file originale');
-          try { data = await new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob(); } catch { throw fail(DAMAGED); }
-        } else if (method !== 0) throw fail(DAMAGED);
+        if (locked || (method !== 0 && method !== 8)) throw fail(REPACKED);
+        if (method === 8) data = await inflate(data, size);
         if (data.size !== size || await crc32(data) !== crc) throw fail(DAMAGED);
         return data;
-      });
+      }));
     }
-    return out;
+    // Estratto in una cartella e ricompresso con lei: si toglie il suo nome.
+    const inside = out.has('raptor.json') ? null : [...out.keys()].find((x) => /^[^/]+\/raptor\.json$/.test(x));
+    if (!inside) return out;
+    const folder = inside.slice(0, -'raptor.json'.length);
+    return new Map([...out].filter(([x]) => x.startsWith(folder)).map(([x, get]) => [x.slice(folder.length), get]));
   }
 
   // ── Esportare ───────────────────────────────────────────────
