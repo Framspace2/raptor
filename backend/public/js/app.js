@@ -4991,7 +4991,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'logout') {
           // Prima le ultime modifiche vanno al server: uscendo i dati locali spariscono.
           try { await S.syncAll(); } catch { /* si chiede qui sotto */ }
-          if ((S.status().error || S.pending()) && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
+          if ((S.status().error || S.pending() || S.unsent()) && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
           await forgetPush().catch(() => {});
           await S.api('/api/logout', { body: {} });
           S.resetLocal();

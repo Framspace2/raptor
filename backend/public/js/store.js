@@ -69,10 +69,55 @@
   let storageFull = false;
   function persist() {
     if (stale()) return;
-    try { localStorage.setItem(KEY, JSON.stringify(data)); storageFull = false; } catch (e) {
+    absorb();
+    try {
+      localStorage.setItem(KEY, JSON.stringify(data));
+      if (!isApp) { localStorage.setItem(TAB_KEY, TAB); savedAt = Date.now(); }
+      storageFull = false;
+    } catch (e) {
       console.warn('persist', e);
       if (!storageFull) { storageFull = true; window.dispatchEvent(new Event('raptor-storage-full')); }
     }
+  }
+
+  // Più schede dello stesso browser scrivono la stessa memoria, ognuna per intero.
+  // Prima di scrivere o di mandare si prende quello che un'altra ha lasciato in coda:
+  // chiudendola, o uscendo da qui, non si perde. borrowed: le righe prese da lì e non
+  // toccate qui, per cui decide ancora l'altra scheda.
+  const TAB_KEY = 'raptor.writer', TAB = M.uuid(), borrowed = new Map();
+  let savedAt = Date.now();
+  // Anche quello già in coda all'apertura: la scheda che l'ha scritto può essere ancora viva.
+  function borrow() {
+    borrowed.clear();
+    if (!isApp) for (const kind of KINDS) for (const id in data.dirty[kind]) borrowed.set(kind + ':' + id, data[kind][id]?.updated_at);
+  }
+  borrow();
+  function absorb() {
+    if (isApp || owner === null || stale() || localStorage.getItem(TAB_KEY) === TAB) return;
+    let disk = null;
+    try { disk = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
+    if (!disk?.dirty || !disk.base) return;
+    for (const kind of KINDS) {
+      const theirs = disk[kind] || {}, queue = disk.dirty[kind] || {}, key = (id) => kind + ':' + id;
+      for (const id of new Set([...Object.keys(queue), ...Object.keys(data.dirty[kind]).filter((x) => borrowed.has(key(x)))])) {
+        const row = theirs[id], mine = data[kind][id], base = disk.base[kind]?.[id];
+        const following = data.dirty[kind][id] && borrowed.get(key(id)) === mine?.updated_at;
+        if (!row || !isRow(kind, row) || (data.dirty[kind][id] && !following) || (following && queue[id] && row.updated_at === mine.updated_at)) continue;
+        // Già arrivata qui passando dal server.
+        if (queue[id] && !following && mine && base && typeof base === 'object' && Object.keys(changes(row, base)).every((f) => JSON.stringify(mine[f] ?? null) === JSON.stringify(row[f] ?? null))) continue;
+        settle(kind, id);
+        borrowed.delete(key(id));
+        data[kind][id] = row;
+        if (!queue[id]) continue; // l'altra scheda l'ha già mandata
+        data.dirty[kind][id] = queue[id];
+        if (base !== undefined) data.base[kind][id] = base;
+        if (disk.tries?.[kind]?.[id]) data.tries[kind][id] = disk.tries[kind][id];
+        borrowed.set(key(id), row.updated_at);
+      }
+    }
+    if (disk.prefsDirty && (disk.prefs?.updated_at || 0) > (data.prefs.updated_at || 0)) { data.prefs = cleanPrefs(disk.prefs); data.prefsDirty = 1; }
+    // Solo i conflitti nuovi: uno già risolto qui non torna.
+    for (const c of disk.conflicts || []) if (c.at > savedAt && !data.conflicts.some((x) => x.kind === c.kind && x.id === c.id && x.field === c.field)) data.conflicts.push(c);
   }
 
   function server() {
@@ -613,6 +658,11 @@
   const queued = () => KINDS.some((k) => Object.keys(data.dirty[k]).length);
   // C'è ancora qualcosa da mandare o da rileggere.
   const pending = () => !!data.prefsDirty || data.again != null || queued();
+  // Modifiche fatte qui, o in un'altra scheda, che il server non ha: uscendo si perdono.
+  function unsent() {
+    absorb();
+    return !!data.prefsDirty || KINDS.some((k) => Object.keys(data.dirty[k]).some((id) => data[k][id] && isRow(k, data[k][id])));
+  }
   // Manda tutto quello che manca e riprende il resto; se non ci riesce, errore.
   // rejected: righe della copia rifiutate. moved: gli id cambiati nell'attesa,
   // { vecchio: nuovo }; chi ne aveva uno da parte lo traduce prima di usarlo.
@@ -842,6 +892,7 @@
       for (const k of KINDS) for (const id in data.dirty[k]) {
         if (data[k][id] && !isRow(k, data[k][id])) settle(k, id);
       }
+      absorb();
       const sent = emptyKinds(), copied = emptyKinds();
       // Una riga ricevuta e saltata perché era in coda: a coda vuota si rilegge da lì.
       const again = data.again != null && !queued();
@@ -1134,7 +1185,7 @@
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
     tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
     allTasks, allProjects, archivedProjects, trashedProjects, family, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
-    prefs, setPrefs, snapshot: () => data, putRows, resend, putBackupLocal, syncAll, pending, takeLost, link: () => link,
+    prefs, setPrefs, snapshot: () => data, putRows, resend, putBackupLocal, syncAll, pending, unsent, takeLost, link: () => link,
     takeNativeActions, scheduleNative, activity, READ_TIMEOUT,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }, onMove,
     resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },
@@ -1143,6 +1194,7 @@
       if (owner === id) return;
       owner = id;
       data = load();
+      borrow();
       emit();
     },
   };

@@ -227,3 +227,84 @@ test('collegando un altro account la base di prima non conta', async () => {
   assert.equal(row('tasks', copy.id).notes, 'Mia');
   assert.equal(row('tasks', id).notes, 'v5');
 });
+
+// ── Più schede dello stesso browser: memoria (mem) e sessione (who) in comune ──
+function tab(mem, who) {
+  const page = { reloads: 0, down: false }, fromApp = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+  const localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, dispatchEvent() {}, addEventListener() {} };
+  const location = { reload() { page.reloads++; } };
+  vm.runInNewContext(src, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, location, performance: { now: () => 0 }, console, queueMicrotask, Event, URLSearchParams,
+    setTimeout: () => 0, clearTimeout() {}, setInterval() {}, AbortController, crypto,
+    fetch: async (url, o = {}) => { if (page.down) offline(); return fetch(base + url, { ...o, signal: undefined, credentials: undefined, headers: { ...o.headers, Cookie: who.cookie } }); } });
+  const S = window.RaptorStore;
+  // Come si apre la pagina: il codice è quello di app.js.
+  const enter = () => vm.runInNewContext(`${fromApp.match(/^ {6}const whoami = async[\s\S]*?^ {6}\};$/m)[0]} whoami();`, { S, ui: {}, localStorage, location });
+  return Object.assign(S, { page, enter, location });
+}
+async function signIn(who, uid) {
+  const res = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: db.getUser(uid).username, password: 'password-lunga' }) });
+  who.cookie = res.headers.get('set-cookie').split(';')[0];
+}
+const flushed = () => new Promise((r) => setTimeout(r, 3)); // la memoria si scrive a fine gesto
+const mine = (uid) => db.raw.prepare('SELECT title FROM tasks WHERE user_id = ? AND deleted = 0 ORDER BY title').all(uid).map((r) => r.title);
+async function twoTabs() {
+  const uid = newcomer(), mem = new Map(), who = {};
+  await signIn(who, uid);
+  const one = tab(mem, who), two = tab(mem, who);
+  await one.enter(); await two.enter(); await one.syncAll(); await two.syncAll();
+  return { uid, mem, who, one, two };
+}
+
+test('due schede: quello che è in coda nell\'altra non si perde, e «Esci» lo vede (#209)', async () => {
+  const { uid, one, two } = await twoTabs();
+  one.page.down = two.page.down = true;
+  two.saveTask({ title: 'Nella seconda' }); await flushed();
+  one.saveTask({ title: 'Nella prima' }); await flushed(); // riscrive tutta la memoria
+  // La seconda si chiude senza aver mandato nulla. Dalla prima si esce.
+  await one.sync();
+  assert.ok(one.unsent());
+  assert.deepEqual(one.tasks().map((t) => t.title).sort(), ['Nella prima', 'Nella seconda']);
+  one.page.down = false; await one.syncAll();
+  assert.equal(one.unsent(), false);
+  assert.deepEqual(mine(uid), ['Nella prima', 'Nella seconda']);
+  two.saveTask({ title: 'Dopo' }); await flushed();
+  assert.ok(one.unsent(), 'anche se la prima non ha niente di suo');
+});
+
+test('due schede vive: chi ha preso una modifica dall\'altra segue lei, senza conflitti', async () => {
+  const { uid, one, two } = await twoTabs();
+  const { id } = two.saveTask({ title: 'Uno', notes: 'v1' }); await two.syncAll(); await one.syncAll(); await pause();
+  two.saveTask({ id, notes: 'v2' }); await flushed();
+  one.saveTask({ title: 'Altro' }); await flushed();
+  assert.equal(one.task(id).notes, 'v2');
+  await pause(); two.saveTask({ id, notes: 'v3' }); await flushed(); await two.syncAll();
+  await one.syncAll(); await two.syncAll();
+  assert.deepEqual([row('tasks', id).notes, one.task(id).notes, two.task(id).notes], ['v3', 'v3', 'v3']);
+  assert.deepEqual([one.conflicts().length, two.conflicts().length, one.unsent(), two.unsent()], [0, 0, false, false]);
+  assert.deepEqual(mine(uid), ['Altro', 'Uno']);
+});
+
+test('scheda aperta con una coda già presente: segue la scheda che la sta scrivendo, senza conflitti', async () => {
+  const { mem, who, one, two } = await twoTabs();
+  const { id } = one.saveTask({ title: 'T', notes: 'v1' }); await one.syncAll(); await two.syncAll(); await pause();
+  one.page.down = true; one.saveTask({ id, notes: 'v2' }); await flushed();
+  const late = tab(mem, who); late.page.down = true;
+  await late.enter().catch(() => {});
+  await pause(); one.saveTask({ id, notes: 'v3' }); await flushed();
+  late.saveTask({ title: 'Altro' }); await flushed(); // riscrive tutta la memoria, e la prima si chiude
+  assert.equal(late.task(id).notes, 'v3');
+  late.page.down = false; await late.syncAll();
+  assert.deepEqual([row('tasks', id).notes, late.conflicts().length, late.unsent()], ['v3', 0, false]);
+});
+
+test('due schede con lo stesso task nuovo: la prima lo manda com\'era, e resta la versione della seconda', async () => {
+  const { one, two } = await twoTabs();
+  one.page.down = two.page.down = true;
+  const { id } = two.saveTask({ title: 'Nuovo', notes: 'v1' }); await flushed();
+  one.saveTask({ title: 'Altro' }); await flushed(); // prende la coda della seconda
+  one.page.down = false; await one.sync();
+  await pause(); two.saveTask({ id, notes: 'v2' }); await flushed(); await two.sync();
+  two.page.down = false; await two.syncAll(); await one.syncAll();
+  assert.deepEqual([row('tasks', id).notes, one.task(id).notes, two.task(id).notes, two.conflicts().length], ['v2', 'v2', 'v2', 0]);
+});
