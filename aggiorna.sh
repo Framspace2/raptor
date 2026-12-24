@@ -107,6 +107,9 @@ torna_indietro() {
       const da = F + '.schema-$2', via = F + '.scartato-$3', tmp = F + '.torna';
       const d = new D(F); d.pragma('wal_checkpoint(TRUNCATE)'); d.close();
       fs.copyFileSync(da, tmp);
+      const c = new D(tmp, { readonly: true }), ok = c.pragma('integrity_check', { simple: true }); c.close();
+      if (ok !== 'ok') throw new Error('copia non integra: ' + ok);
+      const h = fs.openSync(tmp, 'r+'); fs.fsyncSync(h); fs.closeSync(h);
       fs.rmSync(via, { force: true });
       try { fs.linkSync(F, via); } catch { fs.copyFileSync(F, via); }
       for (const x of ['-wal', '-shm']) fs.rmSync(F + x, { force: true });
@@ -121,12 +124,15 @@ torna_indietro() {
 # Un giro interrotto a metà (riavvio del server, processo ucciso) o un ritorno
 # indietro non riuscito: si finisce quello prima di guardare le release.
 riprendi() {
-  local prima schema_prima versione ultima
+  local prima schema_prima versione ultima ora
   read -r prima schema_prima versione ultima <"$IN_CORSO" || true
   [ -n "$ultima" ] || { rm -f "$IN_CORSO"; return 0; }
   echo "Riprendo l'aggiornamento a $versione rimasto a metà."
   if [ "$(cat "$SCARTATA" 2>/dev/null || true)" != "$ultima" ]; then
-    if [ "$(in_esecuzione)" != "$versione" ]; then
+    # Il container può essere stato tolto o rifatto a mano: se lo schema del
+    # database è cambiato, la versione nuova era partita lo stesso.
+    ora=$(schema) || true
+    if [ "$(in_esecuzione)" != "$versione" ] && [ "${ora:-$schema_prima}" = "$schema_prima" ]; then
       # La versione nuova non è mai partita: tutto come prima e si ricomincia.
       git reset -q --keep "$prima"
       docker tag raptor:precedente raptor:local

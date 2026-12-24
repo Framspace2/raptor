@@ -393,7 +393,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 
 <section id="android">
   <h2>App Android</h2>
-  <p>Scarica <code>raptor.apk</code> dalle release <code>android-v*</code> del progetto e installalo; poi si aggiorna da solo.
+  <p>Scarica <code>raptor.apk</code> dalle release <code>android-v*</code> del progetto e installalo; poi è l’app ad avvisarti quando esce una versione nuova.
   L’app parte subito, <strong>senza server</strong>: i task stanno sul telefono e i promemoria partono dal telefono.</p>
   <p>Per sincronizzare: Impostazioni › Server, indirizzo e utente/password. Con l’SSO: dal browser Impostazioni › Collega l’app Android › Crea codice, e incolla il codice nell’app.</p>
   <p>Al primo promemoria l’app chiede il permesso per le notifiche; da Impostazioni si controllano sveglie esatte, sveglia a schermo intero e posizione
@@ -557,7 +557,7 @@ docker exec raptor node /app/backup.js   # un backup al volo, per sicurezza
 git pull
 ./installa.sh                            # tiene il .env, ricostruisce e riavvia</code></pre>
   <p>Per spegnere gli aggiornamenti automatici: <code>AGGIORNAMENTI_AUTOMATICI=false</code> in <code>.env</code> e di nuovo <code>./installa.sh</code>.
-  L’app Android si aggiorna da sola dalle release <code>android-v*</code>.</p>
+  L’app Android avvisa quando esce una release <code>android-v*</code> e la scarica se tocchi «Aggiorna».</p>
   <p>Se la build non riesce, Raptor resta com’è e si ritenta all’ora dopo. Se la versione nuova non parte, tornano da soli codice, immagine e,
   se era già cambiato, il database di prima; quella release si salta finché non ne esce un’altra (per ritentarla: <code>git pull &amp;&amp; ./installa.sh</code>).
   Il database tolto resta nel volume come <code>raptor.db.scartato-&lt;release&gt;</code>. Cosa è successo si legge con

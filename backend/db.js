@@ -351,6 +351,10 @@ function copyBeforeMigrate(from) {
       const ok = copy.pragma('integrity_check', { simple: true });
       if (ok !== 'ok') throw new Error(`copia non integra: ${ok}`);
     } finally { copy.close(); }
+    // Sul disco prima di darle il nome definitivo: se salta la corrente un file
+    // con quel nome è comunque intero.
+    const fd = fs.openSync(tmp, 'r+');
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.renameSync(tmp, out);
   } catch (e) {
     throw new Error(`Aggiornamento dello schema fermato: la copia del database in ${out} non è riuscita (${e.message}). Controlla lo spazio libero e i permessi, poi riavvia.`, { cause: e });

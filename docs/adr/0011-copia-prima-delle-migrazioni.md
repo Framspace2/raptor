@@ -11,7 +11,7 @@ I server si aggiornano in due modi: con `aggiorna.sh`, o cambiando immagine con 
 ## Decisione
 - **Le voci da eseguire girano in una sola transazione per aggiornamento.** Se una fallisce il database torna allo schema di partenza e la versione di prima lo apre ancora, anche dove nessuno script nostro rimette la copia. L'errore nel log dice a quale voce si è fermato.
 - **La copia la fa il server**, in `migrate()`, prima della prima voce da eseguire: è l'unico punto da cui passano tutti gli aggiornamenti.
-- **File:** `<database>.schema-<N>` accanto al database, con `N` lo schema di partenza. `VACUUM INTO` su un file `.tmp`, controllo di integrità, poi rinomina: un file con il nome definitivo è sempre intero.
+- **File:** `<database>.schema-<N>` accanto al database, con `N` lo schema di partenza. `VACUUM INTO` su un file `.tmp`, controllo di integrità, `fsync`, poi rinomina: un file con il nome definitivo è sempre intero.
 - **Se la copia non riesce non si migra** e il server non parte, con il motivo nel log.
 - **Si rifà a ogni avvio che deve migrare**, così contiene le ultime scritture prima del tentativo.
 - **Un database appena creato non si copia** (schema 0 e nessun utente).

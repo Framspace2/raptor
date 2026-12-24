@@ -79,7 +79,6 @@ object Updater {
             return
         }
         running = true
-        p.edit().putLong("checkedAt", now).apply()
         Thread {
             val result = runCatching { latest() }
             activity.runOnUiThread {
@@ -91,6 +90,8 @@ object Updater {
                 release = rel
                 p.edit().putString("availableVersion", rel?.version).apply()
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                // Solo ora: senza rete, o con l'app chiusa prima della risposta, si riprova alla prossima apertura.
+                p.edit().putLong("checkedAt", now).apply()
                 activity.js("window.raptorUpdateStatus && window.raptorUpdateStatus()")
                 when {
                     openDetails && rel != null -> showUpdate(activity, rel)

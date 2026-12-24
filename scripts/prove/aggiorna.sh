@@ -94,6 +94,11 @@ echo "Interrotto prima della build, container fermo"; release v0.1.13; docker co
 echo "$(git rev-parse HEAD) $((BASE + 1)) v0.1.13 v0.1.13" >.aggiorna-in-corso
 E2=0; ./installa.sh >"$T/log" 2>&1 || E2=$?; vale "installa.sh non scavalca" "$E2" 1
 giro; vale "esito" "$ESITO" 0; vale "versione" "$(gira)" v0.1.13; vale "non scartata" "$(cat .aggiorna-scartata 2>/dev/null)" ""
+echo "Interrotto dopo la migrazione, poi container tolto a mano: la versione nuova si tiene"
+P=$(git rev-parse HEAD); S0=$(schema); migra "'CREATE TABLE prova_due (x)'"; release v0.1.13-1; giro; vale "schema" "$(schema)" $((S0 + 1))
+echo "$P $S0 v0.1.13-1 v0.1.13-1" >.aggiorna-in-corso; docker compose down >/dev/null 2>&1; mv "$T/api" "$T/api-spenta"
+giro; mv "$T/api-spenta" "$T/api"; sano; vale "esito" "$ESITO" 0; vale "versione" "$(gira)" v0.1.13-1; vale "schema" "$(schema)" $((S0 + 1)); vale "utenti" "$(utenti)" 3
+vale "niente in sospeso" "$(ls .aggiorna-in-corso .aggiorna-scartata 2>/dev/null)" ""
 echo "Healthcheck disattivato"; printf 'services:\n  raptor:\n    healthcheck:\n      disable: true\n' >docker-compose.override.yml
 release v0.1.14; giro; vale "esito" "$ESITO" 0; vale "versione" "$(gira)" v0.1.14
 [ "$errori" = 0 ] || { echo "$errori controlli non passati. Ultimo registro:"; cat "$T/log"; exit 1; }
