@@ -4465,7 +4465,7 @@
       const list = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at);
       body.innerHTML = head('Cestino', back) + `<div class="setList">
         <p class="hint">I progetti eliminati restano qui ${S.TRASH_DAYS} giorni con i loro task, poi spariscono per sempre.</p>
-        ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
+        ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.doomed(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>${n} task · sparisce ${left <= 1 ? 'domani' : `tra ${left} giorni`}</small></div>
           <button class="btn sm" data-untrash="${esc(p.id)}">Ripristina</button><button class="btn sm ${sure === p.id ? 'dangerFill' : 'danger'}" data-tkill="${esc(p.id)}">${sure === p.id ? 'Conferma' : 'Elimina ora'}</button></div>`; }).join('') || '<p class="hint">Il cestino è vuoto.</p>'}</div>`;
     };

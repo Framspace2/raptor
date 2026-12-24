@@ -331,7 +331,7 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const rejected = req.body.restore ? [] : null;
   // Un'app che non annuncia order: 1 (APK vecchio) non gestisce le posizioni: le sue non cancellano quelle salvate (F1).
   const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], sections: req.body.sections || [], events: req.body.events || [], alarms: req.body.alarms || [], collapsed: req.body.collapsed || [], section_collapsed: req.body.section_collapsed || [],
-    task_order: req.body.task_order || [], view_sort: req.body.view_sort || [], deleting: req.body.deleting, place: req.body.order !== 1 }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
+    task_order: req.body.task_order || [], view_sort: req.body.view_sort || [], deleting: req.body.deleting, place: req.body.order !== 1, legacy: req.body.order !== 1 }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
   // Righe nuove con un id già di un altro: non è stato scritto nulla. Il
   // dispositivo dà loro un altro id e rimanda tutto.
   if (taken.length) return res.json({ taken: userBackup.substitute(req.user.id, taken) });

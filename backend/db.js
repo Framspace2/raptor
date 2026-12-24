@@ -6,6 +6,7 @@
 // perché gli altri dispositivi le ricevano.
 const Database = require('better-sqlite3');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const path = require('path');
 const fs = require('fs');
 const Plan = require('./public/js/plan.js');
@@ -13,6 +14,7 @@ const Activity = require('./public/js/activity.js');
 const Parse = require('./public/js/parse.js');
 const Templates = require('./public/js/templates.js');
 const Model = require('./public/js/model.js');
+const Board = require('./public/js/board.js');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -497,6 +499,10 @@ const MIGRATIONS = [
   // lo stesso stato se la colonna non c'è più. I task toccati prendono rev
   // nuovo. Idempotente: chi ha già sezioni non si ripete. La logica è copiata
   // qui e non presa da model.js o board.js, come per la voce 3.
+  // Un telefono può aver già convertito le stesse colonne: l'id della sezione si
+  // ricava da progetto e colonna (colSectionIds in model.js), così è la stessa. La
+  // conversione non è una modifica di qualcuno: updated_at 1 per le sezioni e appena
+  // un passo avanti per i task, o vincerebbe su quello che il telefono ha cambiato.
   (db) => {
     db.exec(`CREATE TABLE IF NOT EXISTS sections (
       id          TEXT PRIMARY KEY,
@@ -528,8 +534,10 @@ const MIGRATIONS = [
     let rev = Math.max(Date.now(), ...['tasks', 'projects', 'events', 'alarms', 'sections'].map((t) => db.prepare(`SELECT COALESCE(MAX(rev), 0) AS r FROM ${t}`).get().r));
     const hasSections = db.prepare('SELECT 1 FROM sections WHERE project_id = ? LIMIT 1');
     const mk = db.prepare('INSERT INTO sections (id, user_id, project_id, name, position, config, created_at, updated_at, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    const roots = db.prepare('SELECT id, status, col FROM tasks WHERE project_id = ? AND parent_id IS NULL');
-    const mv = db.prepare('UPDATE tasks SET section_id = ?, updated_at = MAX(updated_at + 1, ?), rev = ? WHERE id = ?');
+    const roots = db.prepare('SELECT id, status, col FROM tasks t WHERE project_id = ? AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = t.parent_id AND p.deleted = 0)');
+    const mv = db.prepare('UPDATE tasks SET section_id = ?, updated_at = updated_at + 1, rev = ? WHERE id = ?');
+    const taken = db.prepare('SELECT 1 FROM sections WHERE id = ?');
+    const pre = (pid) => (pid.length <= 47 ? pid : pid.slice(0, 38) + '-' + zlib.crc32(pid).toString(16).padStart(8, '0')) + '_';
     const num = (v, a, b) => Math.max(a, Math.min(b, Math.round(Number(v)) || 0));
     let nSec = 0, nTask = 0;
     for (const p of db.prepare('SELECT id, user_id, board FROM projects WHERE deleted = 0 AND board IS NOT NULL').all()) {
@@ -537,18 +545,19 @@ const MIGRATIONS = [
       if (isDefault(cols) || hasSections.get(p.id)) continue;
       const now = Date.now(), ids = [];
       cols.slice(0, 20).forEach((c, i) => {
-        const id = crypto.randomUUID();
+        const own = typeof c.id === 'string' && /^[a-z0-9]{1,16}$/i.test(c.id) ? pre(p.id) + c.id : null;
+        const id = own && !taken.get(own) ? own : crypto.randomUUID();
         const status = COLS.includes(c.status) ? c.status : 'todo';
         const rules = c.rules && typeof c.rules === 'object' && !Array.isArray(c.rules) ? { ...c.rules, status } : { status };
         const config = { limit: num(c.limit, 0, 99), pull: c.pull === 'late' || c.pull === 'today' ? c.pull : '', rules };
-        mk.run(id, p.user_id, p.id, String(c.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) || 'Sezione', i + 1, JSON.stringify(config), now, now, ++rev);
+        mk.run(id, p.user_id, p.id, String(c.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) || 'Sezione', i + 1, JSON.stringify(config), now, 1, ++rev);
         ids.push(id);
         nSec++;
       });
       const list = cols.slice(0, 20).map((c) => ({ ...c, status: COLS.includes(c.status) ? c.status : 'todo' }));
       for (const t of roots.all(p.id)) {
         const c = colOf(t, list);
-        if (c) { mv.run(ids[list.indexOf(c)], Date.now(), ++rev, t.id); nTask++; }
+        if (c) { mv.run(ids[list.indexOf(c)], ++rev, t.id); nTask++; }
       }
     }
     if (nSec) console.log(`[db] sezioni create dalle colonne: ${nSec}, task spostati: ${nTask}`);
@@ -1285,6 +1294,8 @@ function relocate(userId, rootId, pid) {
     fixTask(userId, t.id, patch);
   }
 }
+// Radice è chi non ha un padre vivo (ADR 0001). Vale per una query su tasks con nome t.
+const ROOT = 'NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = t.parent_id AND p.deleted = 0)';
 // Una sezione cambia progetto (sync o API): resta di chi la vede in P2, i suoi
 // task seguono, e chi vedeva solo P1 la riceve come «non più visibile».
 function afterSectionMove(userId, cur, row) {
@@ -1292,7 +1303,7 @@ function afterSectionMove(userId, cur, row) {
   if (owner && !to.has(sectionRow.get(row.id).user_id)) db.prepare('UPDATE sections SET user_id = ? WHERE id = ?').run(owner, row.id);
   const r = nextRev();
   for (const u of projectAudience(cur.project_id, true)) if (!to.has(u)) markGone(u, 'sections', row.id, r);
-  for (const t of db.prepare('SELECT id FROM tasks WHERE section_id = ? AND parent_id IS NULL AND deleted = 0 AND project_id != ?').all(row.id, row.project_id)) relocate(userId, t.id, row.project_id);
+  for (const t of db.prepare(`SELECT id FROM tasks t WHERE section_id = ? AND ${ROOT} AND deleted = 0 AND project_id != ?`).all(row.id, row.project_id)) relocate(userId, t.id, row.project_id);
 }
 // Passata finale d'invarianti di un invio, dopo la riparazione dell'albero:
 // 1. un sottotask non sta in una sezione; 2. una sezione eliminata (o che non
@@ -1300,19 +1311,26 @@ function afterSectionMove(userId, cur, row) {
 // 3. una sezione di un altro progetto: se il task non ha cambiato progetto la
 // sezione è stata spostata e il task la segue (se chi scrive può), altrimenti
 // il task è uscito dal suo progetto e perde la sezione.
+const kidsInSection = db.prepare('SELECT id FROM tasks WHERE parent_id = ? AND deleted = 0 AND section_id IS NOT NULL');
+const hasParent = (t) => !!t.parent_id && taskRow.get(t.parent_id)?.deleted === 0;
 const liveInSection = db.prepare('SELECT id FROM tasks WHERE section_id = ? AND deleted = 0');
 function fixSections(userId) {
   const orphan = (id) => fixTask(userId, id, { section_id: null });
   for (const sid of batch.deletedSections) for (const t of liveInSection.all(sid)) orphan(t.id);
   for (const id of batch.written) {
     const t = taskRow.get(id);
-    if (!t || t.deleted || !t.section_id) continue;
-    if (t.parent_id) { orphan(id); continue; }
+    if (!t || t.deleted) continue;
+    // Un padre che torna: i figli sono di nuovo sottotask.
+    for (const k of kidsInSection.all(id)) orphan(k.id);
+    if (!t.section_id) continue;
+    if (hasParent(t)) { orphan(id); continue; }
     const s = sectionRow.get(t.section_id);
     if (!s || s.deleted) { orphan(id); continue; }
     if (s.project_id === t.project_id) continue;
     const was = batch.prev.get(id);
     if (was !== undefined && was !== t.project_id) orphan(id);
+    // Un task di un altro non si porta via dove chi l'ha scritto non lo vede (come in upsert).
+    else if (was !== undefined && t.user_id !== userId && !projectAudience(s.project_id).includes(t.user_id)) orphan(id);
     else if (projectRight(userId, s.project_id) >= 2) relocate(userId, id, s.project_id);
     else orphan(id);
   }
@@ -1327,7 +1345,7 @@ function purgeDeps(gone) {
     if (n.length !== d.length) setDeps.run(n.length ? JSON.stringify(n) : null, Date.now(), nextRev(), t.id);
   }
 }
-// Progetto eliminato (B3 sez. 3): vanno con lui sottoprogetti, sezioni e task;
+// Progetto eliminato (B3 sez. 3): vanno con lui i suoi sottoprogetti, sezioni e task;
 // gli eventi restano, personali. Chi vedeva quelle righe riceve la cancellazione
 // anche se il progetto non lo raggiunge più. Si chiama a fine invio, così un
 // app vecchia che ha prima spostato i task altrove non li perde.
@@ -1339,8 +1357,23 @@ const sectionsOf = db.prepare('SELECT id FROM sections WHERE project_id = ? AND 
 const tasksOf = db.prepare('SELECT id FROM tasks WHERE project_id = ? AND deleted = 0');
 const deletedIn = Object.fromEntries(['sections', 'tasks'].map((t) => [t, db.prepare(`SELECT id FROM ${t} WHERE project_id = ? AND deleted = 1`)]));
 const eventsOf = db.prepare('SELECT id, user_id FROM events WHERE project_id = ?');
+const subsOf = db.prepare('SELECT id, user_id FROM projects WHERE parent_id = ? AND deleted = 0');
+// Nel cestino con la madre ne esce; se ce l'aveva messo il suo proprietario ci resta.
+const rise = db.prepare('UPDATE projects SET parent_id = NULL, trashed_at = CASE WHEN trashed_at = @trashed THEN NULL ELSE trashed_at END, updated_at = MAX(updated_at + 1, @at), rev = @rev WHERE id = @id');
+// Quello che va via con un progetto, lui per primo.
+function takeFamily(pid, at, rev) {
+  const { user_id: owner, trashed_at: trashed } = db.prepare('SELECT user_id, trashed_at FROM projects WHERE id = ?').get(pid);
+  // Il sottoprogetto di un altro non è di chi elimina: sale in cima, con quello che contiene.
+  const ids = [pid], others = [];
+  for (let i = 0; i < ids.length; i++) for (const p of subsOf.all(ids[i])) {
+    if (p.user_id !== owner) others.push(p.id);
+    else if (!ids.includes(p.id)) ids.push(p.id);
+  }
+  if (others.length) reshare(others, () => { for (const id of others) rise.run({ at, rev, id, trashed }); });
+  return ids;
+}
 function cascadeProject(pid) {
-  const ids = [pid, ...descendants(pid)], at = Date.now(), rev = nextRev(), dead = new Set();
+  const at = Date.now(), rev = nextRev(), dead = new Set(), ids = takeFamily(pid, at, rev);
   for (const p of ids) {
     const who = projectAudience(p, true);
     const gone = (kind, id) => { for (const u of who) markGone(u, kind, id, rev); };
@@ -1643,7 +1676,8 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     if (cur && !same(cur.parent_id, row.parent_id)) reparent = audiencesOf([row.id]);
   } else if (table === 'sections') {
     // Sola lettura vede e non scrive; write e oltre gestiscono (B3 sez. 6).
-    if (!row.project_id) { if (!cur) return denied(); row.project_id = cur.project_id; }
+    // Nata nell'In arrivo di un telefono, che qui è un altro: come per i task, va in quello di chi scrive.
+    if (!row.project_id) row.project_id = cur ? cur.project_id : ensureInbox(userId);
     if (cur) {
       if (projectRight(userId, cur.project_id) < 2) return denied();
       // La migrazione 6 scrive le chiavi in un altro ordine: si confronta il contenuto, non il testo.
@@ -1683,7 +1717,8 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     if (row.parent_id && row.parent_id !== cur?.parent_id && !canNestUnder(userId, row.parent_id)) row.parent_id = cur ? cur.parent_id : null;
     keepAudience(row);
     // Solo le radici stanno in una sezione; fuori da un invio una sezione assente, eliminata o di un altro progetto vale come nessuna.
-    if (row.parent_id) row.section_id = null;
+    // In un invio decide fixSections: il padre può arrivare, o sparire, più avanti.
+    if (!batch && hasParent(row)) row.section_id = null;
     else if (!batch && row.section_id) row.section_id = Model.settleSection(row, false, (sid) => sectionRow.get(sid));
     if (batch && !batch.prev.has(row.id)) batch.prev.set(row.id, cur ? cur.project_id : undefined);
   }
@@ -1973,15 +2008,21 @@ function mothersFirst(rows) {
   }
   return [...out];
 }
-const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sections = [], events = [], alarms = [], collapsed = [], section_collapsed = [], task_order = [], view_sort = [], deleting = [], place = false }, conflicts = [], notices = [], rejected = null, taken = null) => {
+const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sections = [], events = [], alarms = [], collapsed = [], section_collapsed = [], task_order = [], view_sort = [], deleting = [], place = false, legacy = false }, conflicts = [], notices = [], rejected = null, taken = null) => {
   let applied = 0;
   // _base null: per chi la manda la riga è nuova. Se quell'id è già di un altro
   // non si scrive nulla di tutto l'invio: le altre righe possono citarla (il
   // progetto, la madre) e finirebbero dalla parte sbagliata.
   if (taken) {
     for (const [kind, rows, max] of [['projects', projects, 5000], ['sections', sections, 5000], ['tasks', tasks, 20000], ['events', events, 20000], ['alarms', alarms, 500]]) {
-      const other = db.prepare(`SELECT 1 FROM ${kind} WHERE id = ? AND user_id != ?`);
-      for (const r of (Array.isArray(rows) ? rows : []).slice(0, max)) if (r?._base === null && isId(r.id) && other.get(r.id, userId)) taken.push({ kind, id: r.id });
+      const other = db.prepare(`SELECT * FROM ${kind} WHERE id = ? AND user_id != ?`);
+      // La sezione di una colonna ha lo stesso id per tutti quelli che vedono il
+      // progetto: se è ancora lì è la stessa, convertita anche da questo telefono.
+      const shared = (r, cur) => kind === 'sections' && cur.project_id === r.project_id && r.id.startsWith(Model.colPrefix(cur.project_id)) && projectRight(userId, cur.project_id) > 0;
+      for (const r of (Array.isArray(rows) ? rows : []).slice(0, max)) {
+        const cur = r?._base === null && isId(r.id) && other.get(r.id, userId);
+        if (cur && !shared(r, cur)) taken.push({ kind, id: r.id });
+      }
     }
     if (taken.length) return 0;
   }
@@ -2001,12 +2042,17 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   // sono già, per lo stesso motivo degli eventi; i task alla fine (B3 sez. 6).
   for (const x of (Array.isArray(sections) ? sections : []).slice(0, 5000)) if (isId(x?.id) && upsert('sections', SECTION_COLS, userId, cleanSection(x), baseOf(x, cleanSection), conflicts, null, false, rejected, sentOf(x, cleanSection))) applied++;
   known.forEach(putProject);
+  // Un'app che non conosce le sezioni e si collega adesso porta colonne che qui non
+  // sono mai arrivate: diventano sezioni come nella migrazione 6. L'id si ricava dalla
+  // colonna, così i suoi task le ritrovano anche in una richiesta dopo.
+  if (legacy) for (const p of sent) if (p.board && !p.deleted) for (const x of columnsOf(p)) upsert('sections', SECTION_COLS, userId, cleanSection(x), null, conflicts, null, false, rejected);
   // Un task senza progetto (app vecchia, API, mail) va nell'In arrivo di chi scrive (E1, #81).
   // Un'app che non conosce le sezioni non manda section_id: il task tiene la sua.
   const inTask = (x) => {
     const c = cleanTask(x);
     if (!c.project_id) c.project_id = ensureInbox(userId);
-    if (!('section_id' in x)) c.section_id = taskRow.get(x.id)?.section_id ?? null;
+    // …o rimanda quella che ha ricevuto senza sapere cosa sia: duplicando un progetto la copierebbe.
+    if (legacy || !('section_id' in x)) { const cur = taskRow.get(x.id); c.section_id = cur ? cur.section_id : legacy ? columnFor(c, x.col) : null; }
     if (!('position' in x)) { const cur = taskRow.get(x.id); if (cur) c.position = cur.position; }
     return c;
   };
@@ -2023,6 +2069,23 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   fixSections(userId);
   return applied;
 });
+const anySection = db.prepare('SELECT 1 FROM sections WHERE project_id = ?');
+function columnsOf(p) {
+  const row = db.prepare('SELECT deleted, inbox_project FROM projects WHERE id = ?').get(p.id);
+  const board = Board.clean(p.board);
+  if (!row || row.deleted || row.inbox_project || !board || anySection.get(p.id)) return [];
+  const now = Date.now();
+  return Model.sectionsFromBoard(board, []).sections.map((x, i) => ({ ...x, id: Model.colSectionId(p.id, board.cols[i].id), project_id: p.id, created_at: now, updated_at: 1 }));
+}
+// La sezione nata dalla colonna di un task che c'era già quando sono arrivate.
+function columnFor(t, col) {
+  if (!t.project_id) return null;
+  const pre = Model.colPrefix(t.project_id);
+  const cols = db.prepare('SELECT id, config, created_at FROM sections WHERE project_id = ? AND deleted = 0 ORDER BY position, id').all(t.project_id)
+    .filter((x) => x.id.startsWith(pre) && t.created_at <= x.created_at + MAX_SKEW); // l'orologio del telefono può essere avanti
+  const c = Model.legacyColOf({ status: t.status, col }, cols.map((x) => ({ id: x.id.slice(pre.length), status: Model.cleanSectionConfig(parseJson(x.config)).rules.status || 'todo' })));
+  return c ? pre + c.id : null;
+}
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
   batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied };
@@ -2567,7 +2630,7 @@ function writeSection(userId, cur, patch) {
   return sectionOut(row.id);
 }
 // Le radici di una sezione e tutti i loro discendenti, vivi.
-const sectionBranch = (sid) => db.prepare(`WITH RECURSIVE b(id) AS (SELECT id FROM tasks WHERE section_id = ? AND parent_id IS NULL AND deleted = 0
+const sectionBranch = (sid) => db.prepare(`WITH RECURSIVE b(id) AS (SELECT id FROM tasks t WHERE section_id = ? AND ${ROOT} AND deleted = 0
   UNION SELECT c.id FROM tasks c JOIN b ON c.parent_id = b.id WHERE c.deleted = 0) SELECT id FROM b`).all(sid).map((r) => r.id);
 function createSection(userId, b = {}) {
   const pid = String(b.project_id || '');
@@ -2586,7 +2649,7 @@ function createSection(userId, b = {}) {
 // Se la regola di stato di una sezione cambia, i task che ci sono si allineano (B3 sez. 1).
 function alignStatus(userId, sid, status) {
   const all = db.prepare('SELECT * FROM tasks WHERE project_id = (SELECT project_id FROM sections WHERE id = ?) AND deleted = 0').all(sid).map(stripUser);
-  for (const t of all.filter((x) => x.section_id === sid && !x.parent_id)) {
+  for (const t of all.filter((x) => x.section_id === sid && !hasParent(x))) {
     for (const { id, ...f } of Model.alignStatus(t, status, Model.descendants(t.id, all))) patchTask(userId, id, f);
   }
 }
@@ -2760,11 +2823,15 @@ function purgeTrash(now = Date.now()) {
   const dead = new Set();
   let n = 0;
   db.transaction(() => {
-    for (const { id } of old) {
+    // Prima le madri: un sottoprogetto può uscire dal cestino, se è di un altro.
+    const depth = new Map(old.map(({ id }) => [id, ancestors(id).length]));
+    for (const { id } of old.sort((a, b) => depth.get(a.id) - depth.get(b.id))) {
+      if (!db.prepare('SELECT 1 FROM projects WHERE id = ? AND deleted = 0 AND trashed_at IS NOT NULL').get(id)) continue;
+      const family = takeFamily(id, now, nextRev());
       // Chi vedeva il progetto riceve anche le cancellazioni dei sottoprogetti
       // e dei loro task (non li vedrebbe più passare dal progetto).
       const who = audiencesOf([id]);
-      for (const pid of [id, ...descendants(id)]) {
+      for (const pid of family) {
         const r = nextRev();
         const owner = db.prepare('SELECT user_id FROM projects WHERE id = ?').get(pid)?.user_id;
         for (const u of who.get(pid) || []) {

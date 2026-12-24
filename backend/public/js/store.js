@@ -144,9 +144,10 @@
     if (old && !old.linking) {
       // home: il server e la persona dell'ultimo collegamento finito. shared:
       // di chi e con chi sono i progetti condivisi; un altro server li dà tutti miei.
+      // Se non conosceva le sezioni, al ritorno si saprà quando mandare quelle rimaste qui.
       if (data.me) {
         const shared = Object.values(data.projects).filter((p) => p.people?.length > 1 || p.owner || !owns(p)).map(({ id, role, owner, people, was }) => [id, { role, owner, people, ...(was && { was }) }]);
-        data.home = { url: old.url, me: data.me, since: data.since, shared: Object.fromEntries(shared) };
+        data.home = { url: old.url, me: data.me, since: data.since, ...(data.noSections && { noSections: 1 }), shared: Object.fromEntries(shared) };
         known = true;
         persist();
       }
@@ -166,6 +167,7 @@
     linked = false;
     data.since = 0;
     delete data.again;
+    delete data.noSections;
     for (const k of KINDS) for (const id in data[k]) {
       if (known && !data.dirty[k][id] && isRow(k, data[k][id])) data.base[k][id] = 2;
       data.dirty[k][id] = 1;
@@ -199,10 +201,21 @@
     let box = inbox();
     const now = Date.now();
     if (!box) { const id = M.uuid(); box = data.projects[id] = { id, name: M.INBOX_NAME, color: M.INBOX_COLOR, position: 0, deleted: 0, inbox_project: 1, updated_at: now }; }
-    for (const t of Object.values(data.tasks)) {
-      if (!t.project_id && isRow('tasks', t)) data.tasks[t.id] = { ...t, project_id: box.id }; // non è una modifica: la data resta
-    }
+    fillInbox(box);
     persist();
+  }
+  // Task e sezioni senza progetto stanno in In arrivo. Non è una modifica: la data resta.
+  function fillInbox(box, waits = () => false) {
+    for (const k of ['tasks', 'sections']) for (const r of Object.values(data[k])) {
+      if (!r.project_id && isRow(k, r) && !waits(k, r)) data[k][r.id] = { ...r, project_id: box.id };
+    }
+    const k = 'project:' + box.id, sort = data.boxSort;
+    if (!sort) return false;
+    delete data.boxSort;
+    if (data.viewSort[k]) return false;
+    data.viewSort[k] = sort;
+    data.dirtyViewSort[k] = 1;
+    return true;
   }
   // Collegato un server che questo In arrivo non ce l'ha (creato dall'app, o di un
   // altro server o account): i suoi task passano in quello del server (project_id
@@ -211,9 +224,13 @@
     const box = inbox();
     if (!box) return;
     // Non è una modifica di chi usa l'app: la data resta quella, anche nella riga di partenza.
-    for (const rows of [data.tasks, data.base.tasks]) for (const id in rows) {
+    for (const rows of [data.tasks, data.base.tasks, data.sections, data.base.sections]) for (const id in rows) {
       if (rows[id]?.project_id === box.id) rows[id] = { ...rows[id], project_id: null };
     }
+    // L'ordinamento scelto per In arrivo aspetta quello nuovo (vedi fillInbox).
+    const k = 'project:' + box.id;
+    if (data.viewSort[k]) data.boxSort = data.viewSort[k];
+    delete data.viewSort[k]; delete data.dirtyViewSort[k];
     delete data.projects[box.id]; settle('projects', box.id);
   }
 
@@ -330,6 +347,11 @@
   }
   // Non c'è più niente in sospeso per questa riga.
   function settle(kind, id) { for (const x of [data.dirty, data.base, data.tries]) delete x[kind][id]; }
+  // Il progetto ha sezioni nate dalle colonne qui e mai arrivate al server, che
+  // aggiornandosi le farà uguali dalle sue colonne. Dei task messi a mano in una
+  // sezione, o tolti, si tiene nota (data.placed): vale la scelta di qui, mentre per
+  // gli altri vale quella del server (vedi learned in sync).
+  const unsentColumns = (pid) => !!pid && Object.keys(data.dirty.sections).some((id) => id.startsWith(M.colPrefix(pid)) && data.sections[id]?.project_id === pid);
   // Nella coda (dirty) 1 è una modifica normale, 2 una riga della copia (copy)
   // che nessuno ha più toccato: il server le tratta con regole diverse.
   function touch(kind, row, flush = true, copy = false) {
@@ -344,6 +366,7 @@
     else if (data.base[kind][row.id] === 2) data.base[kind][row.id] = { ...prev, _off: 1 };
     row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
     if (!hasServer()) logLocal(kind, prev, row, flush);
+    if (kind === 'tasks' && data.sec && (!prev || (prev.section_id || null) !== (row.section_id || null)) && unsentColumns(row.project_id)) data.placed = { ...data.placed, [row.id]: 1 };
     data[kind][row.id] = row;
     data.dirty[kind][row.id] = copy ? 2 : 1;
     if (flush) changed();
@@ -539,6 +562,12 @@
     for (let i = 0; i < out.length; i++) for (const p of Object.values(data.projects)) if (!p.deleted && p.parent_id === out[i] && !out.includes(p.id)) out.push(p.id);
     return out.filter((x) => data.projects[x]);
   }
+  // Quello che va via eliminandolo: non i sottoprogetti di altre persone, che il server fa risalire.
+  function doomed(id) {
+    const out = [id];
+    for (let i = 0; i < out.length; i++) for (const p of Object.values(data.projects)) if (!p.deleted && p.parent_id === out[i] && !p.owner && owns(p) && !out.includes(p.id)) out.push(p.id);
+    return out.filter((x) => data.projects[x]);
+  }
   // Permessi sul progetto: proprietario (o progetto solo su questo telefono),
   // admin (gestisce), scrittura, lettura.
   // Un sottoprogetto creato da un altro dentro un mio progetto ha role «owner»
@@ -573,7 +602,7 @@
   function destroyProject(id) {
     if (!owns(data.projects[id])) return deny(null);
     if (!M.projectAllows(data.projects[id], 'delete')) return null;
-    const ids = new Set(family(id).filter((x) => owns(data.projects[x])));
+    const ids = new Set(doomed(id));
     const gone = new Set(Object.values(data.tasks).filter((t) => !t.deleted && ids.has(t.project_id)).map((t) => t.id));
     for (const t of Object.values(data.tasks)) if (!t.deleted && ids.has(t.project_id)) touch('tasks', { ...t, deleted: 1 });
     for (const e of Object.values(data.events)) if (!e.deleted && ids.has(e.project_id)) touch('events', { ...e, deleted: 1 });
@@ -643,11 +672,7 @@
     if (!p || !M.projectAllows(p, 'delete')) return null;
     if (!owns(p)) return deny(null);
     const u = undoable();
-    const pids = new Set([id]);
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const c of allProjects()) if (c.parent_id && pids.has(c.parent_id) && !pids.has(c.id)) { pids.add(c.id); grew = true; }
-    }
+    const pids = new Set(doomed(id));
     const gone = allTasks().filter((t) => pids.has(t.project_id));
     for (const t of gone) u.put('tasks', { ...t, deleted: 1 });
     dropDeps(new Set(gone.map((t) => t.id)), u.put);
@@ -907,7 +932,7 @@
   const allSections = () => Object.values(data.sections).filter((x) => !x.deleted && !x.archived);
   const archivedSections = (projectId) => M.sortSections(Object.values(data.sections).filter((s) => !s.deleted && s.archived && (s.project_id ?? null) === (projectId ?? null)));
   // I task radice della sezione (anche fatti) e i loro sottotask.
-  const sectionTasks = (id) => tasks().filter((t) => !t.parent_id && t.section_id === id).flatMap((t) => [t, ...descendants(t.id)]);
+  const sectionTasks = (id) => tasks().filter((t) => t.section_id === id && !parent(t)).flatMap((t) => [t, ...descendants(t.id)]);
   // Il ciclo di vita (B3 sez. 2-4) torna la funzione che annulla, o null se non si può.
   // Archivia: sezione archiviata, task e sottotask chiusi (i ricorrenti non avanzano).
   function archiveSection(id) {
@@ -964,15 +989,30 @@
   }
   // Dati salvati prima delle sezioni: board e col dei progetti diventano
   // sezioni e section_id delle radici (B2 sez. 4). Una volta sola, e solo per
-  // l'app senza server: col server le sezioni le dà il server.
+  // l'app senza server: col server le sezioni le dà il server. Gli id sono quelli che
+  // darebbe lui (M.colSectionIds), e la conversione non è una modifica: con updated_at 1,
+  // e un passo avanti per i task, non vince su niente che sia stato cambiato davvero.
   function migrateLocalSections() {
     if (data.sec || hasServer()) return;
     for (const p of allProjects()) {
       if (!p.board || Object.values(data.sections).some((x) => x.project_id === p.id)) continue;
       const board = typeof p.board === 'string' ? (() => { try { return JSON.parse(p.board); } catch { return null; } })() : p.board;
       const r = M.sectionsFromBoard(board, Object.values(data.tasks).filter((t) => t.project_id === p.id));
-      const ids = r.sections.map((c) => touch('sections', { id: M.uuid(), project_id: p.id, archived: 0, archived_at: null, created_at: Date.now(), deleted: 0, ...c }).id);
-      for (const [tid, i] of r.assign) touch('tasks', { ...data.tasks[tid], section_id: ids[i] });
+      if (!r.sections.length) continue;
+      const ids = M.colSectionIds(p.id, board.cols, (id) => !!data.sections[id]);
+      // Con le colonne cambiate da scollegati il server può non avere queste sezioni.
+      const sameBoard = !data.dirty.projects[p.id] || JSON.stringify(baseOf('projects', p.id)?.board ?? null) === JSON.stringify(p.board);
+      r.sections.forEach((c, i) => { touch('sections', { id: ids[i], project_id: p.id, archived: 0, archived_at: null, created_at: Date.now(), deleted: 0, ...c }).updated_at = 1; });
+      for (const [tid, i] of r.assign) {
+        const at = data.tasks[tid].updated_at || 0;
+        touch('tasks', { ...data.tasks[tid], section_id: ids[i] }).updated_at = at + 1;
+        // Un server dove il task c'era già lo mette, aggiornandosi, nella colonna che aveva nella base.
+        // Se qui non l'ha cambiata, anche la base ha già quella sezione e la conversione non risulta
+        // una modifica; altrimenti è una versione che il server può avere (vedi rememberTry).
+        const b = baseOf('tasks', tid), c = b && M.legacyColOf(b, board.cols), there = c ? board.cols.indexOf(c) : i;
+        if (b && c && there === i && sameBoard) b.section_id = ids[i];
+        else if (b) data.tries.tasks[tid] = [...(data.tries.tasks[tid] || []), { section_id: ids[there] }].slice(-MAX_TRIES);
+      }
     }
     data.sec = 1;
     persist();
@@ -1153,7 +1193,8 @@
     persist();
     return moved;
   }
-  const queued = () => KINDS.some((k) => Object.keys(data.dirty[k]).length);
+  // Un server che non conosce le sezioni non le manda mai: restano in coda, ferme.
+  const queued = () => KINDS.some((k) => !(k === 'sections' && data.noSections) && Object.keys(data.dirty[k]).length);
   // C'è ancora qualcosa da mandare o da rileggere.
   const pending = () => !!data.prefsDirty || data.again != null || queued();
   // Modifiche fatte qui, o in un'altra scheda, che il server non ha: uscendo si perdono.
@@ -1295,6 +1336,8 @@
     const { ids, vacant = {}, seen = {} } = here, same = there && data.home.me === here.me;
     if (!same) forgetHome();
     seenBefore = same ? data.home.since || 0 : 0;
+    // relink può ripetersi fra lotti: si riprende il dato solo prima della prima risposta.
+    if (same && !data.since && data.home.noSections) data.noSections = 1;
     const box = inbox();
     if (box && (box.id in ids || !vacant.projects || vacant.projects.includes(box.id))) dropInbox();
     const moves = Object.fromEntries(KINDS.map((k) => [k, Object.create(null)]));
@@ -1438,6 +1481,7 @@
       // valgono per una richiesta intera, che finisce dove cambia il tipo di riga.
       queue: for (const [kind, gone] of [...['projects', 'sections', 'tasks', ...KINDS.filter((k) => !['projects', 'sections', 'tasks'].includes(k))].map((k) => [k, false]), ['projects', true]]) {
         const ids = Object.keys(data.dirty[kind]).filter((id) => kind !== 'projects' || !!data.projects[id]?.deleted === gone);
+        if (kind === 'sections' && data.noSections) continue;
         if (gone && (more || size)) { more = more || ids.length > 0; break; }
         if (kind !== 'projects' && body.projects.length) { more = more || ids.length > 0; continue; }
         const depth = new Map(ids.map((id) => [id, kind === 'projects' ? projectDepth(id) : kind === 'tasks' && data.tasks[id] ? M.level(data.tasks[id], task) : 0])), level = (id) => depth.get(id);
@@ -1453,6 +1497,12 @@
           // Nemmeno di una riga in coda solo perché ci si è scollegati (2): non è una
           // modifica, e se il server è tornato a un Backup la sua è la più vecchia.
           const out = isNew || (id in data.base[kind] && data.base[kind][id] !== 2) ? { ...row, _base: base || null } : row;
+          // Una riga di prima delle sezioni non ha section_id: detto null, il server unisce
+          // la sezione invece di credere che la base avesse già la sua.
+          if (kind === 'tasks' && out._base) {
+            out.section_id = out.section_id ?? null;
+            out._base = { ...out._base, section_id: out._base.section_id ?? null };
+          }
           const tries = !isNew && '_base' in out && data.tries[kind][id];
           if (tries) out._sent = tries.map((x) => (x === 1 ? {} : x));
           const entrySize = JSON.stringify(out).length + 1;
@@ -1524,6 +1574,14 @@
           return;
         }
         if (again) delete data.again;
+        // Il server non conosce le sezioni: quelle di qui restano, con i loro task,
+        // e partono quando si aggiorna.
+        const noSections = !Array.isArray(res.sections), learned = !!data.noSections && !noSections;
+        if (noSections) data.noSections = 1;
+        else {
+          delete data.noSections;
+          if (data.home?.url === server().url && data.home.me === res.me) delete data.home.noSections;
+        }
         // denied: non ho (più) il permesso. Senza una base non si sa se qui era cambiata.
         const denied = (res.denied || []).filter(({ kind, id }) => sent[kind] && id in sent[kind] && id in data.base[kind]);
         for (const x of [...(res.rejected || []), ...denied]) {
@@ -1535,7 +1593,12 @@
           else delete data[kind][id];
           settle(kind, id);
         }
+        // Senza progetto qui, nell'In arrivo là: è lo stesso posto.
+        const theirBox = ((res.projects || []).find((p) => !p.deleted && M.isInbox(p)) || inbox())?.id;
+        const theirs = new Map(); // learned: la sezione che ogni task ha sul server
+        const samePlace = (a, b) => (a.project_id || theirBox || null) === (b.project_id || theirBox || null);
         for (const kind of KINDS) {
+          if (kind === 'sections' && noSections) continue;
           // Inviato e non più modificato nel frattempo: non è più "sporco"
           for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) settle(kind, id);
           // Inviato e poi modificato ancora: il server ha già la prima versione, quindi
@@ -1545,6 +1608,7 @@
           for (const { _base, _sent, ...row } of body[kind]) if (data.dirty[kind][row.id] && !refused.has(row.id)) { data.base[kind][row.id] = row; delete data.tries[kind][row.id]; }
           for (const row of res[kind] || []) {
             const local = data[kind][row.id];
+            if (learned && kind === 'tasks' && !row.deleted) theirs.set(row.id, row.section_id || null);
             // Toccata qui quando non si vedeva: non c'è niente da unire, vale quella che arriva.
             if (vanished(kind, local)) settle(kind, row.id);
             // Cambiata qui e non ancora partita: andrà con la sua base (null se
@@ -1568,15 +1632,27 @@
             // was: era mio e ora è di un altro. Il ripristino non gli manda quello che
             // è rimasto solo qui. owner: la riga era già di un altro.
             if (kind === 'projects' && row.role !== 'owner' && (local?.was || (local?.role === 'owner' && !local.owner && !row.deleted))) row.was = 1;
+            if (kind === 'tasks' && (noSections || learned) && !row.deleted && local && samePlace(local, row)
+              && (row.section_id ? data.placed?.[row.id] && data.dirty.sections[row.section_id] : local.section_id)) row.section_id = local.section_id || null;
             data[kind][row.id] = row;
           }
         }
+        if (learned) for (const t of Object.values(data.tasks)) {
+          // Il server aggiornandosi ha messo il task nella sezione della sua colonna: si
+          // rimanda solo se qui è stato messo a mano in un'altra, partendo da quella.
+          const there = theirs.get(t.id) || null;
+          if (t.deleted || there === (t.section_id || null)) continue;
+          if (there ? !data.placed?.[t.id] || !data.dirty.sections[there] : !data.dirty.sections[t.section_id]) continue;
+          // Anche per uno già in coda: di là la sezione era quella, qualunque base abbia qui.
+          const queuedRow = data.dirty.tasks[t.id], base = baseOf('tasks', t.id);
+          if (queuedRow && !base) continue;
+          data.base.tasks[t.id] = { ...(queuedRow ? base : t), section_id: there };
+          data.dirty.tasks[t.id] = queuedRow || 1;
+        }
+        if (!noSections) delete data.placed;
         // Inviato senza progetto e già uguale sul server, che allora non lo rimanda: è nel suo In arrivo.
         const box = inbox();
-        if (box?.role) for (const id in data.tasks) {
-          const t = data.tasks[id];
-          if (!t.project_id && !t.deleted && !data.dirty.tasks[id]) data.tasks[id] = { ...t, project_id: box.id };
-        }
+        if (box?.role && fillInbox(box, (k, r) => r.deleted || data.dirty[k][r.id])) more = true;
         // Un server vecchio non manda collapsed: lo stato resta locale e «sporco».
         if (Array.isArray(res.collapsed)) {
           for (const id in sentCollapsed) if (data.collapsed[id]?.updated_at === sentCollapsed[id]) delete data.dirtyCollapsed[id];
@@ -1790,7 +1866,7 @@
     inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
     manualSupported, sortMode, setSort, sorted, reorder, placeNew, importTodoist,
     sections, section, allSections, archivedSections, sectionTasks, saveSection, moveSection, deleteSection, archiveSection, unarchiveSection, moveSectionToProject, enterTask,
-    allTasks, allProjects, archivedProjects, trashedProjects, family, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
+    allTasks, allProjects, archivedProjects, trashedProjects, family, doomed, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
     prefs, setPrefs, snapshot: () => data, putRows, resend, putBackupLocal, syncAll, pending, unsent, takeLost, link: () => link,
     takeNativeActions, scheduleNative, activity, READ_TIMEOUT,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }, onMove,

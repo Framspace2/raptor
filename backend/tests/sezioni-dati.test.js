@@ -104,6 +104,37 @@ test('migrazione 6: idempotente, board e col restano nello schema senza essere r
   b.close();
 });
 
+test('migrazione 6: ogni sezione ha l\'id ricavato dalla sua colonna, lo stesso dell\'app e della copia', () => {
+  const lungo = 'td_' + 'a'.repeat(50), brutti = { cols: [
+    { id: 'c1', name: 'Uno', status: 'todo' }, { id: 'c1', name: 'Doppia', status: 'doing' }, { id: 'non valido!', name: 'Strana', status: 'done' }, { id: 'c9', name: 'Presa', status: 'done' }] };
+  const raw = new Database(file);
+  const uid = raw.prepare("SELECT id FROM users WHERE username = 'sez'").get().id;
+  const pr = raw.prepare('INSERT INTO projects (id, user_id, name, board, updated_at, rev) VALUES (?, ?, ?, ?, 1, 1)');
+  pr.run(lungo, uid, 'Lungo', JSON.stringify(OFFICINA));
+  pr.run('brutti', uid, 'Brutti', JSON.stringify(brutti));
+  raw.prepare("INSERT INTO sections (id, user_id, project_id, name, created_at, updated_at) VALUES ('brutti_c9', ?, 'casa', 'Di un altro progetto', 1, 1)").run(uid);
+  raw.pragma('user_version = 5');
+  raw.close();
+  boot();
+  const db = new Database(file);
+  const ids = (p) => db.prepare('SELECT id FROM sections WHERE project_id = ? ORDER BY position').all(p).map((x) => x.id);
+  for (const p of ['off', lungo]) {
+    const attesi = OFFICINA.cols.map((c) => M.colSectionId(p, c.id));
+    assert.deepEqual(ids(p), attesi);
+    assert.ok(attesi.every((x) => x.length <= 64));
+    const S = avvia({ since: 0, mu: 1, events: {}, alarms: {}, tasks: {}, projects: { [p]: { id: p, name: 'P', position: 1, board: OFFICINA, updated_at: 1 } } });
+    assert.deepEqual(S.sections(p).map((x) => x.id), attesi);
+  }
+  const b = ids('brutti');
+  assert.equal(b[0], 'brutti_c1');
+  assert.equal(new Set(b).size, 4);
+  assert.ok(b.slice(1).every((x) => /^[0-9a-f-]{36}$/.test(x)));
+  // Una sezione solo convertita non vince mai su una modifica vera.
+  assert.ok(db.prepare("SELECT updated_at FROM sections WHERE project_id = 'off'").all().every((x) => x.updated_at === 1));
+  db.prepare("DELETE FROM sections WHERE id = 'brutti_c9'").run();
+  db.close();
+});
+
 test('model: sezioni attive in ordine, limite 20, nome, config', () => {
   const s = (id, position, extra = {}) => ({ id, project_id: 'p', position, created_at: 1, ...extra });
   const list = [s('c', 2), s('b', 1, { created_at: 5 }), s('a', 1), s('x', 3, { deleted: 1 }), s('y', 4, { archived: 1 }), { ...s('z', 0), project_id: 'q' }];

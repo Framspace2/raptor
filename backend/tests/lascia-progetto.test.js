@@ -133,14 +133,9 @@ async function famiglia(n) {
   await sync(B, 0, { tasks: [{ id: sotto, title: 'Sotto', project_id: figlio, parent_id: ta, updated_at: now }] });
   return { madre, figlio, ta, tb, sotto };
 }
-test('la madre viene eliminata: con lei il sottoprogetto e i task di tutti (ADR 0003)', async () => {
-  const f = await famiglia('eliminata');
-  await sync(A, 0, { projects: [{ id: f.madre, name: 'Madre', deleted: 1, updated_at: now + 5000 }] });
-  assert.equal(riga('projects', f.figlio).deleted, 1);
-  assert.deepEqual([f.ta, f.tb, f.sotto].map((id) => [riga('tasks', id).deleted]), [[1], [1], [1]]);
-});
 for (const [nome, fai] of [
   ['il sottoprogetto esce dalla madre', (f) => sync(B, 0, { projects: [{ id: f.figlio, name: 'Figlio', parent_id: null, updated_at: now + 5000 }] })],
+  ['la madre viene eliminata', (f) => sync(A, 0, { projects: [{ id: f.madre, name: 'Madre', deleted: 1, updated_at: now + 5000 }] })],
 ]) test(`${nome}: il proprietario della madre si riprende i suoi task`, async () => {
   const f = await famiglia(nome.length);
   const since = [(await sync(A)).rev, (await sync(B)).rev];

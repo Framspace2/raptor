@@ -182,8 +182,9 @@ module.exports = function apiV1({ db, requireAuth, notify, comment }) {
     const next = { ...cur, ...f, id: cur.id, updated_at: Math.max(Date.now(), cur.updated_at + 1) };
     // Cambia progetto senza indicare la sezione: «Senza sezione»; un sottotask non ne ha; chi esce a radice nello stesso progetto prende quella dell'ex-radice.
     if (!('section_id' in f) && ('project_id' in f && f.project_id !== cur.project_id)) next.section_id = null;
-    if (next.parent_id) next.section_id = null;
-    else if (cur.parent_id && !('section_id' in f) && next.project_id === cur.project_id) {
+    const alive = (id) => !!id && tasks.some((t) => t.id === id && !t.deleted); // col padre eliminato è una radice
+    if (alive(next.parent_id)) next.section_id = null;
+    else if (alive(cur.parent_id) && !('section_id' in f) && next.project_id === cur.project_id) {
       let up = cur;
       for (let n = 0; up.parent_id && n < 10; n++) up = tasks.find((x) => x.id === up.parent_id) || { ...up, parent_id: null };
       next.section_id = up.section_id || null;

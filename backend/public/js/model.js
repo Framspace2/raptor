@@ -713,13 +713,36 @@
     const cols = board.cols;
     const sections = cols.map((c, i) => ({ name: sectionName(c.name) || 'Sezione', position: i + 1,
       config: cleanSectionConfig({ limit: c.limit, pull: c.pull, rules: { ...(c.rules || {}), status: c.status } }) }));
-    const assign = new Map();
+    const assign = new Map(), live = new Set(tasks.filter((t) => !t.deleted).map((t) => t.id));
     for (const t of tasks) {
-      if (t.deleted || t.parent_id) continue;
+      if (t.deleted || live.has(t.parent_id)) continue;
       const c = legacyColOf(t, cols);
       if (c) assign.set(t.id, cols.indexOf(c));
     }
     return { sections, assign };
+  }
+
+  // L'id di una sezione nata da una colonna si ricava da progetto e colonna: chi converte
+  // le stesse colonne (la migrazione 6 del server, l'app senza server, una copia vecchia)
+  // ottiene le stesse sezioni, in qualunque ordine si aggiornino (ADR 0003). Un progetto
+  // con l'id lungo si accorcia col suo CRC32, per restare nei 64 caratteri di un id.
+  const crc32 = (s) => {
+    let c = 0xffffffff;
+    for (const b of new TextEncoder().encode(s)) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const colPrefix = (pid) => (pid.length <= 47 ? pid : pid.slice(0, 38) + '-' + crc32(pid).toString(16).padStart(8, '0')) + '_';
+  const colSectionId = (pid, cid) => colPrefix(pid) + cid;
+  // Gli id per tutte le colonne di un progetto. Una colonna con l'id non valido, ripetuto
+  // o già preso (taken) ne ha uno a caso, come nella migrazione 6.
+  function colSectionIds(pid, cols, taken = () => false) {
+    const used = new Set();
+    return cols.map((c) => {
+      const id = typeof c.id === 'string' && /^[a-z0-9]{1,16}$/i.test(c.id) ? colSectionId(pid, c.id) : null;
+      if (!id || used.has(id) || taken(id)) return uuid();
+      used.add(id);
+      return id;
+    });
   }
 
   // ── Ordine manuale (F1, #83; spec #131) ─────────────────────
@@ -832,7 +855,7 @@
 
   return { DEFAULT_TIME, EXTERNAL_ID, uuid, remindHere, stamp, alarmBody, widgetDays, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
-    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard,
+    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };

@@ -420,7 +420,7 @@ test('board e col: il server non li scrive né li espone più (taglio netto), un
   assert.ok(!('board' in p));
   const t = r.json.tasks.find((x) => x.id === 'board-t1');
   assert.ok(!('col' in t));
-  assert.equal(t.section_id, null);
+  assert.equal(r.json.sections.find((x) => x.id === t.section_id)?.name, 'Verifica'); // la colonna è diventata una sezione
   assert.equal(t.status, 'doing');
 });
 

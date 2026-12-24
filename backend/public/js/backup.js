@@ -112,8 +112,7 @@
   // (M.sectionsFromBoard, ADR 0003): vale per i file vecchi e per i dati di un
   // server che le sezioni non le conosce ancora. L'id si ricava da progetto e
   // colonna, così lo stesso file dà sempre le stesse sezioni.
-  const colPrefix = (pid) => (pid.length <= 47 ? pid : pid.slice(0, 38) + '-' + sum(pid).toString(16).padStart(8, '0')) + '_';
-  const colSectionId = (pid, cid) => colPrefix(pid) + cid;
+  const { colPrefix, colSectionId } = M;
   // rows: { projects, sections, tasks } già puliti; boards: id progetto →
   // board; cols: id task → colonna. Un progetto che ha già sezioni resta com'è.
   function fromBoards(rows, boards, cols) {
@@ -148,7 +147,6 @@
   // programma, che di solito comprime.
   const CRC = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
   const crcOf = (c, b) => { for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return c; };
-  const sum = (s) => (crcOf(0xffffffff, new TextEncoder().encode(s)) ^ 0xffffffff) >>> 0;
   async function crc32(blob) {
     let c = 0xffffffff;
     for (let at = 0; at < blob.size; at += 1 << 20) c = crcOf(c, new Uint8Array(await blob.slice(at, at + (1 << 20)).arrayBuffer()));
@@ -737,7 +735,8 @@
       for (const id in l[k]) if (isRow(k, l[k][id])) out[k][id] = l[k][id];
       for (const id in v[k]) {
         const a = v[k][id], b = own(out[k], id);
-        if (!b || b.updated_at <= a.updated_at) out[k][id] = a;
+        // Un server che non conosce le sezioni non dice dove sta un task: lo sa il dispositivo.
+        if (!b || b.updated_at <= a.updated_at) out[k][id] = k === 'tasks' && b?.section_id && !('section_id' in a) && (a.project_id || null) === (b.project_id || null) ? { ...a, section_id: b.section_id } : a;
         else if (k === 'projects' && !a.deleted) out[k][id] = { ...b, role: a.role, people: a.people, owner: a.owner };
       }
     }

@@ -211,9 +211,11 @@ test('progetto eliminato mentre un altro ci lavora: niente righe appese', async 
     assert.ok(!u.rows.projects.has(P) && !u.rows.projects.has(C), `${u.name}: progetto e sottoprogetto eliminati spariscono`);
     assert.ok(!u.rows.tasks.has(tA), `${u.name}: task eliminato sparisce`);
   }
-  // Un progetto eliminato si porta via tutto (ADR 0003), anche quello che A
-  // non aveva ancora ricevuto.
-  for (const u of [a, b, c]) assert.ok(!u.rows.tasks.has(tB) && !u.rows.projects.has(C2), `${u.name}: anche le cose di B spariscono`);
+  // Il task di B stava nel progetto di A e va via con lui (ADR 0003), anche se A non
+  // l'aveva ancora ricevuto. Il sottoprogetto di B è di B: sale in cima, solo suo.
+  for (const u of [a, b, c]) assert.ok(!u.rows.tasks.has(tB), `${u.name}: il task di B sparisce`);
+  assert.deepEqual([a, b, c].map((u) => u.rows.projects.has(C2)), [false, true, false]);
+  assert.equal(b.rows.projects.get(C2).parent_id, null);
   for (const u of [a, b, c]) {
     const full = (await u.c('/api/sync', { body: { since: 0 } })).json;
     for (const k of KINDS) assert.deepEqual(full[k].filter((r) => !r.deleted).map((r) => r.id).sort(), [...u.rows[k].keys()].sort(), `${u.name} ${k}`);
