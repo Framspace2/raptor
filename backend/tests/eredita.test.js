@@ -47,7 +47,7 @@ test('eredità: il sottoprogetto non condiviso da solo segue la madre, con tutto
   const file = db.addAttachment(anna, righe[2], { name: 'a', mime: 'text/plain', data: Buffer.from('x') });
   const conta = () => { const s = db.changesSince(bea); return ['projects', 'tasks', 'events'].map((k) => s[k].filter((x) => !x.deleted).length); };
   const prima = conta();
-  assert.deepEqual(prima, [3, 4, 1]);
+  assert.deepEqual(prima, [4, 4, 1]); // con l'In arrivo di Bea
   db.deleteUser(anna);
   assert.deepEqual(conta(), prima);
   assert.deepEqual([m, f, g].map((id) => [riga('projects', id)?.user_id, riga('projects', id)?.parent_id]), [[bea, null], [bea, m], [bea, f]]);
@@ -140,13 +140,17 @@ test('all’avvio: le righe di un progetto che non esiste più tornano visibili,
   const f = progetto(bea, 'figlio', { parent_id: sparito });
   const padre = task(anna, sparito, { assignees: [bea] }), figlio = task(bea, sparito, { parent_id: padre }), mio = task(anna, sparito, { parent_id: padre });
   const ev = evento(bea, sparito), ok = task(anna, resta, { assignees: [anna] }), morto = task(anna, eliminato);
+  const [sua, ferma] = ['sua', 'ferma'].map((nome) => { const id = `er-sezione-${++n}`; manda(anna, { sections: [{ id, name: nome, project_id: nome === 'sua' ? sparito : resta, created_at: now, updated_at: now }] }); return id; });
+  db.raw.prepare('UPDATE tasks SET section_id = ? WHERE id = ?').run(sua, padre);
   const file = db.addAttachment(bea, padre, { name: 'a', mime: 'text/plain', data: Buffer.from('x') });
   db.raw.prepare('UPDATE projects SET deleted = 1 WHERE id = ?').run(eliminato);
   db.raw.prepare('DELETE FROM projects WHERE id = ?').run(sparito);
   const intatte = () => [ok, morto].map((id) => riga('tasks', id)), prima = intatte(), rev = db.currentRev();
-  assert.equal(db.repairMissing(), 5);
-  assert.deepEqual([padre, figlio, mio].map((id) => { const t = riga('tasks', id); return [t.project_id, t.assignees, t.parent_id]; }),
-    [[null, null, null], [null, null, null], [null, null, padre]]);
+  const arrivo = (u) => db.raw.prepare('SELECT id FROM projects WHERE user_id = ? AND inbox_project = 1').get(u).id;
+  assert.equal(db.repairMissing(), 6);
+  assert.deepEqual([padre, figlio, mio].map((id) => { const t = riga('tasks', id); return [t.project_id, t.section_id, t.assignees, t.parent_id]; }),
+    [[arrivo(anna), null, null, null], [arrivo(bea), null, null, null], [arrivo(anna), null, null, padre]]);
+  assert.deepEqual([vivo('sections', sua), vivo('sections', ferma)], [false, true]);
   assert.deepEqual([riga('projects', f).parent_id, riga('events', ev).project_id], [null, null]);
   assert.equal(riga('attachments', file.id).user_id, anna);
   assert.deepEqual(intatte(), prima);
@@ -154,7 +158,7 @@ test('all’avvio: le righe di un progetto che non esiste più tornano visibili,
   assert.deepEqual([s.projects, s.tasks, s.events].map((l) => l.map((x) => x.id)), [[f], [figlio], [ev]]);
   const elenco = db.raw.prepare("SELECT value FROM settings WHERE key LIKE 'senza-progetto:%'").all().map((x) => JSON.parse(x.value));
   assert.equal(elenco.length, 1);
-  assert.deepEqual(elenco[0].tasks.find((x) => x.id === padre), { id: padre, project_id: sparito, parent_id: null, assignees: JSON.stringify([bea]) });
+  assert.deepEqual(elenco[0].tasks.find((x) => x.id === padre), { id: padre, project_id: sparito, section_id: sua, parent_id: null, assignees: JSON.stringify([bea]) });
   const fine = db.currentRev();
   assert.equal(db.repairMissing(), 0);
   assert.equal(db.currentRev(), fine);
@@ -210,10 +214,10 @@ test('eliminare un progetto lascia quello di un altro che c’è dentro', { conc
     await pausa();
     B.saveTask({ id: tb, notes: 'Scritte dopo' });
     await B.tutto(); await A.tutto(); await B.tutto();
-    // La 0.1 manda tutto insieme e il server elimina M per prima: Anna si riprende il suo task e
-    // poi lo elimina davvero, mentre F non lo vede più. Senza rete vale anche per «Superato».
+    // La 0.1 manda tutto insieme e il server scrive M per prima: Anna non vede più F, e quello
+    // che vi elimina è rifiutato. Senza rete vale anche per «Superato».
     const insieme = versione === '0.1.0' && cosa === 'M';
-    assert.deepEqual([vivo('projects', f), vivo('tasks', ta), vivo('tasks', tb), vivo('events', ev), vivo('tasks', prima)], [true, !insieme, true, true, insieme && !rete]);
+    assert.deepEqual([vivo('projects', f), vivo('tasks', ta), vivo('tasks', tb), vivo('events', ev), vivo('tasks', prima)], [true, true, true, true, insieme && !rete]);
     assert.deepEqual([riga('projects', f).user_id, riga('projects', f).trashed_at, riga('tasks', tb).notes], [x.bea, null, 'Scritte dopo']);
     assert.deepEqual([vivo('projects', m), vivo('tasks', x.tm)], [cosa === 'F', cosa === 'F']);
     assert.equal(riga('projects', f).parent_id, cosa === 'F' ? m : null);

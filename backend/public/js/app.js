@@ -4399,7 +4399,7 @@
     const p = S.project(pid);
     if (!p || !S.owns(p)) return;
     // Nel cestino ci vanno solo i miei: i sottoprogetti di altri restano.
-    const all = S.family(pid), fam = new Set(all.filter((x) => S.owns(S.project(x))));
+    const fam = new Set(S.doomed(pid));
     const nT = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
     const nK = fam.size - 1;
     const what = [`${nT} ${nT === 1 ? 'task' : 'task'}`, nK ? `${nK} ${nK === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''].filter(Boolean).join(' e ');

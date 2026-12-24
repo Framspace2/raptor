@@ -565,7 +565,7 @@
   // Quello che va via eliminandolo: non i sottoprogetti di altre persone, che il server fa risalire.
   function doomed(id) {
     const out = [id];
-    for (let i = 0; i < out.length; i++) for (const p of Object.values(data.projects)) if (!p.deleted && p.parent_id === out[i] && !p.owner && owns(p) && !out.includes(p.id)) out.push(p.id);
+    for (let i = 0; i < out.length; i++) for (const p of Object.values(data.projects)) if (!p.deleted && p.parent_id === out[i] && owns(p) && !out.includes(p.id)) out.push(p.id);
     return out.filter((x) => data.projects[x]);
   }
   // Permessi sul progetto: proprietario (o progetto solo su questo telefono),

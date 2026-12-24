@@ -11,7 +11,7 @@ Eliminando un utente, i suoi progetti passavano a un altro membro. L'erede però
 - **L'ordine:** prima gli attivi; poi il permesso più alto; a parità il proprietario della madre più vicina, poi chi è membro proprio di quel progetto; poi chi vi ha accesso da più tempo.
 - **Prima le madri, poi i sottoprogetti.** Chi eredita la madre ha il permesso più alto anche sui sottoprogetti, quindi la famiglia resta insieme. Un sottoprogetto dentro il progetto di un altro va al proprietario della madre più vicina, se è attivo.
 - **Se la madre sparisce**, i sottoprogetti che restano salgono in cima.
-- **I dati già rovinati si riparano all'avvio** (`repairMissing`): dove il progetto non esiste più, i sottoprogetti salgono in cima, task ed eventi restano senza progetto a chi li ha creati, i task perdono gli assegnati, un sottotask si stacca dal padre se è di un'altra persona, e gli allegati seguono il task. I valori di prima restano in `settings`, alla voce `senza-progetto:<data>`.
+- **I dati già rovinati si riparano all'avvio** (`repairMissing`): dove il progetto non esiste più, i sottoprogetti salgono in cima, i task vanno nell'In arrivo di chi li ha creati, gli eventi restano senza progetto, le sezioni si eliminano, i task perdono gli assegnati, un sottotask si stacca dal padre se è di un'altra persona, e gli allegati seguono il task. I valori di prima restano in `settings`, alla voce `senza-progetto:<data>`.
 
 ## Scartate
 - **Chiedere all'amministratore a chi passare ogni progetto:** dovrebbe scegliere per progetti che non vede e di cui non conosce il contenuto.
