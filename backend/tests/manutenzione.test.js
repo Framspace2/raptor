@@ -77,3 +77,23 @@ test('backup: con una copia ogni tanto gli allegati restano finché una copia te
   run(); // esce anche quella del giorno in cui è stato tolto
   assert.ok(!fs.existsSync(gone), 'nessuna copia tenuta lo cita più');
 });
+
+test('backup: un allegato riscritto si copia di nuovo, uno troncato non prende il posto di quello buono', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raptor-riscritto-'));
+  const src = path.join(dir, 'raptor.db'), out = path.join(dir, 'backups'), att = path.join(dir, 'attachments'), dst = path.join(out, 'attachments');
+  new Database(src).exec("CREATE TABLE attachments (id TEXT, size INTEGER); INSERT INTO attachments VALUES ('a', 3), ('b', 3)").close();
+  fs.mkdirSync(att);
+  const run = () => execFileSync(process.execPath, [path.join(__dirname, '..', 'backup.js')], { env: { ...process.env, DB_PATH: src, BACKUP_DIR: out, BACKUP_KEEP: '3' } });
+  for (const f of ['a', 'b']) fs.writeFileSync(path.join(att, f), 'uno');
+  run();
+  const later = new Date(Date.now() + 5000);
+  fs.writeFileSync(path.join(att, 'a'), 'due');
+  fs.utimesSync(path.join(att, 'a'), later, later);
+  fs.writeFileSync(path.join(att, 'b'), '');
+  run();
+  assert.strictEqual(fs.readFileSync(path.join(dst, 'a'), 'utf8'), 'due');
+  assert.strictEqual(fs.readFileSync(path.join(dst, 'b'), 'utf8'), 'uno');
+  const prev = fs.readdirSync(dst).filter((f) => f.startsWith('.a.') && f.endsWith('.gone'));
+  assert.deepStrictEqual(prev.map((f) => fs.readFileSync(path.join(dst, f), 'utf8')), ['uno']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
