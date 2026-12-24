@@ -820,9 +820,44 @@ let lastRev = Math.max(
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM tasks').get().r,
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM projects').get().r,
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM events').get().r,
-  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM alarms').get().r);
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM alarms').get().r,
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM gone').get().r,
+  Number(getSetting('told_rev')) || 0);
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
+
+// L'ultima revisione detta ai dispositivi, scritta prima di dirla e solo se è nuova: una
+// riga può sparire (utente eliminato) e il massimo delle tabelle non basta a saperla.
+let toldRev = Number(getSetting('told_rev')) || 0;
+function tellRev() {
+  if (lastRev > toldRev) setSetting('told_rev', String(toldRev = lastRev));
+  return lastRev;
+}
+// Database riportato a un Backup (ADR 0018). Le revisioni seguono l'orologio: fra
+// l'ultima detta prima dell'avvio e l'avvio stesso questo database non ne ha date. Un
+// dispositivo che ne ha vista una lì l'ha avuta da dopo il Backup, prima del ritorno.
+// Si tengono gli intervalli degli ultimi avvii: può farsi vivo dopo altri riavvii.
+const bootGaps = (() => {
+  let gaps = [];
+  try { gaps = JSON.parse(getSetting('boot_gaps')) || []; } catch {}
+  if (!toldRev) return gaps; // database di prima che si tenesse: non si può dire
+  gaps = [...gaps.filter(([from]) => from !== lastRev), [lastRev, Date.now()]].slice(-50);
+  setSetting('boot_gaps', JSON.stringify(gaps));
+  return gaps;
+})();
+// Per persona, perché la revisione la dichiara il dispositivo: vale solo per le modifiche di
+// chi la manda. Le righe con rev fino a qui vengono dal Backup, e nessuno le ha più scritte.
+const restoredRevs = new Map();
+function restoredRev(userId) {
+  if (!restoredRevs.has(userId)) restoredRevs.set(userId, Number(getSetting('restored:' + userId)) || 0);
+  return restoredRevs.get(userId);
+}
+function noteSeen(userId, rev) {
+  const gap = bootGaps.find(([from, to]) => rev > from && rev < to);
+  if (!gap || gap[0] <= restoredRev(userId)) return;
+  restoredRevs.set(userId, gap[0]);
+  setSetting('restored:' + userId, String(gap[0]));
+}
 
 const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'assignees', 'labels', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'deleted'];
@@ -1216,7 +1251,10 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   }
   if (cur && bases.length) {
     const found = [];
-    const m = merge3(table, cols, cur, row, bases, found);
+    // La riga qui è quella del Backup e il dispositivo era partito da una più recente:
+    // le differenze sono lavoro perso col ritorno, non modifiche di altri. Passa la sua.
+    const older = base && cur.rev <= restoredRev(userId) && base.updated_at > cur.updated_at;
+    const m = merge3(table, cols, cur, row, older ? [cur] : bases, found);
     conflicts.push(...found);
     // Nulla da cambiare e il client ha già la stessa riga: niente scrittura.
     // Se invece il client ha una versione diversa, si riscrive con un rev
@@ -1662,7 +1700,7 @@ function changesSince(userId, since = 0) {
     if (g.kind === 'projects' && !canAccessProject(userId, g.id)) projects.push({ id: g.id, name: '', deleted: 1, updated_at: g.rev });
   }
   const alarms = db.prepare('SELECT * FROM alarms WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
-  return { tasks, projects, events, alarms, rev: lastRev, me: userId };
+  return { tasks, projects, events, alarms, rev: tellRev(), me: userId };
 }
 
 // Quanti task vede un utente (suoi e dei progetti che vede): il peso del suo
@@ -1806,6 +1844,7 @@ const deleteUser = db.transaction((id) => {
       WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE user_id != ?)`).run(id, id);
     const files = db.prepare('SELECT id FROM attachments WHERE user_id = ?').all(id);
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    db.prepare('DELETE FROM settings WHERE key = ?').run('restored:' + id);
     for (const f of files) fs.rmSync(attachPath(f.id), { force: true });
   });
 });
@@ -2012,7 +2051,7 @@ const deletePushSub = (endpoint, userId = null) => userId == null
   : db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').run(endpoint, userId);
 
 module.exports = {
-  raw: db, MINE_OR_SHARED, isId, personOf, getSetting, setSetting,
+  raw: db, MINE_OR_SHARED, isId, personOf, getSetting, setSetting, noteSeen,
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, updateUser, setPassword, revokeAccess, accessRev, deviceAlive, apiKeyAlive, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,

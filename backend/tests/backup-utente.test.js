@@ -3308,13 +3308,13 @@ test('app chiusa mentre si collega un server: mai collegata al nuovo con la coda
     S = device(bea, () => { if (S) moments.push(new Map(S.mem)); return false; });
     const task = S.saveTask({ title: 'Riservato task' }), key = (mem) => JSON.parse(mem.get('raptor.server') || 'null'), old = key(S.mem);
     await S.syncAll();
-    const { me } = S.snapshot();
+    const { me, since } = S.snapshot();
     if (unlinked) S.setServer(null);
     moments.length = 0;
     connect(S, bea);
     moments.push(new Map(S.mem));
     // Ancora sul primo, ma da ricontrollare: si sa già chi c'era collegato.
-    for (const mem of moments.filter((m) => key(m)?.token === old.token && key(m).linking)) assert.deepStrictEqual(JSON.parse(mem.get('raptor.data.v1')).home, { url: old.url, me, shared: {} });
+    for (const mem of moments.filter((m) => key(m)?.token === old.token && key(m).linking)) assert.deepStrictEqual(JSON.parse(mem.get('raptor.data.v1')).home, { url: old.url, me, since, shared: {} });
     // Con un server e tutta la coda da rifare c'è sempre il segno, qualunque sia il server.
     for (const mem of moments) if (key(mem) && JSON.parse(mem.get('raptor.data.v1')).dirty.tasks[task.id]) assert.equal(key(mem).linking, 1);
     const after = moments.filter((mem) => key(mem) && key(mem).token !== old.token);

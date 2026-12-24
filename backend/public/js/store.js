@@ -38,6 +38,8 @@
   // Cambia a ogni collegamento o scollegamento: riconosce le risposte e i
   // ripristini iniziati col server di prima.
   let link = 0;
+  // L'ultima revisione vista su questo server prima di scollegarsi (vedi relink), o 0.
+  let seenBefore = 0;
   // Collegamento finito, anche se la memoria piena non lascia togliere il segno.
   let linked = false;
   const unlinked = () => new Error('Il server è stato scollegato');
@@ -135,7 +137,7 @@
       // di chi e con chi sono i progetti condivisi; un altro server li dà tutti miei.
       if (data.me) {
         const shared = Object.values(data.projects).filter((p) => p.people?.length > 1 || p.owner || !owns(p)).map(({ id, role, owner, people, was }) => [id, { role, owner, people, ...(was && { was }) }]);
-        data.home = { url: old.url, me: data.me, shared: Object.fromEntries(shared) };
+        data.home = { url: old.url, me: data.me, since: data.since, shared: Object.fromEntries(shared) };
         known = true;
         persist();
       }
@@ -773,6 +775,7 @@
       if (link !== from) return null;
       if (e.status === 404) { // server di prima: gli id restano questi
         if (!there) forgetHome();
+        seenBefore = 0;
         return {};
       }
       status = { ...status, error: e.message, online: navigator.onLine };
@@ -783,6 +786,7 @@
 
     const { ids, vacant = {}, seen = {} } = here, same = there && data.home.me === here.me;
     if (!same) forgetHome();
+    seenBefore = same ? data.home.since || 0 : 0;
     const moves = Object.fromEntries(KINDS.map((k) => [k, Object.create(null)]));
     const kept = new Set(), gone = new Set(), loose = new Set();
     let hidden = 0, copies = 0;
@@ -903,6 +907,8 @@
       // Una riga ricevuta e saltata perché era in coda: a coda vuota si rilegge da lì.
       const again = data.again != null && !queued();
       const body = { since: again ? data.again : data.since || 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) };
+      // Il server può essere tornato a un Backup mentre si era scollegati.
+      if (server().linking && !linked && seenBefore) body.seen = seenBefore;
       const prefsSent = data.prefsDirty ? data.prefs.updated_at : null;
       if (prefsSent) body.prefs = data.prefs;
       let size = 0, more = false, restore = null;
@@ -928,7 +934,9 @@
           const isNew = fresh[kind]?.has(id), base = isNew ? null : baseOf(kind, id);
           // Senza una riga di partenza (_base null) è nuova: il server non la mette
           // sopra quella di un altro. Se la voce manca del tutto, non si dice nulla.
-          const out = isNew || id in data.base[kind] ? { ...row, _base: base || null } : row;
+          // Nemmeno di una riga in coda solo perché ci si è scollegati (2): non è una
+          // modifica, e se il server è tornato a un Backup la sua è la più vecchia.
+          const out = isNew || (id in data.base[kind] && data.base[kind][id] !== 2) ? { ...row, _base: base || null } : row;
           const tries = !isNew && '_base' in out && data.tries[kind][id];
           if (tries) out._sent = tries.map((x) => (x === 1 ? {} : x));
           const entrySize = JSON.stringify(out).length + 1;
@@ -1006,9 +1014,11 @@
             // dispositivo può avere l'orologio avanti.
             if (local && data.dirty[kind][row.id] && (waiting || row.id in sent[kind] || local.updated_at > row.updated_at)) {
               // Con una base basta l'invio: il server unisce e rimanda la riga giusta.
-              // Si rilegge se una base non c'è, se qui non è più visibile, e per i
-              // progetti, che portano anche ruolo e persone.
-              if (kind === 'projects' || row.deleted || !data.base[kind][row.id]) data.again = Math.min(data.again ?? Infinity, body.since);
+              // Si rilegge se una base non c'è, se è in coda solo per lo scollegamento (2, parte
+              // senza base) e là è più recente, se qui non è più visibile, e per i progetti,
+              // che portano anche ruolo e persone.
+              const newer = data.base[kind][row.id] === 2 && row.updated_at > local.updated_at;
+              if (kind === 'projects' || row.deleted || !data.base[kind][row.id] || newer) data.again = Math.min(data.again ?? Infinity, body.since);
               continue;
             }
             // L'unione lascia eliminata una riga della copia senza segnalare un conflitto.

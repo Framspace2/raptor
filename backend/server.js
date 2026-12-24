@@ -325,6 +325,8 @@ app.get('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
 });
 app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const since = Number(req.body.since) || 0;
+  // seen: l'ultima revisione vista prima di scollegarsi, per chi si ricollega qui.
+  for (const rev of [since, Number(req.body.seen) || 0]) db.noteSeen(req.user.id, rev);
   const conflicts = [], notices = [], taken = [], denied = [];
   const rejected = req.body.restore ? [] : null;
   const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [], deleting: req.body.deleting }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
