@@ -20,7 +20,7 @@ Ogni task ed evento ha un creatore (`user_id`), che manteneva lettura e scrittur
 ## Conseguenze
 - Chi rientra nel progetto rivede tutto, ma il creatore resta il proprietario: nel proprio calendario ritrova quegli eventi solo con «anche dai progetti condivisi» acceso.
 - Se il progetto viene poi eliminato, quei task tornano al proprietario e non a chi li aveva creati.
-- Le modifiche fatte senza rete a righe del progetto da chi nel frattempo è stato tolto vengono rifiutate e si perdono; un task nuovo resta suo, senza progetto.
+- Le modifiche fatte senza rete a righe del progetto da chi nel frattempo è stato tolto vengono rifiutate e si perdono, e il dispositivo lo dice (ADR 0018); un task nuovo resta suo, senza progetto.
 - Chi è tolto dalla madre vede ancora i sottoprogetti di cui è proprietario, con i task che altri vi aggiungono.
 - Chi è uscito rilegge nel proprio registro le voci di prima, finché non scadono (un anno).
 - Gli allegati che passano al proprietario contano nella sua quota e possono superarla: restano, ma finché non libera spazio non ne carica altri.

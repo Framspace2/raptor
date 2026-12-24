@@ -1284,7 +1284,7 @@ test('accesso revocato con progetto, task ed evento in coda: spariscono dal disp
   assert.deepEqual([live(S, 'tasks').length, live(S, 'events').length], [0, 0]);
   assert.deepEqual(live(S, 'projects').map((x) => x.id), [mine.id]);
   assert.equal(S.pending(), false);
-  assert.equal(S.takeLost(), null); // non è una riga della copia
+  assert.deepEqual({ ...S.takeLost() }, { denied: 2 }); // le due note mai salvate, non righe della copia
 });
 
 test('rilettura una volta sola', async (t) => {

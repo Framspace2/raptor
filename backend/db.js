@@ -1152,7 +1152,8 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   // nel cestino) resta del proprietario. Le sveglie sono personali.
   const denied = (refresh = true) => {
     if (cur && refresh) bump(table, cur.id);
-    rejected?.push({ kind: table, id: row.id });
+    // In un sync normale (batch.denied) il dispositivo lo dice a chi aveva scritto.
+    (rejected || batch?.denied)?.push({ kind: table, id: row.id });
     return false;
   };
   let reparent = null, resend = false;
@@ -1164,11 +1165,13 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
       // Eliminare il progetto di un altro non si può, qualunque sia il permesso.
       if (row.deleted && !cur.deleted) batch?.revive.push([cur.id, ahead ? 0 : row.updated_at]);
       if (r < (rejected ? 3 : 2)) return denied();
-      for (const c of cols) {
-        if (c === 'board' || c === 'updated_at' || (r >= 3 && ADMIN_COLS.has(c))) continue;
-        if (!same(row[c], (base || cur)[c])) resend = true; // chi l'ha cambiato deve sapere che non è passato
-        row[c] = cur[c];
+      const locked = cols.filter((c) => c !== 'board' && c !== 'updated_at' && !(r >= 3 && ADMIN_COLS.has(c)) && !same(row[c], cur[c]));
+      if (locked.length) {
+        resend = true; // riprende la riga com'è qui, o i suoi dati non sarebbero più quelli degli altri
+        // Il posto torna senza dirlo: riordinando i propri, l'app rinumera anche i progetti vicini.
+        if (!rejected && bases.length && locked.some((c) => c !== 'position' && !bases.some((b) => same(row[c], b[c])))) batch?.denied.push({ kind: table, id: row.id });
       }
+      for (const c of locked) row[c] = cur[c];
     }
     // Madre: si mette dentro un progetto dove si scrive, senza giri e al massimo a 5 livelli.
     if (row.parent_id && row.parent_id !== cur?.parent_id) {
@@ -1392,9 +1395,9 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], even
   breakTaskLoops(userId, conflicts);
   return applied;
 });
-function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null) {
+function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
-  batch = { cand: new Map(), count: 0, revive: [], deleting: new Set() };
+  batch = { cand: new Map(), count: 0, revive: [], deleting: new Set(), denied };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 

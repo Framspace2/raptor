@@ -865,7 +865,8 @@
     return fresh;
   }
   // Cosa è successo alle righe collegando un server, in numeri: deleted, righe della
-  // copia già eliminate lì; hidden, tolte da qui; copies, salvate con un altro id. Si dice una volta.
+  // copia già eliminate lì; hidden, tolte da qui; copies, salvate con un altro id; denied, modifiche
+  // rifiutate perché manca il permesso (anche senza collegare nulla). Si dice una volta.
   function takeLost() {
     const lost = data.lost || null;
     if (lost) { delete data.lost; persist(); }
@@ -975,8 +976,12 @@
           return;
         }
         if (again) delete data.again;
-        for (const { kind, id } of res.rejected || []) {
+        // denied: non ho (più) il permesso. Senza una base non si sa se qui era cambiata.
+        const denied = (res.denied || []).filter(({ kind, id }) => sent[kind] && id in sent[kind] && id in data.base[kind]);
+        for (const x of [...(res.rejected || []), ...denied]) {
+          const { kind, id } = x;
           if (!(id in sent[kind]) || data[kind][id]?.updated_at !== sent[kind][id]) continue;
+          if (denied.includes(x) && Object.keys(changes(data[kind][id], baseOf(kind, id))).length) data.lost = { ...data.lost, denied: (data.lost?.denied || 0) + 1 };
           const before = baseOf(kind, id);
           if (before) data[kind][id] = before;
           else delete data[kind][id];
@@ -988,7 +993,7 @@
           // Inviato e poi modificato ancora: il server ha già la prima versione, quindi
           // è da quella che si riparte. Con la base di prima riproporrebbe come sue
           // anche le modifiche già mandate.
-          const refused = new Set((res.rejected || []).filter((x) => x.kind === kind).map((x) => x.id));
+          const refused = new Set([...(res.rejected || []), ...denied].filter((x) => x.kind === kind).map((x) => x.id));
           for (const { _base, _sent, ...row } of body[kind]) if (data.dirty[kind][row.id] && !refused.has(row.id)) { data.base[kind][row.id] = row; delete data.tries[kind][row.id]; }
           for (const row of res[kind] || []) {
             const local = data[kind][row.id];

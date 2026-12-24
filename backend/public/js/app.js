@@ -5841,6 +5841,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       lost.deleted && many(lost.deleted, 'elemento della copia era stato eliminato sul server: resta eliminato.', 'elementi della copia erano stati eliminati sul server: restano eliminati.'),
       lost.hidden && many(lost.hidden, 'elemento di un progetto condiviso non è più accessibile con questo account: l\'ho tolto dal telefono.', 'elementi di progetti condivisi non sono più accessibili con questo account: li ho tolti dal telefono.'),
       lost.copies && many(lost.copies, 'elemento è stato salvato come copia nuova: sul server l\'originale è di un\'altra persona o sta in un altro posto.', 'elementi sono stati salvati come copie nuove: sul server gli originali sono di un\'altra persona o stanno in un altro posto.'),
+      lost.denied && many(lost.denied, 'modifica non è stata salvata: non hai il permesso di scrivere in quel progetto. L\'elemento è tornato com\'è sul server.', 'modifiche non sono state salvate: non hai il permesso di scrivere in quei progetti. Gli elementi sono tornati come sono sul server.'),
     ].filter(Boolean).join('\n');
     setTimeout(() => alert(text), 0);
   }

@@ -363,6 +363,17 @@ for (const how of ['il ramo sta solo senza il più profondo', 'il ramo esce da q
   assert.deepEqual([row('tasks', task.id).deleted, row('tasks', out.id).deleted], [gone === d ? 1 : 0, 0]);
 });
 
+test('posto di un progetto altrui, spostato da chi non lo gestisce: torna quello del server, senza avviso', async () => {
+  const anna = newcomer(), bea = newcomer(), A = device(anna), B = device(bea);
+  const p = A.saveProject({ name: 'Comune' }); await A.syncAll();
+  db.shareProject(anna, p.id, bea, 'write');
+  await B.syncAll(); await pause();
+  const at = row('projects', p.id).position;
+  B.saveProject({ id: p.id, position: at + 7 });
+  await B.syncAll();
+  assert.deepEqual([row('projects', p.id).position, B.project(p.id).position, B.takeLost(), B.unsent()], [at, at, null, false]);
+});
+
 test('un progetto in eliminazione che non è mio non allarga il limite dei livelli', async () => {
   const anna = newcomer(), bea = newcomer(), A = device(anna), B = device(bea);
   const p = (S, name, parent) => S.saveProject({ name, parent_id: parent?.id || null });
@@ -373,4 +384,66 @@ test('un progetto in eliminazione che non è mio non allarga il limite dei livel
   const now = Date.now() + 1000;
   db.applyChanges(anna, { projects: [{ ...A.project(r.id), parent_id: deep.id, updated_at: now }], deleting: [d.id] });
   assert.equal(row('projects', r.id).parent_id, null);
+});
+
+// Anna ha un progetto condiviso; Bea vi ha creato un sottoprogetto con un task.
+async function shared(role = 'write') {
+  const anna = newcomer(), bea = newcomer(), A = device(anna), B = device(bea);
+  const p = A.saveProject({ name: 'Di Anna' }); await A.syncAll();
+  db.shareProject(anna, p.id, bea, role); await B.syncAll();
+  return { anna, bea, A, B, p };
+}
+test('sottoprogetto di un membro: la proprietaria non lo elimina, e i dispositivi restano uguali (#209)', async () => {
+  const { A, B, p } = await shared();
+  const sub = B.saveProject({ name: 'Di Bea', parent_id: p.id }), t = B.saveTask({ title: 'In Di Bea', project_id: sub.id });
+  await B.syncAll(); await A.syncAll();
+  // L'app non lo propone e non tocca i task.
+  assert.ok(!A.owns(A.project(sub.id)) && A.owns(A.project(p.id)));
+  A.trashProject(sub.id, true); A.destroyProject(sub.id);
+  assert.equal(A.unsent(), false);
+  // Con la madre nel cestino il suo resta fuori.
+  A.trashProject(p.id, true); await A.syncAll(); await B.syncAll();
+  assert.deepEqual([A, B].map((S) => [!!S.project(p.id).trashed_at, !!S.project(sub.id).trashed_at]), [[true, false], [true, false]]);
+  A.trashProject(p.id, false); await A.syncAll();
+  // Un'app vecchia ci prova lo stesso: riceve la riga com'è.
+  const since = A.snapshot().since, before = A.snapshot().projects[sub.id];
+  const res = await A.api('/api/sync', { body: { since, projects: [{ ...before, deleted: 1, updated_at: Date.now() + 5, _base: before }] } });
+  assert.deepEqual(res.projects.map((x) => [x.id, x.deleted]), [[sub.id, 0]]);
+  assert.deepEqual(res.denied, [{ kind: 'projects', id: sub.id }]);
+  assert.equal(row('tasks', t.id).deleted, 0);
+});
+
+test('progetto eliminato senza rete, che intanto è passato a un altro: torna con i suoi task, e si dice', async () => {
+  const { anna, bea, A, B, p } = await shared();
+  const [one, two] = [A, B].map((S, i) => S.saveTask({ title: 'Task ' + i, project_id: p.id }));
+  await A.syncAll(); await B.syncAll(); await A.syncAll(); await pause();
+  db.raw.prepare('UPDATE projects SET user_id = ? WHERE id = ?').run(bea, p.id);
+  db.shareProject(bea, p.id, anna, 'write');
+  A.destroyProject(p.id);
+  await A.syncAll();
+  assert.deepEqual([p, one, two].map(({ id }, i) => row(i ? 'tasks' : 'projects', id).deleted), [0, 0, 0]);
+  assert.deepEqual([A.project(p.id)?.name, A.tasks().length, A.takeLost(), A.unsent()], ['Di Anna', 2, { denied: 1 }, false]);
+});
+
+test('modifica senza rete in un progetto diventato in sola lettura: si dice che non è stata salvata (#209)', async () => {
+  const { anna, bea, A, B, p } = await shared();
+  const t = A.saveTask({ title: 'Di Anna', project_id: p.id }); await A.syncAll(); await B.syncAll(); await pause();
+  db.shareProject(anna, p.id, bea, 'read');
+  B.saveTask({ id: t.id, title: 'Riscritto da Bea' });
+  const e = B.saveEvent({ title: 'Nuovo di Bea' });
+  B.saveEvent({ id: e.id, notes: 'Suo' });
+  await B.syncAll();
+  assert.equal(row('tasks', t.id).title, 'Di Anna');
+  assert.deepEqual([B.task(t.id).title, B.event(e.id).notes, B.takeLost()?.denied], ['Di Anna', 'Suo', 1]);
+});
+
+test('ripristino da scollegati di un progetto in sola lettura: conta solo quello che si è cambiato davvero', async () => {
+  const { bea, A, B, p } = await shared('read');
+  const [one, two] = ['Uno', 'Due'].map((title) => A.saveTask({ title, project_id: p.id })); await A.syncAll(); await B.syncAll();
+  const copy = JSON.parse(JSON.stringify(B.snapshot())), S = device(null);
+  const own = ({ role, owner, people, members, ...x }) => ({ ...x, theirs: people?.[0]?.username || 1 });
+  await S.putRows({ projects: [own(copy.projects[p.id])], tasks: [copy.tasks[one.id], copy.tasks[two.id]] });
+  await pause(); S.saveTask({ id: one.id, title: 'Cambiato' });
+  S.setServer(LINK(bea)); await S.syncAll();
+  assert.deepEqual([row('tasks', one.id).title, S.task(one.id).title, S.task(two.id).title, S.takeLost()], ['Uno', 'Uno', 'Due', { denied: 1 }]);
 });

@@ -325,9 +325,9 @@ app.get('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
 });
 app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const since = Number(req.body.since) || 0;
-  const conflicts = [], notices = [], taken = [];
+  const conflicts = [], notices = [], taken = [], denied = [];
   const rejected = req.body.restore ? [] : null;
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [], deleting: req.body.deleting }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken);
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [], deleting: req.body.deleting }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
   // Righe nuove con un id già di un altro: non è stato scritto nulla. Il
   // dispositivo dà loro un altro id e rimanda tutto.
   if (taken.length) return res.json({ taken: userBackup.substitute(req.user.id, taken) });
@@ -340,7 +340,7 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   }
   // Preferenze dei progetti (preferiti, viste, sottoprogetti): arrivano solo se cambiate.
   const prefs = req.body.prefs && typeof req.body.prefs === 'object' ? db.setProjectPrefs(req.user.id, req.body.prefs) : db.projectPrefs(req.user.id);
-  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since), prefs, ...(rejected && { rejected }) });
+  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since), prefs, ...(rejected && { rejected }), ...(denied.length && { denied }) });
 });
 
 // Registro delle attività: le voci più recenti prima (before per le precedenti).
