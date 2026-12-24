@@ -4708,6 +4708,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const dot of [$('#settingsDot'), $('#navDot')]) if (dot) {
       dot.hidden = !version && !att;
       dot.classList.toggle('updateDot', !!version);
+      const sr = $('.sr', dot);
+      if (sr) sr.textContent = version ? ', aggiornamento disponibile' : ', Impostazioni da controllare';
     }
     $('#btnSettings').setAttribute('aria-label', version ? 'Impostazioni, aggiornamento disponibile' : 'Impostazioni');
     const banner = $('#updateBanner');
