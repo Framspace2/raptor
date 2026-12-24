@@ -41,6 +41,7 @@ Indice (`docs/adr/`):
 - [0014 · Le copie nei calendari esterni portano l'id dell'evento di Raptor](docs/adr/0014-copie-marcate-nei-calendari.md): come si riconoscono dopo un ricollegamento o una risposta persa, cosa succede alle copie già esistenti.
 - [0016 · Eliminare un utente non cancella i progetti che vedono altri](docs/adr/0016-eredita-dei-progetti.md): chi eredita progetti e sottoprogetti, righe rimaste senza progetto riparate all'avvio.
 - [0017 · Se il server rifiuta di eliminare un progetto, ne riporta i contenuti](docs/adr/0017-eliminazioni-rifiutate.md): che cosa torna quando un'app elimina il progetto di un altro, con quali limiti.
+- [0018 · Modifiche senza esito nel sync](docs/adr/0018-modifiche-senza-esito-nel-sync.md): `tries` e `_sent` dopo una risposta persa, `deleting` e `denied` in `/api/sync`, più schede e `X-Raptor-User`, server riportato a un Backup (`told_rev`, `restored:<utente>`, `seen`).
 
 ## Lavoro su GitHub
 - Prima di aprire un ramo o scrivere codice per l'issue N, leggi con `gh issue view N` l'assegnatario e la riga «Sviluppatore:» nel corpo. Se una delle due indica una persona diversa da te (`gh api user -q .login`), chiedi prima di iniziare. Se l'issue è libera, assegnala a te con `gh issue edit N --add-assignee @me`. (Perché: un'issue aperta e non assegnata è libera, come fissa la mappa #66, e due persone non lavorano sulla stessa issue senza saperlo.)

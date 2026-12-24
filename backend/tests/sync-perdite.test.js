@@ -29,12 +29,12 @@ const pause = () => new Promise((r) => setTimeout(r, 3)); // modifiche in millis
 const row = (k, id) => db.raw.prepare(`SELECT * FROM ${k} WHERE id = ?`).get(id);
 const offline = () => { throw new TypeError('Rete assente'); };
 // Un'app collegata. net.lost: il server riceve, la risposta no. net.down: non parte.
-function device(uid, mem = new Map()) {
+function device(uid, mem = new Map(), code = src) {
   if (uid) mem.set('raptor.server', JSON.stringify({ url: base, token: db.createDevice(uid, 'prova') }));
   const net = { lost: 0, down: false, sent: [], timers: [] };
   const localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
   const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorNative: {}, dispatchEvent() {}, addEventListener() {} };
-  vm.runInNewContext(src, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, location: {}, console, queueMicrotask, Event, URLSearchParams,
+  vm.runInNewContext(code, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, location: {}, console, queueMicrotask, Event, URLSearchParams,
     setTimeout: (fn, ms) => { net.timers.push(ms); return 0; }, clearTimeout() {}, setInterval() {}, AbortController, crypto,
     fetch: async (url, o) => {
       if (net.down) offline();
@@ -463,4 +463,31 @@ test('il limite di richieste conta per persona anche dall\'app, non per indirizz
   const [a, b] = [newcomer(), newcomer()].map((u) => db.createDevice(u, 'telefono'));
   const first = await left(a); assert.ok(first > 0);
   assert.deepEqual([await left(a), await left(b), await left(a)], [first - 1, first, first - 2]);
+});
+
+// ── Versioni miste: le app già installate (fixtures) con questo server ──
+const OLD = ['0.1.0', '0.2.0', '0.3.0'].map((v) => [v, fs.readFileSync(path.join(__dirname, `fixtures/store-${v}.js`), 'utf8')]);
+const flush = async (S) => { for (let i = 0; i < 6; i++) await S.sync(); assert.equal(S.status().error, null); };
+for (const [version, code] of OLD) test(`app ${version} e app nuova sullo stesso server: modifiche unite, permessi e aggiornamento dell'app`, async () => {
+  const uid = newcomer(), bea = newcomer(), N = device(uid), mem = new Map(), V = device(uid, mem, code);
+  const p = V.saveProject({ name: 'Comune' }), t = V.saveTask({ title: 'Titolo', notes: 'v1', project_id: p.id }), del = V.saveTask({ title: 'Da eliminare' });
+  await flush(V); await N.syncAll(); await pause();
+  // Ognuna cambia un campo senza sapere dell'altra; la risposta della nuova si perde.
+  V.saveTask({ id: t.id, title: 'Della vecchia' }); N.saveTask({ id: t.id, notes: 'v2' });
+  N.net.lost = 1; await N.sync(); await pause(); N.saveTask({ id: t.id, notes: 'v3' }); N.deleteTask(del.id);
+  await flush(V); await N.syncAll(); await flush(V);
+  for (const x of [row('tasks', t.id), N.task(t.id), V.task(t.id)]) assert.deepEqual([x.title, x.notes], ['Della vecchia', 'v3']);
+  assert.deepEqual([row('tasks', del.id).deleted, V.tasks().length, N.conflicts().length], [1, 1, 0]);
+  // Scrive in sola lettura: ignora «denied» e riprende la riga del server.
+  db.shareProject(uid, p.id, bea, 'write');
+  const G = device(bea, new Map(), code); await flush(G); await pause();
+  db.shareProject(uid, p.id, bea, 'read'); G.saveTask({ id: t.id, title: 'Di Bea' }); await flush(G);
+  assert.deepEqual([row('tasks', t.id).title, G.task(t.id).title], ['Della vecchia', 'Della vecchia']);
+  // Risposta persa, poi l'app si aggiorna con la coda piena: riparte dalla stessa memoria.
+  await pause(); V.saveTask({ id: t.id, notes: 'v4' }); const born = V.saveTask({ title: 'Nuovo', notes: 'a' });
+  V.net.lost = 1; await V.sync(); await pause(); V.saveTask({ id: born.id, notes: 'b' });
+  V.net.down = true; await V.sync(); // la memoria si scrive a fine gesto
+  const U = device(uid, mem); await U.syncAll(); await N.syncAll();
+  for (const x of [U, N]) assert.deepEqual([x.task(t.id).notes, x.task(born.id).notes, x.unsent()], ['v4', 'b', false]);
+  assert.deepEqual([row('tasks', t.id).title, U.conflicts().length], ['Della vecchia', 0]);
 });

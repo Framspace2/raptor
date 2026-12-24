@@ -63,7 +63,7 @@ Limiti del ripristino:
 
 Limiti dopo che il server è tornato a un Backup:
 - Tornano anche proprietari e condivisioni di allora: chi era stato tolto da un progetto lo vede di nuovo, compreso ciò che i dispositivi vi rimandano. Prima di ripristinare conviene ricontrollarli.
-- Un elemento modificato di nuovo prima del ripristino riprende dal server gli altri campi: lì le modifiche fatte dopo il Backup si perdono, senza avviso, anche con il solo sync. Prima si esporta e si ripristina, poi si modifica.
+- Un elemento modificato di nuovo prima del ripristino porta con sé anche gli altri campi più recenti del dispositivo (ADR 0018), salvo che un altro l'abbia già riscritto dopo il ritorno. Gli elementi non più toccati restano com'erano nel Backup finché non si ripristina: prima si esporta e si ripristina, poi si modifica.
 - Le eliminazioni fatte dopo quel Backup non si rimandano. Le preferenze dei progetti nemmeno: le più recenti restano sul dispositivo finché non si cambiano di nuovo.
 - Un elemento di un collega rimandato da qui risulta creato da chi lo rimanda, e gli avvisi di assegnazione possono ripetersi.
 - Un elemento rimasto solo sul dispositivo e tornato con la copia ha i testi più recenti, ma progetto, padre, dipendenze e assegnati della copia. Un progetto ha le colonne della copia, e l'esito lo dice.

@@ -11,7 +11,7 @@ Un progetto lo elimina solo il suo proprietario. Ma chi possiede la madre ha il 
 - **Vale per ogni rifiuto**, anche quando chi elimina ha appena perso l'accesso: eliminando la madre, il sottoprogetto ne è già uscito quando arriva la sua eliminazione.
 - **Nessun limite dall'altra parte:** un task che un altro ha modificato dopo l'eliminazione ha un'ora più recente, ed è proprio quello da non perdere. Nel dubbio si riporta.
 - **Il progetto torna a chi l'ha mandato** con i valori del server. Lo stesso per ogni proprietà di un progetto che chi scrive non può cambiare: prima il rifiuto era silenzioso e il dispositivo restava diverso dal server.
-- **L'app nuova distingue permesso e proprietà:** un progetto con `owner` è di un altro anche se `role` è `owner`. Si gestisce, ma non si mette nel cestino né si elimina. La forma di `/api/sync` non cambia.
+- **L'app nuova distingue permesso e proprietà:** un progetto con `owner` è di un altro anche se `role` è `owner`. Si gestisce, ma non si mette nel cestino né si elimina. La forma di `/api/sync` non cambia; che la riga è stata rifiutata lo dice `denied`, un campo facoltativo dell'ADR 0018.
 
 ## Scartate
 - **Non mandare più `role: owner` sui sottoprogetti altrui:** le app già installate perderebbero la gestione di quei progetti, e «Riporta» ne dipende.
