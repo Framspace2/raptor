@@ -114,6 +114,14 @@ app.use(session({
   cookie: { secure: 'auto', httpOnly: true, sameSite: 'lax', maxAge: 30 * 24 * 60 * 60 * 1000 },
 }));
 
+// Browser condiviso: una scheda rimasta aperta manda con la sessione di chi è entrato
+// dopo. Dice di chi sono i suoi dati, e se non è la stessa persona non si scrive nulla.
+app.use('/api/', (req, res, next) => {
+  const of = req.headers['x-raptor-user'];
+  if (!of || !req.session?.userId || of === String(req.session.userId)) return next();
+  res.status(409).json({ error: 'In questo browser è cambiato l\'account: ricarica la pagina', other_user: true });
+});
+
 const loginLimiterRef = () => loginLimiter;
 // Contano solo i tentativi falliti, per indirizzo e nome utente: dietro un
 // proxy o un NAT tutto l'ufficio arriva dallo stesso indirizzo, e chi sbaglia

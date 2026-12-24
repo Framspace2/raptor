@@ -3821,6 +3821,21 @@
     if (!side.open) side.showModal();
   }
 
+  // Modifiche di un altro account mai arrivate al server: vero se si eliminano.
+  // Chiudendo senza scegliere si rientra con l'altro account, che non perde niente.
+  const dropOthers = () => new Promise((resolve) => {
+    const body = $('#sideBody');
+    let drop = false;
+    body.oninput = null; body.onchange = null;
+    body.innerHTML = head('Modifiche di un altro account') + `<div class="setList delChoice">
+      <p class="hint">In questo browser ci sono modifiche di un altro account mai arrivate al server.</p>
+      <button type="button" class="delOpt" data-side-close>${ic('left')}<span><b>Rientra con l'altro account</b><small>Esci da questo account. Le modifiche partono quando l'altro account rientra.</small></span></button>
+      <button type="button" class="delOpt danger" data-drop>${ic('trash')}<span><b>Elimina le modifiche</b><small>Continui con il tuo account. Le modifiche dell'altro non si recuperano.</small></span></button></div>`;
+    body.onclick = (e) => { if (e.target.closest('[data-drop]')) { drop = true; side.close(); } };
+    side.addEventListener('close', () => resolve(drop), { once: true });
+    if (!side.open) side.showModal();
+  });
+
   // Archiviati e cestino: un elenco con Ripristina. Si mostrano solo i
   // progetti in cima (i sottoprogetti seguono la madre).
   function openArchive() {
@@ -4993,7 +5008,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           try { await S.syncAll(); } catch { /* si chiede qui sotto */ }
           if ((S.status().error || S.pending() || S.unsent()) && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
           await forgetPush().catch(() => {});
-          await S.api('/api/logout', { body: {} });
+          await S.api('/api/logout', { body: {}, anyUser: true });
           S.resetLocal();
           for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner', 'raptor.copy']) localStorage.removeItem(k);
           location.href = '/login.html';
@@ -7173,7 +7188,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let startSync = () => S.start();
     if (!S.isApp) {
       const whoami = async () => {
-        const { user } = await S.api('/api/me');
+        const { user } = await S.api('/api/me', { anyUser: true });
+        const before = localStorage.getItem('raptor.owner');
+        // Sessione scaduta con modifiche in coda, ed entra un altro: non partono con il suo account.
+        if (before && before !== String(user.id) && S.unsent() && !await dropOthers()) {
+          await S.api('/api/logout', { body: {}, anyUser: true });
+          location.href = '/login.html';
+          throw new Error('Rientra con l\'account di prima');
+        }
         ui.user = user;
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.copy']) localStorage.removeItem(k); localStorage.setItem('raptor.owner', String(user.id)); }
         S.setOwner(String(user.id));

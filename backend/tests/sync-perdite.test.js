@@ -230,7 +230,7 @@ test('collegando un altro account la base di prima non conta', async () => {
 
 // ── Più schede dello stesso browser: memoria (mem) e sessione (who) in comune ──
 function tab(mem, who) {
-  const page = { reloads: 0, down: false }, fromApp = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+  const page = { reloads: 0, down: false, asked: [], answer: true }, fromApp = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
   const localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
   const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, dispatchEvent() {}, addEventListener() {} };
   const location = { reload() { page.reloads++; } };
@@ -238,8 +238,15 @@ function tab(mem, who) {
     setTimeout: () => 0, clearTimeout() {}, setInterval() {}, AbortController, crypto,
     fetch: async (url, o = {}) => { if (page.down) offline(); return fetch(base + url, { ...o, signal: undefined, credentials: undefined, headers: { ...o.headers, Cookie: who.cookie } }); } });
   const S = window.RaptorStore;
+  // Il pannello con la scelta, ridotto a quello che serve: page.answer dice quale pulsante si preme.
+  const body = {}, side = { open: false, addEventListener: (_, fn) => { side.closed = fn; }, close() { side.open = false; side.closed(); }, showModal() {
+    side.open = true;
+    page.asked.push(body.innerHTML);
+    if (page.answer) body.onclick({ target: { closest: (q) => q === '[data-drop]' } }); else side.close();
+  } };
+  const dropOthers = vm.runInNewContext(`${fromApp.match(/^ {2}const dropOthers = [\s\S]*?^ {2}\}\);$/m)?.[0]} dropOthers;`, { $: () => body, side, head: (t) => t, ic: () => '' });
   // Come si apre la pagina: il codice è quello di app.js.
-  const enter = () => vm.runInNewContext(`${fromApp.match(/^ {6}const whoami = async[\s\S]*?^ {6}\};$/m)[0]} whoami();`, { S, ui: {}, localStorage, location });
+  const enter = () => vm.runInNewContext(`${fromApp.match(/^ {6}const whoami = async[\s\S]*?^ {6}\};$/m)[0]} whoami();`, { S, ui: {}, localStorage, location, dropOthers });
   return Object.assign(S, { page, enter, location });
 }
 async function signIn(who, uid) {
@@ -307,4 +314,34 @@ test('due schede con lo stesso task nuovo: la prima lo manda com\'era, e resta l
   await pause(); two.saveTask({ id, notes: 'v2' }); await flushed(); await two.sync();
   two.page.down = false; await two.syncAll(); await one.syncAll();
   assert.deepEqual([row('tasks', id).notes, one.task(id).notes, two.task(id).notes, two.conflicts().length], ['v2', 'v2', 'v2', 0]);
+});
+
+test('sessione passata a un altro: la scheda di prima non scrive con il suo account', async () => {
+  const { uid, who, one } = await twoTabs(), bea = newcomer();
+  one.page.down = true; one.saveTask({ title: 'Di Anna' }); await flushed(); one.page.down = false;
+  await signIn(who, bea); // la pagina di Bea non si è ancora aperta
+  await one.sync();
+  assert.deepEqual([mine(bea), mine(uid), one.page.reloads], [[], [], 1]);
+  await assert.rejects(one.fetchRaw('/api/backup'), /cambiato l'account/);
+  await signIn(who, uid); await one.syncAll();
+  assert.deepEqual(mine(uid), ['Di Anna']);
+});
+
+test('sessione scaduta con modifiche in coda ed entra un altro: si chiede prima di perderle', async () => {
+  const { uid, mem, who, one } = await twoTabs(), bea = newcomer();
+  one.page.down = true; one.saveTask({ title: 'Di Anna' }); await flushed();
+  await signIn(who, bea);
+  const hers = tab(mem, who); hers.page.answer = false;
+  await assert.rejects(hers.enter(), /account di prima/);
+  assert.deepEqual([hers.page.asked.length, hers.location.href], [1, '/login.html']);
+  for (const label of ['Rientra con l\'altro account', 'Elimina le modifiche']) assert.ok(hers.page.asked[0].includes(`<b>${label}</b>`), label);
+  assert.equal((await fetch(base + '/api/me', { headers: { Cookie: who.cookie } })).status, 401, 'Bea è uscita');
+  await signIn(who, uid);
+  const back = tab(mem, who); await back.enter(); await back.syncAll();
+  assert.deepEqual([mine(uid), back.page.asked.length], [['Di Anna'], 0]);
+  // Se dice di sì, entra con i suoi dati e quelli di prima spariscono.
+  back.page.down = true; back.saveTask({ title: 'Lasciato' }); await flushed();
+  await signIn(who, bea);
+  const again = tab(mem, who); await again.enter(); await again.syncAll();
+  assert.deepEqual([again.page.asked.length, again.tasks().length, mine(bea)], [1, 0, []]);
 });

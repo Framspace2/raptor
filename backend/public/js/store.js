@@ -177,6 +177,9 @@
     if (!s) throw new Error('Nessun server collegato');
     const headers = { ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
     if (s.token) headers.Authorization = 'Bearer ' + s.token;
+    // Nel browser la sessione può essere passata a un altro prima che questa scheda lo
+    // sappia: il server rifiuta. anyUser: la domanda è proprio chi c'è.
+    if (owner !== null && !opts.anyUser) headers['X-Raptor-User'] = owner;
     // Una rete appesa non deve bloccare per sempre la sincronizzazione, nemmeno a metà risposta.
     const ctrl = new AbortController();
     let timer = setTimeout(() => ctrl.abort(), opts.timeout || 20000);
@@ -197,6 +200,7 @@
     } finally { clearTimeout(timer); }
     checkOwner(); // può essere cambiato mentre si aspettava
     if (res.status === 401 && !isApp && !path.startsWith('/api/login')) { location.href = '/login.html'; throw new Error('Sessione scaduta'); }
+    if (json?.other_user) reload();
     if (!res.ok) throw Object.assign(new Error(json.error || `Errore ${res.status}`), { status: res.status });
     if (!json || typeof json !== 'object') throw notRaptor();
     return json;
@@ -209,6 +213,7 @@
     if (!s) throw new Error('Nessun server collegato');
     const headers = { ...(opts.headers || {}) };
     if (s.token) headers.Authorization = 'Bearer ' + s.token;
+    if (owner !== null) headers['X-Raptor-User'] = owner;
     // Come api(): una rete appesa non resta in attesa per sempre. Tempo largo
     // per gli invii, che su una linea lenta durano minuti.
     const ctrl = new AbortController();
