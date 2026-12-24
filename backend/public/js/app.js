@@ -942,6 +942,14 @@
   // (dentro, il messaggio sparirebbe con lui), e il suo «salvato» non resta a schermo.
   S.onDenied((gone) => (gone ? queueMicrotask(() => toast('Non hai più accesso a questo elemento: la modifica non è stata salvata'))
     : toast('Progetto condiviso in sola lettura: non puoi modificarlo')));
+  // Il task o l'evento aperto intanto è stato eliminato, non si vede più o è in sola
+  // lettura: si dice, e chi chiama si ferma senza annunciare un salvataggio.
+  function intoccabile(row) {
+    const via = !row || row.deleted;
+    if (!via && !readOnly(row.project_id)) return false;
+    toast(via ? 'Questo elemento non c\'è più, o non hai più accesso: non è stato cambiato nulla' : 'Progetto condiviso in sola lettura: non puoi modificarlo');
+    return true;
+  }
   S.onShift((moved, before, origin) => {
     lastShift = { moved, before, origin };
     if (shiftMute) return;
@@ -2880,6 +2888,7 @@
   $('#fSnooze').addEventListener('click', (e) => {
     const b = e.target.closest('[data-snooze]');
     if (!b || !editing) return;
+    if (intoccabile(S.task(editing.id))) return sheet.close();
     const o = snoozeOptions(editing)[Number(b.dataset.snooze)];
     const prev = { id: editing.id, due_date: editing.due_date, due_time: editing.due_time };
     S.saveTask({ id: editing.id, due_date: o.due_date, due_time: o.due_time || null });
@@ -2889,6 +2898,7 @@
   $('#fDone').addEventListener('click', () => {
     if (!editing) return;
     const id = editing.id;
+    if (intoccabile(S.task(id))) return sheet.close();
     sheet.close();
     toggle(id);
   });
@@ -2937,6 +2947,7 @@
   $('#fDelete').addEventListener('click', () => {
     if (!editing) return;
     const t = editing;
+    if (intoccabile(S.task(t.id))) return sheet.close();
     // Task ricorrente: prima si chiede se saltare solo questa volta o togliere tutta la serie.
     if (M.isRepeat(t.repeat) && t.due_date && t.status !== 'done') {
       $('#fDelOne').textContent = `Solo ${relDate(t.due_date).toLowerCase()}`;
@@ -2952,6 +2963,7 @@
     if (!k || !editing) return;
     if (k === 'no') { $('#fDelAsk').hidden = true; return; }
     const t = editing;
+    if (intoccabile(S.task(t.id))) return sheet.close();
     sheet.close();
     if (k === 'all') return deleteWithUndo(t.id);
     // Solo questa volta: passa alla prossima data, senza contarla come fatta.
@@ -3166,10 +3178,10 @@
   // chiusura salva solo quello che cambia dopo. muto: senza snackbar.
   function fgSalva(muto) {
     if (!fg.on || fg.salta) return;
-    if (!editing || !S.task(editing.id) || readOnly(editing.project_id)) return;
+    if (!editing) return;
     if (!$('#fTitle').value.trim()) $('#fTitle').value = fg.ist.title;
     const m = RF.modifiche(fg.ist, formFields());
-    if (!m) return;
+    if (!m || intoccabile(S.task(editing.id))) return;
     const prima = fg.prima;
     S.saveTask(m);
     fg.ist = formFields();
@@ -3229,9 +3241,10 @@
   // Le modifiche si salvano senza snackbar: la copia parte da loro, e uno
   // snackbar proprio sparirebbe subito sotto «Task duplicato».
   function fgDuplica() {
+    const t0 = S.task(editing.id);
+    if (intoccabile(t0)) { fg.salta = true; return sheet.close(); }
     fgSalva(true);
     const t = S.task(editing.id);
-    if (!t) return;
     const CAMPI = ['title', 'notes', 'status', 'project_id', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'labels', 'assignees', 'repeat', 'remind', 'remind_offset', 'place', 'col'];
     const copia = (x, extra) => { const f = {}; for (const k of CAMPI) if (x[k] !== undefined) f[k] = x[k]; return S.saveTask({ ...f, ...extra }); };
     const nuovo = copia(t, { parent_id: t.parent_id || null, position: t.position + 1e-3 });
@@ -3297,6 +3310,7 @@
     }
     const fields = formFields();
     if (!fields) return $('#fTitle').focus();
+    if (editing && intoccabile(S.task(editing.id))) return sheet.close();
     let saved = S.saveTask(fields);
     if (!fields.id && fields.col) saved = moveToCol(saved.id, fields.col, { force: true, quiet: true }) || saved;
     sheet.close();
@@ -4563,7 +4577,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   async function refreshPush() {
     if (!pushState.supported) return;
     try {
-      const reg = await navigator.serviceWorker.ready;
+      // Non ready: senza un service worker registrato non risponde mai, e le
+      // Impostazioni, che aspettano qui, non si aprirebbero.
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) { pushState.subscribed = false; return; }
       const sub = await reg.pushManager.getSubscription();
       pushState.subscribed = !!sub && Notification.permission === 'granted';
       // Il server può averla dimenticata (password cambiata) mentre il browser no.
@@ -4580,6 +4597,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   async function enablePush() {
     const perm = await Notification.requestPermission();
     if (perm !== 'granted') throw new Error('Permesso per le notifiche negato dal browser');
+    if (!await navigator.serviceWorker.getRegistration()) throw new Error('Le notifiche non sono pronte in questo browser: ricarica la pagina e riprova');
     const reg = await navigator.serviceWorker.ready;
     const { key } = await S.api('/api/push/key');
     let sub = await reg.pushManager.getSubscription();
@@ -4762,7 +4780,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             <label class="field"><span>Indirizzo del server</span><input class="inp" name="url" type="url" placeholder="https://raptor.azienda.local:8443" required></label>
             <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="user" autocomplete="username"></label>
             <label class="field"><span>Password</span><input class="inp" name="pass" type="password" autocomplete="current-password"></label></div>
-            <label class="field"><span>Oppure codice dell'app (per chi entra con SSO)</span><input class="inp" name="token" placeholder="Dal browser: Impostazioni › Collega l'app Android"></label>
+            <label class="field"><span>Oppure codice dell'app (per chi entra con SSO)</span><input class="inp" name="token" autocomplete="off" aria-describedby="linkTokHint"></label>
+            <p class="hint" id="linkTokHint">Il codice si crea dal browser: Impostazioni › Collega l'app Android.</p>
             <p class="hint warn" id="linkErr" hidden></p>
             <button class="btn primary" type="submit">Collega</button>
           </form>`;
@@ -5414,7 +5433,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const blobUrls = [];
   const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
   // ── Commenti e storico (sul server, come gli allegati) ──────
-  let talkTab = 'comments';
+  let talkTab = 'comments', talkErr = false;
   const when = (ms) => { const d = new Date(ms); return `${relDate(M.ymd(d))} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const ACT_FIELD = { title: 'titolo', notes: 'note', status: 'stato', due_date: 'data', due_time: 'ora', start_date: 'inizio', deadline: 'scadenza', priority: 'priorità',
     assignees: 'assegnati', project_id: 'progetto', parent_id: 'task padre', repeat: 'ripetizione', remind: 'avviso', col: 'colonna', deps: 'dipendenze', place: 'luogo' };
@@ -5432,6 +5451,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const b of $$('[data-talk]', $('#fTalkSeg'))) b.setAttribute('aria-pressed', String(b.dataset.talk === talkTab));
     $('#fCommentAdd').hidden = talkTab !== 'comments' || readOnly(editing.project_id);
     const id = editing.id;
+    talkErr = false;
     try {
       if (talkTab === 'comments') {
         const { comments } = await S.api(`/api/tasks/${encodeURIComponent(id)}/comments`);
@@ -5450,8 +5470,19 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           ? 'ha cambiato ' + (a.detail || []).map((d) => esc(ACT_FIELD[d.f] || d.f) + ('v' in d ? ` (${esc(actValue(d.f, d.v))})` : '')).join(', ')
           : esc(ACT_DO[a.action] || a.action)}</span></div>`).join('') || '<p class="hint">Lo storico parte quando il progetto è condiviso.</p>';
       }
-    } catch (err) { box.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`; }
+    } catch (err) {
+      if (!editing || editing.id !== id) return;
+      talkErr = true;
+      box.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`;
+    }
   }
+  // Il server è tornato mentre la scheda è aperta: commenti e allegati si rileggono.
+  S.onChange(() => {
+    const st = S.status();
+    if (!talkErr || !sheet.open || !st.online || st.error) return;
+    paintTalk();
+    paintFiles();
+  });
   $('#fTalkSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-talk]'); if (b) { talkTab = b.dataset.talk; paintTalk(); } });
   // @nome nei commenti: evidenziato, e un elenco mentre si scrive.
   const talkPeople = (pid) => { const l = people(pid); return l.length ? l : [S.me() && { id: S.me(), name: ui.user?.displayName || ui.user?.username || '', username: ui.user?.username || '' }].filter(Boolean); };
@@ -5613,9 +5644,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
     const api = S.hasServer();
-    body.innerHTML = head('Importa da Todoist', openSettings) + `<div class="setList">
+    body.innerHTML = head('Importa da Todoist', openSettings) + `<div class="setList copia">
       <div class="setRow"><div class="txt"><b>Da file CSV</b><small>In Todoist apri un progetto › ⋯ › Esporta come modello › File CSV. Puoi scegliere più file: ognuno diventa un progetto.</small></div>
-        <label class="btn sm primary fileBtn"><input type="file" id="impCsv" accept=".csv,text/csv" multiple hidden>Scegli file</label></div>
+        <label class="btn sm primary fileBtn"><input type="file" id="impCsv" accept=".csv,text/csv" multiple class="sr">Scegli file</label></div>
       ${api ? `<div class="setRow"><div class="txt"><b>Tutto, dall'account</b><small>Todoist › Impostazioni › Integrazioni › Sviluppatore › Token API. Il token serve solo ora e non viene salvato.</small></div></div><form class="setList" id="impApi">
         <label class="sr" for="impTok">Token API di Todoist</label><input class="inp" id="impTok" placeholder="Token API di Todoist" autocomplete="off" required>
         <button class="btn primary" type="submit">Importa tutto</button></form>` : ''}
@@ -5711,6 +5742,16 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     p.localCounts.places && many(p.localCounts.places, 'luogo salvato', 'luoghi salvati'),
     p.prefs && 'preferenze dei progetti',
   ];
+  // Mentre lavora si può solo chiudere: Indietro diventa «Chiudi», resta in vista e
+  // prende il fuoco, che andrebbe perso con il pulsante appena spento.
+  function copyWait(body, back, on) {
+    if (!back.isConnected) return; // intanto si è passati ad altro
+    for (const x of $$('button, input', body)) if (x !== back && !x.matches('[data-side-close], [data-side-back]')) x.disabled = on;
+    const prev = $('#resPrev', body);
+    if (prev) prev.hidden = on;
+    back.textContent = on ? 'Chiudi' : 'Indietro';
+    if (on) back.focus();
+  }
   function openExport() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
@@ -5721,14 +5762,16 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <div class="btns"><button type="button" class="btn" data-exp="back">Indietro</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
       <p class="hint" id="expOut" role="status" hidden></p>
       <div class="btns" id="expLess" hidden><button type="button" class="btn sm" data-exp="less">Esporta senza commenti e allegati</button></div></div>`;
+    const back = $('[data-exp="back"]', body);
+    let working = false;
     const out = (msg, warn = false) => { const o = $('#expOut', body); if (!o) return; o.hidden = false; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
     body.onclick = async (e) => {
       const b = e.target.closest('[data-exp]');
       if (!b) return;
-      if (b.dataset.exp === 'back') return openSettings();
+      if (b.dataset.exp === 'back') return working ? side.close() : openSettings();
       if (copyBusy) return out('Un\'altra copia o un ripristino è ancora in corso: aspetta che finisca.', true);
-      copyBusy = true;
-      for (const x of $$('[data-exp]', body)) x.disabled = true;
+      copyBusy = working = true;
+      copyWait(body, back, true);
       try {
         const parse = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
         const r = await Backup.exportAll(S, { extras: b.dataset.exp === 'all', version: S.native?.appVersion?.() || '', onStep: out, local: { searches: parse('raptor.saved'), places: parse('raptor.places') } });
@@ -5743,11 +5786,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         out(err.status === 404 ? 'Il server è di una versione precedente e non sa dare commenti e allegati.' : err.message, true);
         // 409: il server è più nuovo di quest'app, e una copia ridotta perderebbe dei dati.
         if (srv && err.status !== 409 && $('#expLess', body)) $('#expLess', body).hidden = false;
+        if (!side.open || !$('#expOut', body)) toast('Esportazione non riuscita');
       }
-      copyBusy = false;
-      for (const x of $$('[data-exp]', body)) x.disabled = false;
+      copyBusy = working = false;
+      copyWait(body, back, false);
     };
     if (!side.open) side.showModal();
+    else $('[data-exp="all"]', body).focus();
   }
   function openRestore() {
     const body = $('#sideBody');
@@ -5760,7 +5805,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <p class="hint" id="resOut" role="status" hidden></p><div class="setList" id="resPrev"></div>
       <div class="btns"><button type="button" class="btn" data-res="back">Indietro</button></div></div>`;
     const out = (msg, warn = false) => { const o = $('#resOut', body); if (!o) return; o.hidden = !msg; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
-    let doc = null, chk = null;
+    let doc = null, chk = null, working = false;
+    const back = $('[data-res="back"]', body);
     const LINES = [['projects', 'Progetti'], ['tasks', 'Task'], ['events', 'Eventi'], ['alarms', 'Sveglie']];
     const overwrite = () => !!$('#resOver', body)?.checked;
     // Una copia parziale: gli allegati che mancano, se il file li elenca.
@@ -5783,6 +5829,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${extra.length ? `<div class="setRow"><div class="txt"><b>Altri dati da ripristinare</b><small>${extra.join(' · ')}</small></div></div>` : ''}
         ${p.resent ? `<p class="hint">${many(p.resent, 'elemento qui è più recente che sul server: lo rimando.', 'elementi qui sono più recenti che sul server: li rimando.')}</p>` : ''}
         ${p.kept ? `<p class="hint warn">${keptText(p.kept)}</p>` : ''}
+        ${p.flattened ? `<p class="hint">${many(p.flattened, 'sottotask stava sotto un altro sottotask: qui torna sotto il task principale.', 'sottotask stavano sotto un altro sottotask: qui tornano sotto il task principale.')}</p>` : ''}
         ${p.left ? `<p class="hint warn">Nella copia ci sono anche commenti, allegati o modelli (${p.left}): hanno bisogno di un server. Se ne colleghi uno, ripeti il ripristino con lo stesso file.</p>` : ''}
         ${doc.complete ? '' : `<p class="hint warn">${partial(doc)}</p>`}
         ${over || tot('change') || p.prefsOverwrite ? `<label class="chkRow"><input type="checkbox" id="resOver" ${over ? 'checked' : ''}> Riporta anche gli elementi diversi a com'erano nella copia. Le modifiche fatte dopo si perdono${p.others ? ', anche quelle degli altri nei progetti condivisi' : ''}.</label>` : ''}
@@ -5790,7 +5837,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <div class="btns"><button type="button" class="btn primary" data-res="go" ${todo ? '' : 'disabled'}>${todo ? 'Ripristina' : 'Niente da ripristinare'}</button></div>`;
     }
     body.onchange = async (e) => {
-      if (e.target.id === 'resOver') return draw(e.target.checked);
+      if (e.target.id === 'resOver') { draw(e.target.checked); return $('#resOver', body)?.focus(); }
       if (e.target.id !== 'resFile') return;
       if (copyBusy) return out('Un\'altra copia o un ripristino è ancora in corso: aspetta che finisca.', true);
       const f = e.target.files[0];
@@ -5811,11 +5858,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onclick = async (e) => {
       const b = e.target.closest('[data-res]');
       if (!b) return;
-      if (b.dataset.res === 'back') return openSettings();
+      if (b.dataset.res === 'back') return working ? side.close() : openSettings();
       if (copyBusy) return;
-      copyBusy = true;
+      copyBusy = working = true;
       const over = overwrite();
-      for (const x of $$('button, input', body)) if (!x.matches('[data-side-close]')) x.disabled = true;
+      copyWait(body, back, true);
       try {
         const r = await Backup.restore(S, doc, { overwrite: over, onStep: out, storage: localStorage, previewIds: chk.here.ids });
         const sum = (k) => LINES.reduce((n, [x]) => n + r.stats[x][k], 0);
@@ -5831,6 +5878,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           r.copied && many(r.copied, 'elemento è stato salvato come copia nuova: sul server l\'originale è di un\'altra persona.', 'elementi sono stati salvati come copie nuove: sul server gli originali sono di un\'altra persona.'),
           r.resent && many(r.resent, 'elemento più recente è stato rimandato al server.', 'elementi più recenti sono stati rimandati al server.'),
           r.kept && keptText(r.kept),
+          r.trashed && many(r.trashed, 'task aggiunto sta in un progetto nel cestino: per vederlo ripristina il progetto.', 'task aggiunti stanno in un progetto nel cestino: per vederli ripristina il progetto.'),
+          r.edited && many(r.edited, 'commento modificato dopo la copia è rimasto com\'è.', 'commenti modificati dopo la copia sono rimasti come sono.'),
+          r.localSkipped.searches && many(r.localSkipped.searches, 'ricerca non aggiunta: se ne salvano al massimo 20.', 'ricerche non aggiunte: se ne salvano al massimo 20.'),
+          r.localSkipped.places && many(r.localSkipped.places, 'luogo non aggiunto: ce n\'è già uno con lo stesso nome, o sono già 30.', 'luoghi non aggiunti: ce ne sono già con lo stesso nome, o sono già 30.'),
         ].filter(Boolean);
         const title = r.failed.length ? 'Ripristino parziale' : 'Ripristino finito';
         const prev = $('#resPrev', body);
@@ -5843,10 +5894,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         // Il messaggio non si vede: pannello chiuso, o passato ad altro.
         if (!side.open || !$('#resOut', body)) toast('Ripristino non riuscito');
       }
-      copyBusy = false;
-      for (const x of $$('button, input', body)) x.disabled = false;
+      copyBusy = working = false;
+      copyWait(body, back, false);
     };
     if (!side.open) side.showModal();
+    else $('#resFile', body).focus();
   }
 
   // ── Registro delle attività ─────────────────────────────────
@@ -6623,6 +6675,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const del = e.target.closest('[data-ev-del]');
       if (!del) return;
       const id = ev.id;
+      if (intoccabile(S.event(id))) return;
       // Serie: prima si chiede se togliere solo questa volta o tutta la serie.
       if (M.isRepeat(ev.repeat) && occ && !del.dataset.evDel) {
         $('#evBtns', body).innerHTML = `<button type="button" class="btn danger" data-ev-del="one">Solo ${esc(relDate(occ).toLowerCase())}</button><button type="button" class="btn danger" data-ev-del="all">Tutta la serie</button><button type="button" class="btn" data-ev-del="no">Annulla</button>`;
@@ -6651,6 +6704,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const err = $('#evErr', body);
       if (!title) { f.title.focus(); return; }
       if (!f.start_date.value) { err.hidden = false; err.textContent = 'Manca la data di inizio.'; return; }
+      // Il modulo resta aperto: quello che si è scritto si può ancora copiare.
+      if (ev && intoccabile(S.event(ev.id))) return;
       const all = f.allDay.checked;
       const end = f.end_date.value && f.end_date.value > f.start_date.value ? f.end_date.value : null;
       if (!all && f.start_time.value && f.end_time.value && !end && f.end_time.value < f.start_time.value) { err.hidden = false; err.textContent = 'La fine viene prima dell\'inizio.'; return; }
