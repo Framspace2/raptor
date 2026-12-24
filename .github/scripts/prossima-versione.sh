@@ -3,11 +3,13 @@
 # Uso: prossima-versione.sh <prefisso tag> <versione base> <percorsi...>
 #
 # Con VERSIONE impostata (avvio manuale o tag spinto) usa quella. Altrimenti:
-# la versione base se è più alta dell'ultima uscita (per una minore o una
-# maggiore si alza la base), se no la patch successiva (1.1.0 → 1.1.1 → …).
+# la minore successiva se tra le modifiche c'è un «feat» o un «!»
+# (1.1.4 → 1.2.0), se no la patch (1.1.4 → 1.1.5). La versione base vince se è
+# più alta: si alza a mano solo per una maggiore o per un numero preciso.
 # In automatico non pubblica se dall'ultima release non è cambiato niente
 # nei percorsi. Le note sono docs/note-di-versione/<tag>.md se c'è, se no
-# l'elenco delle modifiche ai percorsi seguito da NOTE_EXTRA.
+# i titoli delle modifiche ai percorsi, divisi per tipo («tipo(area): …»; quelli
+# senza tipo vanno in «Altre modifiche»), seguiti da NOTE_EXTRA.
 # Scrive V, TAG e PUBBLICA (si/no) in $GITHUB_ENV, le note in $RUNNER_TEMP/note.md.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -15,6 +17,27 @@ pre="$1"; base="$2"; shift 2
 git fetch -q --tags --force origin
 
 ultimo() { git tag -l "$pre[0-9]*" --sort=-v:refname | grep -vxF "${1:-}" | head -1 || true; }
+
+# Divide per tipo le modifiche ai percorsi uscite dopo $prec. Di un merge conta
+# il titolo della PR, cioè la prima riga del corpo.
+incompatibili=''; novita=''; correzioni=''; altre=''
+leggi_modifiche() {
+  local h t n limite=()
+  [ -n "$prec" ] || limite=(-n 40)
+  while read -r h; do
+    t=$(git log -1 --format=%s "$h"); n=''
+    if [ "$(git rev-list --parents -n1 "$h" | wc -w)" -gt 2 ]; then
+      n=$(grep -oE '#[0-9]+' <<<"$t" | head -1 || true)
+      t=$(git log -1 --format=%b "$h" | awk 'NF && !f { print; f = 1 }')
+      t="${t:-$(git log -1 --format=%s "$h")}"
+    fi
+    n="- $t${n:+ ($n)}"$'\n'
+    if [[ $t =~ ^[a-z]+(\([^\)]*\))?!:\  ]]; then incompatibili+=$n
+    elif [[ $t =~ ^feat(\([^\)]*\))?:\  ]]; then novita+=$n
+    elif [[ $t =~ ^fix(\([^\)]*\))?:\  ]]; then correzioni+=$n
+    else altre+=$n; fi
+  done < <(git log --first-parent "${limite[@]}" --format=%H "${prec:+$prec..}HEAD" -- "$@")
+}
 
 pubblica=si
 if [ -n "${VERSIONE:-}" ]; then
@@ -24,13 +47,15 @@ if [ -n "${VERSIONE:-}" ]; then
     echo "::error::Il tag $tag esiste già su un altro commit"; exit 1
   fi
   prec=$(ultimo "$tag")
+  leggi_modifiche "$@"
 else
   prec=$(ultimo)
-  u="${prec#"$pre"}"
-  if [ -z "$prec" ] || [ "$(printf '%s\n%s\n' "$base" "$u" | sort -V | tail -1)" != "$u" ]; then
-    V="$base"
-  else
-    IFS=. read -r a b c <<<"$u"; V="$a.$b.$((${c:-0} + 1))"
+  leggi_modifiche "$@"
+  V="$base"
+  if [ -n "$prec" ]; then
+    IFS=. read -r a b c <<<"${prec#"$pre"}"
+    if [ -n "$incompatibili$novita" ]; then V="$a.$((b + 1)).0"; else V="$a.$b.$((${c:-0} + 1))"; fi
+    V=$(printf '%s\n%s\n' "$base" "$V" | sort -V | tail -1)
   fi
   tag="$pre$V"
   if [ -n "$prec" ] && git diff --quiet "$prec" HEAD -- "$@"; then
@@ -40,21 +65,20 @@ else
 fi
 
 note="${RUNNER_TEMP:-/tmp}/note.md"
+sezione() { if [ -n "$2" ]; then printf '\n### %s\n%s' "$1" "$2"; fi; }
 if [ -f "docs/note-di-versione/$tag.md" ]; then
   cp "docs/note-di-versione/$tag.md" "$note"
 else
   {
-    echo "## Modifiche"
-    git log --first-parent -n 40 --format=%H "${prec:+$prec..}HEAD" -- "$@" | while read -r h; do
-      if [ "$(git rev-list --parents -n1 "$h" | wc -w)" -gt 2 ]; then
-        t=$(git log -1 --format=%b "$h" | awk 'NF { print; exit }')
-        n=$(git log -1 --format=%s "$h" | grep -oE '#[0-9]+' || true)
-        echo "- ${t:-$(git log -1 --format=%s "$h")}${n:+ ($n)}"
-      else
-        echo "- $(git log -1 --format=%s "$h")"
-      fi
-    done
+    echo "## Cosa cambia"
+    sezione "Modifiche incompatibili" "$incompatibili"
+    sezione "Novità" "$novita"
+    sezione "Correzioni" "$correzioni"
+    sezione "Altre modifiche" "$altre"
     if [ -n "${NOTE_EXTRA:-}" ]; then printf '\n%s\n' "$NOTE_EXTRA"; fi
+    if [ -n "$prec" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+      printf '\n**Elenco completo**: https://github.com/%s/compare/%s...%s\n' "$GITHUB_REPOSITORY" "$prec" "$tag"
+    fi
   } >"$note"
 fi
 

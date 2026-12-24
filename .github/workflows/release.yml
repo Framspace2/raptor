@@ -1,6 +1,6 @@
 # Release del server: tag v<versione> e release su GitHub a ogni modifica del
-# server su main (patch successiva). Per una minore o una maggiore si alza
-# `version` in backend/package.json. Prima rifà i test.
+# server su main: minore successiva con un «feat» o un «!», se no patch. Per una
+# maggiore si alza `version` in backend/package.json. Prima rifà i test.
 name: Release
 
 on:

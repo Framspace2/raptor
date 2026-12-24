@@ -1,0 +1,23 @@
+# Il titolo della PR finisce nelle note di release e decide la versione
+# (.github/scripts/prossima-versione.sh): deve essere «tipo(area): cosa cambia».
+name: Titolo della PR
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  titolo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Formato
+        env:
+          TITOLO: ${{ github.event.pull_request.title }}
+        run: |
+          re='^(feat|fix|perf|refactor|docs|test|chore)(\([a-z0-9-]+\))?!?: [^ #]'
+          if [[ ! $TITOLO =~ $re ]]; then
+            echo "::error::Il titolo deve essere «tipo(area): cosa cambia», per esempio «fix(android): la sveglia suona anche dopo un riavvio». Tipi: feat, fix, perf, refactor, docs, test, chore."
+            exit 1
+          fi
