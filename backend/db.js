@@ -563,7 +563,9 @@ const touchLogin = (id) => db.prepare('UPDATE users SET last_login = ? WHERE id 
 // ── Dispositivi (app Android collegate con un token) ─────────
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 function createDevice(userId, name) {
-  const token = crypto.randomBytes(32).toString('base64url');
+  // Mai «rk_» all'inizio: il server lo leggerebbe come una chiave API (401 fisso).
+  let token;
+  do token = crypto.randomBytes(32).toString('base64url'); while (token.startsWith('rk_'));
   db.prepare('INSERT INTO devices (user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?)')
     .run(userId, String(name || 'Dispositivo').slice(0, 80), sha256(token), Date.now());
   return token;

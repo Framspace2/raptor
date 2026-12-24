@@ -513,6 +513,15 @@ function asUser(name) {
   return (p, opts = {}) => c(p, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
 }
 
+test('dispositivo: un token casuale che comincia come una chiave API si rigenera', async (t) => {
+  const crypto = require('crypto'), real = crypto.randomBytes;
+  const drawn = [Buffer.from('rk_' + 'A'.repeat(40), 'base64url')];
+  t.mock.method(crypto, 'randomBytes', (...args) => drawn.pop() || real(...args));
+  const c = asUser('marco');
+  assert.equal(drawn.length, 0, 'preparazione: il token rk_ è uscito');
+  assert.equal((await c('/api/sync', { body: { since: 0 } })).status, 200);
+});
+
 test('eventi e sveglie: sync, pulizia, isolamento, unione dei campi', async () => {
   const c = asUser('marco');
   const ev = { id: uid(), title: 'Dentista', start_date: '2026-12-10', start_time: '17:30', end_time: '17:00', end_date: '2026-12-09', location: 'Via Roma 12', repeat: 'weekly', remind: 'alarm', remind_offset: 30, color: 'rosso', updated_at: 1000 };
