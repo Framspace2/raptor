@@ -447,3 +447,20 @@ test('ripristino da scollegati di un progetto in sola lettura: conta solo quello
   S.setServer(LINK(bea)); await S.syncAll();
   assert.deepEqual([row('tasks', one.id).title, S.task(one.id).title, S.task(two.id).title, S.takeLost()], ['Uno', 'Uno', 'Due', { denied: 1 }]);
 });
+
+test('il controllo di una copia non dice nulla dei commenti e degli allegati che non si vedono (#209)', async () => {
+  const { anna, A, B, p } = await shared('read');
+  const seen = A.saveTask({ title: 'Condiviso', project_id: p.id }), secret = A.saveTask({ title: 'Privato' }); await A.syncAll(); await B.syncAll();
+  const ids = [seen, secret].map((t) => [db.addComment(anna, t.id, 'Testo').id, t.id]);
+  const files = [seen, secret].map((t) => [db.addAttachment(anna, t.id, { name: 'a.txt', mime: 'text/plain', data: Buffer.from('x') }).id, t.id]);
+  const check = async (S, tasks = []) => { const r = await S.api('/api/backup/check', { body: { format: 5, projects: [[p.id, 0, db.getUser(anna).username]], tasks, comments: ids, attachments: files } }); return [r.comments, r.attachments]; };
+  assert.deepEqual(await check(A), [[], []]);
+  for (const tasks of [[], [[secret.id, null], [seen.id, p.id]]]) assert.deepEqual(await check(B, tasks), [[ids[1][0]], [files[1][0]]]);
+});
+
+test('il limite di richieste conta per persona anche dall\'app, non per indirizzo (#209)', async () => {
+  const left = async (token) => Number((await fetch(base + '/api/me', { headers: { Authorization: 'Bearer ' + token } })).headers.get('x-ratelimit-remaining'));
+  const [a, b] = [newcomer(), newcomer()].map((u) => db.createDevice(u, 'telefono'));
+  const first = await left(a); assert.ok(first > 0);
+  assert.deepEqual([await left(a), await left(b), await left(a)], [first - 1, first, first - 2]);
+});

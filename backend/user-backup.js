@@ -148,9 +148,13 @@ module.exports = (db) => {
       const u = p && db.getUserByUsername(p.username);
       if (u && Number.isInteger(p.id)) people[p.id] = u.id;
     }
+    const taskRow = getter('tasks');
     const lacking = (pairs, get, ok = () => true) => list(pairs).filter((x) => {
       if (!Array.isArray(x) || !db.isId(x[0]) || !db.isId(x[1])) return false;
-      const task = to(x[1]), { row } = task ? spot(userId, get, x[0], task) : {};
+      const task = to(x[1]), cur = task && taskRow(task);
+      // Di un task che non vede non si dice nulla: per chi chiede, manca.
+      if (cur && !sees('tasks', cur)) return true;
+      const { row } = task ? spot(userId, get, x[0], task) : {};
       return !row || !ok(row);
     }).map((x) => x[0]);
     const comment = getter('comments');
