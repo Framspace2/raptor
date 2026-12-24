@@ -1320,9 +1320,15 @@ function reviveContents(userId, pid, at) {
       const back = { ...x, deleted: 0, updated_at: Math.max(Date.now(), x.updated_at + 1) };
       db.prepare(`UPDATE ${t} SET deleted = 0, updated_at = ?, rev = ? WHERE id = ?`).run(back.updated_at, nextRev(), x.id);
       logAll(userId, x.user_id, t, x, back);
+      if (t === 'tasks') undoneInHistory.run(back.updated_at, x.id);
     }
   }
 }
+// Lo storico del task non deve finire con «eliminato». Non è logActivity: il
+// progetto può essere rimasto a una persona sola, e lì non scriverebbe niente.
+const undoneInHistory = db.prepare(`INSERT INTO activity (task_id, project_id, user_id, who, action, detail, at)
+  SELECT task_id, project_id, user_id, who, 'restored', NULL, MAX(at, ?) FROM (
+    SELECT * FROM activity WHERE task_id = ? AND action IN ('deleted', 'restored') ORDER BY id DESC LIMIT 1) WHERE action = 'deleted'`);
 
 // Un progetto appena eliminato. L'app, eliminandolo, sposta i sottoprogetti
 // al posto della madre e lascia i task senza progetto; ma un altro utente può

@@ -217,6 +217,7 @@ test('eliminare un progetto lascia quello di un altro che c’è dentro', { conc
     assert.deepEqual([riga('projects', f).user_id, riga('projects', f).trashed_at, riga('tasks', tb).notes], [x.bea, null, 'Scritte dopo']);
     assert.deepEqual([vivo('projects', m), vivo('tasks', x.tm)], [cosa === 'F', cosa === 'F']);
     assert.equal(riga('projects', f).parent_id, cosa === 'F' ? m : null);
+    assert.notEqual(db.taskActivity(tb).find((x) => ['deleted', 'restored'].includes(x.action))?.action, 'deleted');
     // Sui dispositivi: Bea vede tutto, Anna quello che vede ancora.
     assert.ok(B.project(f) && !B.task(tb).deleted && !B.event(ev).deleted);
     if (cosa === 'F') assert.ok(A.project(f) && !A.task(ta).deleted && !A.task(tb).deleted && !A.event(ev).deleted);
@@ -225,6 +226,24 @@ test('eliminare un progetto lascia quello di un altro che c’è dentro', { conc
       assert.equal(riga('tasks', ta).user_id, ['nuova', '0.1.0'].includes(versione) ? x.anna : x.bea);
     }
   })));
+});
+test('storico di un task tornato: dopo «eliminato» c’è «ripristinato», anche se il progetto resta a una persona sola', () => {
+  for (const conMadre of [false, true]) {
+    const [anna, bea] = ['anna', 'bea'].map(persona), m = progetto(anna, 'madre');
+    db.shareProject(anna, m, bea, 'write');
+    const f = progetto(bea, 'figlio', { parent_id: m }), t = task(bea, f), prima = task(bea, f, { updated_at: now - 120000 }), poi = Date.now();
+    manda(anna, { tasks: [{ ...riga('tasks', prima), deleted: 1, updated_at: poi - 60000 }, { ...riga('tasks', t), deleted: 1, updated_at: poi }] });
+    const via = (id, x = {}) => ({ id, name: id, deleted: 1, updated_at: poi, ...x });
+    if (conMadre) manda(anna, { projects: [via(m)] });
+    manda(anna, { projects: [via(f, { parent_id: conMadre ? null : m })] });
+    const storico = (id) => db.taskActivity(id).map((x) => [x.who, x.action]), chi = db.personOf(anna).name;
+    assert.ok(vivo('tasks', t) && !vivo('tasks', prima));
+    assert.deepEqual(storico(t).slice(0, 2), [[chi, 'restored'], [chi, 'deleted']]);
+    assert.deepEqual(storico(prima)[0], [chi, 'deleted']);
+    // Rifiutata di nuovo: niente da riportare, nessuna voce in più.
+    manda(anna, { projects: [via(f, { updated_at: poi + 1 })] });
+    assert.equal(storico(t).filter(([, a]) => a === 'restored').length, 1);
+  }
 });
 test('orologio avanti di un’ora: i contenuti del progetto altrui tornano lo stesso', () => {
   const [anna, bea] = ['anna', 'bea'].map(persona), m = progetto(anna, 'madre'), avanti = Date.now() + 3600000;
