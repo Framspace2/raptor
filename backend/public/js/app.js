@@ -129,6 +129,8 @@
     calApp.scrollY = null;
     calApp.win = null;
   }
+  // Altezza di una riga in px CSS: getBoundingClientRect conterrebbe anche lo zoom di «Dimensione del testo».
+  const calRigaH = (el) => (el && parseFloat(getComputedStyle(el).height)) || calApp.rowH;
   function calIndiceAlto(win) {
     if (!RC || !win) return 0;
     const maxIdx = Math.max(0, win.settimane.length - RC.RIGHE_GRIGLIA);
@@ -600,7 +602,7 @@
     } else {
       const grid = $('#calGrid', body);
       const rowEl = grid?.querySelector('.calWeek');
-      const rowH = rowEl ? rowEl.getBoundingClientRect().height : calApp.rowH;
+      const rowH = calRigaH(rowEl);
       if (grid && grid.clientWidth && rowH) {
         calApp.rowH = rowH;
         const maxIdx = Math.max(0, win.settimane.length - RC.RIGHE_GRIGLIA);
@@ -692,9 +694,7 @@
           mosso = true;
           calApp.drag = true;
           if (!calApp.exp) {
-            const rEl = stripEl?.querySelector('.calWeek');
-            const h = rEl ? rEl.getBoundingClientRect().height : calApp.rowH;
-            if (h) calApp.rowH = h;
+            calApp.rowH = calRigaH(stripEl?.querySelector('.calWeek'));
             const expWin = RC.finestraSettimane(calApp.vista || calApp.centro || M.today(), 16, 24);
             idxVista = expWin.settimane.findIndex((s) => s.lunedi === calApp.vista);
             if (idxVista < 0) idxVista = expWin.indiceCentro;
