@@ -2532,7 +2532,9 @@
     // Sopra un altro bersaglio (un progetto nella colonna) vince quello.
     if (drag.line) {
       const L = drag.line, prev = L.spot;
-      L.spot = under ? null : lineAt(L, y, L.lvl0 + Math.round((x - L.x0) / (32 * zoom())));
+      // Sul titolo o su «Aggiungi task» di una sezione aperta la linea resta alla riga più vicina.
+      const b = altra && altra.getBoundingClientRect(), ly = b ? Math.max(b.top, Math.min(b.bottom, y)) : y;
+      L.spot = under ? null : lineAt(L, ly, L.lvl0 + Math.round((x - L.x0) / (32 * zoom())));
       if (!L.spot) lineEl.hidden = true;
       else if (prev && (prev.lvl !== L.spot.lvl || prev.above !== L.spot.above)) buzz(5);
     }
