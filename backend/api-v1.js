@@ -183,8 +183,11 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
       const projects = db.liveProjects(req.user.id).filter((p) => !p.archived_at), sections = db.liveSections(req.user.id);
       const context = b.project_id ? String(b.project_id) : projects.find((project) => project.inbox_project && project.role === 'owner')?.id;
       const p = Parse.parse(b.text.slice(0, 500), { projects, sections: f.parent_id ? [] : sections,
-        project_id: context, peopleForProject: (pid) => projects.find((project) => project.id === pid)?.people || [], me: req.user.id, labels: [] });
-      f = { title: p.title || b.text.trim().slice(0, 500), due_date: p.due_date, due_time: p.due_time, deadline: p.deadline, ...(!hasDurationFields(f) ? settleDuration(p) : {}), project_id: p.project_id, priority: p.priority, repeat: p.repeat, repeat_from: p.repeat_from, repeat_step: p.repeat_step, repeat_text: p.repeat_text,
+        project_id: context, peopleForProject: (pid) => projects.find((project) => project.id === pid)?.people || [], me: req.user.id, labels: [],
+        due_date: f.due_date, due_time: f.due_time, repeat: f.repeat,
+        // I campi scritti a parte prevalgono: «!30m» si conta su quelli.
+        decided: { ...('due_date' in f && { due_date: f.due_date }), ...('due_time' in f && { due_time: f.due_time }) } });
+      f = { title: p.title || b.text.trim().slice(0, 500), due_date: p.due_date, due_time: p.due_time, deadline: p.deadline, ...(!hasDurationFields(f) ? settleDuration(p) : {}), project_id: p.project_id, priority: p.priority, ...(!('repeat' in f) && { repeat: p.repeat, repeat_from: p.repeat_from, repeat_step: p.repeat_step, repeat_text: p.repeat_text }),
         assignees: p.assignees, labels: p.labels, remind: p.remind, remind_offset: p.remind_offset, section_id: p.section_id || null, ...f };
       // Quello che il testo ha scritto prevale sulle regole della sezione.
       if (p.due_date) explicit.push('due_date', 'due_time');

@@ -635,7 +635,7 @@ function resendRules(ctx) {
   for (const m of [...ctx.mapsOf('raptor'), ...ctx.mapsOf('remote')]) {
     const e = m.series && m.snapshot && q.event.get(m.event_id), rule = e && !e.deleted && M.readRule(e.repeat);
     if (!rule) continue;
-    const unit = { DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' }[rule.freq];
+    const unit = M.FREQ[rule.freq];
     const plain = !rule.until && M.stepOf(e) === 1 && (rule.plain || M.isWeekdays(rule) || M.everyRule(rule.n, unit, e.start_date) === rule.text);
     const short = /BYSETPOS|BYMONTH=2;BYMONTHDAY=-1/.test(M.pinned(rule, e.start_date).text);
     if (m.origin === 'remote' ? plain || short : plain && !short && (outward(e) || e).start_date === e.start_date) continue;

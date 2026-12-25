@@ -54,8 +54,8 @@
   const time = (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
   const color = (def) => (v) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v : def);
   // I campi della ricorrenza, dalla regola condivisa: i valori dei formati 1 e 2
-  // si convertono con la data della riga, come fa la migrazione.
-  const ruleFields = (dateKey, keys) => Object.fromEntries(keys.map((k) => [k, (v, row) => M.settleRepeat(row, date(row[dateKey]))[k]]));
+  // si convertono come fa la migrazione, quelli degli eventi col giorno d'inizio.
+  const ruleFields = (dateKey, keys) => Object.fromEntries(keys.map((k) => [k, (v, row) => M.settleRepeat(row, dateKey === 'start_date' ? date(row[dateKey]) : null)[k]]));
   const durationFields = Object.fromEntries(M.DURATION_FIELDS.map((k) => [k, (v, row) => M.settleDuration(row)[k]]));
   const array = (v) => { if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return []; } } return Array.isArray(v) ? v : []; };
   const days = (max) => (v) => [...new Set(String(v || '').split(',').map(date).filter(Boolean))].sort().slice(-max).join(',') || null;

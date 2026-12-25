@@ -65,7 +65,7 @@ function outward(e) {
 }
 // Lo stesso evento, con la stessa durata, da un altro giorno.
 function moveTo(e, start_date) {
-  const days = Math.round((M.parseYmd(M.evEnd(e)) - M.parseYmd(e.start_date)) / 86400000);
+  const days = M.daysBetween(e.start_date, M.evEnd(e));
   return { ...e, start_date, end_date: days ? M.addDays(start_date, days) : null };
 }
 // Ripetizione di Raptor → RRULE (senza «RRULE:»), null se non si ripete o non
@@ -116,7 +116,7 @@ function repeatFromRRule(rule, f, known = []) {
   const got = M.readRule(text);
   if (!got) return null;
   if (M.firstDue(start, got.text) !== start) return known.find((k) => sameSeries(k, got.text, start)) || null;
-  const every = M.everyRule(got.n, { DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' }[got.freq], start) + until;
+  const every = M.everyRule(got.n, M.FREQ[got.freq], start) + until;
   return sameSeries(every, got.text, start) ? every : got.text;
 }
 // UNTIL → ultimo giorno buono (YYYYMMDD), o null se non è del tipo dell'inizio

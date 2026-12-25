@@ -73,3 +73,23 @@ test('nessuna chiamata ricalcola il sync, e il ramo si muove intero', async () =
   } finally { db.changesSince = real; }
   assert.equal(full, 0);
 });
+
+test('POST /tasks: un repeat esplicito sostituisce tutta la ripetizione scritta in text', async () => {
+  const r = await call('anna', '/api/v1/tasks', 'POST', { text: 'ogni! 3 giorni annaffia', repeat: 'FREQ=WEEKLY;BYDAY=MO' });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.deepEqual([r.json.task.title, r.json.task.repeat, r.json.task.repeat_from, r.json.task.repeat_text], ['Annaffia', 'FREQ=WEEKLY;BYDAY=MO', null, null]);
+});
+
+test('POST /tasks: «!30m» avvisa fra 30 minuti, contati sulla data e l’ora definitive', async () => {
+  const M = require('../public/js/model.js'), giorno = M.addDays(M.today(), 2);
+  const riga = (id) => db.raw.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+  const fra30 = (t) => Math.abs(M.computeRemindAt(t) - Date.now() - 30 * 60000) < 2 * 60000;
+  for (const body of [{ text: 'dopodomani alle 15 riunione !30m' }, { text: 'riunione !30m', due_date: giorno, due_time: '15:00' }, { text: 'domani riunione !30m', due_date: giorno, due_time: '08:00' }]) {
+    const t = riga((await call('anna', '/api/v1/tasks', 'POST', body)).json.task.id);
+    assert.deepEqual([t.title, t.due_date, t.remind], ['Riunione', giorno, 'notify'], JSON.stringify(body));
+    assert.ok(fra30(t), JSON.stringify(t));
+  }
+  // Oltre i 30 giorni non si può: resta testo, invece di suonare all'ora del task.
+  const lontano = riga((await call('anna', '/api/v1/tasks', 'POST', { text: 'domani alle 9 riunione !30m', due_date: M.addDays(giorno, 60) })).json.task.id);
+  assert.deepEqual([lontano.title, lontano.remind], ['Riunione !30m', 'none']);
+});

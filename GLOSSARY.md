@@ -51,7 +51,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 ## Vista del progetto
 - Definizione: come si apre un progetto: Elenco, Kanban, Gantt o Calendario (`projects.view`: `list`, `kanban`, `gantt`, `calendar`). Un progetto nuovo parte da Elenco.
 - Confine: è del progetto e comune a chi lo vede; la cambia chi può scrivere. Con la sola lettura si cambia solo per sé, sul dispositivo, senza scrivere sul progetto. Non è l'Ordinamento, che è di ognuno.
-- Evita: «si apre in», «vista iniziale», «bacheca» nei testi dell'interfaccia.
+- Evita: «si apre in», «vista iniziale», «bacheca» per il Kanban di un progetto nei testi dell'interfaccia (la Bacheca dei Filtri resta).
 - Ambiguità risolta: vuota vale Elenco (#106). `raptor.projView` e `views` nelle preferenze dei progetti sono di prima: danno solo il valore di partenza.
 
 ## Naviga

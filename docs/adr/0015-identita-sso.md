@@ -1,12 +1,20 @@
 # ADR 0015 · Come si riconosce un utente SSO
 
+## Stato
+
+Accettata, dicembre 2026.
+
+## Contesto
+
+Prima si usava lo username: chi poteva cambiarlo nel provider entrava
+nell'account di un collega, e due nomi che ripuliti coincidono («mario rossi»,
+«mario_rossi») finivano nello stesso.
+
+## Decisione
+
 Un utente che entra con l'SSO si riconosce dalla coppia emittente (`iss`) e
 `sub` dell'id_token, salvata in `users.oidc_iss` e `users.oidc_sub`
-(migrazione 12, con indice unico). Prima si usava lo username: chi poteva
-cambiarlo nel provider entrava nell'account di un collega, e due nomi che
-ripuliti coincidono («mario rossi», «mario_rossi») finivano nello stesso.
-
-## Regole
+(migrazione 12, con indice unico).
 
 - Coppia nota: si entra in quell'account, qualunque nome mandi il provider.
   Lo username in Raptor non cambia.

@@ -176,8 +176,8 @@
     { kind: 'date', re: rx(`(?:entro\\s+|per\\s+)?(?:il|l${AP})\\s*(\\d{1,2})(?:°|º)?(?!\\s*(?:[:.]\\d|${UNITA}(?![${W}])))`), get: (m) => ({ day: Number(m[1]), month: null, year: null }) },
     { kind: 'date', re: rx(`(?:tra|fra|entro)\\s+${QUANTO}`), get: (m) => ({ rel: quanto(m, 1) }) },
     { kind: 'date', re: rx(`met[aà]\\s+(?:di\\s+)?${MESE}`), get: (m) => ({ day: 15, month: monthIndex(m[1]), year: null }) },
-    { kind: 'date', re: rx(`un giorno|${NUM}\\s+mesi`), get: (m) => ({ rel: { n: m[1] ? num(m[1]) : 2, unit: 'mese' } }) },
-    { kind: 'date', re: rx('pi[uù] tardi in settimana'), get: () => ({ saturday: true }) },
+    { kind: 'date', re: rx(`(?<!(?<![${W}])di\\s+)(?:un giorno|${NUM}\\s+mesi)`), get: (m) => ({ rel: { n: m[1] ? num(m[1]) : 2, unit: 'mese' } }) },
+    { kind: 'date', re: rx('pi[uù] tardi in settimana'), get: () => ({ days: 2 }) },
     { kind: 'date', re: rx('(?:(?:la|il|l)\\s*[\'’]?\\s*)?(?:(settimana|mese|anno)\\s+prossim[oa]|prossim[oa]\\s+(settimana|mese|anno))'), get: (m) => ({ next: fold(m[1] || m[2]) }) },
     { kind: 'date', re: rx(`(?:(nel|questo|prossimo|per\\s+il|entro\\s+il|il)\\s+)?(?:weekend|week-end|fine\\s+settimana)`), get: (m) => ({ weekend: true, nextWeekend: /^pross/i.test(m[1] || '') }) },
     { kind: 'date', re: rx('(?:(?:a|per|entro)\\s+)?fine\\s+mese'), get: () => ({ endOfMonth: true }) },
@@ -210,8 +210,23 @@
     { kind: 'time', re: rx('(?:(?:a|verso|per)\\s+)?(mezzogiorno|mezzanotte)'), get: (m) => (fold(m[1]) === 'mezzogiorno' ? { h: 12, min: 0 } : { h: 23, min: 59 }) },
   ];
 
-  // Parti tra virgolette: non si toccano.
-  function quoted(text) {
+  // Fra virgolette vale solo una data o una ripetizione che le riempie, se fuori
+  // non ce n'è un'altra: allora non sono un titolo citato e diventano spazi.
+  const DATED = ['date', 'time', 'part', 'repeat'];
+  const QUOTED = /"([^"]+)"|«([^»]+)»|“([^”]+)”/g;
+  function unquote(text, opts, ignore) {
+    const outside = text.replace(QUOTED, ' ');
+    if (outside === text || parse(outside, { now: opts.now }).tokens.some((t) => t.kind === 'date' || t.kind === 'repeat')) return text;
+    let used = false;
+    return text.replace(QUOTED, (all, a, b, c) => {
+      const inner = a || b || c, r = used ? null : parse(inner, { now: opts.now });
+      if (!r || r.title || !r.tokens.length || !r.tokens.every((t) => DATED.includes(t.kind) && !ignore.has(fold(t.text)))) return all;
+      used = true;
+      return ` ${inner} `;
+    });
+  }
+  // Parti che non si toccano.
+  function untouched(text) {
     const out = [];
     // Un indirizzo resta intero: #ancora, date e % al suo interno non contano.
     const re = /(?<!\S)[a-z][a-z\d+.\-]*:\/\/\S+|"[^"]*"|«[^»]*»|“[^”]*”|(?<!\S)(?:[@*][\p{L}\p{N}_\-.]+|#[\p{L}\p{N}_\-.]+#[\p{L}\p{N}_\-.#]+)/gu;
@@ -247,13 +262,32 @@
       (key.length >= 3 ? projects.find((p) => norm(p).startsWith(key)) : null) || null;
   }
 
-  const OFFSET_LABEL = (min) => (min === 0 ? "all'ora" : min % 1440 === 0 ? `${min / 1440 === 1 ? '1 giorno' : min / 1440 + ' giorni'} prima` : min % 60 === 0 ? `${min / 60 === 1 ? '1 ora' : min / 60 + ' ore'} prima` : `${min} min prima`);
+  const OFFSET_LABEL = (min) => (min === 0 ? "all'ora" : min % 1440 === 0 ? `${min / 1440 === 1 ? '1 giorno' : min / 1440 + ' giorni'} prima` : min % 60 === 0 ? `${min / 60 === 1 ? '1 ora' : min / 60 + ' ore'} prima` : min > 60 ? `${Math.floor(min / 60)} h ${min % 60} min prima` : `${min} min prima`);
   const GG = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
   const MM = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 
-  const REPEAT_START = rx(`ogni!?|(?:nei\\s+)?giorni\\s+feriali|tutt[ie]\\s+(?:i|le|gli)|giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente|(?:il|la)\\s+${GIORNO}|(?:dal|da)\\s+${GIORNO}\\s+al?\\s+${GIORNO}|(?:lun\\.?|luned[iì])\\s*-\\s*(?:ven\\.?|venerd[iì])`);
+  const REPEAT_START = rx(`per\\s+${NUM}\\s+(?:giorn[oi]|settiman[ae]|mes[ei]|ann[oi])|ogni!?|(?:nei\\s+)?giorni\\s+feriali|tutt[ie]\\s+(?:i|le|gli)|giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente|(?:il|la)\\s+${GIORNO}|(?:dal|da)\\s+${GIORNO}\\s+al?\\s+${GIORNO}|(?:lun\\.?|luned[iì])\\s*-\\s*(?:ven\\.?|venerd[iì])`);
   const REPEAT_PART = new RegExp('^' + PARTE, 'iu');
-  const REPEAT_MORE = new RegExp(`^\\s*(?:per\\s+${QUANTO}|fino\\s|(?:a partire )?(?:dal|dalla|da)\\s|,\\s*\\d|e\\s+${GIORNO})`, 'iu');
+  const REPEAT_MORE = new RegExp(`^\\s*(?:per\\s+${QUANTO}|fino\\s|(?:a partire )?(?:dal|dalla|da)\\s|,\\s*\\d|e\\s+(?:\\d|${GIORNO}))`, 'iu');
+  // Fine del pezzo che una regola riconosce proprio in text[i], o -1.
+  const BETWEEN = ['time', 'part', 'duration', 'remind', 'priority', 'label', 'assign', 'section', 'project'];
+  function pieceEnd(text, i) {
+    for (const r of RULES) {
+      if (!BETWEEN.includes(r.kind)) continue;
+      r.re.lastIndex = i;
+      const m = r.re.exec(text);
+      if (m?.index === i && r.get(m)) return i + m[0].length;
+    }
+    return -1;
+  }
+  const spaces = (text, i) => i + /^[^\S\n]*/.exec(text.slice(i))[0].length;
+  // «ogni 31» è un giorno del mese solo in fondo o prima di un'ora o di un simbolo:
+  // «ogni 20 pagine», «ogni 8 ore» e «ogni 2 weekend» contano altro.
+  function dayAlone(text, i) {
+    if (REPEAT_PART.test(text.slice(i))) return true; // «ogni 27 mattina»
+    i = spaces(text, i);
+    return /^(?:$|[\n,;{])/.test(text.slice(i)) || (!/^(?:ore|h)(?!\p{L})/iu.test(text.slice(i)) && pieceEnd(text, i) >= 0);
+  }
 
   function repeatTokens(text, inShield, today) {
     const tokens = [], literals = [];
@@ -263,7 +297,7 @@
       const source = text.slice(start, start + 200).split(/\s+(?=[#%+/!{])|\n/)[0];
       const ends = [...source.matchAll(/[^\s,;]+/g)].map((word) => word.index + word[0].length).reverse();
       const read = ends.map((end) => source.slice(0, end).replace(/[,;]+$/, '')).find((phrase) => Ricorrenza.read(phrase, today));
-      if (!read || (REPEAT_MORE.test(source.slice(read.length)) &&
+      if (!read || (/^ogni\s+\d+$/i.test(read) && !dayAlone(text, start + read.length)) || (REPEAT_MORE.test(source.slice(read.length)) &&
           !new RegExp('^\\s*' + DURATION + '(?![\\p{L}\\p{N}])', 'iu').test(source.slice(read.length)))) {
         // Anche una frase fuori grammatica resta insieme nel titolo. Non
         // interpretarvi date singole o una serie più corta (C3).
@@ -279,6 +313,20 @@
     return { tokens, literals };
   }
 
+  // «ogni giorno alle 18 fino al 31 gennaio»: inizio e fine valgono per la serie
+  // anche dopo l'ora, la durata o un simbolo. Senza, «31 gennaio» sarebbe la prima volta.
+  const BOUND_START = new RegExp(`(?:per\\s+${NUM}(?=\\s+(?:giorn|settiman|mes|ann))|fino|(?:a\\s+partire\\s+)?(?:dal|dalla|da))\\s|(?:a\\s+partire\\s+)?dall${AP}`, 'iuy');
+  function repeatBound(text, f, inShield, today) {
+    let i = spaces(text, f.end);
+    for (let end; (end = pieceEnd(text, i)) >= 0;) i = spaces(text, end);
+    BOUND_START.lastIndex = i;
+    if (!BOUND_START.test(text)) return null;
+    const source = text.slice(i, i + 100).split(/\s+(?=[#%+/!{])|\n/)[0];
+    const ends = [...source.matchAll(/[^\s,;]+/g)].map((word) => word.index + word[0].length).reverse();
+    const phrase = ends.map((end) => source.slice(0, end)).find((x) => Ricorrenza.read(`${f.v.phrase || 'ogni giorno'} ${x}`, today));
+    return phrase && !inShield(i, i + phrase.length) ? { kind: 'repeat', start: i, end: i + phrase.length, order: -1, v: { of: f, phrase } } : null;
+  }
+
   /**
    * text: quello che ha scritto la persona.
    * opts.now: Date di riferimento; opts.projects: [{id, name}];
@@ -286,6 +334,9 @@
    *   (non per i sottotask, che non ne hanno): si cerca fra quelle attive del
    *   progetto di «#progetto» o, senza, di opts.project_id. opts.createSections:
    *   nomi di sezioni da creare (scelte dal menu /), che non esistono ancora.
+   * opts.due_date, opts.due_time, opts.repeat: quelli che il task ha già, per «!30m».
+   *   opts.chip: data e ora vengono dal chip Data e valgono se il testo non scrive un giorno.
+   *   opts.decided: { due_date, due_time } che prevalgono su quelli scritti.
    * opts.ignore: testi riconosciuti che la persona vuole tenere nel titolo;
    *   ogni voce salta un'occorrenza, dalla prima («domani spesa domani»).
    */
@@ -296,7 +347,8 @@
     const assigned = [];
     const ignore = new Map();
     for (const s of opts.ignore || []) { const k = fold(s.trim()); ignore.set(k, (ignore.get(k) || 0) + 1); }
-    const shield = quoted(text);
+    text = unquote(text, opts, ignore);
+    const shield = untouched(text);
     const deadlines = [];
     if (!opts.deadlineOnly) {
       let depth = 0, start = 0;
@@ -374,6 +426,7 @@
         if (v) found.push({ kind: r.kind, start, end, v, order });
       }
     });
+    found.push(...found.filter((f) => f.kind === 'repeat').map((f) => repeatBound(text, f, inShield, ymd(today))).filter(Boolean));
     // Un giorno completo che non combacia con la data resta nel titolo.
     const datedWeekdays = new Set(found.filter((f) => f.v.wd !== undefined).map((f) => f.start));
     found = found.filter((f) => f.v.weekday === undefined || !datedWeekdays.has(f.start));
@@ -383,17 +436,24 @@
       if (d && d.getDay() !== f.v.wd) f.start = f.v.cut;
     }
     if (found.some((f) => f.kind === 'repeat' || (f.kind === 'date' && !f.v.abbr))) found = found.filter((f) => !f.v.abbr);
+    // «per 2 settimane» con una data o una ripetizione già scritta non è una serie.
+    const spanOnly = (f) => f.kind === 'repeat' && !f.v.of && /^per\s/i.test(f.v.phrase || '');
+    // Né lo è la data «3 mesi» che sta dentro «per 3 mesi».
+    const spans = found.filter(spanOnly), inSpan = (f) => f.kind === 'date' && spans.some((x) => f.start >= x.start && f.end <= x.end);
+    if (found.some((f) => (f.kind === 'date' && !inSpan(f)) || (f.kind === 'repeat' && !f.v.of && !spanOnly(f)))) found = found.filter((f) => !spanOnly(f) && !inSpan(f) && !(f.v.of && spanOnly(f.v.of)));
     found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.order - b.order);
     const skipped = new Set();
     const taken = [];
     const labels = [];
     const first = {};
+    let bound = null;
     for (const f of found) {
       if (taken.some((t) => f.start < t.end && f.end > t.start)) continue;
       const span = f.start + ':' + f.end;
       if (skipped.has(span)) continue;
       const key = fold(text.slice(f.start, f.end));
-      if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); continue; }
+      if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); if (f.v.of) taken.push(f); continue; }
+      if (f.v.of) { if (first.repeat === f.v.of) taken.push(bound = f); continue; }
       // Un'«ogni lunedì» conta come ripetizione e data: niente seconda data.
       const k = f.kind;
       if (k === 'assign') {
@@ -424,8 +484,8 @@
     }
 
     const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_missing: [], repeat: 'none', repeat_from: null, repeat_step: null, repeat_text: null,
-      priority: 0, place: null, remind: 'none', remind_offset: 0, section_id: null, section_name: null, section_missing: null, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
-    let date = null; let time = null; let part = null;
+      priority: 0, place: null, remind: 'none', remind_offset: 0, remind_abs: null, section_id: null, section_name: null, section_missing: null, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
+    let date = null; let time = null; let part = null; let passed = false;
     const D = first.date?.v;
     if (D) {
       if (D.days !== undefined) date = at(now, D.days);
@@ -445,8 +505,7 @@
       else if (D.next === 'mese') date = addMonths(1);
       else if (D.next === 'anno') date = new Date(now.getFullYear() + 1, 0, 1);
       else if (D.nextWeekend) date = at(nextMonday(), 5);
-      else if (D.saturday) date = nextWeekday(6, true);
-      else if (D.weekend) date = now.getDay() === 6 || now.getDay() === 0 ? today : nextWeekday(6, true);
+      else if (D.weekend) date = nextWeekday(6, true);
       else if (D.endOfMonth) date = new Date(now.getFullYear(), now.getMonth() + 1, 0);
       part = D.part || null;
       if (!date) delete first.date; // 31 febbraio e simili: resta nel titolo
@@ -455,7 +514,7 @@
     const R = first.repeat?.v;
     if (R?.part && !part) part = R.part;
 
-    const Q = first.remind?.v;
+    let Q = first.remind?.v;
     let T = first.time?.v || first.date?.v.hour || Q?.hour;
     // «alle 25»: resta testo
     if (T && (T.h > 23 || T.min > 59)) { delete first.time; T = null; }
@@ -469,7 +528,19 @@
     } else if (first.part && !part) part = first.part.v.part;
     if (!time && part) time = PARTE_ORA[fold(part)];
 
-    if (Q?.delay != null && !date && !time) {
+    // «alle 15 !14:00»: l'avviso è prima dell'ora del task, di quanto manca. Dopo non si può: resta testo.
+    let early = 0;
+    if (Q?.hour && time) early = time[0] * 60 + time[1] - Q.hour.h * 60 - Q.hour.min;
+    if (early < 0) { delete first.remind; Q = null; }
+
+    // L'ora che il task ha già. Quella del chip cade se il testo scrive un giorno (come in qaGiorno, app.js).
+    const own = opts.decided || {};
+    const known = 'due_time' in own ? own.due_time : opts.chip && (first.date || first.repeat) ? null : opts.due_time;
+    // «!30m prima» si conta dall'ora del task: senza un'ora resta testo.
+    if (Q?.offset && !time && !known && !opts.dayRemind) { delete first.remind; Q = null; }
+    // «!30m» da solo è l'orario del task; con una data o un'ora è un avviso fra 30 minuti.
+    const absolute = Q?.delay != null && !!(date || time || known || (opts.due_date && opts.due_date !== ymd(now)));
+    if (Q?.delay != null && !absolute) {
       const target = new Date(now.getTime() + Q.delay * 60000);
       date = at(target, 0);
       time = [target.getHours(), target.getMinutes()];
@@ -477,15 +548,31 @@
     // Un'ora senza giorno: oggi se non è passata, altrimenti domani.
     if (time && !date) {
       const cand = at(now, 0); cand.setHours(time[0], time[1], 0, 0);
-      date = cand.getTime() > now.getTime() ? at(now, 0) : at(now, 1);
+      passed = cand.getTime() <= now.getTime();
+      date = at(now, passed ? 1 : 0);
     }
-    const phrase = R?.phrase || Q?.phrase;
+    if (absolute) {
+      const t = 'due_time' in own || !time ? known || null : hm(time[0], time[1]);
+      const later = t && t <= hm(now.getHours(), now.getMinutes()) ? 1 : 0;
+      const d = 'due_date' in own ? own.due_date : date && (D || !opts.chip || !opts.due_date) ? ymd(date) : opts.due_date || ymd(at(now, later));
+      const abs = Math.floor(now.getTime() / 60000 + Q.delay) * 60000;
+      const offset = R || M.isRepeat(opts.repeat) ? null : M.remindOffset({ remind: Q.remind, remind_abs: abs }, d, t);
+      // Dopo il task, o su una serie, non si può: resta testo.
+      if (offset === null) { delete first.remind; Q = null; } else {
+        early = offset; out.remind_abs = abs;
+        if (!date && !opts.due_date) date = M.parseYmd(d);
+      }
+    }
+    const phrase = bound ? `${R.phrase || 'ogni giorno'} ${bound.v.phrase}` : R?.phrase || Q?.phrase;
     if (phrase) {
-      const reference = ymd(date || today);
-      const recurrence = Ricorrenza.read(phrase, reference, reference);
+      const reference = ymd(passed ? today : date || today);
+      const recurrence = Ricorrenza.read(phrase, reference);
       if (recurrence) {
+        if (bound) recurrence.repeat_text = `${R.phrase || R.repeat_text} ${bound.v.phrase}`;
         Object.assign(out, M.settleRepeat(recurrence));
-        if (!D) date = M.parseYmd(recurrence.date);
+        // Oggi a un'ora già passata: si parte dalla volta dopo della serie.
+        const next = passed && recurrence.date === ymd(today) && M.nextDue(recurrence.date, recurrence.repeat, M.stepOf(recurrence));
+        if (!D) date = M.parseYmd(next || recurrence.date);
       } else if (R) delete first.repeat;
     } else if (R) {
       Object.assign(out, M.settleRepeat(R));
@@ -495,8 +582,8 @@
     if (first.priority) out.priority = first.priority.v.priority;
     if (Q) {
       out.remind = Q.remind;
-      out.remind_offset = Q.offset || 0;
-      if (!date) date = today;
+      out.remind_offset = Q.offset || early;
+      if (!date && !(absolute && opts.due_date)) date = today;
     }
 
     if (first.project) {
@@ -534,7 +621,7 @@
       time: () => (first.date ? '' : relDay(date) + ' ') + M.taskTimeLabel(out),
       repeat: () => M.repeatLabel(out.repeat, { ...out, repeat_text: null }),
       priority: () => out.priority ? 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority] : 'Nessuna priorità',
-      remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
+      remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + (out.remind_abs ? relDay(new Date(out.remind_abs)).toLowerCase() + ' ' + hm(new Date(out.remind_abs).getHours(), new Date(out.remind_abs).getMinutes()) : OFFSET_LABEL(out.remind_offset)),
       part: () => label.time(),
       section: () => (out.section_id ? 'Sezione ' : 'Nuova sezione «') + out.section_name + (out.section_id ? '' : '»'),
       project: () => {
@@ -552,6 +639,7 @@
       if (past && (k === 'date' || k === 'time' || k === 'part')) tok.past = true;
       out.tokens.push(tok);
     }
+    if (bound && first.repeat) out.tokens.push({ kind: 'repeat', start: bound.start, end: bound.end, text: text.slice(bound.start, bound.end), label: label.repeat() });
     for (const a of assigned) out.tokens.push({ kind: 'assign', start: a.f.start, end: a.f.end, text: text.slice(a.f.start, a.f.end), label: 'Assegnato a ' + (a.p.id === opts.me ? 'me' : a.p.name), id: a.p.id });
     for (const l of labels) out.tokens.push({ kind: 'label', start: l.f.start, end: l.f.end, text: text.slice(l.f.start, l.f.end), label: 'Etichetta ' + l.name });
     out.tokens.sort((a, b) => a.start - b.start);

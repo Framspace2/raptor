@@ -57,6 +57,13 @@
     return time + '–' + end + (days ? ' +' + days + ' g' : '');
   }
 
+  // Anticipo di un avviso a un istante preciso («!30m»: remind_abs) sulla data e
+  // l'ora definitive del task, o null se l'avviso verrebbe dopo il task.
+  function remindOffset(r, due_date, due_time) {
+    if (!r.remind_abs) return r.remind_offset || 0;
+    const min = Math.round((computeRemindAt({ remind: r.remind, due_date, due_time }) - r.remind_abs) / 60000);
+    return due_date && min >= 0 && min <= 43200 ? min : null;
+  }
   function computeRemindAt(t) {
     if (!t.remind || t.remind === 'none' || !t.due_date) return null;
     const [hh, mm] = (t.due_time || DEFAULT_TIME).split(':').map(Number);
@@ -361,11 +368,13 @@
 
   // Cosa cambia quando si segna fatto: un task ricorrente passa alla volta
   // successiva e resta da fare. La volta successiva viene dopo la data prevista
-  // e, se il task era scaduto, anche dopo oggi (#61). Finita la serie è fatto.
+  // e, se il task era scaduto, anche dopo oggi (#61). «Ogni settimana» o «ogni 3
+  // giorni», senza un giorno scritto, da scaduti ripartono dal giorno della spunta.
+  // Finita la serie è fatto.
   function nextAfterDone(t, now = Date.now()) {
     const day = ymd(new Date(now));
     const due = !isRepeat(t.repeat) ? null
-      : t.repeat_from === 'completion' && canFromDone(t.repeat) ? dueFromDone(day, t.repeat, stepOf(t))
+      : (t.repeat_from === 'completion' && canFromDone(t.repeat)) || (t.due_date < day && ruleOf(t.repeat, t.due_date).plain) ? dueFromDone(day, t.repeat, stepOf(t))
         : nextDue(t.due_date || day, t.repeat, stepOf(t), day);
     if (!due) return { status: 'done', completed_at: now, last_done_at: now };
     const next = { ...t, due_date: due };
@@ -376,7 +385,7 @@
   // livello: descendants): se si chiude, si chiudono anche loro, i ricorrenti
   // senza avanzare; se passa alla volta successiva, ripartono da fare. parent è
   // il task com'era prima della spunta; chi ha solo quello di dopo dice again.
-  function childrenAfterDone(parent, children, now = Date.now(), again = nextAfterDone(parent).status !== 'done') {
+  function childrenAfterDone(parent, children, now = Date.now(), again = nextAfterDone(parent, now).status !== 'done') {
     return children
       .filter((c) => (again ? c.status === 'done' : c.status !== 'done'))
       .map((c) => (again ? { id: c.id, status: 'todo', completed_at: null } : { id: c.id, status: 'done', completed_at: now }));
@@ -701,7 +710,6 @@
   // Testo della notifica; nell'app è anche in Rules.kt (casi comuni: tests/casi-sveglie.json).
   const alarmBody = (a) => `Sveglia delle ${a.time} · ${daysLabel(a.days).toLowerCase()}`;
 
-  const REPEAT_LABEL = { none: 'Non si ripete', daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' };
   const UNIT_LABEL = { day: ['giorno', 'giorni'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], year: ['anno', 'anni'] };
   const DAY_IT = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
   const MONTH_IT = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
@@ -735,7 +743,7 @@
     const old = legacyParts(r), rule = old ? null : readRule(r);
     const every = (n, unit) => (n === 1 ? `Ogni ${UNIT_LABEL[unit][0]}` : `Ogni ${n} ${UNIT_LABEL[unit][1]}`);
     if (old) return every(old.n, old.unit);
-    if (!rule) return REPEAT_LABEL[r] || REPEAT_LABEL.none;
+    if (!rule) return r === 'weekdays' ? 'Giorni feriali' : 'Non si ripete';
     const step = stepOf({ ...x, repeat: r });
     const days = daysIt(rule);
     const dailyDays = rule.freq === 'DAILY' && rule.days.length ? days.trim() : '';
@@ -1177,10 +1185,10 @@
   // da padre, come nel pannello del task. Restituisce l'id del padre o null.
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
-  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, legacyParts, parseEvery: legacyParts, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
+  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
-    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
+    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS };
 });

@@ -619,7 +619,8 @@ const MIGRATIONS = [
     for (const [table, col] of [['tasks', 'due_date'], ['events', 'start_date']]) {
       const set = db.prepare(`UPDATE ${table} SET repeat = ?, rev = ? WHERE id = ?`);
       for (const r of db.prepare(`SELECT id, repeat, ${col} AS date FROM ${table} WHERE repeat <> 'none'`).all()) {
-        const rule = Model.settleRepeat({ repeat: r.repeat }, r.date).repeat;
+        // Un task segue la sua data, come prima; la serie di un evento sta sul giorno d'inizio.
+        const rule = Model.settleRepeat({ repeat: r.repeat }, table === 'events' ? r.date : null).repeat;
         if (rule !== r.repeat) { set.run(rule, ++rev, r.id); n++; }
       }
     }
@@ -1030,7 +1031,7 @@ function cleanTask(t) {
     deps: (() => { const d = Plan.clean(t.deps, t.id); return d.length ? JSON.stringify(d) : null; })(),
     assignees: (() => { const a = cleanAssignees(t.assignees); return a.length ? JSON.stringify(a) : null; })(),
     labels: (() => { const a = cleanLabels(t.labels); return a.length ? JSON.stringify(a) : null; })(),
-    ...Model.settleRepeat(t, date(t.due_date)),
+    ...Model.settleRepeat(t),
     priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
     place: cleanPlace(t.place),
     section_id: isId(t.section_id) ? t.section_id : null,
@@ -1836,7 +1837,8 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     if (row.parent_id && row.parent_id !== cur?.parent_id && !canNestUnder(userId, row.parent_id)) row.parent_id = cur ? cur.parent_id : null;
     keepAudience(row);
     // L'autore e l'assegnante vengono dal server, mai dai dati del client.
-    row.created_by = cur?.created_by ?? cur?.user_id ?? userId;
+    // Un task di un utente eliminato resta senza autore anche se poi qualcuno lo modifica.
+    row.created_by = cur ? cur.created_by : userId;
     row.assigned_by = cur?.assigned_by ?? null;
     for (const b of bases) { b.created_by = row.created_by; b.assigned_by = row.assigned_by; }
     // Solo le radici stanno in una sezione; fuori da un invio una sezione assente, eliminata o di un altro progetto vale come nessuna.
@@ -2786,6 +2788,8 @@ const deleteUser = db.transaction((id) => {
         setAssignees.run(next.length ? JSON.stringify(next) : null, assigner, Date.now(), nextRev(), t.id);
       }
     }
+    // SQLite può dare lo stesso id al prossimo utente: non deve risultare autore di questi task.
+    db.prepare('UPDATE tasks SET created_by = NULL, rev = ? WHERE created_by = ?').run(nextRev(), id);
     // L'utente non è più fra gli assegnati delle regole di nessuna sezione.
     // Un config malformato (to non è una lista) si lascia com'è: lo ripara cleanSectionConfig a chi lo legge.
     for (const x of db.prepare("SELECT id, config FROM sections WHERE config LIKE '%assign%'").all()) {

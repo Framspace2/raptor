@@ -70,18 +70,87 @@ test('ore', () => {
 
 test('ripetizioni', () => {
   check('ogni lunedì riunione alle 9:30', { title: 'Riunione', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_date: '2026-12-07', due_time: '09:30' });
-  check('report mensile ogni mese', { title: 'Report mensile', repeat: 'FREQ=MONTHLY;BYMONTHDAY=5', due_date: '2026-12-05' });
+  check('report mensile ogni mese', { title: 'Report mensile', repeat: 'FREQ=MONTHLY', due_date: '2026-12-05' });
   check('backup giorni feriali alle 8', { title: 'Backup', repeat: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', due_time: '08:00' });
+  // Alle 22 le 9 sono passate: la prima volta è quella dopo della serie, non domani.
+  check('report ogni mese alle 9', { title: 'Report', repeat: 'FREQ=MONTHLY', due_date: '2027-01-05', due_time: '09:00' });
+  check('report ogni settimana alle 9', { repeat: 'FREQ=WEEKLY', due_date: '2026-12-12' });
+  check('report ogni 2 giorni alle 23', { repeat: 'FREQ=DAILY;INTERVAL=2', due_date: '2026-12-05' });
+  check('palestra ogni lunedì ore 18', { title: 'Palestra', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_time: '18:00' });
+  check('palestra ogni 2 giorni h 9', { title: 'Palestra', repeat: 'FREQ=DAILY;INTERVAL=2', due_time: '09:00' });
+  check('palestra giorni feriali ore 8', { title: 'Palestra', repeat: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', due_time: '08:00' });
+  check('affitto ogni 31', { title: 'Affitto', due_date: '2026-12-31' });
+  for (const [text, more] of [['affitto ogni 31 alle 9', { due_time: '09:00' }], ['affitto ogni 31 p1', { priority: 1 }], ['affitto ogni 31, p1', { priority: 1 }], ['affitto ogni 31 per 3 mesi', {}], ['affitto ogni 31 {31 gennaio}', { deadline: '2027-01-31' }], ['affitto ogni 31 mattina', { due_time: '09:00' }], ['ogni 31 del mese affitto', {}]])
+    check(text, { title: 'Affitto', due_date: '2026-12-31', ...more });
+  for (const text of ['leggere ogni 20 pagine', 'pausa ogni 10 km', 'cena ogni 2 weekend', 'pulizie ogni 15 gg', 'acqua ogni 2 notti']) check(text, { title: text, due_date: null, repeat: 'none' });
+  for (const span of ['per 1 mese', 'per 3 mesi']) check(`${span} corsa domani`, { title: `P${span.slice(1)} corsa`, due_date: '2026-12-06', repeat: 'none' });
+  for (const n of [1, 2, 3]) check(`corso per ${n} mes${n > 1 ? 'i' : 'e'}`, { title: 'Corso', due_date: '2026-12-05', repeat: `FREQ=DAILY;UNTIL=2027${['0105', '0205', '0305'][n - 1]}` });
+  for (const text of ['pillola ogni 2 ore', 'farmaco ogni 8 h', 'acqua ogni 30 min', 'pillola ogni 2, 15, 27', 'pillola ogni 2 e 15', 'pillola ogni 30 febbraio', 'pillola ogni 32']) check(text, { title: text, due_date: null, repeat: 'none' });
   check('pillola tutti i giorni alle 21', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '21:00' });
+});
+
+test('ripetizioni: inizio e fine scritti dopo l\'ora o la durata', () => {
+  const serie = { title: 'Palestra', repeat: 'FREQ=DAILY;UNTIL=20270131' };
+  check('palestra ogni giorno alle 18 fino al 31 gennaio', { ...serie, due_date: '2026-12-06', due_time: '18:00', repeat_text: 'ogni giorno fino al 31 gennaio' });
+  check('palestra ogni giorno alle 18 per 1 ora fino al 31 gennaio', { ...serie, due_time: '18:00', duration: 60 });
+  check('palestra ogni giorno dalle 18 alle 19 dal 10 gennaio fino al 31 gennaio', { ...serie, due_date: '2027-01-10', due_time: '18:00', duration: 60 });
+  check('palestra ogni lunedì alle 18 dal 10 gennaio #casa', { title: 'Palestra', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_date: '2027-01-11', project_id: 'C' });
+  check('palestra ogni sera fino al 31 gennaio', { ...serie, due_time: '19:00', repeat_text: 'ogni sera fino al 31 gennaio' });
+  check('palestra ogni giorno p1 fino al 31 gennaio', { ...serie, priority: 1 });
+  // Una parte tenuta nel titolo non limita la serie.
+  check('palestra ogni giorno alle 18 fino al 31 gennaio', { title: 'Palestra fino al 31 gennaio', repeat: 'FREQ=DAILY', due_date: '2026-12-06' }, { ignore: ['fino al 31 gennaio'] });
+  check('palestra ogni giorno alle 18 fino a marzo', { title: 'Palestra fino a marzo', repeat: 'FREQ=DAILY' }, { ignore: ['fino a marzo'] });
+  // Quello che non è un limite resta com'è.
+  check('caffè ogni giorno alle 18 da Mario', { title: 'Caffè da Mario', repeat: 'FREQ=DAILY', due_time: '18:00' });
+  const t = p('palestra ogni giorno alle 18 fino al 31 gennaio');
+  assert.deepStrictEqual(t.tokens.map((x) => x.text), ['ogni giorno', 'alle 18', 'fino al 31 gennaio']);
+});
+
+test('promemoria a un\'ora diversa da quella del task', () => {
+  check('riunione domani alle 15 !14:00', { title: 'Riunione', due_time: '15:00', remind: 'notify', remind_offset: 60 });
+  check('riunione domani alle 15 !16:00', { title: 'Riunione !16:00', due_time: '15:00', remind: 'none', remind_offset: 0 });
+  check('riunione domani !14:00', { title: 'Riunione', due_time: '14:00', remind: 'notify', remind_offset: 0 });
+});
+
+test('«di N mesi» è una misura, non una data', () => {
+  check('garanzia di 6 mesi', { title: 'garanzia di 6 mesi', due_date: null });
+  check('garanzia sei mesi', { title: 'Garanzia', due_date: '2027-06-05' });
 });
 
 test('promemoria e sveglia con ! (D2)', () => {
   check('domani alle 21 verifica backup NAS #lavoro !30m prima!', { title: 'Verifica backup NAS', due_date: '2026-12-06', due_time: '21:00', project_id: 'L', remind: 'alarm', remind_offset: 30 });
   check("ricordami di pagare l'affitto il 10", { title: "Ricordami di pagare l'affitto", due_date: '2026-12-10', remind: 'none' });
-  check('venerdì cena !1 ora prima', { title: 'Cena', remind: 'notify', remind_offset: 60 });
+  check('venerdì alle 20 cena !1 ora prima', { title: 'Cena', remind: 'notify', remind_offset: 60 });
+  // «prima» si conta dall'ora del task: senza un'ora resta testo.
+  check('venerdì cena !1 ora prima', { title: 'Cena !1 ora prima', remind: 'none', due_time: null });
+  check('cena !30m prima', { title: 'cena !30m prima', remind: 'none', due_date: null });
+  check('cena !30m prima', { title: 'Cena', remind: 'notify', remind_offset: 30 }, { due_date: '2026-12-08', due_time: '20:00' });
   check('!30m prima riunione domani alle 10', { title: 'Riunione', remind: 'notify', remind_offset: 30 });
   check('treno domani !07:00!', { title: 'Treno', remind: 'alarm', remind_offset: 0, due_time: '07:00' });
   check('pagare bolletta !30m', { title: 'Pagare bolletta', remind: 'notify', due_time: '22:30' });
+  // Con una data o un'ora «!30m» avvisa fra 30 minuti da adesso (sono le 22:00 del 5) e il task resta dov'è.
+  check('riunione domani alle 15 !30m', { title: 'Riunione', due_date: '2026-12-06', due_time: '15:00', remind: 'notify', remind_offset: 16 * 60 + 30 });
+  check('riunione domani !30m!', { title: 'Riunione', due_date: '2026-12-06', due_time: null, remind: 'alarm' });
+  check('riunione !30m', { title: 'Riunione', due_date: null, remind: 'notify' }, { due_date: '2026-12-08', due_time: '15:00' });
+  check('riunione !30m', { title: 'Riunione', due_date: '2026-12-05', due_time: '22:30', remind: 'notify' }, { due_date: '2026-12-05' });
+  // Dopo il task non c'è niente da avvisare; su una serie varrebbe solo la prima volta.
+  check('riunione oggi alle 22:10 !30m', { title: 'Riunione !30m', due_time: '22:10', remind: 'none' });
+  check('pillola ogni giorno alle 9 !30m', { title: 'Pillola !30m', repeat: 'FREQ=DAILY', due_time: '09:00', remind: 'none' });
+  // Il giorno del chip Data, o quello deciso a parte, vale più di quello che l'ora sottintende.
+  const chip = { due_date: '2026-12-08', chip: true };
+  check('riunione alle 22:10 !30m', { title: 'Riunione', remind: 'notify', remind_offset: 3 * 1440 - 20 }, chip);
+  check('riunione alle 23 !30m', { title: 'Riunione', remind_offset: 3 * 1440 + 30 }, chip);
+  check('riunione domani alle 15 !30m', { remind_offset: 16 * 60 + 30 }, chip);
+  // Un giorno scritto toglie anche l'ora del chip: l'avviso si conta dalle 9 predefinite, e «prima» non ha un'ora.
+  check('riunione domani !30m', { title: 'Riunione', remind_offset: 10 * 60 + 30 }, { ...chip, due_time: '18:00' });
+  check('riunione oggi !30m', { title: 'Riunione !30m', remind: 'none' }, { ...chip, due_time: '23:30' });
+  check('riunione domani !30m prima', { title: 'Riunione !30m prima', remind: 'none' }, { ...chip, due_time: '18:00' });
+  check('riunione !30m', { remind_offset: 3 * 1440 - 4 * 60 - 30 }, { ...chip, due_time: '18:00' });
+  check('riunione domani !30m', { remind_offset: 16 * 60 + 30 }, { chip: true, decided: { due_time: '15:00' } });
+  check('riunione domani alle 15 !30m', { remind_offset: 3 * 1440 - 7 * 60 - 30 }, { decided: { due_date: '2026-12-08' } });
+  check('riunione alle 23 !30m', { title: 'Riunione !30m', remind: 'none' }, { due_date: '2027-03-15', chip: true });
+  check('pillola ogni giorno !30m', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '22:30', remind: 'notify' });
+  check('pillola !30m', { title: 'pillola !30m', remind: 'none' }, { due_date: '2026-12-06', due_time: '09:00', repeat: 'FREQ=DAILY' });
   check('backup !ogni giorno alle 21!', { title: 'Backup', remind: 'alarm', repeat: 'FREQ=DAILY', due_date: '2026-12-06', due_time: '21:00' });
   check('metti la sveglia domani alle 6 treno', { title: 'Metti la sveglia treno', remind: 'none', due_time: '06:00' });
   check('domani alle 9 !il giorno prima', { remind: 'notify', remind_offset: 1440 });
@@ -103,7 +172,16 @@ test('niente falsi positivi', () => {
 });
 
 test('virgolette e parti da tenere come testo', () => {
-  check('comprare "domani" il libro', { title: 'comprare "domani" il libro', due_date: null });
+  check('comprare "domani" il libro', { title: 'Comprare il libro', due_date: '2026-12-06' });
+  check('prova "domani alle 9"', { title: 'Prova', due_date: '2026-12-06', due_time: '09:00' });
+  check('riunione "ogni lunedì" alle 9', { title: 'Riunione', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_time: '09:00' });
+  check('domani leggere "Oggi"', { title: 'Leggere "Oggi"', due_date: '2026-12-06' });
+  check('rivedere "domani" e "oggi"', { title: 'Rivedere e "oggi"', due_date: '2026-12-06' });
+  check('comprare "domani" domani', { title: 'comprare "domani" domani', due_date: null }, { ignore: ['domani'] });
+  check('x "domani alle 9"', { title: 'x "domani alle 9"', due_time: null }, { ignore: ['domani'] });
+  // Un titolo citato non si tocca, anche se dentro c'è una data o un simbolo.
+  for (const text of ['leggere "Domani è un altro giorno"', 'vedere "Venerdì 13 di sangue"', 'comprare "%sconto #lavoro"']) check(text, { title: text, due_date: null, labels: [], project_id: null });
+  check('leggere "Guerra e pace" domani', { title: 'Leggere "Guerra e pace"', due_date: '2026-12-06' });
   const r = check('domani alle 9 chiama Mario', { due_date: '2026-12-06', due_time: '09:00' });
   assert.deepStrictEqual(r.tokens.map((t) => t.kind), ['date', 'time']);
   check('domani alle 9 chiama Mario', { title: 'Domani chiama Mario', due_date: '2026-12-06', due_time: '09:00' }, { ignore: ['domani'] });
@@ -117,7 +195,7 @@ test('priorità, ora dopo il giorno, ogni N', () => {
   check('oggi 15:30 call', { title: 'Call', due_date: '2026-12-05', due_time: '15:30' });
   check('ogni 2 settimane riunione', { title: 'Riunione', repeat: 'FREQ=WEEKLY;INTERVAL=2' });
   check('pulizia filtri ogni tre mesi', { title: 'Pulizia filtri', repeat: 'FREQ=MONTHLY;INTERVAL=3' });
-  check('ogni 1 mesi affitto', { title: 'Affitto', repeat: 'FREQ=MONTHLY;BYMONTHDAY=5' });
+  check('ogni 1 mesi affitto', { title: 'Affitto', repeat: 'FREQ=MONTHLY' });
   check('domani 2 ore di lavoro', { due_time: null });
 });
 
@@ -330,7 +408,8 @@ test('token con posizione: i connettori fanno parte della data', () => {
 
 test('token con posizione: un testo tenuto nel titolo non è un token', () => {
   assert.deepStrictEqual(pos('domani spesa domani', { ignore: ['domani'] }), [['date', 13, 19, 'domani']]);
-  assert.deepStrictEqual(pos('comprare "domani" il libro'), []);
+  assert.deepStrictEqual(pos('comprare "domani" il libro', { ignore: ['domani'] }), []);
+  assert.deepStrictEqual(pos('comprare "domani" il libro'), [['date', 10, 16, 'domani']]);
 });
 
 test('progetti ed etichette con punteggiatura: il testo che scrive il menu # ritrova quello vero', () => {
@@ -374,9 +453,13 @@ test('D2, D5 e C3: nuovi simboli, date ambigue e una serie estesa condivisa', ()
     ['un giorno', '2027-02-17', ''], ['due mesi', '2027-02-17', ''], ['Ferragosto', '2027-08-15', ''], ['Capodanno', '2027-01-01', ''], ['San Valentino', '2027-02-14', '']]) {
     const r = d(text); assert.deepEqual([r.due_date, r.title], [due, title], text);
   }
+  // «Più tardi in settimana» è fra due giorni, da qualunque giorno si scriva.
+  for (let i = 14; i <= 20; i++) assert.equal(parse('spesa più tardi in settimana', { now: new Date(2026, 11, i, 13) }).due_date, `2026-12-${i + 2}`);
+  // Il weekend è il primo sabato, oggi compreso: di domenica è quello dopo.
+  for (const [day, due] of [[18, 19], [19, 19], [20, 26]]) assert.equal(parse('gita questo weekend', { now: new Date(2026, 11, day, 13) }).due_date, `2026-12-${due}`);
   assert.deepEqual([d('di pomeriggio').due_date, d('di pomeriggio').due_time], ['2026-12-18', '12:00']);
   const rec = d('Annaffia ogni! 3 giorni feriali dal 20 al 31 dicembre');
   assert.deepEqual([rec.title, rec.due_date, rec.repeat, rec.repeat_from, rec.repeat_step, rec.repeat_text],
     ['Annaffia', '2026-12-21', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261231', 'completion', 3, 'ogni! 3 giorni feriali dal 20 al 31 dicembre']);
-  for (const text of ['Test ogni! lunedì', 'Test ogni giorno per 3 settimane', 'Test ogni 14 gen, 14 apr']) assert.equal(d(text).title, text);
+  for (const text of ['Test ogni! lunedì', 'Test ogni 14 gen, 14 apr']) assert.equal(d(text).title, text);
 });

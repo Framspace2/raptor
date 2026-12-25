@@ -34,12 +34,12 @@
   // Solo quello che il parser rilegge uguale, data compresa; il resto non si
   // scrive e la riga lo lascia com'è (keepsRepeat).
   function repeatText(t) {
-    const repeat = M.settleRepeat(t, t.due_date).repeat;
+    const repeat = M.settleRepeat(t).repeat;
     const rule = M.readRule(repeat);
     if (!rule || t.repeat_from || t.repeat_step) return '';
-    const unit = { DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' }[rule.freq];
+    const unit = M.FREQ[rule.freq];
     for (const [old, text] of [['weekdays', 'giorni feriali'], [`every:${rule.n}:${unit}`, rule.n === 1 ? 'ogni ' + UNIT_TEXT[unit][0] : `ogni ${rule.n} ${UNIT_TEXT[unit][1]}`]]) {
-      if (M.upgradeRepeat(old, t.due_date || null) === repeat) return text;
+      if (M.upgradeRepeat(old) === repeat) return text;
     }
     return /^FREQ=WEEKLY;BYDAY=[A-Z]{2}$/.test(repeat) ? 'ogni ' + M.DAY_IT[M.DAYS.indexOf(rule.days[0].d)] : '';
   }
@@ -151,7 +151,7 @@
       // «/sezione»: righe nuove, o con id senza «|»; mai sui sottotask.
       const secOk = lvl === 0 && !(it.task && it.task.parent_id) && (it.type === 'new' || pipe < 0);
       const currentProject = it.task?.project_id || (lvl ? stack[lvl - 1]?.fields.project_id : null) || opts.project_id || null;
-      const popts = { ...base, sections: secOk ? opts.sections || [] : [], project_id: currentProject };
+      const popts = { ...base, dayRemind: pipe >= 0, ...(it.task && pipe < 0 ? { due_date: it.task.due_date, due_time: it.task.due_time, repeat: it.task.repeat } : {}), sections: secOk ? opts.sections || [] : [], project_id: currentProject };
       let r;
       if (pipe >= 0) {
         const title = line.slice(0, pipe).trim();
@@ -182,7 +182,7 @@
       if (r.deadline || pipe >= 0) it.fields.deadline = r.deadline || null;
       const writesRepeat = tk.has('repeat') || (tk.has('remind') && M.isRepeat(r.repeat));
       if (writesRepeat || it.type === 'new' || (pipe >= 0 && !keepsRepeat(it.task))) {
-        const rule = M.settleRepeat(r, r.due_date);
+        const rule = M.settleRepeat(r);
         const sameText = it.task && rule.repeat_text && rule.repeat_text === repeatText(it.task);
         if (!sameText) Object.assign(it.fields, rule);
       }

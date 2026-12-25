@@ -1,5 +1,16 @@
 # ADR 0008 · Dati della durata dei task
 
+## Stato
+
+Accettata, dicembre 2026. Vessel D della mappa #66, decisione D3 in #77.
+
+## Contesto
+
+I task avevano una data e un'ora, ma non quanto tempo richiedono. Server e app
+si aggiornano in momenti diversi e devono conservare lo stesso dato.
+
+## Decisione
+
 D3 (#77) usa due campi per la durata stimata del task. `duration` è un
 intero positivo rappresentabile esattamente in JavaScript e `duration_unit`
 vale `minute` oppure `day`. Entrambi valgono `null` quando la durata non è
@@ -24,12 +35,17 @@ la durata sul server. L'unione a tre vie tratta la coppia come unico campo,
 con la stessa precedenza temporale degli altri campi in conflitto.
 La scelta nel pannello dei conflitti applica entrambi i valori.
 
+Con un server che non conosce ancora la durata l'app trattiene in coda i task
+che ne hanno una, come fa con i ricorrenti (ADR 0006): il server la ignorerebbe
+e la riga tornerebbe senza. Partono quando il server annuncia `rrule: 1`, che
+esce nella stessa versione.
+
 La copia personale salva la coppia nel formato 4. Il lettore accetta ancora
 i formati 1–3 e interpreta la durata assente come null. Il controllo del
 formato sugli endpoint di backup chiede l'aggiornamento ai client che
 scarterebbero i campi durante una copia o un ripristino.
 
-## Sintassi e visualizzazione
+### Sintassi e visualizzazione
 
 Barra, Scrivi in blocco, `text` dell’API v1 e oggetto della posta leggono la
 stessa sintassi. In un campo strutturato dell’API, una durata esplicita
@@ -57,7 +73,7 @@ Nelle liste e nel calendario, un task con ora e durata mostra l’intervallo,
 con `+N g` quando la fine ricade in un giorno successivo. Senza ora
 si mostra la durata, per esempio «75 min» o «3 giorni». Il feed `.ics`
 usa la durata per il termine dei task con ora. Se manca, resta il valore
-storico di 30 minuti. I task senza ora restano eventi di giornata intera.
+storico di 30 minuti; nella griglia del calendario il blocco occupa 15 minuti. I task senza ora restano eventi di giornata intera.
 Quando si spunta un ricorrente, avanza la data programmata e la durata
 e la scadenza rimangono quelle del task.
 
@@ -66,3 +82,8 @@ L’importazione Todoist legge `duration.amount`, `duration.unit` e
 `DEADLINE` e `DEADLINE_LANG`. I CSV documentati usano minuti. Il
 modello conserva anche l’unità `day` quando presente nei dati importati.
 [Specifiche CSV di Todoist](https://www.todoist.com/help/account-and-billing/security/import-or-export-a-project-as-a-csv-file-in-todoist-YC8YvN)
+
+## Conseguenze
+
+- Finché il server non si aggiorna, un task con durata resta solo sul dispositivo dove è stato scritto. Se era già sul server, lì resta la versione di prima: modifiche e completamento aspettano, l'eliminazione no.
+- I client che non conoscono il formato 4 della Copia devono aggiornarsi per leggerlo.

@@ -39,7 +39,7 @@ test('C3: ogni frase dà le date e la regola scritte nella tabella', () => {
     ['ogni 31 del mese', 'FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1', ['2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']],
     ['ogni 29 febbraio', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1', ['2027-02-28', '2028-02-29', '2029-02-28']],
     ['ogni giorno a partire dal 20/12', 'FREQ=DAILY', ['2026-12-20', '2026-12-21']],
-    ['ogni settimana fino a marzo', 'FREQ=WEEKLY;BYDAY=WE;UNTIL=20270331', ['2026-12-16', '2026-12-23']],
+    ['ogni settimana fino a marzo', 'FREQ=WEEKLY;UNTIL=20270331', ['2026-12-16', '2026-12-23']],
     ['ogni 3 giorni feriali', M.WEEKDAYS, ['2026-12-16', '2026-12-21', '2026-12-24', '2026-12-29']],
     ['ogni 2 giorni feriali', M.WEEKDAYS, ['2026-12-16', '2026-12-18', '2026-12-22']],
   ]) {
@@ -56,7 +56,7 @@ test('C3: ogni frase dà le date e la regola scritte nella tabella', () => {
 });
 
 test('C3: le forme escluse e le frasi riconosciute solo in parte non danno nulla', () => {
-  for (const frase of ['ogni! lunedì', 'ogni! fine mese', 'dopo 10 giorni', 'ogni giorno per 3 settimane', 'ogni 2 ore', 'ogni ora', 'ogni halloween', 'ogni capodanno',
+  for (const frase of ['ogni! lunedì', 'ogni! fine mese', 'dopo 10 giorni', 'ogni giorno per 0 settimane', 'ogni 2 ore', 'ogni ora', 'ogni halloween', 'ogni capodanno',
     'ogni 2, 15, 27', 'ogni 14 gen, 14 apr', 'ogni ultimo giorno lavorativo', 'ogni mar', 'ogni', 'ogni!', 'ogni 0 giorni', 'ogni lunedì palestra', 'ogni 32 del mese',
     'ogni 30 febbraio', 'ogni 5 venerdì del mese', 'venerdì', '', 'ogni giorno fino al 31/02', 'ogni giorno dal 20/12/2026 al 10/12/2026', 'ogni giorno e lunedì']) assert.equal(R.read(frase, OGGI), null, frase);
 });
@@ -65,14 +65,28 @@ test('altre forme: abbreviazioni, intervalli di giorni, sinonimi, maiuscole', ()
   const rule = (f) => R.read(f, OGGI)?.repeat;
   assert.equal(rule('Ogni Lun, Mer e Ven'), 'FREQ=WEEKLY;BYDAY=MO,WE,FR');
   assert.equal(rule('ogni mart'), 'FREQ=WEEKLY;BYDAY=TU');
-  for (const f of ['lun-ven', 'dal lunedì al venerdì', 'giorni feriali', 'ogni giorno feriale', 'tutti i giorni feriali']) assert.equal(rule(f), M.WEEKDAYS, f);
+  for (const f of ['lun-ven', 'ogni lun-ven', 'ogni lunedì - venerdì', 'dal lunedì al venerdì', 'giorni feriali', 'ogni giorno feriale', 'tutti i giorni feriali']) assert.equal(rule(f), M.WEEKDAYS, f);
+  assert.equal(rule('ogni lun-ven fino al 20/1'), M.WEEKDAYS + ';UNTIL=20270120');
   assert.equal(rule('lun-gio'), 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH');
   assert.equal(rule('tutte le domeniche'), 'FREQ=WEEKLY;BYDAY=SU');
   assert.equal(rule('il 15 di ogni mese'), 'FREQ=MONTHLY;BYMONTHDAY=15');
   assert.equal(rule('ogni due settimane'), 'FREQ=WEEKLY;INTERVAL=2');
-  assert.equal(rule('ogni mese'), 'FREQ=MONTHLY;BYMONTHDAY=16');
-  assert.equal(rule('ogni anno'), 'FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=16');
-  assert.equal(R.read('ogni mese', OGGI, '2026-12-20').repeat, 'FREQ=MONTHLY;BYMONTHDAY=20');
+  // Senza un giorno scritto la serie segue la data del task.
+  assert.equal(rule('ogni mese'), 'FREQ=MONTHLY');
+  assert.equal(rule('ogni anno'), 'FREQ=YEARLY');
+  assert.equal(rule('ogni settimana'), 'FREQ=WEEKLY');
+  for (const f of ['lun-ven fino al 20/1', 'dal lunedì al venerdì fino al 20/1']) assert.equal(rule(f), M.WEEKDAYS + ';UNTIL=20270120', f);
+});
+
+test('«per N settimane»: la fine si conta dall’inizio della serie', () => {
+  for (const [frase, repeat, date] of [
+    ['ogni giorno per 3 settimane', 'FREQ=DAILY;UNTIL=20270106', '2026-12-16'],
+    ['per 2 giorni', 'FREQ=DAILY;UNTIL=20261218', '2026-12-16'],
+    ['ogni lunedì per 2 mesi', 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270216', '2026-12-21'],
+    ['ogni giorno dal 31/12 per 2 mesi', 'FREQ=DAILY;UNTIL=20270228', '2026-12-31'],
+    ['ogni settimana per un anno', 'FREQ=WEEKLY;UNTIL=20271216', '2026-12-16'],
+  ]) { const r = R.read(frase, OGGI); assert.deepEqual([r?.repeat, r?.date], [repeat, date], frase); }
+  assert.equal(R.read('ogni giorno fino al 20/1 per 2 settimane', OGGI), null);
 });
 
 test('«ogni!»: riparte dal giorno della spunta', (t) => {
@@ -87,6 +101,43 @@ test('«ogni!»: riparte dal giorno della spunta', (t) => {
   // Un mese più corto: l'ultimo giorno. La fine vale anche qui.
   assert.equal(spunta({ ...R.read('ogni! mese', OGGI), due_date: '2027-01-31' }, t.mock, '2027-01-31').due_date, '2027-02-28');
   assert.equal(spunta({ ...R.read('ogni! 10 giorni fino al 20/12', OGGI), due_date: OGGI }, t.mock, OGGI).status, 'done');
+});
+
+test('mensili e annuali: senza un giorno scritto seguono la data, col giorno scritto ci tornano', (t) => {
+  const serie = (repeat, due, volte) => {
+    let x = { repeat, repeat_text: null, due_date: due };
+    return Array.from({ length: volte }, () => (x = { ...x, ...spunta(x, t.mock, x.due_date) }).due_date);
+  };
+  assert.deepEqual(serie('FREQ=MONTHLY', '2027-01-31', 3), ['2027-02-28', '2027-03-28', '2027-04-28']);
+  assert.deepEqual(serie(R.read('ogni 31', OGGI).repeat, '2027-01-31', 3), ['2027-02-28', '2027-03-31', '2027-04-30']);
+  // Rimandata dal 25 al 28, continua dal 28; «ogni 25» torna al 25.
+  assert.deepEqual(serie('FREQ=MONTHLY', '2026-12-28', 2), ['2027-01-28', '2027-02-28']);
+  assert.deepEqual(serie(R.read('ogni 25 del mese', OGGI).repeat, '2026-12-28', 1), ['2027-01-25']);
+  assert.deepEqual(serie('FREQ=YEARLY', '2026-12-28', 1), ['2027-12-28']);
+  assert.deepEqual(serie('FREQ=WEEKLY', '2026-12-28', 1), ['2027-01-04']);
+  assert.equal(M.nextAfterDone({ repeat: 'FREQ=MONTHLY', due_date: '2027-01-31' }).repeat, undefined);
+});
+
+test('un ricorrente scaduto senza un giorno scritto riparte dal giorno della spunta', (t) => {
+  const dopo = (repeat, due) => spunta({ repeat, due_date: due }, t.mock, '2026-12-25').due_date;
+  for (const [repeat, due, next] of [
+    ['FREQ=WEEKLY', '2026-12-14', '2027-01-01'], ['FREQ=DAILY;INTERVAL=3', '2026-12-15', '2026-12-28'],
+    ['FREQ=WEEKLY;INTERVAL=2', '2026-12-03', '2027-01-08'], ['FREQ=MONTHLY', '2026-11-20', '2027-01-25'],
+    ['FREQ=MONTHLY;INTERVAL=2', '2026-10-20', '2027-02-25'], ['FREQ=YEARLY', '2026-11-20', '2027-12-25'],
+    ['FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH', '2026-12-03', '2026-12-28'],
+  ]) assert.equal(dopo(repeat, due), next, repeat);
+  // Non scaduto: conta dalla data prevista.
+  assert.equal(dopo('FREQ=WEEKLY', '2026-12-28'), '2027-01-04');
+  assert.equal(spunta({ repeat: 'FREQ=WEEKLY;UNTIL=20261230', due_date: '2026-12-14' }, t.mock, '2026-12-25').status, 'done');
+});
+
+test('l’avviso a un istante preciso si conta sulla data e l’ora definitive', () => {
+  const abs = new Date(2026, 11, 25, 22, 30).getTime(), r = { remind: 'notify', remind_abs: abs };
+  assert.equal(M.remindOffset(r, '2026-12-26', '15:00'), 990);
+  assert.equal(M.remindOffset(r, '2026-12-25', '22:30'), 0);
+  assert.equal(M.remindOffset(r, '2026-12-25', '22:10'), null);
+  assert.equal(M.remindOffset(r, null, null), null);
+  assert.equal(M.remindOffset({ remind: 'notify', remind_offset: 60 }, '2026-12-26', '15:00'), 60);
 });
 
 test('#61: un ricorrente scaduto passa a dopo oggi; gli altri restano com’erano', (t) => {

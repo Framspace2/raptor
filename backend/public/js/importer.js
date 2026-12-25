@@ -18,6 +18,13 @@
   };
   // Todoist: 4 = urgente (p1) … 1 = normale
   const prio = (p) => ({ 4: 1, 3: 2, 2: 3 }[Number(p)] || 0);
+  // Nel CSV invece il numero è quello che si vede: 1 = p1 … 4 = nessuna.
+  const prioCsv = (p) => (/^[123]$/.test(p) ? Number(p) : 0);
+  // Nel CSV le etichette stanno in fondo al titolo: «Latte @spesa %urgente».
+  function splitLabels(content) {
+    const m = /^(.*?\S)((?:\s+[@%][^\s@%]+)+)$/s.exec(content);
+    return m ? { title: m[1], labels: [...new Set(m[2].trim().split(/\s+/).map((x) => x.slice(1)))] } : { title: content, labels: [] };
+  }
 
   // L'inglese di due.string e della colonna DATE passa per la stessa grammatica
   // della Data dei task. Si traducono solo parole di ricorrenza, senza
@@ -75,10 +82,13 @@
   function recurringDate(text, due, now, declared = false) {
     const full = String(text || '').trim();
     if (!full) return null;
-    const { text: original, time } = splitTime(full);
+    const { text: plain, time } = splitTime(full);
+    // La fine della serie nell'esportazione italiana: «ogni giorno finale 20 gen 2027».
+    const original = IT_RECURRING.test(plain) ? plain.replace(/\sfinale\s+(?=\d)/i, ' fino al ') : plain;
     const translated = EN_RECURRING.test(original) ? english(original) : original;
     const date = due || M.ymd(now);
-    const found = R.read(translated, date, date);
+    // «per 3 settimane» si conta dall'inizio della serie, che qui non si sa: resta nelle note.
+    const found = /\sper\s+\S+\s+(?:giorn|settiman|mes|ann)/i.test(translated) ? null : R.read(translated, date);
     if (found) return { ...M.settleRepeat({ ...found, repeat_text: original }), due_date: due || found.date, time };
     return declared || EN_RECURRING.test(original) || IT_RECURRING.test(original) ? { repeat: 'none', unsupported: full } : null;
   }
@@ -173,6 +183,10 @@
   function dateFromText(s, lang, now, parse) {
     s = String(s || '').trim();
     if (!s) return { due_date: null, due_time: null };
+    // I giorni già passati («5 days ago», «ieri») li scrive solo l'esportazione:
+    // il parser dei task non li conosce.
+    const ago = /^(?:(yesterday|ieri)|(\d{1,4})\s+(?:days?\s+ago|giorn[oi]\s+fa))(?=\s|$)/i.exec(s);
+    if (ago) return { due_date: M.addDays(ymd(now), -(ago[1] ? 1 : Number(ago[2]))), due_time: splitTime(s).time };
     if (lang && lang !== 'en' && parse) { const r = parse(s, { now }); return { due_date: r.due_date, due_time: r.due_time }; }
     const f = s.toLowerCase();
     let d = null;
@@ -232,12 +246,13 @@
       stack.length = indent - 1;
       const parent = stack.filter(Boolean).pop() || null;
       stack[indent - 1] = key;
+      const { title, labels } = splitLabels(content);
       const date = col(r, 'DATE');
       const recurrence = recurringDate(date, null, now);
       const due = recurrence?.due_date ? { due_date: recurrence.due_date, due_time: recurrence.time } : dateFromText(date, col(r, 'DATE_LANG'), now, parse);
       // order: il posto nel file, che chi salva conserva come ordine manuale (F1).
       tasks.push({
-        key, order: tasks.length, parent, project: pkey, section: !parent ? section : null, title: content.slice(0, 500), priority: prio(col(r, 'PRIORITY')),
+        key, order: tasks.length, parent, project: pkey, section: !parent ? section : null, title: title.slice(0, 500), labels, priority: prioCsv(col(r, 'PRIORITY')),
         ...importFields(col(r, 'DESCRIPTION'), due, recurrence),
         ...importedDuration(col(r, 'DURATION'), col(r, 'DURATION_UNIT').toLowerCase()),
         deadline: dateFromText(col(r, 'DEADLINE'), col(r, 'DEADLINE_LANG'), now, parse).due_date,

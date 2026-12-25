@@ -173,7 +173,7 @@
       const expected = fold(raw).split(/\s+/).filter(Boolean);
       const predicate = (t) => expected.every((w) => fold(t.title).includes(w) || fold(t.notes).includes(w));
       const query = 'cerca: ' + escape(raw);
-      return { predicate, groups: [predicate], clauses: [query], query };
+      return { predicate, groups: [predicate], clauses: [query], query, literal: true };
     };
     try {
       if (!raw || tokens.length > 200 || raw.length > 1000) invalid();

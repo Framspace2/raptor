@@ -176,7 +176,7 @@ test('eventDays: volte che si sovrappongono, primo e ultimo giorno', () => {
 });
 
 test('D4: durata visiva predefinita, blocco a mezzanotte e durata a giorni', () => {
-  assert.deepEqual(RC.taskSpan({ due_time: '11:00' }), { start: 660, end: 690 });
+  assert.deepEqual(RC.taskSpan({ due_time: '11:00' }), { start: 660, end: 675 });
   assert.deepEqual(RC.taskSpan({ due_time: '23:30', duration: 90, duration_unit: 'minute' }), { start: 1410, end: 1500 });
   assert.equal(RC.taskSpan({ due_time: '09:00', duration: 3, duration_unit: 'day' }), null);
   assert.equal(RC.slot(1), 1425);
@@ -211,4 +211,14 @@ test('D4: le durate in giorni accettano solo un rilascio nella riga senza ora', 
 test('D4: il tratto dopo una volta estratta conserva le settimane alternate', () => {
   const task = { due_date: '2026-12-07', repeat: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR' };
   assert.deepEqual(RC.splitTask(task, '2026-12-11').tail, { due_date: '2026-12-21' });
+  assert.deepEqual(RC.splitTask({ due_date: '2027-01-31', repeat: 'FREQ=MONTHLY' }, '2027-03-31').tail, { due_date: '2027-04-30' });
+});
+
+test('trascinare il pezzo dopo la mezzanotte sposta l\'inizio di quanto si è mosso', () => {
+  // 26/12 22:00 → 27/12 02:00, preso dal 27 e abbassato di un'ora.
+  assert.deepEqual(RC.dropStart('22:00', '2026-12-26', '2026-12-27', '2026-12-27', 60), { day: '2026-12-26', minute: 23 * 60 });
+  assert.deepEqual(RC.dropStart('22:00', '2026-12-26', '2026-12-27', '2026-12-28', 180), { day: '2026-12-28', minute: 60 });
+  // Dal primo giorno e verso «Tutto il giorno» resta com'era.
+  assert.deepEqual(RC.dropStart('22:00', '2026-12-26', '2026-12-26', '2026-12-25', 600), { day: '2026-12-25', minute: 600 });
+  assert.deepEqual(RC.dropStart('22:00', '2026-12-26', '2026-12-27', '2026-12-27', null), { day: '2026-12-26', minute: null });
 });

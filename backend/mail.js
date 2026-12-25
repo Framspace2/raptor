@@ -111,7 +111,7 @@ function taskFromMail(mail, { now = new Date() } = {}) {
     me: user.id, peopleForProject: (pid) => db.projectAudience(pid).map(db.personOf).filter(Boolean) });
   const t = {
     id: crypto.randomUUID(), title: r.title || subject, notes: cleanBody(mail.text), status: 'todo', project_id: r.project_id,
-    due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r, r.due_date), priority: r.priority, remind: r.remind,
+    due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority, remind: r.remind,
     remind_offset: r.remind_offset, section_id: r.section_id || null, labels: r.labels, assignees: r.assignees, created_at: Date.now(), updated_at: Date.now(),
   };
   // Una «/sezione» riconosciuta fa scattare le regole d'ingresso; quello che l'oggetto ha scritto prevale.

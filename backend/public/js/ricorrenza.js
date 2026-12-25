@@ -51,6 +51,11 @@
     const l = s.split(/\s*,\s*(?:e )?|\s+e\s+/).map((x) => full(`${ART}(${DOW})`, x.trim()));
     return l.every(Boolean) ? [...new Set(l.map((m) => dow(m[1])))].sort() : null;
   }
+  // «lun-ven», «dal venerdì al lunedì»: tutti i giorni in mezzo.
+  function daySpan(a, b) {
+    const first = dow(a), length = (dow(b) - first + 7) % 7 + 1;
+    return Array.from({ length }, (_, i) => (first + i) % 7);
+  }
   const weekly = (days, n = 1) => `FREQ=WEEKLY${n > 1 ? `;INTERVAL=${n}` : ''};BYDAY=${days.map((i) => M.DAYS[i]).join(',')}`;
   const monthly = (n) => `FREQ=MONTHLY${n > 1 ? `;INTERVAL=${n}` : ''};`;
   const yearly = (n, m) => `FREQ=YEARLY${n > 1 ? `;INTERVAL=${n}` : ''};BYMONTH=${m};`;
@@ -74,8 +79,8 @@
     return (m = full(`(?:a )?(${M.MONTH_IT.join('|')})`, s)) ? yearDay(n, month(m[1]), 1) : null;
   }
 
-  // La parte dopo «ogni»: { repeat, step }. ref: la data da cui si conta.
-  function core(s, ref) {
+  // La parte dopo «ogni»: { repeat, step }.
+  function core(s) {
     const rule = (repeat, step = null) => (repeat ? { repeat, step } : null);
     let m, days;
     if (full('giorn[oi] ferial[ei]', s)) return rule(M.WEEKDAYS);
@@ -84,20 +89,35 @@
     if ((m = full(`(?:(${NUM}) )?(giorn[oi]|settiman[ae]|mes[ei]|ann[oi])(?: (.+))?`, s))) {
       const n = m[1] ? num(m[1]) : 1, unit = unitOf(m[2]), rest = m[3];
       if (!(n > 0)) return null;
-      if (!rest) return rule(M.everyRule(n, unit, ref));
+      if (!rest) return rule(M.everyRule(n, unit)); // senza un giorno scritto la serie segue la data
       if (unit === 'week') return (days = dayList(rest.replace(/^di /, ''))) ? rule(weekly(days, n)) : null;
       return unit === 'month' ? rule(inMonth(n, rest)) : unit === 'year' ? rule(inYear(n, rest)) : null;
     }
     if ((days = dayList(s))) return rule(weekly(days));
+    if ((m = full(`(${DOW}) ?- ?(${DOW})`, s))) return rule(weekly(daySpan(m[1], m[2])));
     if ((m = full(`(${NUM}) (${DOW})`, s)) && num(m[1]) > 0) return rule(weekly([dow(m[2])], num(m[1])));
     if ((m = full('(.+?) (?:del|di ogni) mese', s))) return rule(inMonth(1, m[1]));
+    if ((m = full('([12]?\\d|3[01])', s)) && Number(m[1])) return rule(inMonth(1, m[1])); // «ogni 31»
     if (full('(?:fine mese|ultimo giorno)', s)) return rule(inMonth(1, 'ultimo giorno'));
     if ((m = full(`(${ORDINALE.replace('|[1-4]', '')}) (${DOW})`, s))) return rule(inMonth(1, s));
     return rule(inYear(1, s));
   }
 
+  function after(date, n, unit) {
+    if (unit === 'day' || unit === 'week') return M.addDays(date, unit === 'week' ? 7 * n : n);
+    const d = M.parseYmd(date), months = unit === 'month' ? n : 12 * n, last = lastOf(d.getFullYear(), d.getMonth() + 1 + months);
+    return M.ymd(new Date(d.getFullYear(), d.getMonth() + months, Math.min(d.getDate(), last)));
+  }
+
   // «… a partire dal 20/12», «… fino a marzo», «… dal 20 al 31 dicembre».
   function bounds(s, today) {
+    // «… per 2 settimane»: la fine si conta dall'inizio della serie.
+    const span = full(`(.+?) per (${NUM}|un[oa]?) (giorn[oi]|settiman[ae]|mes[ei]|ann[oi])`, s);
+    if (span) {
+      if (num(span[2]) === 0) return null;
+      const b = bounds(span[1], today);
+      return b && !b.end ? { ...b, end: after(b.start || today, /^un/.test(span[2]) ? 1 : num(span[2]), unitOf(span[3])) } : null;
+    }
     const D = '([^ ](?:.*?[^ ])?)', AL = "(?:al |all'|alla |a |ad )", DAL = "(?:dal |dall'|da |dalla )";
     let m;
     if ((m = full(`(.+?) (?:a partire )?${DAL}${D} (?:fino )?${AL}${D}`, s))) {
@@ -120,10 +140,11 @@
 
   // La frase intera → { repeat, repeat_from, repeat_step, repeat_text, date },
   // con date la prima volta da today in poi; null se non è una ricorrenza che
-  // Raptor conosce. ref: il giorno che «ogni mese» e «ogni settimana» ricordano.
-  function read(text, today = M.today(), ref = today) {
+  // Raptor conosce.
+  function read(text, today = M.today()) {
     const s = fold(text);
-    const range = full(`(?:ogni (?:giorno|settimana) )?(?:(?:dal|da) )?(${DOW})(?: al? |\\s?-\\s?)(${DOW})`, s);
+    const RANGE = `(?:ogni (?:giorno|settimana) )?(?:(?:dal|da) )?(${DOW})(?: al? |\\s?-\\s?)(${DOW})`;
+    const range = full(RANGE, s);
     const make = (b, parts, done = false) => {
       if (!parts) return null;
       const repeat = M.cleanRepeat(parts.repeat + (b.end ? `;UNTIL=${b.end.replace(/-/g, '')}` : ''));
@@ -132,14 +153,14 @@
       return date && { repeat, repeat_from: done ? 'completion' : null, repeat_step: parts.step, repeat_text: String(text).trim().slice(0, 200), date };
     };
     if (range) {
-      const first = dow(range[1]), length = (dow(range[2]) - first + 7) % 7 + 1;
-      const days = Array.from({ length }, (_, i) => (first + i) % 7);
-      return make({}, { repeat: weekly(days), step: null });
+      return make({}, { repeat: weekly(daySpan(range[1], range[2])), step: null });
     }
     if (full('(?:(?:nei|tutti i) )?giorni feriali', s)) return make({}, { repeat: M.WEEKDAYS, step: null });
-    const b = bounds(s, today);
+    // «per 2 settimane» da solo è «ogni giorno per 2 settimane».
+    const b = bounds(full(`per (?:${NUM}|un[oa]?) (?:giorn[oi]|settiman[ae]|mes[ei]|ann[oi])`, s) ? 'ogni giorno ' + s : s, today);
     if (!b) return null;
     let m;
+    if (b.end && (m = full(RANGE, b.head))) return make(b, { repeat: weekly(daySpan(m[1], m[2])), step: null });
     // «ogni!»: solo intervalli; contano dal giorno della spunta, quindi niente giorno scritto.
     if ((m = full('ogni ?! ?(.+)', b.head))) {
       if ((m = full(`(?:(${NUM}) )?(giorn[oi]|settiman[ae]|mes[ei]|ann[oi])( ferial[ei])?`, m[1]))) {
@@ -149,12 +170,11 @@
       }
       return null;
     }
-    const at = b.start || ref;
-    if ((m = full('ogni (.+)', b.head))) return make(b, core(m[1], at));
-    if ((m = full('(?:nei|tutti i) (giorni feriali)', b.head))) return make(b, core(m[1], at));
-    if (full('giorni feriali', b.head)) return make(b, core(b.head, at));
-    if ((m = full('(?:tutti (?:i|gli)|tutte le) (giorni|settimane|mesi|anni)', b.head))) return make(b, core(m[1], at));
-    if ((m = full('(giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente)', b.head))) return make(b, core({ g: 'giorno', q: 'giorno', s: 'settimana', m: 'mese', a: 'anno' }[m[1][0]], at));
+    if ((m = full('ogni (.+)', b.head))) return make(b, core(m[1]));
+    if ((m = full('(?:nei|tutti i) (giorni feriali)', b.head))) return make(b, core(m[1]));
+    if (full('giorni feriali', b.head)) return make(b, core(b.head));
+    if ((m = full('(?:tutti (?:i|gli)|tutte le) (giorni|settimane|mesi|anni)', b.head))) return make(b, core(m[1]));
+    if ((m = full('(giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente)', b.head))) return make(b, core({ g: 'giorno', q: 'giorno', s: 'settimana', m: 'mese', a: 'anno' }[m[1][0]]));
     // «il lunedì», «tutti i martedì e i giovedì».
     if ((m = full('(?:il|la|tutti i|tutte le) (.+)', b.head))) {
       const days = dayList(m[1].replace(/(^|, | e )(?:i|le) /g, '$1'));

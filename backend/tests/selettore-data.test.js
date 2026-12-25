@@ -5,13 +5,23 @@ const SD = require('../public/js/selettore-data.js');
 
 test('Data: la frase riconosciuta fissa una serie, una data sola no', () => {
   const now = new Date(2026, 11, 16, 12);
-  const fields = SD.readDate('ogni 2 venerdì', null, now);
+  const fields = SD.readDate('ogni 2 venerdì', now);
   assert.deepEqual(fields, { repeat: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR', repeat_from: null, repeat_step: null, repeat_text: 'ogni 2 venerdì', date: '2026-12-18' });
   assert.equal(M.nextDue(fields.date, fields.repeat), '2027-01-01');
-  assert.deepEqual(SD.readDate('venerdì', fields.date, now), { date: '2026-12-18', time: null });
-  assert.deepEqual(SD.readDate('domani alle 14', fields.date, now), { date: '2026-12-17', time: '14:00' });
-  assert.equal(SD.readDate('domani forse', fields.date, now), null);
-  assert.equal(SD.readDate('ogni due venerdì e martina', fields.date, now), null);
+  assert.deepEqual(SD.readDate('venerdì', now), { date: '2026-12-18', time: null });
+  assert.deepEqual(SD.readDate('domani alle 14', now), { date: '2026-12-17', time: '14:00' });
+  assert.equal(SD.readDate('domani forse', now), null);
+  const conOra = SD.readDate('ogni lunedì alle 9', now);
+  assert.deepEqual([conOra.repeat, conOra.date, conOra.time], ['FREQ=WEEKLY;BYDAY=MO', '2026-12-21', '09:00']);
+  // «Ogni mese» segue la data del task: senza un giorno scritto parte da oggi, o dalla volta dopo se l'ora è passata.
+  const mese = SD.readDate('ogni mese', now), meseOra = SD.readDate('ogni mese alle 9 fino al 31 dicembre 2027', now);
+  assert.deepEqual([mese.repeat, mese.date], ['FREQ=MONTHLY', '2026-12-16']);
+  assert.deepEqual([meseOra.repeat, meseOra.date, meseOra.time], ['FREQ=MONTHLY;UNTIL=20271231', '2027-01-16', '09:00']);
+  // Un giorno scritto nella frase vale più della data già scelta.
+  assert.equal(SD.readDate('domani ogni mese alle 9', now).date, '2026-12-17');
+  // Alle 12 le 9 di oggi sono passate.
+  assert.deepEqual(['ogni giorno alle 9', 'ogni giorno alle 15'].map((x) => SD.readDate(x, now).date), ['2026-12-17', '2026-12-16']);
+  assert.equal(SD.readDate('ogni due venerdì e martina', now), null);
 });
 
 test('Ripeti: scorciatoie del giorno scelto, con rinvio di un solo task ricorrente', () => {

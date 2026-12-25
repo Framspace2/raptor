@@ -98,9 +98,23 @@ test('registro: progetto vuoto, «In arrivo» solo se ctx lo chiede (#92)', () =
 });
 
 test('bulk legge i simboli nuovi e conserva fase, frase e passo di una serie', () => {
-  const text = 'Acqua ogni! 3 giorni feriali ancora da fare #Lavoro %casa +luca p4 !30m prima!';
+  const text = 'Acqua ogni! 3 giorni feriali ancora da fare alle 9 #Lavoro %casa +luca p4 !30m prima!';
   const [item] = B.plan(text, { projects, parse, now, peopleForProject: () => [{ id: 7, name: 'Luca' }] }).items;
   assert.equal(item.explicitPriority, true);
   assert.deepStrictEqual([item.fields.title, item.fields.repeat_from, item.fields.repeat_step, item.fields.repeat_text, item.fields.labels, item.fields.assignees, item.fields.remind_offset],
     ['Acqua ancora da fare', 'completion', 3, 'ogni! 3 giorni feriali', ['casa'], [7], 30]);
+});
+
+test('bulk: «!30m prima» senza ora resta nel titolo, dopo «|» si rilegge', () => {
+  const [nuovo] = plan('Bolletta !30m prima').items;
+  assert.deepStrictEqual([nuovo.fields.title, nuovo.fields.remind], ['Bolletta !30m prima', 'none']);
+  const t = { ...base, id: 'bb000002', title: 'Bolletta', due_date: '2026-12-12', remind: 'notify', remind_offset: 30 };
+  assert.equal(plan(B.format([t], { projects }), [t]).counts.same, 1);
+});
+
+test('«!30m» su un task che ha già data e ora è un avviso, e non sposta il task', () => {
+  const t = { ...base, id: 'bb000001', title: 'Dentista', due_date: '2026-12-12', due_time: '15:00' };
+  const { items } = plan('[ ] Dentista !30m {bb000001}', [t]);
+  const f = items[0].fields;
+  assert.deepStrictEqual([items[0].type, f.title, f.remind, f.remind_offset, 'due_date' in f], ['edit', 'Dentista', 'notify', 2 * 1440 + 270, false], JSON.stringify(items[0]));
 });

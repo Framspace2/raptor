@@ -56,8 +56,8 @@ test('migrazione 9: tutti i valori diventano RRULE, con rev nuovo e updated_at d
   let d = new Database(file);
   d.prepare("INSERT INTO users (id, username, created_at) VALUES (1, 'zeno', 1)").run();
   for (const [t, c] of [['tasks', 'repeat_from'], ['tasks', 'repeat_step'], ['tasks', 'repeat_text'], ['events', 'repeat_step'], ['events', 'repeat_text']]) d.exec(`ALTER TABLE ${t} DROP COLUMN ${c}`);
-  const casi = [['none', '2026-12-16', 'none'], ['daily', '2026-12-16', 'FREQ=DAILY'], ['weekdays', '2026-12-16', M.WEEKDAYS], ['weekly', '2026-12-16', 'FREQ=WEEKLY;BYDAY=WE'], ['monthly', '2026-01-31', 'FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1'],
-    ['yearly', '2024-02-29', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1'], ['every:2:week', '2026-12-16', 'FREQ=WEEKLY;INTERVAL=2'], ['weekly', null, 'FREQ=WEEKLY']];
+  const casi = [['none', '2026-12-16', 'none'], ['daily', '2026-12-16', 'FREQ=DAILY'], ['weekdays', '2026-12-16', M.WEEKDAYS], ['weekly', '2026-12-16', 'FREQ=WEEKLY'], ['monthly', '2026-01-31', 'FREQ=MONTHLY'],
+    ['yearly', '2024-02-29', 'FREQ=YEARLY'], ['every:2:week', '2026-12-16', 'FREQ=WEEKLY;INTERVAL=2'], ['weekly', null, 'FREQ=WEEKLY']];
   casi.forEach(([r, due], i) => d.prepare('INSERT INTO tasks (id, user_id, title, repeat, due_date, deleted, created_at, updated_at, rev) VALUES (?, 1, ?, ?, ?, ?, 1, 5, 7)').run('task-000' + i, r, r, due, i === 1 ? 1 : 0));
   d.prepare("INSERT INTO events (id, user_id, title, repeat, start_date, created_at, updated_at, rev) VALUES ('evento-01', 1, 'E', 'monthly', '2026-12-16', 1, 5, 7)").run();
   d.prepare("INSERT INTO cal_map (user_id, provider, event_id, remote_id, origin, snapshot) VALUES (1, 'google', 'evento-01', 'r1', 'raptor', ?)").run(JSON.stringify({ title: 'E', start_date: '2026-12-16', repeat: 'monthly', skip: '' }));
@@ -97,7 +97,7 @@ test('app vecchia, server nuovo: la sua ripetizione non conta, e se spunta un ri
   // Una riga nuova con un valore di prima si converte.
   const N = M.uuid();
   await vecchia({ tasks: [{ id: N, title: 'Nuovo', due_date: '2026-12-16', repeat: 'weekly', updated_at: at() }] });
-  assert.equal(row(N).repeat, 'FREQ=WEEKLY;BYDAY=WE');
+  assert.equal(row(N).repeat, 'FREQ=WEEKLY');
 });
 
 test('app vecchia: l\'ultima volta di una serie chiude il task davvero', async () => {
@@ -120,7 +120,7 @@ test('un clic offline di un’app vecchia usa la data del clic e avanza una volt
   ] };
   for (let i = 0; i < 2; i++) {
     await vecchia(submission);
-    assert.deepEqual([row(parent).status, row(parent).due_date, row(parent).last_done_at], ['todo', M.addDays(due, 3), click]);
+    assert.deepEqual([row(parent).status, row(parent).due_date, row(parent).last_done_at], ['todo', M.addDays(day, 3), click]);
     assert.deepEqual([row(child).status, row(child).due_date, row(child).last_done_at], ['todo', due, null]);
   }
 });
@@ -236,13 +236,13 @@ const dati = (tasks, x = {}) => ({ tasks: Object.fromEntries(tasks.map((t) => [t
 test('dati sul telefono: si convertono all\'avvio come sul server, senza segnarli modificati', () => {
   const t = { id: 'task-0001', due_date: '2026-12-18', repeat: 'weekly' };
   const { S } = avvia({ dati: { ...dati([t]), events: { 'evento-01': { id: 'evento-01', title: 'E', start_date: '2024-02-29', repeat: 'yearly', updated_at: 5 } } } });
-  assert.deepEqual([S.task('task-0001').repeat, S.task('task-0001').updated_at], ['FREQ=WEEKLY;BYDAY=FR', 5]);
+  assert.deepEqual([S.task('task-0001').repeat, S.task('task-0001').updated_at], ['FREQ=WEEKLY', 5]);
   assert.equal(S.event('evento-01').repeat, 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1');
   assert.equal(Object.keys(S.snapshot().dirty.tasks).length, 0);
-  // Spostato offline prima dell'aggiornamento: vale il giorno che il server conosce.
+  // Un task segue la sua data: spostato offline prima dell'aggiornamento, la regola è la stessa del server.
   const m = avvia({ dati: dati([t], { dirty: { tasks: { 'task-0001': 1 } }, base: { tasks: { 'task-0001': { ...t, due_date: '2026-12-16' } } } }) }).S;
-  assert.equal(m.task('task-0001').repeat, 'FREQ=WEEKLY;BYDAY=WE');
-  assert.equal(m.snapshot().base.tasks['task-0001'].repeat, 'FREQ=WEEKLY;BYDAY=WE');
+  assert.equal(m.task('task-0001').repeat, 'FREQ=WEEKLY');
+  assert.equal(m.snapshot().base.tasks['task-0001'].repeat, 'FREQ=WEEKLY');
 });
 
 test('salvare: la frase di prima cade se cambia la regola; i campi che non vanno insieme anche', () => {
@@ -261,7 +261,7 @@ test('app nuova, server vecchio: i ricorrenti restano in coda con i loro sottota
   const P = S.saveProject({ name: 'Via' });
   await S.sync();
   assert.equal(sent[0].rrule, 1);
-  assert.equal(S.task('dal-server').repeat, 'FREQ=WEEKLY;BYDAY=WE');
+  assert.equal(S.task('dal-server').repeat, 'FREQ=WEEKLY');
   const r = S.saveTask({ title: 'R', due_date: oggi, repeat: 'FREQ=DAILY' });
   const k = S.saveTask({ title: 'K', parent_id: r.id });
   const n = S.saveTask({ title: 'N' });
@@ -277,6 +277,32 @@ test('app nuova, server vecchio: i ricorrenti restano in coda con i loro sottota
   await S.sync();
   assert.deepEqual(sent.at(-1).tasks.map((x) => x.id).sort(), ['dal-server', r.id, k.id].sort());
   assert.ok(P);
+});
+
+test('app nuova, server vecchio: un task con durata aspetta, e la durata non si perde', async () => {
+  let nuovo = false;
+  // Il server vecchio rimanda la riga senza i campi che non conosce.
+  const vecchio = (body) => body.tasks.map(({ _base, duration, duration_unit, ...t }) => t);
+  const { S, sent } = avvia({ reply: (body) => (nuovo ? { order: 1, rrule: 1 } : { order: 1, tasks: vecchio(body) }) });
+  const t = S.saveTask({ title: 'Riunione', due_date: oggi, due_time: '09:00' });
+  await S.sync();
+  S.saveTask({ id: t.id, duration: 45, duration_unit: 'minute' });
+  const n = S.saveTask({ title: 'Studio', duration: 2, duration_unit: 'day' });
+  await S.sync();
+  assert.deepEqual([S.task(t.id).duration, S.task(n.id).duration], [45, 2]);
+  assert.equal(S.heldByServer(), 2);
+  // Eliminarne uno non perde la durata: parte subito.
+  const via = S.saveTask({ title: 'Da togliere' });
+  await S.sync();
+  S.saveTask({ id: via.id, duration: 30, duration_unit: 'minute' });
+  S.deleteTask(via.id);
+  await S.sync();
+  assert.equal(S.heldByServer(), 2);
+  assert.ok(sent.at(-1).tasks.some((x) => x.id === via.id && x.deleted));
+  nuovo = true;
+  await S.syncAll();
+  assert.equal(S.heldByServer(), 0);
+  assert.deepEqual(sent.flatMap((b) => b.tasks).filter((x) => x.duration && !x.deleted).map((x) => [x.id, x.duration]).sort(), [[t.id, 45], [n.id, 2]].sort());
 });
 
 test('progetto eliminato: aspetta il ricorrente trattenuto che ne sta uscendo', async () => {
@@ -351,7 +377,7 @@ test('testo in blocco: quello che non si sa riscrivere resta com\'è', () => {
     assert.ok(testo ? line.includes(testo) : !/ogni|feriali/.test(line), line);
     return Bulk.plan(line, { tasks: [t(x)], projects: [], parse });
   };
-  for (const [x, testo] of [[{ repeat: 'FREQ=WEEKLY;BYDAY=WE' }, 'ogni settimana'], [{ repeat: 'FREQ=WEEKLY;BYDAY=FR' }, 'ogni venerdì'], [{ repeat: M.WEEKDAYS }, 'giorni feriali'], [{ repeat: 'FREQ=MONTHLY;INTERVAL=3' }, 'ogni 3 mesi'],
+  for (const [x, testo] of [[{ repeat: 'FREQ=WEEKLY' }, 'ogni settimana'], [{ repeat: 'FREQ=MONTHLY' }, 'ogni mese'], [{ repeat: 'FREQ=WEEKLY;BYDAY=WE' }, 'ogni mercoledì'], [{ repeat: 'FREQ=WEEKLY;BYDAY=FR' }, 'ogni venerdì'], [{ repeat: M.WEEKDAYS }, 'giorni feriali'], [{ repeat: 'FREQ=MONTHLY;INTERVAL=3' }, 'ogni 3 mesi'],
     [{ repeat: 'FREQ=MONTHLY;BYDAY=1MO' }, null], [{ repeat: 'FREQ=MONTHLY;BYMONTHDAY=20' }, null], [{ repeat: 'FREQ=DAILY', repeat_from: 'completion' }, null], [{ repeat: M.WEEKDAYS, repeat_step: 3 }, null]]) {
     const r = same(x, testo);
     assert.deepEqual(r.items.map((i) => [i.type, i.changes]), [['same', []]], x.repeat);
@@ -372,7 +398,7 @@ test('copia: un file nel formato 2 si legge con le ricorrenze convertite; regist
   const out = await Backup.exportAll(S), doc = await Backup.read(out.blob);
   assert.deepEqual([doc.format, doc.tasks[0].repeat_from, doc.tasks[0].repeat_text], [5, 'completion', 'ogni! 4 settimane']);
   const clean = (r) => Object.fromEntries(Object.entries(Backup.SCHEMA.tasks).filter(([k]) => /^repeat/.test(k)).map(([k, f]) => [k, f(r[k], r)]));
-  assert.deepEqual(clean({ repeat: 'weekly', due_date: '2026-12-16' }), { repeat: 'FREQ=WEEKLY;BYDAY=WE', repeat_from: null, repeat_step: null, repeat_text: null });
+  assert.deepEqual(clean({ repeat: 'weekly', due_date: '2026-12-16' }), { repeat: 'FREQ=WEEKLY', repeat_from: null, repeat_step: null, repeat_text: null });
   assert.equal(Activity.value('repeat', 'FREQ=WEEKLY;BYDAY=WE'), 'ogni settimana il mercoledì');
   assert.equal(Activity.value('repeat', 'weekly'), 'ogni settimana');
 });
@@ -383,6 +409,7 @@ test('Todoist API: conserva data prevista, regola, conteggio feriale e frase nel
     ['Dal completamento', 'every! 3 workdays starting 2026-12-19 until December 31', '2026-12-28T09:30:00'],
     ['Intervallo feriale', 'every 2 workdays', '2026-12-18'],
     ['Forma esclusa', 'every day for 3 weeks', '2026-12-17'],
+    ['Fine ignota', 'ogni giorno per 3 settimane', '2026-12-17'],
   ];
   const result = Import.fromApi({ tasks: cases.map(([content, string, date], id) => ({
     id, content, description: 'Nota esistente', due: { is_recurring: true, string, date },
@@ -394,6 +421,8 @@ test('Todoist API: conserva data prevista, regola, conteggio feriale e frase nel
     ['2026-12-28', '09:30', M.WEEKDAYS + ';UNTIL=20261231', 'completion', 3, cases[0][1]]);
   assert.equal(items['Intervallo feriale'].repeat_step, 2);
   assert.equal(items['Intervallo feriale'].repeat_from, null);
+  // «per 3 settimane» si conta dall'inizio della serie, che qui non si sa.
+  assert.deepEqual([items['Fine ignota'].due_date, items['Fine ignota'].repeat], ['2026-12-17', 'none']);
   const unsupported = items['Forma esclusa'];
   assert.deepEqual([unsupported.due_date, unsupported.repeat, unsupported.notes],
     ['2026-12-17', 'none', 'Nota esistente\n\nRicorrenza originale: every day for 3 weeks']);
@@ -413,4 +442,18 @@ test('Todoist CSV: riconosce le forme ammesse per intero senza confondere fine e
   assert.equal(tasks[0].repeat_step, 3);
   assert.equal(tasks[3].repeat_text, phrases[3][0]);
   assert.equal(tasks[4].notes, 'Ricorrenza originale: every 2 hours');
+});
+test('Todoist CSV: la fine scritta «finale» e i giorni già passati non si perdono', () => {
+  const rows = [
+    ['ogni giorno finale 20 gen 2027', 'it', '2026-12-16', null, 'FREQ=DAILY;UNTIL=20270120'],
+    ['ogni giorno finale 2027-01-20', 'it', '2026-12-16', null, 'FREQ=DAILY;UNTIL=20270120'],
+    ['every day ending 2027-01-20', 'en', '2026-12-16', null, 'FREQ=DAILY;UNTIL=20270120'],
+    ['every! 2 weeks ending 2027-03-01', 'en', '2026-12-16', null, 'FREQ=WEEKLY;INTERVAL=2;UNTIL=20270301'],
+    ['5 days ago', 'en', '2026-12-11', null, 'none'], ['yesterday at 09:00', 'en', '2026-12-15', '09:00', 'none'],
+    ['20 giorni fa', 'it', '2026-11-26', null, 'none'], ['ieri alle 9', 'it', '2026-12-15', '09:00', 'none'],
+  ];
+  const csv = 'TYPE,CONTENT,DATE,DATE_LANG\n' + rows.map(([d, l], i) => `task,T${i},${d},${l}`).join('\n');
+  const { tasks } = Import.fromCsv(csv, 'Lavoro', { now: new Date(2026, 11, 16), parse });
+  assert.deepEqual(tasks.map((t) => [t.due_date, t.due_time, t.repeat]), rows.map((r) => r.slice(2)));
+  assert.equal(tasks[0].repeat_text, 'ogni giorno fino al 20 gen 2027');
 });

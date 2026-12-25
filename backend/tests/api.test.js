@@ -276,15 +276,18 @@ test('allegati: carica, elenca, scarica, elimina; altri utenti no', async () => 
 test('import Todoist: CSV e ripetizioni', () => {
   const I = require('../public/js/importer.js');
   const csv = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE\n'
-    + 'task,Chiama fornitore,"desc, con virgola",4,1,,,Dec 15 3pm,en,\ntask,Sotto,,1,2,,,,en,\nnote,una nota,,,,,,,,\ntask,Bolletta,,1,1,,,every 2 months,en,\n';
+    + 'task,Chiama fornitore,"desc, con virgola",1,1,,,Dec 15 3pm,en,\ntask,Sotto,,1,2,,,,en,\nnote,una nota,,,,,,,,\ntask,Bolletta,,1,1,,,every 2 months,en,\n';
   const r = I.fromCsv(csv, 'Lavoro', { now: new Date(2026, 11, 6) });
   assert.equal(r.tasks.length, 3);
   assert.deepEqual([r.tasks[0].priority, r.tasks[0].due_date, r.tasks[0].due_time, r.tasks[0].notes], [1, '2026-12-15', '15:00', 'desc, con virgola']);
   assert.equal(r.tasks[1].parent, r.tasks[0].key);
   assert.equal(r.tasks[1].notes, 'una nota');
   assert.equal(r.tasks[2].repeat, 'FREQ=MONTHLY;INTERVAL=2');
+  // Nel CSV 1 è la priorità più alta e 4 nessuna; le etichette stanno in fondo al contenuto.
+  const e = I.fromCsv('TYPE,CONTENT,PRIORITY,INDENT\ntask,Spesa @casa %urgente,2,1\ntask,Scrivi a mario@posta.it,4,1\n', 'Lavoro');
+  assert.deepEqual(e.tasks.map((t) => [t.title, t.labels, t.priority]), [['Spesa', ['casa', 'urgente'], 2], ['Scrivi a mario@posta.it', [], 0]]);
   const a = I.fromApi({ projects: [{ id: 'p1', name: 'Casa', color: 'red' }], tasks: [{ id: 't1', content: 'X', priority: 3, project_id: 'p1', due: { date: '2026-12-20T09:30:00', is_recurring: true, string: 'every week' } }] });
-  assert.deepEqual([a.projects[0].color, a.tasks[0].priority, a.tasks[0].due_time, a.tasks[0].repeat], ['#db4035', 2, '09:30', 'FREQ=WEEKLY;BYDAY=SU']);
+  assert.deepEqual([a.projects[0].color, a.tasks[0].priority, a.tasks[0].due_time, a.tasks[0].repeat], ['#db4035', 2, '09:30', 'FREQ=WEEKLY']);
 });
 
 test('progetto condiviso: il membro vede e modifica, poi lo perde', async () => {

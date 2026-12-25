@@ -52,8 +52,8 @@ test('D3: Scrivi in blocco conserva gli attributi esposti e le durate importate 
 });
 
 test('D3: selettore di data permette durata senza data e orario a cavallo di mezzanotte', () => {
-  assert.deepEqual(SD.readDate('per 75 min', null, now), { date: null, time: null, duration: 75, duration_unit: 'minute' });
-  assert.equal(SD.readDate('per 25 ore', null, now), null);
+  assert.deepEqual(SD.readDate('per 75 min', now), { date: null, time: null, duration: 75, duration_unit: 'minute' });
+  assert.equal(SD.readDate('per 25 ore', now), null);
   const row = read('Guardia domani 23:30-00:15');
   assert.match(M.dataRiga(row, { giorno: row.due_date }).testo, /^23:30–00:15 \+1 g$/);
   assert.equal(M.dataRiga({ duration: 3, duration_unit: 'day' }).testo, '3 giorni');

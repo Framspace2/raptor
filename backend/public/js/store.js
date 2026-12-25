@@ -71,8 +71,10 @@
   // Le ricorrenze scritte prima delle RRULE, nei dati salvati e in quelli di un
   // server vecchio: stessa conversione del server (M.upgradeRepeat). Non sono
   // modifiche: updated_at e dirty restano come sono.
+  // Un task segue la sua data; la serie di un evento sta sul giorno d'inizio.
+  function ruleDay(kind, row) { return (kind === 'events' && row.start_date) || null; }
   function upgradeRow(kind, row, day = row) {
-    return row && DUE_KEY[kind] && M.isLegacyRepeat(row.repeat) ? { ...row, repeat: M.upgradeRepeat(row.repeat, day[DUE_KEY[kind]] || null) } : row;
+    return row && DUE_KEY[kind] && M.isLegacyRepeat(row.repeat) ? { ...row, repeat: M.upgradeRepeat(row.repeat, ruleDay(kind, day)) } : row;
   }
   function upgradeRules(d) {
     for (const kind in DUE_KEY) {
@@ -86,7 +88,7 @@
   }
   // I campi della ricorrenza in ordine, e la frase di prima via se la regola è cambiata.
   const settleRule = (kind, prev, row) => {
-    const f = M.settleRepeat(row, row[DUE_KEY[kind]] || null);
+    const f = M.settleRepeat(row, ruleDay(kind, row));
     if (kind === 'events') delete f.repeat_from;
     return Object.assign(row, M.dropPhrase(prev, { ...row, ...f }));
   };
@@ -508,7 +510,7 @@
       due_date: null, due_time: null, repeat: 'none', remind: 'none', remind_offset: 0, created_at: Date.now(), deleted: 0,
       ...(prev || {}), ...fields,
     };
-    t.created_by = prev?.created_by ?? data.me ?? null;
+    t.created_by = (prev ? prev.created_by : data.me) ?? null;
     if (t.status === 'done' && !t.completed_at) t.completed_at = Date.now();
     if (t.status !== 'done') t.completed_at = null;
     // Padre che farebbe un giro o porterebbe il task oltre L4: resta quello di prima.
@@ -1051,7 +1053,7 @@
       const project_id = projectOf(t.project);
       const parent_id = t.parent ? idByKey.get(t.parent) || null : null;
       const base = parent_id || secByKey.has(t.section) ? 1 : ends.get(destOf(t.project)) || 1;
-      const repeat = M.settleRepeat(t, t.due_date);
+      const repeat = M.settleRepeat(t);
       const notes = [t.notes, t.labels && t.labels.length ? 'Etichette: ' + t.labels.join(', ') : ''].filter(Boolean).join('\n\n');
       const saved = saveTask({ title: t.title || 'Senza titolo', notes, priority: t.priority || 0, project_id, parent_id,
         due_date: t.due_date || (repeat.repeat !== 'none' ? M.today() : null), due_time: t.due_date ? t.due_time : null, deadline: t.deadline || null, ...M.settleDuration(t), ...repeat, position: base + (Number.isFinite(t.order) ? t.order : I.tasks.length + n),
@@ -1626,6 +1628,7 @@
   }
   // Task ed eventi ricorrenti modificati qui restano in coda finché il server non
   // dice di conoscere le RRULE (rrule: 1): uno vecchio perderebbe la regola (C2).
+  // Lo stesso i task con una durata, che è uscita con le RRULE; eliminarli non perde niente e parte subito.
   // Aspettano anche i sottotask di un ricorrente che il server non ha ancora.
   // news: durante un collegamento, le righe che questo server non ha (vedi relink).
   // La base che hanno viene dal server di prima, e qui non conta.
@@ -1635,7 +1638,7 @@
   function heldRows() {
     const held = new Set();
     if (data.rrule === 1) return held;
-    for (const kind in DUE_KEY) for (const id in data.dirty[kind]) if (M.isRepeat(data[kind][id]?.repeat) || M.isRepeat(data.base[kind][id]?.repeat)) held.add(id);
+    for (const kind in DUE_KEY) for (const id in data.dirty[kind]) if (M.isRepeat(data[kind][id]?.repeat) || M.isRepeat(data.base[kind][id]?.repeat) || (data[kind][id]?.duration && !data[kind][id].deleted)) held.add(id);
     const fresh = (t) => held.has(t.id) && notThere(t.id);
     for (const id in data.dirty.tasks) if (data.tasks[id] && ancestors(id).some(fresh)) held.add(id);
     return held;

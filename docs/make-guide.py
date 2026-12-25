@@ -71,9 +71,9 @@ SYNTAX = [
     ("+luca, +io", "Assegna il task a una persona del progetto (nome utente, nome o nome completo). <code>+io</code> sei tu. Un indirizzo email resta nel titolo."),
     ("%urgente", "Un'etichetta. Se ne possono mettere più di una."),
     ("p1, p2, p3, p4", "Priorità alta, media, bassa e nessuna."),
-    ("ogni lunedì, ogni 2 settimane, giorni feriali", "La ripetizione."),
-    ("!14:00, !30m prima, !30m, !14:00!", "Notifica all’ora, in anticipo o fra 30 minuti. Il ! finale imposta una sveglia sul telefono."),
-    ("\"tra virgolette\"", "Il testo tra virgolette resta nel titolo così com'è."),
+    ("ogni lunedì, ogni 31, ogni 2 settimane, giorni feriali, ogni giorno per 2 settimane", "La ripetizione. «Ogni mese» segue la data del task, «ogni 31» torna sempre al 31. Anche «per 2 settimane» da solo ripete ogni giorno: se non lo vuoi, tocca il pezzo riconosciuto."),
+    ("\"tra virgolette\"", "Un titolo citato resta com'è. Una data da sola tra virgolette vale lo stesso."),
+    ("!14:00, !30m prima, !30m, !14:00!", "Notifica all’ora, in anticipo (se il task ha un’ora) o fra 30 minuti da adesso. Il ! finale imposta una sveglia sul telefono."),
 ]
 syntax_rows = "".join(f"<tr><td><code>{E(a)}</code></td><td>{b}</td></tr>" for a, b in SYNTAX)
 
@@ -253,6 +253,16 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   il task <strong>Adesso</strong> con l’ora e quanto manca, il resto della giornata e quelli già fatti.
   Sul PC a destra c’è il calendario del mese: si trascinano i task da un giorno all’altro e quelli senza data dalla riga «Senza data».</p>
   {fig("oggi", "Oggi sul PC: progetti e sveglie a sinistra, la giornata al centro, il mese a destra.")}
+  <h3>Calendario a ore</h3>
+  <p>Apri <strong>Calendario</strong> in Oggi, Prossimi, In arrivo o in un progetto. Oggi ha un giorno.
+  Su schermo largo puoi scegliere settimana, tre giorni o mese e tenere visibile il mese laterale.
+  Su schermo stretto scegli giorno o tre giorni, oppure settimana in orizzontale. In Prossimi, <strong>Agenda</strong> torna all’elenco.</p>
+  <p>Un task alle 09:00 con durata di 90 minuti occupa fino alle 10:30. Senza durata occupa 15 minuti solo nella griglia.
+  Task senza ora, durate in giorni e scadenze stanno in alto. La linea tratteggiata apre la sveglia.
+  Da <strong>Visualizza</strong> puoi mostrare le occorrenze future e i task completati.</p>
+  <p>Trascina un blocco per spostarlo e il suo bordo inferiore per cambiarne la durata. Sul telefono tieni premuto il blocco per spostarlo
+  e usa <strong>Pianifica</strong> per i task senza data. Clicca uno spazio libero per aprire un nuovo task con quel giorno e quell’ora; nell’app tienilo premuto e si apre l’Aggiunta rapida.
+  Lo spostamento di una ricorrenza cambia la singola volta. Un progetto in sola lettura permette di aprire task ed eventi.</p>
   <h3>Prossimi</h3>
   <p>La settimana (o il mese) con un puntino per ogni task; un tocco su un giorno mostra solo quel giorno. Ci sono anche gli eventi.</p>
   {fig("prossimi", "Prossimi: i giorni in arrivo, uno sotto l’altro.")}
@@ -321,7 +331,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   (evento, trasloco, sprint, inserimento di una persona, lancio di un prodotto; un progetto qualsiasi si salva come modello).</p>
   <h3>Sottoprogetti</h3>
   <p>Un progetto può stare dentro un altro, fino a 5 livelli. Nella barra <code>#bagno</code> trova il progetto per nome.
-  Chi vede il progetto madre vede anche i figli; nella ricerca <code>#casa</code> trova anche i task dei sottoprogetti.
+  Chi vede il progetto madre vede anche i figli; nella ricerca <code>##casa</code> trova anche i task dei sottoprogetti.
   Per spostarlo sotto un altro lo si trascina nella barra dei progetti (sul centro di un progetto ci va dentro, sopra o sotto cambia l'ordine),
   oppure da Modifica progetto › Dentro a. La freccia accanto al nome chiude e apre i sottoprogetti.</p>
   <h3>Il menu del progetto</h3>
@@ -379,8 +389,8 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   chi entra dopo nel team vede subito i progetti condivisi col team, chi esce li perde.</p>
   {fig("condividi", "Condividi: due persone con lettura e scrittura, e il link senza account.", 560)}
   <h3>Assegnare</h3>
-  <p>Nel task, o scrivendo <code>@nome</code> nella barra. Chi riceve il task ha una notifica e i suoi promemoria.
-  Nella ricerca: <code>miei</code> (assegnati a me), <code>@nome</code>, <code>assegnati</code>.</p>
+  <p>Nel task, o scrivendo <code>+nome</code> nella barra. Chi riceve il task ha una notifica e i suoi promemoria.
+  Nella ricerca: <code>assegnata a: me</code>, <code>assegnata a: nome</code>, <code>assegnata</code>.</p>
   <h3>Commenti, menzioni e storico</h3>
   <p>Sotto gli allegati: i commenti arrivano a chi ha creato il task e a chi ci è assegnato; con <code>@nome</code> si cita un’altra persona del progetto.
   Lo storico dice chi ha cambiato cosa.</p>
@@ -415,9 +425,22 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 
 <section id="cerca">
   <h2>Cercare e filtrare</h2>
-  <p>Dalla lente (o <kbd>/</kbd>): parole, <code>#progetto</code>, <code>*etichetta</code> (<code>-*etichetta</code> per escluderla), <code>@nome</code>, <code>!1</code>,
-  «ritardo», «oggi», «settimana», «senza data», «in corso», «ricorrenti», «fatti», anche insieme. Filtri rapidi con un tocco e ricerche salvate.
-  <kbd>Ctrl</kbd> <kbd>K</kbd> apre la barra comandi: cerca task e progetti ed esegue le azioni (vai a, crea, tema, guida…).</p>
+  <p>Dalla lente (o <kbd>/</kbd>) cerca parole in titolo e note. <code>latte fresco</code> cerca entrambe, in qualsiasi ordine.
+  <code>fatti</code> trova i task completati, <code>cerca: fatti</code> cerca la parola. <code>@casa</code> è testo.</p>
+  <ul>
+    <li>Date: <code>oggi</code>, <code>domani</code>, <code>ieri</code>, <code>scaduta</code>, <code>7 giorni</code>, <code>-3 giorni</code>, <code>data: 2026-12-19</code>, <code>data prima: oggi</code>, <code>data dopo: ieri</code>, <code>nessuna data</code>, <code>nessun orario</code>.
+      <code>da fare: domani</code> e <code>da fare prima di: domani</code> usano la deadline se manca la data; puoi filtrarla direttamente con <code>scadenza:</code> e <code>nessuna scadenza</code>.</li>
+    <li>Organizzazione: <code>#Lavoro</code>, <code>##Lavoro</code> con i sottoprogetti, <code>/Riunioni</code>, <code>!/*</code> senza sezione, <code>%casa</code>, <code>nessuna etichetta</code>,
+      da <code>p1</code> a <code>p4</code>, <code>nessuna priorità</code>, <code>sotto-attività</code>, <code>ricorrente</code>.</li>
+    <li>Persone: <code>assegnata</code>, <code>!assegnata</code>, <code>assegnata a: Luca</code> (anche <code>me</code> o <code>altri</code>), <code>assegnata da: Luca</code>, <code>aggiunta da: Luca</code>,
+      <code>creata: oggi</code>, <code>aggiunta prima di: oggi</code>, <code>condivisa</code>.</li>
+    <li><code>in corso</code>, <code>promemoria</code> e <code>mostra tutto</code>. Combina con <code>&amp;</code>, <code>|</code>, <code>!</code> e parentesi.
+      La virgola apre un elenco separato. Nei nomi <code>*</code> è un jolly e <code>\\</code> protegge spazi e simboli, come in <code>%casa\\ mia</code>.</li>
+  </ul>
+  <p>In <strong>Filtri ed etichette</strong> trovi i filtri rapidi e quelli personali, sincronizzati con il tuo account.
+  Puoi cambiare nome, query, colore, descrizione, ordine e preferito, e scegliere Elenco, Bacheca o Calendario.
+  Le vecchie ricerche salvate sul dispositivo vengono rimosse all’aggiornamento.</p>
+  <p><kbd>Ctrl</kbd> <kbd>K</kbd> apre la barra comandi per cercare task e progetti ed eseguire azioni.</p>
 </section>
 
 <section id="android">
@@ -481,7 +504,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     Le sveglie suonano solo sul telefono, non nel browser.</p></details>
   <details><summary>Non vedo un progetto che un collega dice di avermi condiviso</summary>
     <p>Sincronizza (barra comandi › Sincronizza ora, o riapri la pagina). Se manca ancora, chiedi a chi l’ha condiviso di controllare il tuo nome utente nel progetto.</p></details>
-  <details><summary>«@nome» resta nel titolo invece di assegnare</summary>
+  <details><summary>«+nome» resta nel titolo invece di assegnare</summary>
     <p>La persona deve vedere il progetto del task. Senza progetto condiviso, o con un nome che non corrisponde a nessuno, il testo resta nel titolo.</p></details>
   <details><summary>Ho sbagliato una modifica in blocco</summary>
     <p>Subito dopo c’è Annulla. Altrimenti il Registro attività mostra il prima e il dopo di ogni modifica.</p></details>

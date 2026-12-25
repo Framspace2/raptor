@@ -13,13 +13,14 @@
   const UNITS = [['day', 'Giorni'], ['week', 'Settimane'], ['weekday', 'Giorni feriali'], ['month', 'Mesi'], ['year', 'Anni']];
   const PRESETS = ['day', 'week', 'weekday', 'month', 'year'];
 
-  function readDate(text, date, now = new Date()) {
+  function readDate(text, now = new Date()) {
     const today = M.ymd(now);
-    const recurring = R.read(text, today, date || today);
+    const recurring = R.read(text, today);
     if (recurring) return recurring;
     const parsed = P.parse(text, { now });
-    if (parsed.title || (!parsed.due_date && !parsed.duration) || !parsed.tokens.length || parsed.tokens.some((token) => !['date', 'time', 'part', 'duration'].includes(token.kind))) return null;
-    return { date: parsed.due_date, time: parsed.due_time, ...(parsed.duration ? M.settleDuration(parsed) : {}) };
+    if (parsed.title || (!parsed.due_date && !parsed.duration) || !parsed.tokens.length || parsed.tokens.some((token) => !['date', 'time', 'part', 'duration', 'repeat'].includes(token.kind))) return null;
+    const series = M.isRepeat(parsed.repeat) && { ...M.settleRepeat(parsed), date: parsed.due_date };
+    return { date: parsed.due_date, ...series, time: parsed.due_time, ...(parsed.duration ? M.settleDuration(parsed) : {}) };
   }
 
   const option = (value, title, checked) => '<option value="' + esc(value) + '"' + (checked ? ' selected' : '') + '>' + esc(title) + '</option>';
@@ -27,7 +28,7 @@
   function customOf(fields) {
     const rule = M.readRule(fields.repeat);
     if (!rule) return { unit: 'day', n: 1, days: [], pattern: 'date', until: '', bounded: false, fromDone: false };
-    const unit = M.isWeekdays(rule) ? 'weekday' : ({ DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' })[rule.freq];
+    const unit = M.isWeekdays(rule) ? 'weekday' : M.FREQ[rule.freq];
     return {
       unit, n: unit === 'weekday' ? M.stepOf(fields) : rule.n, days: rule.days.map((d) => d.d),
       pattern: 'current', initialUnit: unit, previous: rule.text,
@@ -155,7 +156,7 @@
 
     const applyText = () => {
       const input = root.querySelector('[data-date-text]');
-      const chosen = readDate(input.value, getDate());
+      const chosen = readDate(input.value);
       if (!chosen) {
         const error = root.querySelector('[data-date-error]');
         error.hidden = false;
@@ -166,10 +167,8 @@
       if (chosen.repeat) {
         onRepeat(chosen);
         drawRepeat();
-      } else {
-        if (chosen.date) setDate(chosen.date);
-        if (chosen.time) setTime(chosen.time);
-      }
+      } else if (chosen.date) setDate(chosen.date);
+      if (chosen.time) setTime(chosen.time);
       if (chosen.duration) setDuration?.(M.settleDuration(chosen));
       close();
     };

@@ -69,7 +69,7 @@ async function settings(p, key) {
   // Barra: scrivi come parli
   await p.keyboard.press('n');
   await p.waitForSelector('#fTitle');
-  await p.type('#fTitle', 'domani alle 9 verificare il preventivo #casa#bagno @luca *urgente !1 avvisami 30 min prima', { delay: 5 });
+  await p.type('#fTitle', 'domani alle 9 verificare il preventivo #bagno +luca %urgente p1 !30m prima', { delay: 5 });
   await shot(p, 'barra');
   await p.keyboard.press('Escape');
   await wait(p);

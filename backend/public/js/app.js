@@ -106,6 +106,7 @@
     swim: localStorage.getItem('raptor.swim') === 'on',
     gZoom: localStorage.getItem('raptor.gZoom') === 'week' ? 'week' : 'day',
     gDone: false,
+    qDone: false,
     gx: null, gy: 0, gKey: null,   // scorrimento del Gantt
     cal: localStorage.getItem('raptor.cal') === 'month' ? 'month' : 'week',
     sel: null,          // giorno scelto in Prossimi (null = tutti)
@@ -1288,7 +1289,7 @@
         + item('prossimi', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)
         + item('progetti', 'Progetti', 0) + item('filtri', 'Filtri ed etichette', 0)) + sortBtn('dsSort');
     const proj = ui.tab === 'progetto' && projectList().find((p) => p.id === ui.project);
-    $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' })[ui.tab] || '';
+    $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti', filtri: 'Filtri ed etichette', filtro: filtroName() })[ui.tab] || '';
     // Dentro un progetto, accanto al nome: preferito e menu del progetto.
     $('#deskPageAct').innerHTML = proj && proj.id !== 'none' && !M.isInbox(proj)
       ? `<button class="hIco ${isFav(proj.id) ? 'on' : ''}" data-pfav="${esc(proj.id)}" aria-pressed="${isFav(proj.id)}" title="${isFav(proj.id) ? 'Togli dai preferiti' : 'Aggiungi ai preferiti'}" aria-label="Preferito">${ic(isFav(proj.id) ? 'starF' : 'star')}</button><button class="hIco" data-pmore="${esc(proj.id)}" title="Menu del progetto" aria-label="Menu del progetto">${ic('more')}</button>` : '';
@@ -1385,6 +1386,12 @@
   const compiledFilter = (query, strict) => F.compile(query, { projects: S.projects(), sections: S.allSections(), me: S.me() }, strict);
   const hitsFor = (test) => S.tasks().filter(test).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b));
   function renderSearch(query = compiledFilter(ui.q), title = 'Risultati', empty = emptyHtml('frena', 'Nessun task trovato', 'Prova con un’altra parola o togli un filtro.')) {
+    // Cercando un testo i completati non si vedono: si aprono con il pulsante.
+    if (query.literal) {
+      const hits = hitsFor(query.predicate), done = hits.filter((t) => t.status === 'done');
+      return `<div class="list">${section(title, hits.filter((t) => t.status !== 'done')) || (ui.qDone && done.length ? '' : empty)}
+        ${!done.length ? '' : ui.qDone ? section('Completati', done) : '<button class="addCol" data-act="searchDone">Cerca nei completati</button>'}</div>`;
+    }
     return `<div class="list">${query.groups.map((test, i) => section(query.groups.length > 1 ? `${title} ${i + 1}` : title, hitsFor(test))).join('') || empty}</div>`;
   }
 
@@ -1430,14 +1437,12 @@
   function renderFiltro() {
     const query = filtroCompiled();
     if (filterView() === 'board') {
-      return query.groups.map((test) => {
-        const hits = hitsFor(test);
-        return `<div class="board filterBoard">${Object.entries(STATUS).map(([st, title]) => {
-          const cards = hits.filter((t) => t.status === st);
-          return `<section class="col" aria-label="${esc(title)}"><div class="colHead"><h2><i class="st-${st}"></i><span class="cn">${esc(title)}</span></h2><span class="count">${cards.length}</span></div>
-          ${cards.map((t) => `<button type="button" class="card ${st === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${esc(t.id)}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: true })}</button>`).join('')}</section>`;
-        }).join('')}</div>`;
-      }).join('');
+      // Una colonna per ogni parte della query divisa da virgole.
+      return `<div class="board filterBoard">${query.groups.map((test, i) => {
+        const cards = hitsFor(test), title = query.groups.length > 1 ? query.clauses[i] : filtroName() || 'Task';
+        return `<section class="col" aria-label="${esc(title)}"><div class="colHead"><h2><span class="cn">${esc(title)}</span></h2><span class="count">${cards.length}</span></div>
+          ${cards.map((t) => `<button type="button" class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${esc(t.id)}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: true })}</button>`).join('')}</section>`;
+      }).join('')}</div>`;
     }
     return renderSearch(query, 'Task', emptyHtml('aspetta', 'Niente qui', 'Quando un task corrisponde a questa lista, compare qui.'));
   }
@@ -1476,7 +1481,7 @@
     if (!side.open) side.showModal();
   }
   let chipBase = '', activeChips = [];
-  function resetChips() { chipBase = ''; activeChips = []; }
+  function resetChips() { ui.qDone = false; chipBase = ''; activeChips = []; }
   function paintFilters() {
     const q = ui.q.trim(), saved = S.filters();
     const has = (k) => activeChips.includes(k) || q === k;
@@ -1573,7 +1578,9 @@
       const acts = ui.tab === 'oggi' || ui.tab === 'prossimi' ? `${searchBtn()}${moreBtn()}`
         : ui.tab === 'naviga' ? `${searchBtn()}<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>`
         : searchBtn();
-      let h = `<div class="hRow">${left}<div class="hActs">${ui.tab === 'filtro' ? filterViews() : hourSwitch()}${acts}</div></div>`;
+      let h = `<div class="hRow">${left}<div class="hActs">${hourSwitch()}${acts}</div></div>`;
+      // Le viste stanno sotto, come nei progetti: accanto coprirebbero il nome del filtro.
+      if (ui.tab === 'filtro') h += `<div class="hRow2">${filterViews()}</div>`;
       // Nell'app Raptor sta in piedi a destra della barra, che c'è solo se oggi ci sono task.
       if (d) h += d.total ? `<div class="progRiga">${progressHtml(d)}${residentHtml()}</div>` : '';
       if (ui.tab === 'prossimi' && !hourOn()) h += calAppHtml();
@@ -1584,9 +1591,9 @@
     if (ui.tab === 'prossimi' && !desk() && !hourOn()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     if (d && d.late.length + d.todayAll.length) right = residentHtml();
-    let h = `<div class="hRow"><h1>${heading}</h1>${ui.tab === 'filtro' ? filterViews() : hourSwitch()}${right}</div>`;
+    let h = `<div class="hRow"><h1>${heading}</h1>${ui.tab === 'filtro' ? (desk() ? filterViews() : '') : hourSwitch()}${right}</div>`;
     // Sotto i 1280px fuori dall'app; sul PC largo l'Ordinamento sta nella barra in alto (renderRail).
-    if (viewKey() && !desk()) h += `<div class="hRow2">${sortBtn('btn sm')}</div>`;
+    if (!desk() && (viewKey() || ui.tab === 'filtro')) h += `<div class="hRow2">${ui.tab === 'filtro' ? filterViews() : ''}${sortBtn('btn sm')}</div>`;
     if (d) h += progressHtml(d);
     if (ui.tab === 'prossimi' && !hourOn()) h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
@@ -1642,16 +1649,19 @@
     `<button class="btn sm" data-act="hourToggle" aria-pressed="${hourOn()}">${ic('cal')}${hourOn() ? (ui.tab === 'prossimi' ? 'Agenda' : 'Elenco') : 'Calendario'}</button>` : '';
   function hourOpen(day, minute) {
     if (!hourMayAdd()) return;
-    apriAggiunta({ ...composeDefaults(), due_date: day, due_time: RC.timeAt(minute), duration: 30, duration_unit: 'minute', dataDalChip: true });
+    const slot = { ...composeDefaults(), due_date: day, due_time: RC.timeAt(minute), duration: 30, duration_unit: 'minute' };
+    // L'Aggiunta rapida è dell'app: nel browser il campo del titolo sta nel pannello.
+    if (!appNav()) return openTask(null, slot);
+    apriAggiunta({ ...slot, dataDalChip: true });
   }
   function hourItem(row, kind, day, opts = {}) {
     const { occ = day, text = '', span, locked = false, lane = 0, lanes = 1 } = opts;
     const accent = kind === 'event' ? evColor(row) : color(row);
     const title = row.title || (kind === 'event' ? 'Evento' : 'Senza titolo');
     const editable = kind !== 'deadline' && !locked && !readOnly(row.project_id) && row.status !== 'done';
-    const target = locked ? 'disabled' : kind === 'event' ? `data-open-ev="${esc(row.id)}" data-ev-day="${occ}"` : `data-open="${esc(row.id)}"`;
+    const target = locked && kind === 'event' ? 'disabled' : kind === 'event' ? `data-open-ev="${esc(row.id)}" data-ev-day="${occ}"` : `data-open="${esc(row.id)}"`;
     const geometry = span ? `;--start:${span.start};--length:${Math.max(1, span.end - span.start)};--lane:${lane};--lanes:${lanes}` : '';
-    return `<div class="hourItem ${span ? 'timed' : ''} ${inkOn(accent)} ${row.status === 'done' ? 'done' : ''}" style="--c:${esc(accent)}${geometry}"
+    return `<div class="hourItem ${span ? 'timed' : ''} ${span && span.end - span.start < 30 ? 'short' : ''} ${inkOn(accent)} ${row.status === 'done' ? 'done' : ''}" style="--c:${esc(accent)}${geometry}"
       ${editable ? `data-hour-item="${esc(row.id)}" data-hour-kind="${kind}" data-hour-occ="${occ}" data-hour-origin="${day}"` : ''}>
       <button type="button" class="hourOpen" ${target} title="${esc([text, title].filter(Boolean).join(' · '))}">${text ? `<small>${esc(text)}</small>` : ''}<span>${esc(title)}</span></button>
       ${editable && span ? '<span class="hourResize" data-hour-resize aria-hidden="true"></span>' : ''}</div>`;
@@ -1672,7 +1682,7 @@
         // I blocchi che passano la mezzanotte continuano nelle colonne successive.
         if (span && date >= M.addDays(from, -Math.ceil(span.end / 1440)) && date <= end) {
           for (const column of days) {
-            const shift = Math.round((M.parseYmd(column) - M.parseYmd(date)) / 86400000) * 1440;
+            const shift = M.daysBetween(date, column) * 1440;
             if (shift < 0 || shift >= span.end) continue;
             const start = Math.max(0, span.start - shift), end = Math.min(1440, span.end - shift);
             slots.get(column).timed.push({ row: t, kind: 'task', occ: date, start, end, locked, text: M.taskTimeLabel(t) || `${t.due_time}–${RC.timeAt(span.end)}` });
@@ -1691,7 +1701,7 @@
         ? M.eventStarts(e, M.addDays(now, -lookback), end).filter((start) => M.ymd(new Date(M.eventSpan(e, start).end - 1)) >= now).slice(0, 1)
         : M.eventStarts(e, M.addDays(from, -lookback), end);
       for (const occ of starts) {
-        const last = M.addDays(occ, Math.round((M.parseYmd(M.evEnd(e)) - M.parseYmd(e.start_date)) / 86400000));
+        const last = M.addDays(occ, M.daysBetween(e.start_date, M.evEnd(e)));
         for (const date of days) {
           if (date < occ) continue;
           const span = RC.eventSpan(e, occ, date), locked = repeating && occ < now;
@@ -1738,12 +1748,13 @@
     return { day: col.dataset.hourDay, minute, col };
   }
   function hourApply(g, target) {
-    const { day, minute } = target;
     const { id, kind, occ, origin, resize } = g;
+    let { day, minute } = target;
     if (kind === 'task') {
       const t = S.task(id);
       if (!t || readOnly(t.project_id) || t.status === 'done') return;
       if (!RC.canDropTask(t, minute)) return toast('I task con durata in giorni restano nella riga Tutto il giorno');
+      if (!resize && occ && t.due_time && minute !== null) ({ day, minute } = RC.dropStart(t.due_time, occ, origin, day, minute));
       const patch = resize ? { duration: resizeLength(g, target), duration_unit: 'minute' } : {
         due_date: day, due_time: minute === null ? null : RC.timeAt(minute),
         ...(!t.duration && !t.due_time && minute !== null ? { duration: 30, duration_unit: 'minute' } : {}),
@@ -1755,10 +1766,10 @@
     }
     const e = S.event(id);
     if (!e || readOnly(e.project_id)) return;
-    const shift = occ && origin ? Math.round((M.parseYmd(origin) - M.parseYmd(occ)) / 86400000) : 0;
+    const start = resize ? { day: occ, minute: RC.minutes(e.start_time) } : occ && origin ? RC.dropStart(e.start_time, occ, origin, day, minute) : { day, minute };
     const length = resize ? resizeLength(g, target) : RC.eventLength(e);
     if (!length) return;
-    const patch = RC.eventPatch(e, resize ? occ : M.addDays(day, -shift), resize ? RC.minutes(e.start_time) : minute, length);
+    const patch = RC.eventPatch(e, start.day, start.minute, length);
     if (patch.start_date === (occ || e.start_date) && patch.start_time === e.start_time && length === RC.eventLength(e)) return;
     if (!M.isRepeat(e.repeat)) return S.saveEvent({ id, ...patch });
     if (!occ || occ < M.today()) return;
@@ -1768,7 +1779,7 @@
   }
   function resizeLength(g, { day, minute }) {
     if (minute === null) return null;
-    const shift = Math.round((M.parseYmd(day) - M.parseYmd(g.occ)) / 86400000);
+    const shift = M.daysBetween(g.occ, day);
     const start = g.kind === 'task' ? S.task(g.id)?.due_time : S.event(g.id)?.start_time;
     return start ? Math.max(15, shift * 1440 + minute - RC.minutes(start)) : null;
   }
@@ -1804,9 +1815,18 @@
         if (el) return hourStart(g);
         const target = hourTarget(g.x, g.y);
         hourClear();
-        if (target) { hourDrag.swallow = true; setTimeout(() => { hourDrag.swallow = false; }, 500); hourOpen(target.day, target.minute);
-          // La pressione lunga di Android toglie il fuoco al campo appena aperto: torna al rilascio, con la tastiera.
-          document.addEventListener('pointerup', () => { if (qa.open) $('#quick').focus(); }, { once: true }); }
+        if (target) {
+          // Il clic che può seguire il rilascio non deve chiudere il foglio appena aperto.
+          hourDrag.swallow = true;
+          const release = () => {
+            for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, release);
+            setTimeout(() => { hourDrag.swallow = false; }, 400);
+            // La pressione lunga di Android toglie il fuoco al campo appena aperto: torna al rilascio, con la tastiera.
+            if (qa.open) $('#quick').focus();
+          };
+          for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, release);
+          hourOpen(target.day, target.minute);
+        }
       }, 400);
     }
     if (resize) hourStart(g);
@@ -1854,7 +1874,7 @@
     }
   });
   document.addEventListener('click', (ev) => {
-    if (hourDrag.swallow && ev.target.closest('.hourScroll, .cpTray')) {
+    if (hourDrag.swallow && (ev.target === qa || ev.target === sheet || ev.target.closest('.hourScroll, .cpTray'))) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       return;
@@ -2072,6 +2092,7 @@
     }
     if (t.dataset.newDate) return openTask(null, { due_date: t.dataset.newDate });
     const a = t.dataset.act;
+    if (a === 'searchDone') { ui.qDone = true; render(); }
     if (a === 'toggleDone') { ui.showDone = !ui.showDone; render(); }
     if (a === 'toggleNoDate') { ui.showNoDate = !ui.showNoDate; save('raptor.noDate', ui.showNoDate ? '1' : '0'); render(); }
     if (a === 'calToggle') { if (calApp.ingoia) { calApp.ingoia = false; return; } calToggleApp(); }
@@ -2169,10 +2190,10 @@
   let qKeep = [];
   // «/sezione»: del progetto scritto con #, o di quello da cui si aggiunge (o l'In arrivo); non per i sottotask.
   const qContesto = () => (qa.open ? qaScelte : composeDefaults());
-  const qParse = () => {
+  const qParse = (extra) => {
     const d = qContesto(), sec = qa.open ? qaScelte.secMenu : null;
     return P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
-      sections: d.parent_id ? [] : S.allSections(), project_id: d.project_id || S.inbox()?.id || null, createSections: sec?.nuovo ? [sec.nuovo] : [] });
+      sections: d.parent_id ? [] : S.allSections(), project_id: d.project_id || S.inbox()?.id || null, ...(d.dataDalChip ? { due_date: d.due_date, due_time: d.due_time, chip: true } : {}), ...extra, createSections: sec?.nuovo ? [sec.nuovo] : [] });
   };
   function paintQuick() {
     const text = $('#quick').value;
@@ -2239,7 +2260,7 @@
     const g = qa.open ? qaGiorno(r, d) : { due: r.due_date || d.due_date || null, ora: r.due_time };
     let due = g.due;
     const remind = r.remind !== 'none' ? r.remind : d.remind || 'none';
-    const remind_offset = r.remind !== 'none' ? r.remind_offset : d.remind_offset || 0;
+    const remind_offset = r.remind !== 'none' ? M.remindOffset(r, due, g.ora) ?? 0 : d.remind_offset || 0;
     if (remind !== 'none' && !due) due = M.today();
     // +nome vale solo per le persone del progetto del task.
     const ps = people(project_id).map((x) => x.id);
@@ -2251,7 +2272,7 @@
     const pl = placeValid(d, { due_date: due, parent_id: par ? par.id : null, project_id, section_id }) ? d.place : null;
     const pos = !pl && 'after' in d ? M.positionAfter(par ? par.id : null, d.after, S.tasks(), { projectId: project_id }) : null;
     const fields = { title: r.title, notes, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: r.deadline || d.deadline || null, ...M.settleDuration(d.durationDalChip ? d : r.duration ? r : d), status: d.status || 'todo',
-      ...M.settleRepeat(r, due), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, remind, remind_offset, assignees, labels: r.labels || [],
+      ...M.settleRepeat(r), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, remind, remind_offset, assignees, labels: r.labels || [],
       ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
     const options = r.tokens.some((t) => t.kind === 'priority') ? { explicit: [...M.explicitFields(fields), 'priority'] } : undefined;
     const saved = pl ? S.placeNew(pl.key, pl.ids, pl.index, fields, options) : S.saveTask(fields, options);
@@ -2308,7 +2329,7 @@
     if (!qaEsteso && qa.open && ex.contains(document.activeElement)) $('#quick').focus();
   }
   const QA_PROMEMORIA = [['notify', 0, 'Notifica all\'ora'], ['notify', 15, 'Notifica 15 min prima'], ['notify', 60, 'Notifica 1 ora prima'], ['alarm', 0, 'Sveglia all\'ora'], ['none', 0, 'Nessuno']];
-  const qaPrima = (m) => (!m ? '' : m % 60 ? ` ${m} min prima` : ` ${m / 60} h prima`);
+  const qaPrima = (m) => (!m ? '' : m < 60 ? ` ${m} min prima` : ` ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''} prima`);
   function apriAggiunta(def) {
     qaInizio = { ...def };
     qaScelte = { ...def };
@@ -2474,7 +2495,7 @@
       const s = qaScelte, par = s.parent_id ? S.task(s.parent_id) : null;
       qa.close();
       openTask(null, { due_date: par ? null : s.due_date ?? (s.remind && s.remind !== 'none' ? M.today() : null), project_id: par ? par.project_id : s.project_id ?? null,
-        priority: s.priority, remind: s.remind, remind_offset: s.remind_offset, deadline: s.deadline });
+        due_time: par ? null : s.due_time, ...M.settleDuration(s), priority: s.priority, remind: s.remind, remind_offset: s.remind_offset, deadline: s.deadline });
       if (notes) { $('#fNotes').value = notes; sheet.classList.add('show-notes'); }
     } else {
       const saved = quickSave();
@@ -2554,7 +2575,7 @@
         { label: 'Scadenza', run: qaScadenza },
         { label: 'Tutti i dettagli', run: () => qaDettagli() },
         ...(S.hasServer() ? [{ label: 'Allegato', run: () => qaDettagli('#fFileIn') }] : []),
-        { label: 'Evento', run: () => { const x = r(), notes = $('#qaNotes').value.trim(); qa.close(); openEvent(null, { title: x.title || '', notes, start_date: x.due_date || s.due_date || M.today(), start_time: x.due_time || null }); } },
+        { label: 'Evento', run: () => { const x = r(), notes = $('#qaNotes').value.trim(); const g = qaGiorno(x.tokens ? x : null, s), giorno = g.due || M.today(); qa.close(); openEvent(null, { title: x.title || '', notes, start_date: giorno, start_time: g.ora, ...evFine(giorno, g.ora, x.duration || s.duration) }); } },
         { label: 'Sveglia', run: () => { if (!senzaNote('La sveglia')) return; const x = r(); qa.close(); openAlarm(null, { label: x.title || '', time: x.due_time || undefined }); } },
         { label: 'Scrivi in blocco', run: () => { if (!senzaNote('Scrivi in blocco')) return; const t = $('#quick').value; qa.close(); openBulk(t.trim() ? { text: t } : {}); } },
       ]);
@@ -3614,7 +3635,7 @@
     if (fg.on) { fgSalva(); fgEsci(); }
     editing = t;
     newSection = t ? null : defaults.section || null;
-    const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none',
+    const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: defaults.due_time || null, ...M.settleDuration(defaults), project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none',
       remind: defaults.remind || 'none', remind_offset: defaults.remind_offset || 0, priority: defaults.priority || 0, deadline: defaults.deadline || null, assignees: defaults.assignees || [] };
     const par = t && S.parent(t);
     sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew') + (par ? ' isSub' : '');
@@ -3657,7 +3678,7 @@
     talkTab = 'comments';
     paintTalk();
     sheet.classList.toggle('ro', ro);
-    fRepeat = M.settleRepeat(v, v.due_date);
+    fRepeat = M.settleRepeat(v);
     fStatus = v.status; setSeg($('#fStatus'), fStatus);
     fPriority = v.priority || 0; setSeg($('#fPriority'), String(fPriority));
     fPlace = v.place ? { ...v.place } : null;
@@ -3695,7 +3716,7 @@
     const time = $('#fTime').value || r.due_time || null;
     const date = $('#fDate').value || r.due_date || composeDefaults().due_date || M.today();
     sheet.close();
-    if (k === 'event') openEvent(null, { title: r.title || '', start_date: date, end_date: date, start_time: time, end_time: time ? addHour(time) : null });
+    if (k === 'event') openEvent(null, { title: r.title || '', start_date: date, end_date: date, start_time: time, ...evFine(date, time, fDuration.duration_unit === 'minute' ? fDuration.duration : r.duration) });
     else openAlarm(null, { time: time || '07:00', label: r.title && r.title !== 'Sveglia' ? r.title : '' });
   });
 
@@ -3724,10 +3745,9 @@
     if (f && cur && Object.keys(f).some((k) => (f[k] ?? null) !== (cur[k] ?? null))) S.saveTask(f);
   }
   // «domani alle 9» e «!30m prima» funzionano anche qui; il progetto è quello del padre.
-  const subParse = (text) => (P && text ? P.parse(text, { projects: [], newProjects: false }) : null);
+  const subParse = (text) => (P && text ? P.parse(text, { projects: [], newProjects: false, labels: allLabels() }) : null);
   // Come la barra veloce: solo data e ora non crea nulla, il + si spegne.
-  // Priorità e luogo i sottotask non li usano: lì il titolo resta il testo.
-  const SUB_KINDS = ['date', 'time', 'part', 'repeat', 'remind', 'offset', 'duration', 'deadline'];
+  const SUB_KINDS = ['date', 'time', 'part', 'repeat', 'remind', 'offset', 'duration', 'deadline', 'priority', 'label'];
   const subEmpty = (r) => !!r && !r.title && r.tokens.some((t) => SUB_KINDS.includes(t.kind));
   const paintSubAdd = () => { $('#fSubAdd').disabled = subEmpty(subParse($('#fSubNew').value.trim())); };
   function addSub() {
@@ -3739,7 +3759,7 @@
     // Posizione esplicita: il sottotask scritto qui va in fondo agli altri, come in Todoist.
     const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
     if (r && r.tokens.length) {
-      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r, r.due_date), remind: r.remind, remind_offset: r.remind_offset });
+      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), remind: r.remind, remind_offset: r.remind_offset, priority: r.priority, labels: r.labels });
       if (f.remind !== 'none' && !f.due_date) f.due_date = M.today();
     }
     S.saveTask(f);
@@ -3880,7 +3900,9 @@
   function liveParse() {
     if (editing || !P) return;
     const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
-      sections: S.allSections(), project_id: $('#fProject').value || S.inbox()?.id });
+      sections: S.allSections(), project_id: $('#fProject').value || S.inbox()?.id,
+      due_date: byHand.has('date') ? $('#fDate').value : base.time ? base.date : null, due_time: byHand.has('time') ? $('#fTime').value : base.time, repeat: byHand.has('repeat') ? fRepeat.repeat : 'none',
+      decided: { ...(byHand.has('date') && { due_date: $('#fDate').value || null }), ...(byHand.has('time') && { due_time: $('#fTime').value || null }) } });
     parsed = r.tokens.length ? r : null;
     const kind = otherKind($('#fTitle').value);
     const box = $('#fParsed');
@@ -3898,12 +3920,12 @@
     if (!byHand.has('who')) fWho = new Set(r.assignees || []);
     paintWho();
     if (!byHand.has('labels')) { fLabels = [...(r.labels || [])]; paintLabels(); }
-    if (!byHand.has('repeat')) fRepeat = M.isRepeat(r.repeat) ? M.settleRepeat(r, r.due_date) : base.repeat;
+    if (!byHand.has('repeat')) fRepeat = M.isRepeat(r.repeat) ? M.settleRepeat(r) : base.repeat;
     if (!byHand.has('priority')) { fPriority = r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
     if (!byHand.has('remind')) {
       fRemind = r.remind !== 'none' ? r.remind : base.remind;
-      if (!byHand.has('offset')) fOffset = r.remind !== 'none' ? r.remind_offset : base.offset;
+      if (!byHand.has('offset')) fOffset = r.remind !== 'none' ? M.remindOffset(r, $('#fDate').value || null, $('#fTime').value || null) ?? 0 : base.offset;
     }
     paintRemind();
     saveLabel();
@@ -3992,16 +4014,19 @@
     if (fRemind !== 'none' && S.isApp) ensureNativePermissions(fRemind === 'alarm');
   });
   $('#fOffsets').addEventListener('click', (e) => { const b = e.target.closest('[data-off]'); if (b) { fOffset = Number(b.dataset.off); paintRemind(); } });
-  $('#fDate').addEventListener('change', () => { paintRemind(); saveLabel(); });
-  $('#fTime').addEventListener('change', () => { paintRemind(); paintTaskDate(); });
+  const rifaiAvviso = () => { if ($('#fTitle').value.includes('!') && !byHand.has('remind') && !byHand.has('offset')) liveParse(); }; // «!30m» si conta dalla data definitiva
+  $('#fDate').addEventListener('change', () => { rifaiAvviso(); paintRemind(); saveLabel(); });
+  $('#fTime').addEventListener('change', () => { rifaiAvviso(); paintRemind(); paintTaskDate(); });
   $('#fDatePick').addEventListener('click', () => fgData('data'));
   for (const b of $$('[data-close]', sheet)) b.addEventListener('click', () => sheet.close());
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
   function deleteWithUndo(id) {
     const kids = S.descendants(id).map((k) => k.id);
+    // Un server che non conosce la durata rimanda la riga senza: «Annulla» la rimette.
+    const length = new Map([id, ...kids].map((x) => { const { duration, duration_unit } = S.task(x) || {}; return [x, { duration, duration_unit }]; }));
     S.deleteTask(id);
     toast(kids.length ? `Task eliminato con ${kids.length} sottotask` : 'Task eliminato', 'Annulla', () => {
-      for (const x of [id, ...kids]) { const t = S.task(x); if (t) S.saveTask({ ...t, deleted: 0 }); }
+      for (const x of [id, ...kids]) { const t = S.task(x); if (t) S.saveTask({ ...t, ...length.get(x), deleted: 0 }); }
     });
   }
   $('#fDelete').addEventListener('click', () => {
@@ -4030,7 +4055,7 @@
     const { status, completed_at, last_done_at, ...next } = M.nextAfterDone(t);
     // Era l'ultima volta della serie: non ne resta nessuna.
     if (status === 'done') return deleteWithUndo(t.id);
-    const old = { due_date: t.due_date, remind_at: t.remind_at, reminded_at: t.reminded_at };
+    const old = { due_date: t.due_date, repeat: t.repeat, repeat_text: t.repeat_text, remind_at: t.remind_at, reminded_at: t.reminded_at };
     S.saveTask({ ...t, ...next });
     toast(`Saltato ${relDate(old.due_date).toLowerCase()}: ora ${relDate(next.due_date).toLowerCase()}`, 'Annulla', () => { const x = S.task(t.id); if (x) S.saveTask({ ...x, ...old }); });
   });
@@ -4286,6 +4311,7 @@
         fRepeat = M.settleRepeat(next);
         byHand.add('repeat');
         if (next.date) setDate(next.date);
+        rifaiAvviso();
         paintTaskDate();
         fgValori();
       },
@@ -5916,7 +5942,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       html += row(st.notifications, 'Notifiche', 'Per i promemoria dei task.', 'notifications', false);
       html += row(st.exactAlarms, 'Sveglie e promemoria esatti', appNav() ? "All'orario preciso." : "Fanno partire il promemoria all'orario preciso.", 'exact', true);
       html += row(st.fullScreen, 'Sveglia a schermo intero', appNav() ? 'Anche a telefono bloccato.' : 'Mostra la sveglia anche a telefono bloccato.', 'fullscreen', true);
-      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>${appNav() ? 'Per i promemoria per luogo.' : 'Per i promemoria per luogo («quando arrivo a casa»). Meglio «sempre consentita».'}</small></div>${st.backgroundLocation ? okPill('Sempre') : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? (appNav() ? 'Sempre ↗' : 'Sempre') : 'Consenti'}</button>`}</div>`;
+      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>${appNav() ? 'Per i promemoria per luogo.' : 'Per i promemoria per luogo (quando arrivi o esci). Meglio «sempre consentita».'}</small></div>${st.backgroundLocation ? okPill('Sempre') : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? (appNav() ? 'Sempre ↗' : 'Sempre') : 'Consenti'}</button>`}</div>`;
       html += `<div class="setRow"><div class="txt"><b>Prova</b><small>Tra 10 secondi, anche ad app chiusa.</small></div><div class="btns"><button class="btn sm" data-s="testNotify">Notifica</button><button class="btn sm" data-s="testAlarm">Sveglia</button></div></div>`;
     } else if (pushState.supported) {
       html += `<div class="setRow"><div class="txt"><b>Notifiche su questo browser</b><small>${pushState.subscribed ? 'Attive: i promemoria arrivano anche a pagina chiusa.' : Notification.permission === 'denied' ? 'Bloccate nelle impostazioni del browser per questo sito.' : 'Spente: i promemoria arrivano solo a pagina aperta.'}</small></div>
@@ -7183,7 +7209,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         const allowed = people(project_id).map((p) => p.id);
         const fields = {
           title: f.title, status: f.status || 'todo', parent_id: parent || null, project_id,
-          due_date: due, due_time: due ? f.due_time || null : null, deadline: f.deadline || null, ...M.settleDuration(f), ...M.settleRepeat(f, due), priority: f.priority || 0,
+          due_date: due, due_time: due ? f.due_time || null : null, deadline: f.deadline || null, ...M.settleDuration(f), ...M.settleRepeat(f), priority: f.priority || 0,
           labels: f.labels || [], assignees: (f.assignees || []).filter((id) => allowed.includes(id)),
           remind: f.remind || 'none', remind_offset: f.remind_offset || 0, place: f.place && Number.isFinite(f.place.lat) ? f.place : null,
           // Posizione esplicita: i task scritti come testo vanno in fondo, nell'ordine del testo, come in Todoist.
@@ -7327,10 +7353,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (/_date$/.test(c.field)) return cap(longDate(v));
     if (c.field === 'deps') { try { const l = typeof v === 'string' ? JSON.parse(v) : v; return l.map((id) => S.task(id)?.title || '?').join(', ') || '—'; } catch { return '—'; } }
     if (c.field === 'color') return `<i class="pdot" style="background:${esc(v)}"></i>${esc(v)}`;
-    if (c.field === 'duration') {
-      const { duration, duration_unit } = M.settleDuration(v);
-      return duration === null ? '—' : duration + (duration_unit === 'minute' ? ' min' : duration === 1 ? ' giorno' : ' giorni');
-    }
+    if (c.field === 'duration') return M.durationLabel(M.settleDuration(v)) || '—';
     if (typeof v === 'object') return 'modificate';
     return esc(String(v));
   }
@@ -7846,6 +7869,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!ev) setTimeout(() => f.title.focus(), 50);
   }
   const nextHour = () => pad((new Date().getHours() + 1) % 24) + ':00';
+  // Quando finisce un evento con quell'inizio: dopo i minuti detti, o un'ora.
+  const evFine = (day, time, minutes) => {
+    if (!time) return { end_date: day, end_time: null };
+    const { end_date, end_time } = RC.eventPatch({ start_time: time }, day, RC.minutes(time), minutes || 60);
+    return { end_date, end_time };
+  };
   const addHour = (hm) => { const [h, m] = hm.split(':').map(Number); return pad(Math.min(23, h + 1)) + ':' + pad(h + 1 > 23 ? 59 : m); };
 
   // ── Sveglie ─────────────────────────────────────────────────
@@ -8031,9 +8060,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   // Il titolo che avrà la sveglia o l'evento (senza «sveglia»/«evento» e senza «dalle 10 alle 12»).
   function otherTitle(text) {
+    let start;
     const rest = String(text || '').replace(/^\s*(sveglia|evento|appuntamento)\b[\s:,-]*/i, '')
-      .replace(/\b(?:dalle|dall['’])\s*\d{1,2}(?:[:.]\d{2})?\s*(?:alle|all['’]|a|-)\s*\d{1,2}(?:[:.]\d{2})?/i, ' ');
-    return (P.parse(rest, { projects: [], ignore: [] }).title || '').trim();
+      .replace(/\b(?:dalle|dall['’])\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:alle|all['’]|a|-)\s*\d{1,2}(?:[:.]\d{2})?/i, (_, h, m) => { start = pad(+h) + ':' + (m || '00'); return ' '; });
+    return (P.parse(rest, { projects: [], ignore: [], due_time: start }).title || '').trim();
   }
   // Dalla barra veloce: «sveglia alle 7 giorni feriali», «evento venerdì
   // dalle 10 alle 12 riunione». Restituisce true se l'ha gestita.
@@ -8048,7 +8078,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const r = /\b(?:dalle|dall['’])\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:alle|all['’]|a|-)\s*(\d{1,2})(?:[:.](\d{2}))?/i.exec(rest);
       if (r && +r[1] < 24 && +r[3] < 24) { range = [pad(+r[1]) + ':' + (r[2] || '00'), pad(+r[3]) + ':' + (r[4] || '00')]; rest = (rest.slice(0, r.index) + rest.slice(r.index + r[0].length)).replace(/\s{2,}/g, ' '); }
     }
-    const r = P.parse(rest, { projects: [], ignore: [] });
+    const chip = kind === 'event' && qContesto().dataDalChip ? qContesto() : {};
+    const r = P.parse(rest, { projects: [], ignore: [], due_date: chip.due_date, due_time: chip.due_time, chip: true, ...(range && { decided: { due_time: range[0] } }) });
     const title = (r.title || '').trim();
     if (kind === 'alarm') {
       if (!r.due_time) { toast('Scrivi anche l\'ora: «sveglia alle 7»'); return true; }
@@ -8060,9 +8091,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (S.isApp) ensureNativePermissions(true);
       toast(`Sveglia ${at ? inLabel(at) : a.time}${days ? ' · ' + M.daysLabel(days).toLowerCase() : ''}`, 'Apri', () => openAlarm(S.alarm(a.id)));
     } else {
-      const start = range ? range[0] : r.due_time;
-      const e = S.saveEvent({ title: title || 'Evento', start_date: r.due_date || qContesto().due_date || M.today(), start_time: start || null, project_id: qContesto().project_id || null,
-        end_time: range ? range[1] : start ? addHour(start) : null, repeat: r.repeat, repeat_step: r.repeat_step, repeat_text: r.repeat_from ? null : r.repeat_text, remind: r.remind, remind_offset: r.remind_offset, notes });
+      const s = qContesto(), g = qaGiorno(r, s), day = g.due || M.today(), start = range ? range[0] : g.ora;
+      const length = range ? (RC.minutes(range[1]) - RC.minutes(range[0]) + 1440) % 1440 : r.duration || (s.duration_unit === 'minute' && s.duration);
+      const e = S.saveEvent({ title: title || 'Evento', start_date: day, start_time: start || null, project_id: s.project_id || null,
+        ...evFine(day, start, length), repeat: r.repeat, repeat_step: r.repeat_step, repeat_text: r.repeat_from ? null : r.repeat_text, remind: r.remind, remind_offset: M.remindOffset(r, day, start || null) ?? 0, notes });
       $('#qaNotes').value = '';
       toast(`Evento ${relDate(e.start_date).toLowerCase()}${e.start_time ? ' ' + e.start_time : ''}: ${e.title}`, 'Apri', () => openEvent(S.event(e.id)));
     }
