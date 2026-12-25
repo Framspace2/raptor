@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.NotificationManager
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -166,6 +167,13 @@ class MainActivity : ComponentActivity() {
         val root = FrameLayout(this)
         root.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(root)
+        // Dopo setContentView: splash e sfondo all'avvio restano quelli del manifest.
+        applyDialogTheme()
+        // Lo sfondo d'avvio è chiaro anche col tema dell'app scuro: icone scure finché la pagina non applica il suo.
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             v.setPadding(b.left, b.top, b.right, b.bottom)
@@ -369,6 +377,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // Qui e non solo dalla pagina: in Automatico vale anche con la guida aperta o la pagina non ancora caricata.
+        applyDialogTheme()
         js("window.raptorNight && window.raptorNight(${isNight()})")
     }
 
@@ -390,8 +400,23 @@ class MainActivity : ComponentActivity() {
         else -> isNight()
     }
 
+    /** Le finestre di sistema prendono il tema dell'activity nel momento in cui si aprono: basta cambiarlo, senza ricrearla. */
+    private fun applyDialogTheme() {
+        // Da Android 12 il tema si dà anche alla configurazione dell'app: alcuni colori della WebView guardano quella.
+        // Dipende solo dalla scelta: per una sola app AUTO vuol dire «segui il telefono» (nei sorgenti di Android
+        // toglie la forzatura), non «secondo l'ora» come dice la documentazione. isNight() poi lo rilegge.
+        if (Build.VERSION.SDK_INT >= 31) getSystemService(UiModeManager::class.java).setApplicationNightMode(
+            when (appearance().getString("theme", null)) {
+                "dark" -> UiModeManager.MODE_NIGHT_YES
+                "light", "eink" -> UiModeManager.MODE_NIGHT_NO
+                else -> UiModeManager.MODE_NIGHT_AUTO
+            })
+        setTheme(if (updateDarkTheme()) R.style.Theme_Raptor_Scuro else R.style.Theme_Raptor)
+    }
+
     fun applyTheme(theme: String) {
         appearance().edit().putString("theme", theme).apply()
+        applyDialogTheme()
         val dark = updateDarkTheme()
         window.decorView.setBackgroundColor(Color.parseColor(if (dark) "#15191F" else "#F3F5F7"))
         WindowInsetsControllerCompat(window, window.decorView).apply {

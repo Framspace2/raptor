@@ -5,6 +5,11 @@
         <item name="android:colorAccent">@color/brand</item>
         <item name="android:fontFamily">@font/space_grotesk</item>
     </style>
+    <!-- Solo per le finestre di sistema (conferme, date, menu) col tema scuro di Raptor: la applica MainActivity. -->
+    <style name="Theme.Raptor.Scuro" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/brand</item>
+        <item name="android:fontFamily">@font/space_grotesk</item>
+    </style>
     <style name="Theme.Raptor.Alarm" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>
         <item name="android:colorAccent">@color/brand</item>
