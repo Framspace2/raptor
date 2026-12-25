@@ -44,6 +44,8 @@ function device(userId = null, quota = Infinity, later = () => 0, mem = new Map(
   // setTimeout solo per i tempi massimi delle richieste: il sync lo decide il test.
   vm.runInNewContext(src, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, location: {}, console, queueMicrotask, Event, URLSearchParams,
     setTimeout: later, clearTimeout() {}, setInterval() {}, fetch, AbortController, crypto });
+  // Senza server è l'avvio a creare In arrivo; col server lo manda il sync.
+  if (!userId) window.RaptorStore.start();
   return Object.assign(window.RaptorStore, { mem, localStorage });
 }
 // Un ciclo senza fine blocca anche i timer di node:test: queste prove girano
@@ -73,10 +75,15 @@ const offline = () => Promise.reject(new TypeError('Rete assente'));
 const pause = () => new Promise((r) => setTimeout(r, 5)); // due modifiche in millisecondi diversi
 const connect = (S, userId) => S.setServer({ url: base, token: db.createDevice(userId, 'telefono') });
 const queued = (S) => B.KINDS.flatMap((k) => Object.keys(S.snapshot().dirty[k]));
-const inDb = (k, id) => db.raw.prepare(`SELECT * FROM ${k} WHERE id = ?`).get(id);
+// Un task senza progetto sta in In arrivo, che ognuno ha: per queste prove vale «nessun progetto».
+const isBox = (pid) => !!db.raw.prepare('SELECT 1 FROM projects WHERE id = ? AND inbox_project = 1').get(pid);
+const unboxed = (r) => (r?.project_id && isBox(r.project_id) ? { ...r, project_id: null } : r);
+const inDb = (k, id) => unboxed(db.raw.prepare(`SELECT * FROM ${k} WHERE id = ?`).get(id));
 const user = (name) => { db.createUser({ username: name, password: 'password-lunga' }); return db.getUserByUsername(name).id; };
-const live = (S, k) => Object.values(S.snapshot()[k]).filter((r) => !r.deleted);
-const count = (S) => Object.fromEntries(B.KINDS.map((k) => [k, live(S, k).length]));
+const live = (S, k) => Object.values(S.snapshot()[k]).filter((r) => !r.deleted && !r.inbox_project); // In arrivo c'è sempre: non si conta
+const everyRow = (S, k) => Object.values(S.snapshot()[k]).filter((r) => !r.deleted);
+// Le sezioni si contano solo se ci sono.
+const count = (S) => Object.fromEntries(B.KINDS.map((k) => [k, live(S, k).length]).filter(([k, n]) => k !== 'sections' || n));
 // Gli elementi come stanno nel file, con i titoli al posto degli id.
 function shape(S) {
   const d = S.snapshot(), name = (k, x) => (x ? d[k][x]?.title ?? d[k][x]?.name ?? `?${x}` : null);
@@ -85,6 +92,7 @@ function shape(S) {
     const o = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(B.SCHEMA[k]).map(([f, clean]) => [f, clean(r[f], r)]))));
     if ('project_id' in o) o.project_id = name('projects', o.project_id);
     if ('parent_id' in o) o.parent_id = name(k, o.parent_id);
+    if (o.section_id) o.section_id = name('sections', o.section_id);
     if (o.deps) o.deps = o.deps.map((x) => name('tasks', x));
     delete o.assignees; // gli id delle persone cambiano da un account all'altro
     delete o.reminded_at; // un promemoria già passato torna come già inviato
@@ -92,16 +100,25 @@ function shape(S) {
   }).sort((a, b) => ((a.title ?? a.name ?? a.label) < (b.title ?? b.name ?? b.label) ? -1 : 1));
   return out;
 }
+// I progetti di una copia, senza In arrivo.
+const projectsIn = (doc) => doc.projects.filter((p) => !p.inbox_project);
+// Il progetto di un task sul dispositivo; In arrivo vale «nessuno».
+const placeOf = (r) => (r?.project_id && !isBox(r.project_id) ? r.project_id : null);
 // Un po' di tutto, scritto dall'interfaccia come farebbe una persona.
 function fill(S) {
-  const casa = S.saveProject({ name: 'Casa', color: '#112233', description: 'Lavori', status: 'run', target_date: '2027-01-31',
-    board: { cols: [{ id: 'todo', name: 'Da fare', status: 'todo' }, { id: 'verifica', name: 'Verifica', status: 'doing', limit: 3 }, { id: 'done', name: 'Fatto', status: 'done' }] } });
+  const casa = S.saveProject({ name: 'Casa', color: '#112233', description: 'Lavori', status: 'run', target_date: '2027-01-31' });
+  S.saveSection({ project_id: casa.id, name: 'Da fare', position: 1 });
+  const verifica = S.saveSection({ project_id: casa.id, name: 'Verifica', position: 2, config: { limit: 3, rules: { status: 'doing', priority: 2 } } });
+  const chiusa = S.saveSection({ project_id: casa.id, name: 'Chiusa', position: 3 });
+  S.archiveSection(chiusa.id, true);
   const bagno = S.saveProject({ name: 'Bagno', parent_id: casa.id });
   const vecchio = S.saveProject({ name: 'Vecchio' });
   S.archiveProject(vecchio.id, true);
-  const a = S.saveTask({ title: 'Tinteggiare', notes: 'però «così»\n€', project_id: casa.id, due_date: '2026-12-20', due_time: '09:00', remind: 'notify', priority: 1, labels: ['casa', 'urgente'], col: 'verifica', status: 'doing',
+  const a = S.saveTask({ title: 'Tinteggiare', notes: 'però «così»\n€', project_id: casa.id, due_date: '2026-12-20', due_time: '09:00', remind: 'notify', priority: 1, labels: ['casa', 'urgente'], section_id: verifica.id, status: 'doing',
     place: { name: 'Ferramenta', lat: 45.1, lng: 9.2, radius: 300, on: 'leave' } });
-  S.saveTask({ title: 'Comprare la vernice', parent_id: a.id, status: 'done' });
+  const vernice = S.saveTask({ title: 'Comprare la vernice', parent_id: a.id, status: 'done' });
+  const bianca = S.saveTask({ title: 'Bianca', parent_id: vernice.id });
+  S.saveTask({ title: 'Opaca', parent_id: bianca.id });
   const b = S.saveTask({ title: 'Piastrelle', project_id: bagno.id, deps: [a.id], start_date: '2026-12-21', due_date: '2026-12-24', deadline: '2026-12-31', repeat: 'every:2:week', time_spent: 1500 });
   S.saveTask({ title: 'Senza progetto', status: 'done' });
   S.saveTask({ title: 'Archiviato', project_id: vecchio.id });
@@ -124,9 +141,11 @@ async function rewrite(blob, fn) {
 
 test('il formato comprende ogni colonna del database: una nuova va aggiunta a SCHEMA', () => {
   const system = new Set(['id', 'user_id', 'rev', 'deleted', 'updated_at']);
+  // Le colonne di prima delle sezioni: restano nel database, nessuno le usa più.
+  const legacy = { projects: ['board'], tasks: ['col'] };
   for (const k of B.KINDS) {
     const cols = db.raw.prepare(`PRAGMA table_info(${k})`).all().map((c) => c.name).filter((c) => !system.has(c));
-    assert.deepEqual(cols.filter((c) => !(c in B.SCHEMA[k])), [], `mancano in SCHEMA.${k}`);
+    assert.deepEqual(cols.filter((c) => !(c in B.SCHEMA[k]) && !legacy[k]?.includes(c)), [], `mancano in SCHEMA.${k}`);
   }
 });
 
@@ -151,14 +170,14 @@ test('col server: esporta, ripristina su un account vuoto, stessi dati; ripetere
 
   const out = await B.exportAll(A, { local: { searches: ['#casa oggi'], places: [{ name: 'Casa', lat: 45, lng: 9, radius: 200 }] }, now: new Date(2026, 11, 19, 14, 5) });
   assert.equal(out.name, 'raptor-2026-12-19-1405.zip');
-  assert.deepEqual(out.counts, { projects: 3, tasks: 5, events: 1, alarms: 1, comments: 1, attachments: 2, templates: 1 });
+  assert.deepEqual(out.counts, { projects: 3, sections: 3, tasks: 7, events: 1, alarms: 1, comments: 1, attachments: 2, templates: 1 });
   const doc = await B.read(out.blob);
   assert.deepEqual(doc.searches, ['#casa oggi']);
   assert.equal(doc.places[0].name, 'Casa');
 
   // Sullo stesso account non cambia niente.
   const same = (await B.check(A, doc)).preview(false);
-  assert.deepEqual(B.KINDS.map((k) => [same.stats[k].add, same.stats[k].change]), [[0, 0], [0, 0], [0, 0], [0, 0]], JSON.stringify(same.stats));
+  assert.deepEqual(B.KINDS.map((k) => [same.stats[k].add, same.stats[k].change]), B.KINDS.map(() => [0, 0]), JSON.stringify(same.stats));
   assert.equal(same.comments.length + same.attachments.length + same.templates.length, 0);
 
   // Account vuoto sullo stesso server: gli id sono di Anna, se ne fanno altri.
@@ -184,7 +203,7 @@ test('col server: esporta, ripristina su un account vuoto, stessi dati; ripetere
   const before2 = count(Z);
   const again = await B.restore(Z, doc, { overwrite: true });
   assert.deepEqual(count(Z), before2);
-  assert.deepEqual(B.KINDS.map((k) => [again.stats[k].add, again.stats[k].change]), [[0, 0], [0, 0], [0, 0], [0, 0]], JSON.stringify(again.stats));
+  assert.deepEqual(B.KINDS.map((k) => [again.stats[k].add, again.stats[k].change]), B.KINDS.map(() => [0, 0]), JSON.stringify(again.stats));
   assert.equal(db.listComments(t.id).length, 1);
   assert.equal(db.listAttachments(t.id).length, 1);
   assert.equal(db.listTemplates(bea).filter((y) => y.mine).length, 1);
@@ -203,7 +222,7 @@ test('elementi cambiati o eliminati dopo la copia: si aggiungono, si cambiano so
   db.deleteComment(com.id);
 
   const { preview } = await B.check(S, doc);
-  assert.deepEqual(preview(false).stats.tasks, { add: 1, change: 1, same: 3, locked: 0 });
+  assert.deepEqual(preview(false).stats.tasks, { add: 1, change: 1, same: 5, locked: 0 });
   assert.equal(preview(false).rows.tasks.length, 1);
   assert.equal(S.task(x.a.id).title, 'Cambiato dopo'); // l'anteprima non scrive
 
@@ -231,7 +250,7 @@ test('progetti condivisi: in sola lettura non si toccano; se non ci sono più di
   D.saveTask({ id: t.id, assignees: [elsa] });
   await D.syncAll();
   const doc = await B.read((await B.exportAll(E)).blob);
-  assert.deepEqual([doc.projects.length, doc.tasks.length], [1, 1]);
+  assert.deepEqual([doc.projects.filter((x) => !x.inbox_project).length, doc.tasks.length], [1, 1]);
 
   db.shareProject(dario, p.id, elsa, 'read');
   D.saveTask({ id: t.id, title: 'Rinominato' });
@@ -307,16 +326,16 @@ test('app senza server: esporta, ripristina su un telefono vuoto, poi sul server
   const doc = await B.read((await B.exportAll(S)).blob);
   const T = device();
   const r = await B.restore(T, doc);
-  assert.equal(r.stats.tasks.add, 5);
+  assert.equal(r.stats.tasks.add, 7);
   assert.deepEqual(shape(T), shape(S));
   assert.deepEqual([...T.prefs().fav], [...S.prefs().fav]);
   const again = await B.restore(T, doc, { overwrite: true });
   assert.deepEqual([again.stats.tasks.add, again.stats.tasks.change], [0, 0]);
-  assert.equal(count(T).tasks, 5);
+  assert.equal(count(T).tasks, 7);
   const U = device(user('lia'));
   await B.restore(U, doc);
   const back = (await B.check(U, doc)).preview(true);
-  assert.deepEqual(B.KINDS.map((k) => [back.stats[k].add, back.stats[k].change]), [[0, 0], [0, 0], [0, 0], [0, 0]], JSON.stringify(back.stats));
+  assert.deepEqual(B.KINDS.map((k) => [back.stats[k].add, back.stats[k].change]), B.KINDS.map(() => [0, 0]), JSON.stringify(back.stats));
   assert.deepEqual(shape(U), shape(S));
 });
 
@@ -329,7 +348,7 @@ test('senza server i testi lunghi restano interi: nel file, su un altro telefono
   const p = S.saveProject({ name: 'p'.repeat(200), description: 'd'.repeat(5000) });
   const out = await B.exportAll(S), raw = JSON.parse(await (await (await B.unpack(out.blob)).get('raptor.json')()).text());
   assert.equal(out.complete, true);
-  assert.deepEqual([texts(raw.tasks[0]), texts(raw.events[0]), raw.events[0].location.length, raw.projects[0].name.length, raw.projects[0].description.length], [[700, 25000], [700, 25000], 400, 200, 5000]);
+  assert.deepEqual([texts(raw.tasks[0]), texts(raw.events[0]), raw.events[0].location.length, projectsIn(raw)[0].name.length, projectsIn(raw)[0].description.length], [[700, 25000], [700, 25000], 400, 200, 5000]);
   const doc = await B.read(out.blob), T = device();
   await B.restore(T, doc);
   for (const X of [T, S]) {
@@ -359,7 +378,7 @@ test('copia fatta col server, ripristinata nell\'app senza: dice cosa resta fuor
   const T = device();
   assert.equal((await B.check(T, doc)).preview(false).left, 2);
   await B.restore(T, doc);
-  assert.equal(count(T).tasks, 5);
+  assert.equal(count(T).tasks, 7);
 });
 
 test('server senza /api/backup: esporta solo quello che c\'è, se lo si chiede, e il file lo dice', async () => {
@@ -370,8 +389,8 @@ test('server senza /api/backup: esporta solo quello che c\'è, se lo si chiede, 
   await assert.rejects(B.exportAll(old), (e) => e.status === 404);
   const doc = await B.read((await B.exportAll(old, { extras: false })).blob);
   assert.equal(doc.complete, false);
-  assert.equal(doc.tasks.length, 5);
-  assert.equal((await B.check(device(), doc)).preview(false).stats.tasks.add, 5);
+  assert.equal(doc.tasks.length, 7);
+  assert.equal((await B.check(device(), doc)).preview(false).stats.tasks.add, 7);
   await assert.rejects(B.restore(old, doc), /versione precedente/);
 });
 
@@ -476,7 +495,7 @@ for (const timing of ['dopo l’anteprima', 'durante la scrittura']) {
   });
 }
 
-test('padre spostato dopo la copia: il sottotask che torna resta a un livello solo', async () => {
+test('padre spostato dopo la copia: il sottotask che torna resta sotto di lui, nel progetto nuovo', async () => {
   const S = device();
   const nonno = S.saveTask({ title: 'Nonno' }), padre = S.saveTask({ title: 'Padre' }), figlio = S.saveTask({ title: 'Figlio', parent_id: padre.id });
   const doc = await B.read((await B.exportAll(S)).blob);
@@ -485,7 +504,7 @@ test('padre spostato dopo la copia: il sottotask che torna resta a un livello so
   S.saveTask({ id: nonno.id, project_id: casa.id });
   S.saveTask({ id: padre.id, parent_id: nonno.id });
   await B.restore(S, doc);
-  assert.equal(S.task(figlio.id).parent_id, nonno.id);
+  assert.equal(S.task(figlio.id).parent_id, padre.id);
   assert.equal(S.task(figlio.id).project_id, casa.id);
 });
 
@@ -494,7 +513,7 @@ test('cestino: un progetto che torna dal cestino della copia non si svuota subit
   const p = S.saveProject({ name: 'Buttato', trashed_at: Date.now() - 29 * 86400000 });
   S.saveTask({ title: 'Dentro', project_id: p.id });
   const doc = await B.read((await B.exportAll(S)).blob);
-  doc.projects[0].trashed_at -= 60 * 86400000;
+  doc.projects.find((x) => x.id === p.id).trashed_at -= 60 * 86400000;
   const due = user('pia'), T = device(due);
   await B.restore(T, doc);
   db.purgeTrash();
@@ -519,7 +538,7 @@ test('endpoint: permessi su commenti e allegati; niente commenti a nome di altri
   const r = await T.api('/api/backup/comments', { body: { comments: [{ id: 'commento-0001', task_id: t.id, author: 'sara', body: 'intruso', mine: false }] } });
   assert.deepEqual(r, { added: 0, skipped: 1 });
   await assert.rejects(T.fetchRaw(`/api/backup/attachments/allegato-0001?task=${t.id}&name=x`, { method: 'POST', body: 'x' }), (e) => e.status === 404);
-  assert.equal((await T.api('/api/backup')).comments.length, 0);
+  assert.equal((await T.api('/api/backup?format=2')).comments.length, 0);
   await S.api('/api/backup/comments', { body: { comments: [{ id: 'commento-0002', task_id: t.id, author: 'teo', body: 'finto', mine: false }] } });
   assert.deepEqual(db.listComments(t.id).map((c) => [c.author, c.user_id]), [['teo (dal backup)', null]]);
   await assert.rejects(T.fetchRaw(`/api/backup/attachments/..%2F..%2Fraptor.db?task=${t.id}&name=x`, { method: 'POST', body: 'x' }), (e) => e.status === 404);
@@ -546,7 +565,7 @@ for (const [come, sparisce] of [
   await D.syncAll();
   db.purgeTrash();
   for (let giro = 1; giro <= 3; giro++) {
-    // Il task di Elsa c'è ancora, senza progetto: ci torna solo con overwrite.
+    // Anche il task di Elsa è sparito col progetto: torna dalla copia.
     const r = await B.restore(E, doc, { overwrite: true });
     assert.deepEqual(r.failed, [], `giro ${giro}`);
     const X = device(elsa);
@@ -743,34 +762,25 @@ test('il sync divide anche i progetti, prima di task ed eventi che li usano', as
   const task = { id: 'task-molti-progetti', title: 'Task', project_id: child.id };
   const event = { id: 'evento-molti-progetti', title: 'Evento', start_date: '2026-12-19', project_id: child.id };
   await S.putRows({ projects, tasks: [task], events: [event] });
-  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM projects WHERE user_id = ?').get(uid).n, projects.length);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM projects WHERE user_id = ? AND inbox_project = 0').get(uid).n, projects.length);
   assert.equal(db.raw.prepare('SELECT parent_id FROM projects WHERE id = ?').get(child.id).parent_id, parent.id);
   assert.equal(db.getTask(uid, task.id).project_id, child.id);
   assert.equal(db.raw.prepare('SELECT project_id FROM events WHERE id = ?').get(event.id).project_id, child.id);
   assert.equal(Object.keys(S.snapshot().dirty.projects).length, 0);
 });
 
-test('i progetti eliminati partono per ultimi: un server nuovo elimina i task che vi trova ancora', async (t) => {
-  const real = globalThis.fetch, sent = [];
-  globalThis.fetch = (url, opts) => { if (String(url).endsWith('/api/sync')) sent.push(JSON.parse(opts.body)); return real(url, opts); };
-  t.after(() => { globalThis.fetch = real; });
-  const uid = user('eliminati-ultimi'), S = device(uid);
-  const p = S.saveProject({ name: 'Da eliminare' }), task = S.saveTask({ title: 'Resta', project_id: p.id });
+test('progetto eliminato con modifiche in coda: i task già spostati altrove restano', async () => {
+  const uid = user('spostati'), S = device(uid);
+  const p = S.saveProject({ name: 'Da eliminare' }), q = S.saveProject({ name: 'Destinazione' });
+  const via = S.saveTask({ title: 'Spostato', project_id: p.id }), dentro = S.saveTask({ title: 'Rimasto', project_id: p.id });
   await S.syncAll();
-  sent.length = 0;
-  S.saveProject({ name: 'Nuovo' });
+  const nuovo = S.saveProject({ name: 'Nuovo' });
+  S.saveTask({ id: via.id, project_id: q.id });
   S.deleteProject(p.id);
   await S.syncAll();
-  const at = (kind, id) => sent.findIndex((b) => b[kind].some((x) => x.id === id));
-  assert.ok(at('tasks', task.id) >= 0 && at('tasks', task.id) < at('projects', p.id), JSON.stringify(sent.map((b) => [b.projects.length, b.tasks.length])));
-  assert.equal(db.getTask(uid, task.id).project_id, null);
-  // Spostato altrove e progetto eliminato, tutto in coda: il task resta dove è stato messo.
-  const da = S.saveProject({ name: 'Da' }), a = S.saveProject({ name: 'A' }), x = S.saveTask({ title: 'Spostato', project_id: da.id });
-  await S.syncAll();
-  S.saveTask({ id: x.id, project_id: a.id });
-  S.deleteProject(da.id);
-  await S.syncAll();
-  assert.equal(db.getTask(uid, x.id).project_id, a.id);
+  assert.equal(db.getTask(uid, via.id)?.project_id, q.id);
+  assert.equal(db.getTask(uid, dentro.id), null);
+  assert.ok(live(S, 'projects').some((x) => x.id === nuovo.id) && !live(S, 'projects').some((x) => x.id === p.id));
 });
 
 test('spostamento rifiutato perché troppo profondo: il dispositivo riceve la madre giusta', async () => {
@@ -789,19 +799,19 @@ test('spostamento rifiutato perché troppo profondo: il dispositivo riceve la ma
 // Con altro in coda i progetti partono da soli, e i task nella richiesta dopo.
 test('task ritoccato qui mentre altrove si elimina il suo progetto, con altro in coda: telefono e server d\'accordo', async () => {
   const uid = user('progetto-eliminato-altrove'), S = device(uid), O = device(uid);
-  const p = O.saveProject({ name: 'Eliminato altrove' }), t = O.saveTask({ title: 'Resta', project_id: p.id });
+  const p = O.saveProject({ name: 'Eliminato altrove' }), t = O.saveTask({ title: 'Dentro', project_id: p.id });
   await O.syncAll();
   await S.syncAll();
   await pause();
   S.saveTask({ id: t.id, title: 'Cambiato' });
-  S.saveTask({ id: t.id, title: 'Resta' });
+  S.saveTask({ id: t.id, title: 'Dentro' });
   S.saveProject({ name: 'Nuovo' });
   await pause();
   O.deleteProject(p.id);
   await O.syncAll();
   await S.syncAll();
-  assert.deepStrictEqual([S.project(p.id), db.getTask(uid, t.id).project_id, S.task(t.id).project_id], [null, null, null]);
-  assert.deepEqual([S.task(t.id).title, queued(S)], ['Resta', []]);
+  // Il progetto si porta via i suoi task (ADR 0003), anche quello ritoccato prima.
+  assert.deepStrictEqual([S.project(p.id), db.getTask(uid, t.id), live(S, 'tasks'), queued(S)], [null, null, [], []]);
 });
 
 test('task spostato in un progetto diventato di sola lettura: sul telefono torna dov\'era, e si rimanda una volta sola', async (t) => {
@@ -851,20 +861,23 @@ test('offline il rollback comprende preferenze, ricerche, luoghi e registro', as
   }
 });
 
-test('le regole Kanban rimappano i destinatari o disattivano le assegnazioni senza corrispondenza', () => {
+test('le regole delle sezioni rimappano i destinatari o disattivano le assegnazioni senza corrispondenza', () => {
   const S = device(), D = device();
-  const cols = [
-    { id: 'assegna', name: 'Assegna', rules: { assign: { to: [1, 3] } } },
-    { id: 'sconosciuto', name: 'Sconosciuto', rules: { assign: { to: [3] }, priority: 2 } },
-    { id: 'togli', name: 'Togli', rules: { assign: { to: [] } } },
-  ];
-  const project = S.saveProject({ name: 'Bacheca', board: { cols } });
-  const doc = { projects: [project], tasks: [], events: [], alarms: [] };
-  const planned = B.plan(doc, D.snapshot(), { people: { 1: 2, 3: 4 }, me: 2 }).rows.projects[0].board.cols;
-  assert.deepEqual(planned.map((c) => c.rules), [
+  const project = S.saveProject({ name: 'Bacheca' });
+  const row = (id, rules, project_id = project.id) => ({ id, project_id, name: id, position: 1, archived: 0, config: M.cleanSectionConfig({ rules }) });
+  const sections = [row('assegna', { assign: { to: [1, 3] } }), row('sconosciuto', { assign: { to: [3] }, priority: 2 }), row('togli', { assign: { to: [] } })];
+  const doc = { projects: [project], sections };
+  const planned = B.plan(doc, D.snapshot(), { people: { 1: 2, 3: 4 }, me: 2 }).rows.sections;
+  assert.deepEqual(planned.map((c) => c.config.rules), [
     { assign: { to: [2], add: false } }, { priority: 2 }, { assign: { to: [], add: false } },
   ]);
-  assert.equal(B.plan(doc, D.snapshot()).rows.projects[0].board.cols[0].rules.assign, undefined);
+  assert.equal(B.plan(doc, D.snapshot()).rows.sections[0].config.rules.assign, undefined);
+  // In arrivo è solo mio: nessuna regola di assegnazione.
+  const box = everyRow(S, 'projects').find((p) => p.inbox_project);
+  const inbox = B.plan({ projects: [box], sections: [row('mie', { assign: { to: [1] } }, box.id)] }, D.snapshot(), { people: { 1: 2 }, me: 2 }).rows;
+  assert.equal(inbox.projects.length, 0);
+  assert.equal(inbox.sections[0].project_id, everyRow(D, 'projects')[0].id);
+  assert.deepEqual(inbox.sections[0].config.rules, {});
 });
 
 test('anteprima e ripristino includono anche le sole ricerche, i luoghi e le preferenze', async () => {
@@ -1136,15 +1149,16 @@ test('ripristino interrotto, poi modifiche: ognuna segue le sue regole', async (
     tasks: [row('int-figlio', { title: 'Figlio', project_id: 'int-progetto', parent_id: 'int-madre' }), row('int-madre', { title: 'Madre', project_id: 'int-progetto' }), row('int-solo', { title: 'Solo', project_id: 'int-altro-progetto' })],
     events: [row('int-evento', { title: 'Evento', start_date: '2026-12-22', project_id: 'int-progetto' })],
   }));
-  S.saveProject({ id: 'int-progetto', board: { cols: [{ id: 'todo', name: 'Da fare', status: 'todo' }, { id: 'nuova', name: 'Nuova', status: 'doing' }, { id: 'done', name: 'Fatto', status: 'done' }] } });
+  S.saveProject({ id: 'int-progetto', description: 'Nuova' });
+  const column = S.saveSection({ project_id: 'int-progetto', name: 'Nuova' });
   const added = S.saveTask({ title: 'Aggiunto', project_id: 'int-progetto' });
   S.saveTask({ id: 'int-madre', title: 'Madre toccata' });
   down = false;
   sent.length = 0;
   await S.syncAll();
-  const mine = new Set(['int-progetto', added.id, 'int-madre']);
+  const mine = new Set(['int-progetto', column.id, added.id, 'int-madre']);
   for (const body of sent) for (const k of B.KINDS) for (const r of body[k]) assert.equal(!!body.restore, !mine.has(r.id), `${r.id} in un invio con restore = ${body.restore}`);
-  assert.match(inDb('projects', 'int-progetto').board, /Nuova/);
+  assert.deepEqual([inDb('projects', 'int-progetto').description, inDb('sections', column.id).name], ['Nuova', 'Nuova']);
   assert.deepEqual(['int-figlio', 'int-madre', 'int-solo', added.id].map((id) => [inDb('tasks', id)?.title, inDb('tasks', id)?.project_id, inDb('tasks', id)?.parent_id]), [
     ['Figlio', 'int-progetto', 'int-madre'], ['Madre toccata', 'int-progetto', null], ['Solo', 'int-altro-progetto', null], ['Aggiunto', 'int-progetto', null]]);
   assert.equal(inDb('events', 'int-evento').project_id, 'int-progetto');
@@ -1261,8 +1275,9 @@ test('padre e figlio scambiati in due invii: il padre resta', async (t) => {
   sent.length = 0;
   // Le note spezzano l'invio a 4 MB. Si tocca per prima la riga che diventa figlia.
   const notes = 'x'.repeat(2.5e6);
-  S.saveTask({ id: a.id, parent_id: b.id, notes });
+  S.saveTask({ id: a.id, notes });
   S.saveTask({ id: b.id, parent_id: null, notes });
+  S.saveTask({ id: a.id, parent_id: b.id });
   await S.syncAll();
   assert.equal(sent.filter((x) => x.tasks.length).length, 2);
   assert.deepEqual([inDb('tasks', a.id).parent_id, inDb('tasks', b.id).parent_id], [b.id, null]);
@@ -1388,14 +1403,16 @@ function nextId(uid, id) {
 }
 const nthId = (uid, id, n) => (n ? nthId(uid, nextId(uid, id), n - 1) : id);
 const reserved = (S) => Object.fromEntries(Object.entries(shape(S)).map(([k, rows]) => [k, rows.filter((r) => /^Riservat/.test(r.title ?? r.name))]));
-const howMany = (S) => Object.values(reserved(S)).map((rows) => rows.length);
+const howMany = (S) => Object.entries(reserved(S)).filter(([k]) => k !== 'sections').map(([, rows]) => rows.length);
 
 // Una copia con un po' di tutto. gone: le righe non sono più sul server, come su uno nuovo.
 async function copyOf({ gone = false } = {}) {
   const author = newcomer('autrice'), A = device(author);
   const p = A.saveProject({ name: 'Riservato progetto', description: 'Riservata descrizione' }), sub = A.saveProject({ name: 'Riservato sottoprogetto', parent_id: p.id });
-  const t = A.saveTask({ title: 'Riservato task', notes: 'Riservate note', project_id: p.id });
+  const sec = A.saveSection({ project_id: p.id, name: 'Riservata sezione', config: { rules: { priority: 2 } } });
+  const t = A.saveTask({ title: 'Riservato task', notes: 'Riservate note', project_id: p.id, section_id: sec.id });
   A.saveTask({ title: 'Riservato figlio', parent_id: t.id });
+  A.setSectionCollapsed(sec.id, true);
   A.saveTask({ title: 'Riservato seguito', project_id: sub.id, deps: [t.id] });
   const e = A.saveEvent({ title: 'Riservato evento', notes: 'Riservate note', project_id: p.id });
   const ext = A.saveEvent({ id: 'go-' + createHash('sha256').update(p.id).digest('base64url').slice(0, 40), title: 'Riservato evento esterno', project_id: p.id });
@@ -1406,10 +1423,10 @@ async function copyOf({ gone = false } = {}) {
   if (gone) {
     db.deleteComment(comment.id);
     db.deleteAttachment(file.id);
-    for (const k of B.KINDS) db.raw.prepare(`DELETE FROM ${k} WHERE user_id = ?`).run(author);
+    for (const k of B.KINDS) db.raw.prepare(`DELETE FROM ${k} WHERE user_id = ?${k === 'projects' ? ' AND inbox_project = 0' : ''}`).run(author);
     db.raw.prepare('UPDATE users SET project_prefs = NULL WHERE id = ?').run(author);
   }
-  return { author, A, doc, want: reserved(A), p, sub, t, e, ext, comment, file };
+  return { author, A, doc, want: reserved(A), p, sub, sec, t, e, ext, comment, file };
 }
 // Righe scritte da una persona, come le manda il suo dispositivo.
 const writes = (uid, rows) => db.applyChanges(uid, Object.fromEntries(Object.entries(rows).map(([k, list]) =>
@@ -1431,7 +1448,7 @@ function neighbour(bea) {
     async others() {
       const S = device(bob);
       await S.syncAll();
-      const { rev, ...extras } = await S.api('/api/backup'), d = S.snapshot();
+      const { rev, ...extras } = await S.api('/api/backup?format=2'), d = S.snapshot();
       const read = JSON.stringify([B.KINDS.map((k) => Object.values(d[k])), extras]).match(/Riservat[^"\\]*/g) || [];
       assert.deepEqual([...new Set(read)], [], 'l\'altro non legge nulla della copia');
       for (const [kind, id, row] of rows) assert.deepEqual(asIs(kind, id), row, 'la riga dell\'altro resta com\'era');
@@ -1448,12 +1465,14 @@ async function whole(uid, copy) {
   assert.deepEqual(db.listComments(t.id).map((c) => c.body), ['Riservato commento']);
   assert.deepEqual(db.listAttachments(t.id).map((a) => [a.name, fs.readFileSync(db.attachPath(a.id), 'utf8')]), [['Riservato allegato.txt', 'Riservato contenuto']]);
   assert.deepEqual([...X.prefs().fav], [p.id]);
+  assert.ok(X.sectionCollapsed(t.section_id), 'la sezione resta compressa');
   return X;
 }
 
-for (const [what, kind, pick] of [['progetto', 'projects', 'p'], ['task', 'tasks', 't'], ['evento', 'events', 'e'], ['evento di un calendario esterno', 'events', 'ext']]) {
+for (const [what, kind, pick] of [['progetto', 'projects', 'p'], ['sezione', 'sections', 'sec'], ['task', 'tasks', 't'], ['evento', 'events', 'e'], ['evento di un calendario esterno', 'events', 'ext']]) {
   for (const where of ['sostitutivo', 'originale', 'originale, messo in un mio progetto condiviso']) for (const overwrite of [false, true]) {
-    if (kind === 'projects' && where.includes('messo')) continue;
+    // Una sezione di un mio progetto è mia, chiunque l'abbia creata (ADR 0005).
+    if (['projects', 'sections'].includes(kind) && where.includes('messo')) continue;
     test(`id occupato da un altro, al controllo: ${what}, ${where}${overwrite ? ', con «Riporta»' : ''}`, async () => {
       const copy = await copyOf({ gone: where !== 'sostitutivo' });
       // Col sostitutivo la copia è di un'altra persona, e l'originale c'è ancora.
@@ -1626,22 +1645,22 @@ test('ripristino interrotto, id del progetto occupato, Kanban toccato e task nuo
   const { net, copy, S, bea, take, others } = await interrupted(t, 'projects');
   take('projects', copy.p.id);
   await pause();
-  S.saveProject({ id: copy.p.id, board: { cols: [{ id: 'todo', name: 'Da fare', status: 'todo' }, { id: 'nuova', name: 'Riservata colonna', status: 'doing' }, { id: 'done', name: 'Fatto', status: 'done' }] } });
-  S.saveTask({ title: 'Riservato aggiunto', project_id: copy.p.id });
+  const column = S.saveSection({ project_id: copy.p.id, name: 'Riservata colonna' });
+  S.saveTask({ title: 'Riservato aggiunto', project_id: copy.p.id, section_id: column.id });
   S.setPrefs((x) => { x.fav = [copy.p.id]; });
   net.down = false;
   await S.syncAll();
   await others();
   const [p, ...more] = mineBy(bea, 'projects', 'Riservato progetto');
   assert.equal(more.length, 0);
-  assert.match(p.board, /Riservata colonna/);
-  assert.deepEqual(mineBy(bea, 'tasks', 'Riservato aggiunto').map((x) => x.project_id), [p.id]);
+  assert.equal(inDb('sections', column.id).project_id, p.id);
+  assert.deepEqual(mineBy(bea, 'tasks', 'Riservato aggiunto').map((x) => [x.project_id, x.section_id]), [[p.id, column.id]]);
   assert.deepEqual(mineBy(bea, 'projects', 'Riservato sottoprogetto').map((x) => x.parent_id), [p.id]);
   assert.deepEqual(db.projectPrefs(bea).fav, [p.id]);
   assert.deepEqual(queued(S), []);
   // Ripetuto, finisce quello che mancava senza doppioni.
   assert.deepEqual((await B.restore(S, copy.doc)).failed, []);
-  assert.deepEqual(howMany(S), howMany(copy.A).map((n, i) => n + (B.KINDS[i] === 'tasks')));
+  assert.deepEqual(howMany(S), howMany(copy.A).map((n, i) => n + (i === 1)));
   await others();
 });
 
@@ -1766,7 +1785,7 @@ test('id cambiato due volte nella stessa attesa: syncAll dà l\'ultimo', async (
   assert.equal(done.moved[id], nthId(bea, id, 2));
 });
 
-for (const [what, kind, pick, name] of [['progetto', 'projects', 'p', 'progetti'], ['task', 'tasks', 't', 'task'], ['evento', 'events', 'e', 'eventi'], ['evento di un calendario esterno', 'events', 'ext', 'eventi']]) {
+for (const [what, kind, pick, name] of [['progetto', 'projects', 'p', 'progetti'], ['sezione', 'sections', 'sec', 'sezioni'], ['task', 'tasks', 't', 'task'], ['evento', 'events', 'e', 'eventi'], ['evento di un calendario esterno', 'events', 'ext', 'eventi']]) {
   test(`otto sostitutivi occupati, ${what}: non ha un posto, e l'esito lo dice`, async () => {
     const copy = await copyOf(), bea = newcomer('bea'), { take, others } = neighbour(bea);
     for (let n = 1; n <= 8; n++) take(kind, nthId(bea, copy[pick].id, n));
@@ -1779,7 +1798,7 @@ for (const [what, kind, pick, name] of [['progetto', 'projects', 'p', 'progetti'
     // Il resto torna, senza il legame con quello che manca.
     const X = device(bea);
     await X.syncAll();
-    assert.deepEqual(howMany(X), howMany(copy.A).map((n, i) => n - (B.KINDS[i] === kind)));
+    assert.deepEqual(howMany(X), howMany(copy.A).map((n, i) => n - (B.KINDS.filter((k) => k !== 'sections')[i] === kind)));
     assert.doesNotMatch(JSON.stringify(reserved(X)), /"\?/, 'nessun riferimento a righe che non ci sono');
   });
 
@@ -1820,7 +1839,7 @@ test('tabella d\'identità: progetto, task ed evento per ogni riga', async () =>
   await O.syncAll();
   for (const [p] of [shared, unseen]) db.shareProject(bob, p, anna, 'write');
   const doc = await B.read((await B.exportAll(A)).blob);
-  assert.equal(doc.projects.length, 7, 'preparazione: tutto nella copia');
+  assert.equal(projectsIn(doc).length, 7, 'preparazione: tutto nella copia');
   drop(missing);
   drop(mine);
   writes(bea, { projects: [{ id: mine[0] }] });
@@ -1937,16 +1956,16 @@ test('era di un altro ed è ancora suo: vale l\'originale, nessun doppione', asy
 
 test('la copia dice di chi era un progetto altrui, anche passando da un dispositivo senza server', async () => {
   const bea = newcomer('bea'), x = await fromAnna(bea, { gone: false }), { username } = db.personOf(x.anna);
-  assert.equal(x.doc.projects[0].theirs, username);
+  assert.equal(projectsIn(x.doc)[0].theirs, username);
   assert.ok(x.doc.people.some((u) => u.username === username));
   const X = device();
   await B.restore(X, x.doc);
   const again = await B.read((await B.exportAll(X)).blob);
-  assert.equal(again.projects[0].theirs, username);
+  assert.equal(projectsIn(again)[0].theirs, username);
   assert.deepEqual((await B.check(device(bea), again)).here.ids, {});
   // Un nome utente cambiato non rimanda il progetto ai dispositivi: vale quello del server.
   db.updateUser(x.anna, { username: `${username}-nuovo` }, { admin: true });
-  assert.equal((await B.read((await B.exportAll(x.S)).blob)).projects[0].theirs, `${username}-nuovo`);
+  assert.equal(projectsIn(await B.read((await B.exportAll(x.S)).blob))[0].theirs, `${username}-nuovo`);
 });
 
 // Bob crea un sottoprogetto nel progetto di Anna: lei ne ha il ruolo di
@@ -2038,7 +2057,7 @@ test('la copia non dice di chi era: una copia mia, dichiarata', async () => {
   const files = await B.unpack(x.blob), json = JSON.parse(await (await files.get('raptor.json')()).text());
   const before = { ...inDb('tasks', x.t.id) };
   for (const owner of [undefined, '', 7]) {
-    json.projects[0].owner = owner;
+    projectsIn(json)[0].owner = owner;
     const parts = [{ name: 'raptor.json', data: JSON.stringify(json) }];
     for (const [name, get] of files) if (name !== 'raptor.json') parts.push({ name, data: await get() });
     const doc = await B.read(await B.pack(parts)), r = await B.restore(x.S, doc, { overwrite: true });
@@ -2072,7 +2091,7 @@ test('mio task in un progetto altrui da cui sono uscita: resta al proprietario, 
   db.unshareProject(hall, bea);
   await S.syncAll();
   const after = await B.read((await B.exportAll(S)).blob), his = () => [inDb('tasks', t.id), inDb('events', e.id)], before = his();
-  assert.deepEqual([after.projects.length, after.tasks.length, after.events.length], [0, 0, 0]);
+  assert.deepEqual([projectsIn(after).length, after.tasks.length, after.events.length], [0, 0, 0]);
   assert.deepEqual(before.map((x) => x.user_id), [bob, bob]);
   for (let turn = 1; turn <= 2; turn++) {
     assert.deepEqual((await B.restore(S, doc, { overwrite: true })).failed, []);
@@ -2098,7 +2117,8 @@ for (const [role, label] of ROLES) test(`copia di un'altra persona in un progett
   for (const overwrite of [false, true]) {
     assert.deepEqual((await B.restore(S, doc, { overwrite })).failed, []);
     assert.deepEqual(count(S), { projects: 1, tasks: 2, events: 1, alarms: 0 });
-    assert.deepEqual((await B.check(S, doc)).here.ids, {});
+    const box = doc.projects.find((p) => p.inbox_project).id; // il suo In arrivo non è il mio
+    assert.deepEqual(Object.keys((await B.check(S, doc)).here.ids), [box]);
   }
 });
 
@@ -2237,7 +2257,7 @@ test('check: oltre 100.000 elementi 413', async (t) => {
   const token = db.createDevice(newcomer('bea'), 'prova');
   const ask = async (body) => { const res = await fetch(base + '/api/backup/check', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body }); return [res.status, (await res.json()).error]; };
   // Appena sotto i 20 MB che il server accetta.
-  const big = JSON.stringify({ projects: [], tasks: Array.from({ length: 435000 }, () => [crypto.randomUUID(), null]) });
+  const big = JSON.stringify({ format: 2, projects: [], tasks: Array.from({ length: 435000 }, () => [crypto.randomUUID(), null]) });
   assert.ok(big.length > 19e6 && big.length < 20 * 2 ** 20, `preparazione: ${big.length} byte`);
   const from = Date.now(), [status, error] = await ask(big), ms = Date.now() - from;
   t.diagnostic(`${(big.length / 1e6).toFixed(1)} MB: ${status} in ${ms} ms`);
@@ -2245,8 +2265,8 @@ test('check: oltre 100.000 elementi 413', async (t) => {
   assert.match(error, /più di 100\.000 elementi/);
   assert.ok(ms < 1000, `${ms} ms`);
   // Il tetto vale per ogni elenco, e 100.000 ci stanno ancora.
-  for (const k of [...B.KINDS, 'people', 'comments', 'attachments']) assert.equal((await ask(JSON.stringify({ [k]: Array(100001).fill(0) })))[0], 413, k);
-  assert.equal((await ask(JSON.stringify({ tasks: Array(100000).fill(0) })))[0], 200);
+  for (const k of [...B.KINDS, 'people', 'comments', 'attachments']) assert.equal((await ask(JSON.stringify({ format: 2, [k]: Array(100001).fill(0) })))[0], 413, k);
+  assert.equal((await ask(JSON.stringify({ format: 2, tasks: Array(100000).fill(0) })))[0], 200);
 });
 
 test('check: 25.000 task e 20.000 commenti passano', async (t) => {
@@ -2255,7 +2275,7 @@ test('check: 25.000 task e 20.000 commenti passano', async (t) => {
   // Tutti già di un'altra persona: per ognuno serve un sostitutivo.
   for (const from of [0, 12500]) writes(anna, { tasks: tasks.slice(from, from + 12500) });
   await pause();
-  const doc = { user: null, people: [], projects: [], tasks, events: [], alarms: [], attachments: [], comments: tasks.slice(0, 20000).map((x) => ({ id: crypto.randomUUID(), task_id: x.id })) };
+  const doc = { user: null, people: [], projects: [], sections: [], tasks, events: [], alarms: [], attachments: [], comments: tasks.slice(0, 20000).map((x) => ({ id: crypto.randomUUID(), task_id: x.id })) };
   const store = { ...S, async api(route, opts) { const from = Date.now(), res = await S.api(route, opts); if (route === '/api/backup/check') t.diagnostic(`${Date.now() - from} ms`); return res; } };
   const { here } = await B.check(store, doc);
   assert.deepEqual([Object.keys(here.ids).length, here.absent.tasks.length, here.comments.length], [25000, 25000, 20000]);
@@ -2385,7 +2405,7 @@ for (const when of ['prima', 'dopo']) test(`miei elementi in un progetto altrui 
   let doc = await copied(S);
   db.unshareProject(hall, bea);
   if (when === 'dopo') doc = await copied(S);
-  assert.equal(doc.projects.length, when === 'dopo' ? 0 : 1, 'preparazione: il progetto nel file');
+  assert.equal(projectsIn(doc).length, when === 'dopo' ? 0 : 1, 'preparazione: il progetto nel file');
   for (const x of [t, kid, next]) S.saveTask({ id: x.id, title: 'Di oggi' });
   S.saveEvent({ id: e.id, title: 'Di oggi' });
   await S.syncAll();
@@ -2747,18 +2767,18 @@ for (const [how, vanish, overwrite, rename] of [
   const anna = newcomer('autrice'), bob = newcomer('bob'), A = device(anna), p = A.saveProject({ name: 'Condiviso' });
   await A.syncAll();
   db.shareProject(anna, p.id, bob, 'write');
-  A.saveProject({ id: p.id, board: { cols: [{ id: 'todo', name: 'Da fare', status: 'todo', rules: { assign: { to: [bob], add: true } } }] } });
+  const sec = A.saveSection({ project_id: p.id, name: 'Da fare', config: { rules: { assign: { to: [bob], add: true } } } });
   const task = A.saveTask({ title: 'Di tutti e due', project_id: p.id, assignees: [anna, bob] });
   await A.syncAll();
   const doc = await copied(A);
-  assert.deepEqual([doc.tasks[0].assignees, doc.projects[0].board.cols[0].rules.assign.to], [[anna, bob], [bob]], 'preparazione: nella copia ci sono');
+  assert.deepEqual([doc.tasks[0].assignees, doc.sections[0].config.rules.assign.to], [[anna, bob], [bob]], 'preparazione: nella copia ci sono');
   vanish(A, p.id);
   await A.syncAll();
   if (rename) write = () => A.saveProject({ id: p.id, name: rename });
   for (let turn = 1; turn <= 2; turn++) {
     const r = await B.restore(A, doc, { overwrite });
     const home = inDb('projects', p.id), row = inDb('tasks', task.id);
-    assert.deepEqual([home.deleted, home.name, JSON.parse(home.board).cols[0].rules.assign?.to], [0, rename || 'Condiviso', [bob]], `giro ${turn}`);
+    assert.deepEqual([home.deleted, home.name, JSON.parse(inDb('sections', sec.id).config).rules.assign?.to], [0, rename || 'Condiviso', [bob]], `giro ${turn}`);
     assert.deepEqual([row.deleted, row.project_id, JSON.parse(row.assignees)], [0, p.id, [anna, bob]], `giro ${turn}`);
     assert.deepEqual(r.failed, []);
     if (turn === 2) assert.deepEqual([r.stats.projects.add, r.stats.projects.change, r.stats.tasks.add, r.stats.tasks.change], [0, rename ? 1 : 0, 0, 0]);
@@ -2767,14 +2787,15 @@ for (const [how, vanish, overwrite, rename] of [
   assert.deepEqual(shape(A), shape(await fresh(anna)));
 });
 
-for (const [what, kind, pick] of [['progetto', 'projects', 'p'], ['task', 'tasks', 't']]) test(`id cambiato due volte durante il ripristino, ${what}: il resto della copia segue l'ultimo`, async (t) => {
+for (const [what, kind, pick] of [['progetto', 'projects', 'p'], ['sezione', 'sections', 'sec'], ['task', 'tasks', 't']]) test(`id cambiato due volte durante il ripristino, ${what}: il resto della copia segue l'ultimo`, async (t) => {
   const copy = await copyOf({ gone: true }), bea = copy.author, { bob, take, others } = neighbour(bea), id = copy[pick].id;
-  const board = (to) => B.SCHEMA.projects.board({ cols: [{ id: 'todo', name: 'Riservata colonna', status: 'todo', rules: { assign: { to, add: true } } }] });
+  const section = (to) => ({ id: secId, project_id: copy.p.id, name: 'Riservata seconda', position: 2, archived: 0, archived_at: null, config: M.cleanSectionConfig({ rules: { assign: { to, add: true } } }), created_at: 1 }), secId = crypto.randomUUID();
   copy.doc.people.push({ id: bob, username: db.getUser(bob).username, name: 'Bob' });
-  copy.doc.projects.find((x) => x.id === copy.p.id).board = board([bea, bob]);
+  copy.doc.sections.push(section([bea, bob]));
   copy.doc.tasks.find((x) => x.id === copy.t.id).assignees = [bea, bob];
   // I due id occupati sono in progetti che vedo con Bob; quello nuovo è solo mio.
-  copy.want.projects.find((x) => x.name === 'Riservato progetto').board = JSON.parse(JSON.stringify(board([bea])));
+  const { id: _, ...mine } = section([bea]);
+  copy.want.sections = [...copy.want.sections, JSON.parse(JSON.stringify({ ...mine, project_id: 'Riservato progetto' }))].sort((a, b) => (a.name < b.name ? -1 : 1));
   let again = true;
   network(t, async (url, body, pass) => {
     const res = await pass(), { taken } = await res.clone().json();
@@ -2817,7 +2838,7 @@ test('modifica scritta fra la fase dei progetti e quella dei task, con «Riporta
   }
   assert.deepEqual([inDb('projects', p.id).name, inDb('tasks', other.id).title, failed, queued(S)], ['Nella copia', 'Nella copia', [], []]);
   // Nei conti stanno solo quelli riportati davvero.
-  assert.deepEqual(B.KINDS.map((k) => stats[k].change), [1, 1, 0, 0]);
+  assert.deepEqual(B.KINDS.map((k) => stats[k].change), [1, 0, 1, 0, 0]);
 });
 
 for (const route of ['/api/sync?since=0', '/api/backup/check']) test(`modifica scritta mentre risponde ${route.split('?')[0]}, con «Riporta»: resta`, async () => {
@@ -2853,7 +2874,7 @@ for (const overwrite of [false, true]) test(`sola lettura e copia identica: ripr
   writes(bob, { tasks: [{ id: crypto.randomUUID(), project_id: hall }], events: [{ id: crypto.randomUUID(), project_id: hall }] });
   db.shareProject(bob, hall, bea, 'read');
   const r = await B.restore(S, await copied(S), { overwrite });
-  assert.deepEqual(B.KINDS.map((k) => [r.stats[k].same, r.stats[k].locked]), [[1, 0], [1, 0], [1, 0], [0, 0]]);
+  assert.deepEqual(B.KINDS.map((k) => [r.stats[k].same, r.stats[k].locked]), [[1, 0], [0, 0], [1, 0], [1, 0], [0, 0]]);
   assert.deepEqual(r.failed, []);
 });
 
@@ -2978,7 +2999,7 @@ for (const kind of ['task', 'evento', 'sottotask']) for (const from of ['un mio 
     assert.deepEqual([before.user_id, before.title, before.project_id], [bob, 'Ripulito', hall], 'preparazione: uscendo passa a Bob');
     for (const overwrite of [false, true, true]) {
       const r = await B.restore(S, doc, { overwrite }), X = await fresh(bea);
-      assert.deepStrictEqual([r.failed, live(X, table).filter((y) => y.title !== 'Di Bob').map((y) => [y.title, y.project_id, y.parent_id || null, y.id === x.id])], [[], [['Riservato titolo', home, null, false]]]);
+      assert.deepStrictEqual([r.failed, live(X, table).filter((y) => y.title !== 'Di Bob').map((y) => [y.title, placeOf(y), y.parent_id || null, y.id === x.id])], [[], [['Riservato titolo', home, null, false]]]);
       assert.deepEqual({ ...inDb(table, x.id) }, before);
       assert.deepEqual(await secrets(bob), []);
     }
@@ -3053,21 +3074,23 @@ test('«Riporta» rifiutato sul progetto che ora è di un altro: quello che è r
 });
 
 for (const overwrite of [false, true]) test(`progetto di un altro che sul server non c'è più, qui più recente della copia${overwrite ? ', con «Riporta»' : ''}: ${overwrite ? 'vale la copia' : 'torna com\'è qui'}`, async () => {
-  const bea = newcomer('bea'), bob = newcomer('bob'), back = night(bob, bea), S = device(bea), O = device(bob), cols = (name) => ({ cols: [{ id: 'todo', name, status: 'todo', rules: {} }] });
-  const h = O.saveProject({ name: 'Nome vecchio', board: cols('Colonna') });
+  const bea = newcomer('bea'), bob = newcomer('bob'), back = night(bob, bea), S = device(bea), O = device(bob), rules = (due) => ({ rules: { due } });
+  const h = O.saveProject({ name: 'Nome vecchio' }), sec = O.saveSection({ project_id: h.id, name: 'Colonna', config: rules('today') });
   await O.syncAll();
   db.shareProject(bob, h.id, bea, 'admin');
   const doc = await copied(S);
   await pause();
-  S.saveProject({ id: h.id, name: 'Nome nuovo', description: 'Scritta dopo', board: cols('Colonna nuova') });
+  S.saveProject({ id: h.id, name: 'Nome nuovo', description: 'Scritta dopo' });
+  S.saveSection({ id: sec.id, name: 'Colonna nuova', config: rules('tomorrow') });
   await S.syncAll();
   back();
   const r = await B.restore(S, doc, { overwrite }), row = inDb('projects', h.id);
   assert.deepStrictEqual([S.project(h.id).name, row.name, row.description, row.user_id], overwrite ? ['Nome vecchio', 'Nome vecchio', null, bea] : ['Nome nuovo', 'Nome nuovo', 'Scritta dopo', bea]);
-  // Le colonne sono quelle della copia, e l'esito lo dice.
-  assert.equal(JSON.parse(row.board).cols[0].name, 'Colonna');
+  // Le regole delle sezioni sono quelle della copia, e l'esito lo dice.
+  const col = inDb('sections', sec.id);
+  assert.deepEqual([col.name, JSON.parse(col.config).rules.due], [overwrite ? 'Colonna' : 'Colonna nuova', 'today']);
   assert.deepEqual([r.failed.length, r.kept, r.stats.projects.add], [overwrite ? 0 : 1, 0, 1]);
-  if (!overwrite) assert.match(r.failed[0], /colonne/i);
+  if (!overwrite) assert.match(r.failed[0], /regole/i);
   assert.deepEqual((await B.restore(S, doc)).failed, []);
 });
 
@@ -3162,7 +3185,7 @@ for (const share of ['write', 'admin']) for (const shared of [false, true]) for 
   const { anna, bob, carl, A, x, y, home, t, e, up, kid } = await movedIn(share, shared), had = await secrets(carl);
   const doc = await copied(A), at = (kind, id) => doc[kind].find((r) => r.id === id), place = shared ? null : home.id;
   assert.deepStrictEqual([at('tasks', t.id).project_id, at('tasks', up.id).project_id, at('events', e.id).project_id, at('projects', y.id).parent_id], [place, place, place, place]);
-  assert.deepStrictEqual([at('tasks', kid.id).project_id, at('tasks', kid.id).parent_id], [null, shared ? null : up.id]);
+  assert.deepStrictEqual([placeOf(at('tasks', kid.id)), at('tasks', kid.id).parent_id], [place, shared ? null : up.id]);
   for (const S of [A, await fresh(anna)]) for (let turn = 1; turn <= 2; turn++) {
     const r = await B.restore(S, doc, { overwrite });
     assert.deepEqual([await secrets(bob), (await secrets(carl)).filter((x) => !had.includes(x)), r.failed], [[], [], []], `giro ${turn}`);
@@ -3205,7 +3228,7 @@ const ofBob = (r) => /^Di Bob/.test(r.title ?? r.name);
 const contents = (S) => Object.fromEntries(Object.entries(shape(S)).map(([k, rows]) => [k, rows.filter((r) => !ofBob(r))]));
 const idsOf = (S, k) => live(S, k).map((r) => r.id).sort();
 // Le righe di una persona sul server, com'erano; rev cambia anche se la riga no.
-const rowsOf = (...uids) => B.KINDS.map((k) => db.raw.prepare(`SELECT * FROM ${k} WHERE user_id IN (${uids}) ORDER BY id`).all().map((r) => ({ ...r, rev: null })));
+const rowsOf = (...uids) => B.KINDS.map((k) => db.raw.prepare(`SELECT * FROM ${k} WHERE user_id IN (${uids}) ORDER BY id`).all().filter((r) => !r.inbox_project).map((r) => ({ ...unboxed(r), rev: null })));
 // Le righe di una persona non sono più sul server, come su uno nuovo.
 function wipe(...uids) {
   db.raw.prepare(`DELETE FROM project_members WHERE project_id IN (SELECT id FROM projects WHERE user_id IN (${uids}))`).run();
@@ -3448,7 +3471,7 @@ test('nessun sostitutivo libero al collegamento: id nuovo, e il telefono continu
   assert.match(live(X, 'events').find((e) => e.title === 'Riservato evento esterno').id, EXTERNAL);
 });
 
-for (const [what, kind, pick] of [['progetto', 'projects', 'p'], ['task', 'tasks', 't'], ['evento', 'events', 'e'], ['evento di un calendario esterno', 'events', 'ext']]) {
+for (const [what, kind, pick] of [['progetto', 'projects', 'p'], ['sezione', 'sections', 'sec'], ['task', 'tasks', 't'], ['evento', 'events', 'e'], ['evento di un calendario esterno', 'events', 'ext']]) {
   test(`copia senza server e nota cambiata, id occupato durante il collegamento: ${what}`, async (t) => {
     const copy = await copyOf({ gone: true }), bea = copy.author, { take, others } = neighbour(bea);
     let done = false;
@@ -3549,7 +3572,7 @@ test('accesso revocato mentre ero scollegato: nessuna copia privata, e si dice q
   await S.syncAll();
   const X = await fresh(bea);
   assert.deepEqual([count(X), count(S)], [{ projects: 0, tasks: 1, events: 0, alarms: 0 }, { projects: 0, tasks: 1, events: 0, alarms: 0 }]);
-  assert.deepStrictEqual([inDb('tasks', born.id)?.user_id, inDb('tasks', born.id)?.project_id, S.task(born.id).project_id], [bea, null, null]);
+  assert.deepStrictEqual([inDb('tasks', born.id)?.user_id, inDb('tasks', born.id)?.project_id, placeOf(S.task(born.id))], [bea, null, null]);
   assert.deepEqual(rowsOf(x.anna), before);
   assert.deepEqual(queued(S), []);
   assert.deepEqual(notice(S), ['3 elementi di progetti condivisi non sono più accessibili con questo account: li ho tolti dal telefono.']);
@@ -3694,7 +3717,7 @@ test('Annulla dopo un\'eliminazione già arrivata al server: task, evento e prog
   const R = device(null, Infinity, () => 0, new Map(S.mem)); // anche riaprendo l'app
   R.onDenied((gone) => told.push(gone));
   R.saveProject({ id: p.id, deleted: 0 });
-  R.saveTask({ id: t.id, project_id: p.id });
+  R.saveTask({ id: t.id, project_id: p.id, deleted: 0 });
   R.saveTask({ ...R.task(x.t.id), deleted: 0 });
   R.saveEvent({ id: x.e.id, deleted: 0 });
   await R.syncAll();
@@ -3987,7 +4010,7 @@ for (const who of ['lui', 'io']) test(`stesso account, task di Bob spostato fra 
   connect(S, anna);
   await S.syncAll();
   for (const X of [S, await fresh(anna)]) assert.deepEqual(live(X, 'tasks').map((r) => [r.id, r.project_id]), [[t.id, into.id]]);
-  assert.deepStrictEqual([db.listComments(t.id).length, db.listAttachments(t.id).length, rowsOf(anna, bob)[1].length, S.takeLost()], [1, 1, 1, null]);
+  assert.deepStrictEqual([db.listComments(t.id).length, db.listAttachments(t.id).length, rowsOf(anna, bob)[2].length, S.takeLost()], [1, 1, 1, null]);
 });
 
 test('stesso account, mio task in un progetto altrui da cui mi tolgono mentre ero scollegata: resta al proprietario, e l\'app lo dice', async () => {
@@ -4264,7 +4287,7 @@ test('progetto passato a un altro, che fra un tentativo e il successivo cambia a
   await owner(carl);
   await A.syncAll();
   assert.deepEqual([await secrets(bob), await secrets(carl), await secrets(dora)], [[], [], []]);
-  for (const S of [A, await fresh(anna)]) assert.deepStrictEqual([S.task(born.id)?.title, S.task(born.id)?.project_id], ['Riservato nato qui', null]);
+  for (const S of [A, await fresh(anna)]) assert.deepStrictEqual([S.task(born.id)?.title, placeOf(S.task(born.id))], ['Riservato nato qui', null]);
   assert.deepStrictEqual([queued(A), A.server().linking], [[], undefined]);
 });
 
@@ -4347,7 +4370,7 @@ test('stesso account, sottoprogetto altrui che ora è di un terzo che era con me
   connect(S, bea);
   await S.syncAll();
   assert.deepEqual(await secrets(carl), []);
-  for (const X of [S, await fresh(bea)]) assert.deepStrictEqual([X.task(born.id)?.project_id, X.project(x.id).name], [null, 'Di Carl']);
+  for (const X of [S, await fresh(bea)]) assert.deepStrictEqual([placeOf(X.task(born.id)), X.project(x.id).name], [null, 'Di Carl']);
 });
 
 test('progetto passato a un altro, che poi porta via un task: a me ne resta una copia', async () => {
@@ -4525,7 +4548,7 @@ test('progetto passato a un altro, sottotask nato qui: si stacca anche dal padre
   const kid = A.saveTask({ title: 'Riservato figlio', parent_id: one.id }), deep = A.saveTask({ title: 'Riservato nipote', parent_id: kid.id });
   connect(A, anna);
   await A.syncAll();
-  for (const S of [A, await fresh(anna)]) assert.deepStrictEqual([kid, deep].map((r) => [S.task(r.id).project_id, S.task(r.id).parent_id]), [[null, null], [null, kid.id]]);
+  for (const S of [A, await fresh(anna)]) assert.deepStrictEqual([kid, deep].map((r) => [placeOf(S.task(r.id)), S.task(r.id).parent_id]), [[null, null], [null, kid.id]]);
   assert.deepEqual(await secrets(bob), []);
 });
 
@@ -4556,7 +4579,7 @@ test('progetto altrui che non vedo più, e il mio task lì dentro non è più su
   connect(S, bea);
   await S.syncAll();
   await others();
-  for (const X of [S, await fresh(bea)]) assert.deepStrictEqual(live(X, 'tasks').map((r) => [r.title, r.project_id]), [['Riservato task', null]]);
+  for (const X of [S, await fresh(bea)]) assert.deepStrictEqual(live(X, 'tasks').map((r) => [r.title, placeOf(r)]), [['Riservato task', null]]);
 });
 
 test('un altro server, con lo stesso numero di utente: valgono gli id che dà lui', async (t) => {
@@ -4588,7 +4611,7 @@ test('la domanda al collegamento: di chi era ogni progetto, senza gli avvisi di 
   const body = sent.find((b) => b.link), name = (uid) => db.personOf(uid).username;
   assert.ok(body, 'il collegamento chiede prima di mandare');
   assert.equal(body.user ?? null, null);
-  assert.deepEqual(Object.fromEntries(body.projects.map(([id, mine, owner]) => [id, mine ? [1] : [0, owner]])), { [x.p.id]: [0, name(x.anna)], [y.p.id]: [0, name(y.anna)], [mine.id]: [1] });
+  assert.deepEqual(Object.fromEntries(body.projects.filter(([id]) => id !== S.inbox().id).map(([id, mine, owner]) => [id, mine ? [1] : [0, owner]])), { [x.p.id]: [0, name(x.anna)], [y.p.id]: [0, name(y.anna)], [mine.id]: [1] });
   assert.deepEqual(Object.fromEntries(body.tasks), { [x.t.id]: x.p.id, [y.t.id]: y.p.id });
   assert.deepEqual(Object.fromEntries(body.events), { [x.e.id]: x.p.id, [y.e.id]: y.p.id });
 });

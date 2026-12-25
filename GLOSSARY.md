@@ -10,7 +10,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Definizione: cosa da fare, che si segna fatta; può avere data, ora, progetto, priorità, sottotask, dipendenze e un promemoria.
 - Confine: è da spuntare, non è un Evento (non si spunta) né una Sveglia (non ha titolo da completare).
 - Evita: «attività», «todo», «compito» come nome dell'entità. Restano come sono il valore di stato `status: 'todo'` e il «Registro attività» (il log delle modifiche, non un Task).
-- Ambiguità risolta: un sottotask è un Task con `parent_id`; i cicli su `parent_id` sono vietati dal server.
+- Ambiguità risolta: un sottotask è un Task con `parent_id`, fino a 4 livelli sotto la radice (A2, #68); cicli e quinto livello non sono ammessi.
 
 ## Evento
 - Definizione: appuntamento del calendario con inizio e fine (o tutto il giorno), luogo, colore, ripetizione e promemoria.
@@ -26,9 +26,27 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 
 ## In arrivo
 - Definizione: il posto dei Task senza un progetto scelto, come l'Inbox di Todoist; sostituisce «Senza progetto».
-- Confine: è un progetto (deciso in T6, #44), non un filtro; la forma nei dati la decide E1 (#81).
+- Confine: è un progetto vero (deciso in T6, #44; E1, #81), non un filtro: una riga in `projects` per utente, col segno `inbox_project` e id casuale; non si rinomina, elimina, archivia o condivide, non ha madre né sottoprogetti né persone assegnate; contiene Task, non Eventi. Nell'inserimento rapido `#In arrivo` (anche `#In_arrivo`, `#inarrivo`) lo indica; senza `#` il Task va lì.
 - Evita: «Senza progetto», «Inbox», «Posta in arrivo» nei testi dell'interfaccia.
-- Ambiguità risolta: finché E1 non è consegnato, nei dati resta `project_id` vuoto.
+- Ambiguità risolta: chi sposta lì un Task altrui lo mette nel proprio In arrivo; un `project_id` vuoto che arriva da un'app o un server vecchi vale «In arrivo di chi invia». Un progetto ordinario chiamato «Inbox» resta ordinario.
+
+## Sezione
+- Definizione: suddivisione nominata e ordinata di un progetto (`sections`, `tasks.section_id`), mostrata come gruppo nella vista Elenco e come colonna nella vista Kanban, con limite di Task, regole d'ingresso e raccolta automatica facoltativi.
+- Confine: vive dentro un singolo progetto (un progetto nuovo nasce con zero sezioni; al massimo 20 sezioni attive per progetto; i Task con `section_id` vuoto sono «Senza sezione», e solo i Task radice hanno `section_id` mentre i sottotask seguono la radice); di serie non impone uno stato al Task (spuntare un Task lo completa restando nella sua sezione; archiviare una sezione ne completa i Task senza avanzare i ricorrenti, eliminarla li elimina in cascata). Non è un sottoprogetto (`projects.parent_id`) né un raggruppamento per data. «Comprimere» una Sezione la nasconde solo a chi lo fa (sincronizzato sui suoi dispositivi), come per i Sottotask (B4, #107).
+- Evita: «colonna» come nome dell'entità nei dati, nelle API o nei testi generali (`board` e `col` restano solo per migrazione e compatibilità passiva; «colonna» si usa solo per l'aspetto visivo nella vista Kanban).
+- Ambiguità risolta: sezioni della vista Elenco e colonne della vista Kanban sono la stessa entità (deciso in B2, #70); migrano in sezioni solo i progetti con `board` personalizzato. Eliminare un progetto elimina anche le sue sezioni e i suoi Task (ADR 0003).
+
+## Senza sezione
+- Definizione: i Task radice di un progetto con `section_id` vuoto; nell'Elenco stanno in cima senza intestazione, nel Kanban nella colonna iniziale «Senza sezione».
+- Confine: non è una Sezione (non si rinomina, comprime, archivia o elimina) e non è «In arrivo» (che è un progetto); i sottotask non hanno sezione propria e seguono la radice.
+- Evita: «Nessuna sezione», «Generale» nei testi dell'interfaccia.
+- Ambiguità risolta: una sezione eliminata o spostata altrove non fa sparire i Task attivi concorrenti: tornano qui (B3, #71).
+
+## Sezioni archiviate
+- Definizione: Sezioni con `archived = 1`, fuori dalle viste attive, dal menu `/` e dalla raccolta automatica, ripristinabili dall'Elenco.
+- Confine: archiviare completa i Task della sezione senza far avanzare i ricorrenti; ripristinare non li riapre; non contano nel limite di 20 sezioni attive.
+- Evita: «chiudere una sezione», «nascondere» per archiviare.
+- Ambiguità risolta: «comprimere» è personale, «archiviare» è comune a tutto il progetto (B3, #71; B4, #107).
 
 ## Naviga
 - Definizione: scheda della barra in basso dell'app Android che raccoglie Cerca, In arrivo, Filtri ed etichette, Report, i progetti, Modelli e Guida, con l'ingranaggio delle Impostazioni.
@@ -66,8 +84,56 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «toast», «popup», «notifica» per questo messaggio in spec, issue e testi; `toast` resta solo come nome nel codice.
 - Ambiguità risolta: «snackbar» come in Material e in Todoist per Android (revisione di #96).
 
+## Ricorrenza
+- Definizione: regola con cui un Task o un Evento si ripete; un Task conta la volta successiva dalla data prevista («ogni») o dal giorno in cui lo si spunta («ogni!», «dal completamento»).
+- Confine: «ogni!» vale solo per i Task e solo con un intervallo di giorni, giorni feriali, settimane, mesi o anni; i giorni feriali sono lunedì–venerdì, festività comprese; i giorni di una Sveglia non sono una Ricorrenza.
+- Evita: «ripetizione dinamica» e «ricorrenza relativa» per «dal completamento».
+- Ambiguità risolta: forme accettate decise in C3 (#73); a settimane alterne la serie parte dal primo giorno utile, non dal secondo come in Todoist.
+
+## Ordinamento
+- Definizione: scelta per vista di come si ordinano i Task: «Automatico» (data, ora, priorità) o «Manuale» (il posto in cui li hai trascinati).
+- Confine: vale in progetto, sottotask, In arrivo, Oggi e Prossimi, non in Cerca e filtri; non è il filtro né il raggruppamento di una vista.
+- Evita: «Intelligente», «Personalizzato», «Smart» nei testi dell'interfaccia.
+- Ambiguità risolta: in Manuale il trascinamento vince su ora e priorità (deciso in F1, #83).
+
+## Sottotask
+- Definizione: Task figlio di un altro Task, fino a 4 livelli sotto quello in cima; l'albero si comprime o si espande con il chevron.
+- Confine: «comprimere» nasconde i figli solo a chi lo fa (sincronizzato sui suoi dispositivi) e non completa nulla; «completare» vale per tutti.
+- Evita: «chiudere» per comprimere (si confonde con completare).
+- Ambiguità risolta: comprimere è personale, completare è comune (A3, #105).
+
+## Durata
+- Definizione: quanto tempo prende un Task, in minuti o in giorni (`duration` + `duration_unit`), indipendente da data e ora.
+- Confine: non è il tempo misurato col Pomodoro (`time_spent`), né l'intervallo `start_date`–scadenza del Gantt, né la fine di un Evento.
+- Evita: «stima», «time blocking» nei testi dell'interfaccia.
+- Ambiguità risolta: due campi e sintassi come in Todoist (D3, #77).
+
+## Scadenza
+- Definizione: la data entro cui un Task va fatto (`deadline`), scritta `{data}` nell'inserimento rapido.
+- Confine: non è la data del Task (`due_date`, il giorno in cui lo si fa); è una data singola, senza ora né Ricorrenza.
+- Evita: «deadline» nei testi dell'interfaccia; «scadenza» per la data del Task.
+- Ambiguità risolta: un ricorrente spuntato avanza la data e tiene la Scadenza (D3, #77).
+
+## Calendario
+- Definizione: il modo di vedere una pagina (Oggi, Prossimi, un progetto, In arrivo) come giorni con le ore, dove Task ed Eventi si trascinano e si allungano.
+- Confine: non è il mese a destra su PC largo, né un calendario collegato (Outlook, Google, CalDAV), né il link `.ics`.
+- Evita: «griglia» e «time blocking» nei testi dell'interfaccia.
+- Ambiguità risolta: convive col mese a destra, che resta visibile (D4, #112).
+
+## Filtro
+- Definizione: una query nel linguaggio dei filtri (`scaduta & %casa`), usata nella barra di ricerca o salvata con un nome.
+- Confine: il Filtro salvato è dell'account e sincronizzato; una parola libera nella barra cerca il testo, non è un Filtro.
+- Evita: «ricerca salvata» nei testi dell'interfaccia.
+- Ambiguità risolta: le etichette si scrivono solo con `%`; `@` cita una persona nei commenti (G2, #113).
+
 ## Copia
-- Definizione: il file `.zip` che una persona esporta con i propri dati e da cui li ripristina («Esporta i miei dati», «Ripristina da una copia»).
-- Confine: non è il Backup, cioè la copia notturna di tutto il server fatta da `backend/backup.js`; non è nemmeno il duplicato di un Task o di un progetto.
-- Evita: «backup» per il file di una persona nei testi dell'interfaccia. Nel codice restano `public/js/backup.js`, `user-backup.js` e `/api/backup`. Resta anche «(dal backup)» dopo il nome, nei commenti ripristinati.
-- Ambiguità risolta: «Ripristina da una copia» aggiunge quello che manca e non elimina nulla; gli elementi diversi tornano come nella Copia solo se lo si sceglie.
+- Definizione: il file `.zip` con i dati che una persona vede (Task, progetti, Sezioni, Eventi, Sveglie, commenti, allegati), fatto da Impostazioni › Esporta i miei dati; da lì si ripristina («Ripristina da una copia»).
+- Confine: è di una persona e non contiene password, chiavi, link o condivisioni; non è il Backup del server, né l'import da Todoist, né il duplicato di un Task o di un progetto.
+- Evita: «backup» ed «export» per questo file nei testi dell'interfaccia; «(dal backup)» dopo il nome di chi ha scritto un commento ripristinato resta com'è.
+- Ambiguità risolta: ripristinare una Copia aggiunge quello che manca e non elimina nulla; gli elementi diversi tornano come nella Copia solo se lo si sceglie (ADR 0005, #135).
+
+## Backup
+- Definizione: la copia notturna di tutto il server, database e allegati, in `backups/` (`backend/backup.js`), che gestisce chi amministra il server.
+- Confine: contiene i dati di tutti e si ripristina da terminale, sostituendo il database; non è la Copia di una persona.
+- Evita: «copia dei dati» per il Backup del server.
+- Ambiguità risolta: `/api/backup`, `user-backup.js` e `public/js/backup.js` riguardano la Copia, non il Backup (ADR 0005, #135).

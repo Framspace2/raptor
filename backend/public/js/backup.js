@@ -17,8 +17,11 @@
 })(typeof self !== 'undefined' ? self : this, function (M, Board, Plan, Templates) {
   // Versione del formato. Cambia quando un Raptor che conosce solo quella
   // prima leggerebbe male il file; chi la alza converte anche i file vecchi.
-  const FORMAT = 1;
-  const KINDS = ['projects', 'tasks', 'events', 'alarms'];
+  //   1  colonne del Kanban in projects.board e tasks.col, task senza progetto
+  //   2  sezioni, In arrivo, ordine manuale e stati compressi
+  const FORMAT = 2;
+  // Nell'ordine in cui servono: una sezione sta in un progetto, un task in entrambi.
+  const KINDS = ['projects', 'sections', 'tasks', 'events', 'alarms'];
   const DAMAGED = 'Il file è rovinato o incompleto: non è stato cambiato nulla';
   const NOT_OURS = 'Questo file non è una copia di Raptor';
   const REPACKED = 'Questo archivio è stato ricompresso in un modo che non si può leggere: usa il file originale esportato da Raptor';
@@ -65,16 +68,20 @@
   const endTime = (v, row) => (time(v) && time(row.start_time) && (endDate(row.end_date, row) || v >= row.start_time) ? v : null);
   const SCHEMA = {
     projects: {
-      parent_id: id, name: text(120), color: color('#2f6f9f'), position: num, board: (v) => Board.clean(v), description: (...v) => text(4000)(...v) || null,
+      parent_id: id, name: text(120), color: color('#2f6f9f'), position: num, inbox_project: (v) => (v ? 1 : 0), description: (...v) => text(4000)(...v) || null,
       status: one(['plan', 'run', 'pause', 'done'], null), target_date: date, archived_at: stamp, trashed_at: stamp,
     },
+    sections: {
+      project_id: id, name: (v) => M.sectionName(v) || 'Sezione', position: num, archived: (v) => (v ? 1 : 0), archived_at: (v, row) => (row.archived ? stamp(v) : null),
+      config: (v) => { if (typeof v === 'string') { try { v = JSON.parse(v); } catch { v = null; } } return M.cleanSectionConfig(v); }, created_at: stamp,
+    },
     tasks: {
-      project_id: id, parent_id: id, title: text(500), notes: text(20000), status: one(['todo', 'doing', 'done'], 'todo'), position: num,
+      project_id: id, section_id: id, parent_id: id, title: text(500), notes: text(20000), status: one(['todo', 'doing', 'done'], 'todo'), position: num,
       due_date: date, due_time: time, start_date: date, deadline: date, deps: (v, row) => Plan.clean(v, row.id),
       assignees: (v) => [...new Set(array(v).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20),
       labels: (v) => array(v).slice(0, 1000).filter((x) => typeof x === 'string').map((x) => x.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40))
         .filter((x, i, all) => x && all.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i).slice(0, 20),
-      repeat, priority: int(0, 3), time_spent: int(0, 10 ** 8), place, col: (v) => (typeof v === 'string' && /^[a-z0-9]{1,16}$/i.test(v) ? v : null),
+      repeat, priority: int(0, 3), time_spent: int(0, 10 ** 8), place,
       remind: REMIND, remind_offset: int(0, 43200), remind_at: stamp, reminded_at: stamp, completed_at: stamp, last_done_at: stamp, created_at: stamp,
     },
     events: {
@@ -87,28 +94,62 @@
     },
   };
   // Stati che cambiano da soli: non rendono «diverso» un elemento.
+  // La data di nascita di una sezione nata da una colonna (formato 1) non c'è.
   const QUIET = new Set(['reminded_at', 'last_done_at']);
+  const quiet = (kind, k) => QUIET.has(k) || (kind === 'sections' && k === 'created_at');
   function pick(kind, row, whole = false) {
     const out = { id: row.id };
     for (const [k, clean] of Object.entries(SCHEMA[kind])) out[k] = clean(row[k], row, whole);
     out.updated_at = stamp(row.updated_at) || 0;
     return out;
   }
-  // L'ordine delle chiavi non conta (place e board arrivano da fonti diverse).
+  // L'ordine delle chiavi non conta (place e config arrivano da fonti diverse).
   const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
   const own = (o, k) => (k && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);
+
+  // ── Dal formato 1 al 2 ──────────────────────────────────────
+  // Le colonne del Kanban diventano sezioni con le regole della migrazione
+  // (M.sectionsFromBoard, ADR 0003): vale per i file vecchi e per i dati di un
+  // server che le sezioni non le conosce ancora. L'id si ricava da progetto e
+  // colonna, così lo stesso file dà sempre le stesse sezioni.
+  const { colPrefix, colSectionId } = M;
+  // rows: { projects, sections, tasks } già puliti; boards: id progetto →
+  // board; cols: id task → colonna. Un progetto che ha già sezioni resta com'è.
+  function fromBoards(rows, boards, cols) {
+    const have = new Set(rows.sections.map((x) => x.project_id)), tasks = new Map();
+    for (const t of rows.tasks) if (boards.has(t.project_id)) { if (!tasks.has(t.project_id)) tasks.set(t.project_id, []); tasks.get(t.project_id).push(t); }
+    for (const [pid, raw] of boards) {
+      const board = Board.clean(raw);
+      if (!board || have.has(pid)) continue;
+      const list = tasks.get(pid) || [], r = M.sectionsFromBoard(board, list.map((t) => ({ ...t, col: cols.get(t.id) })));
+      const ids = r.sections.map((_, i) => colSectionId(pid, board.cols[i].id));
+      r.sections.forEach((x, i) => rows.sections.push(pick('sections', { ...x, id: ids[i], project_id: pid })));
+      for (const t of list) if (r.assign.has(t.id)) t.section_id = ids[r.assign.get(t.id)];
+    }
+  }
+  // Le regole dell'albero dentro il file: niente giri, quattro livelli, i
+  // sottotask nel progetto della radice, una sezione solo sulle radici e del
+  // loro progetto. Una copia fatta da Raptor le rispetta già; una vecchia, o
+  // ritoccata a mano, forse no.
+  function settle(rows) {
+    const byId = new Map(rows.tasks.map((t) => [t.id, t]));
+    for (const f of M.repairTree(rows.tasks)) byId.get(f.id).parent_id = f.parent_id;
+    const home = new Map(rows.sections.map((x) => [x.id, x]));
+    const kids = M.childIndex(rows.tasks);
+    for (const root of rows.tasks.filter((t) => !byId.has(t.parent_id))) for (const f of M.treeFixes(root, null, kids)) Object.assign(byId.get(f.id), f);
+    for (const t of rows.tasks) t.section_id = M.settleSection(t, byId.has(t.parent_id), (x) => home.get(x));
+    return rows;
+  }
 
   // ── Il file .zip ────────────────────────────────────────────
   // Si scrive senza comprimere: funziona anche nelle WebView vecchie e foto e
   // PDF sono già compressi. Si leggono anche gli archivi rifatti con un altro
   // programma, che di solito comprime.
   const CRC = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+  const crcOf = (c, b) => { for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return c; };
   async function crc32(blob) {
     let c = 0xffffffff;
-    for (let at = 0; at < blob.size; at += 1 << 20) {
-      const b = new Uint8Array(await blob.slice(at, at + (1 << 20)).arrayBuffer());
-      for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8);
-    }
+    for (let at = 0; at < blob.size; at += 1 << 20) c = crcOf(c, new Uint8Array(await blob.slice(at, at + (1 << 20)).arrayBuffer()));
     return (c ^ 0xffffffff) >>> 0;
   }
   // files: [{ name, data: Blob | string }] → Blob
@@ -213,7 +254,20 @@
   const safeName = (n) => (Array.from(String(n || '')).slice(0, 120).map((c) => (/^[\ud800-\udfff]$/.test(c) ? '_' : c)).join('').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_') || 'file');
   const entryOf = (a) => `allegati/${a.id}/${safeName(a.name)}`;
   const alive = (rows) => Object.values(rows).filter((r) => r && !r.deleted && isId(r.id));
-  function exportSnapshot(data) {
+  // Ordine e stati di chi guarda (data.collapsed e simili), solo per quello
+  // che è nella copia.
+  function exportPersonal(data, rows) {
+    const has = Object.fromEntries(KINDS.map((k) => [k, new Set(rows[k].map((r) => r.id))]));
+    const states = (from, kind) => Object.entries(from || {}).filter(([x]) => has[kind].has(x)).map(([x, v]) => ({ id: x, collapsed: v.collapsed ? 1 : 0 }));
+    return {
+      collapsed: states(data.collapsed, 'tasks'), section_collapsed: states(data.sectionCollapsed, 'sections'),
+      task_order: Object.entries(data.taskOrder || {}).map(([k, v]) => { const i = k.indexOf(':'); return { scope: k.slice(0, i), task_id: k.slice(i + 1), position: v.position, day: v.day ?? null }; }).filter((x) => has.tasks.has(x.task_id)),
+      view_sort: Object.entries(data.viewSort || {}).map(([key, v]) => ({ key, mode: v.mode })).filter(({ key }) => { const [k, x] = key.split(':'); return !x || has[k === 'task' ? 'tasks' : 'projects'].has(x); }),
+    };
+  }
+  // legacy: i dati arrivano da un server che ha ancora board e col. Quelli di
+  // un telefono che non gli ha ancora parlato (since 0) sono già convertiti.
+  function exportSnapshot(data, legacy) {
     const people = new Map();
     for (const p of alive(data.projects)) for (const u of p.people || []) people.set(u.id, { id: u.id, username: u.username, name: u.name });
     const rows = Object.fromEntries(KINDS.map((k) => [k, alive(data[k]).map((r) => pick(k, r, true))]));
@@ -227,7 +281,9 @@
       if (typeof r.theirs === 'string') p.owner = r.theirs;
       else if (first && first.name === r.owner) p.owner = first.username;
     }
-    return { rows, people, prefs: JSON.parse(JSON.stringify(data.prefs || null)), rev: data.since || 0 };
+    if (legacy) fromBoards(rows, new Map(alive(data.projects).filter((p) => p.board).map((p) => [p.id, p.board])), new Map(alive(data.tasks).map((t) => [t.id, t.col])));
+    settle(rows);
+    return { rows, people, personal: exportPersonal(data, rows), prefs: JSON.parse(JSON.stringify(data.prefs || null)), rev: data.since || 0 };
   }
   // Molti allegati di fila superano le richieste al minuto ammesse: si aspetta.
   async function patient(fn, wait = 10000) {
@@ -243,7 +299,7 @@
   // di una versione che non lo sa dare); il file lo dice.
   async function exportAll(S, { local = {}, extras = true, version = '', onStep = () => {}, now = new Date() } = {}) {
     let ex = { user: null, comments: [], attachments: [], templates: [], history: [] };
-    const log = [];
+    const log = [], legacy = () => !S.manualSupported() && S.snapshot().since > 0;
     let data;
     if (S.hasServer() && extras) {
       onStep('Leggo i dati dal server…');
@@ -252,14 +308,14 @@
         // Congela le righe prima di leggere commenti e allegati. Una modifica
         // mentre si scaricano i file non deve cambiare le righe già esportate.
         const v = await view(S);
-        data = exportSnapshot({ ...S.snapshot(), ...newest(v, S.snapshot()), since: v.rev });
-        ex = await S.api('/api/backup?seen=' + data.rev, { timeout: 120000 });
+        data = exportSnapshot({ ...S.snapshot(), ...newest(v, S.snapshot()), since: v.rev }, legacy());
+        ex = await S.api('/api/backup?format=' + FORMAT + '&seen=' + data.rev, { timeout: 120000 });
         if (!ex.changed) break;
         if (attempt === 2) throw fail('I dati sul server sono cambiati durante la copia: riprova');
       }
       const here = new Set(data.rows.tasks.map((t) => t.id));
       for (const k of ['comments', 'attachments', 'history']) ex[k] = ex[k].filter((x) => here.has(x.task_id));
-    } else data = exportSnapshot(S.snapshot());
+    } else data = exportSnapshot(S.snapshot(), legacy());
     if (!S.hasServer() || extras) {
       for (let before = null; ;) {
         const page = await S.activity({ before, limit: 5000 });
@@ -294,14 +350,14 @@
     const day = M.ymd(now), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const doc = {
       app: 'raptor', kind: 'backup', format: FORMAT, date: day, time: hm, version: version || ex.version || '', complete: !S.hasServer() || (extras && !missing.length), ...(missing.length && { missing }), user: ex.user, people: [...data.people.values()],
-      ...data.rows, prefs: data.prefs, comments: ex.comments, attachments, templates: ex.templates, searches: local.searches || [], places: local.places || [],
+      ...data.rows, ...data.personal, prefs: data.prefs, comments: ex.comments, attachments, templates: ex.templates, searches: local.searches || [], places: local.places || [],
     };
     const blob = await pack([{ name: 'raptor.json', data: JSON.stringify(doc) }, { name: 'registro.json', data: JSON.stringify({ log, history: ex.history }) }, ...files], now);
     // Una copia che non si rilegge non serve: lo si scopre adesso.
     onStep('Controllo il file…');
     await read(blob);
     return { name: `raptor-${day}-${hm.replace(':', '')}.zip`, blob, missing: missing.map((a) => a.name), complete: doc.complete,
-      counts: { ...Object.fromEntries(KINDS.map((k) => [k, doc[k].length])), comments: doc.comments.length, attachments: attachments.length, templates: doc.templates.length } };
+      counts: { ...Object.fromEntries(KINDS.map((k) => [k, doc[k].filter((r) => !r.inbox_project).length])), comments: doc.comments.length, attachments: attachments.length, templates: doc.templates.length } };
   }
 
   // ── Rileggere ───────────────────────────────────────────────
@@ -325,7 +381,7 @@
     doc.people = list('people').map(person).filter(Boolean);
     for (const k of KINDS) {
       const rows = new Map();
-      for (const r of list(k)) {
+      if (k !== 'sections' || raw.format > 1) for (const r of list(k)) {
         if (!r || !isId(r.id) || (k === 'events' && !date(r.start_date))) throw fail(DAMAGED);
         const row = pick(k, r, true);
         // Era di altri, condiviso con chi ha fatto la copia: il nome utente del
@@ -335,6 +391,12 @@
       }
       doc[k] = [...rows.values()];
     }
+    if (raw.format === 1) fromBoards(doc, new Map(raw.projects.filter((p) => p.board).map((p) => [p.id, p.board])), new Map(raw.tasks.map((t) => [t.id, t.col])));
+    settle(doc);
+    doc.collapsed = array(raw.collapsed).filter((x) => isId(x?.id)).map((x) => ({ id: x.id, collapsed: x.collapsed ? 1 : 0 }));
+    doc.section_collapsed = array(raw.section_collapsed).filter((x) => isId(x?.id)).map((x) => ({ id: x.id, collapsed: x.collapsed ? 1 : 0 }));
+    doc.task_order = array(raw.task_order).filter((x) => M.ORDER_SCOPES.includes(x?.scope) && isId(x.task_id)).map((x) => ({ scope: x.scope, task_id: x.task_id, position: num(x.position), day: date(x.day) }));
+    doc.view_sort = array(raw.view_sort).filter((x) => M.isViewKey(x?.key) && M.SORT_MODES.includes(x.mode)).map((x) => ({ key: x.key, mode: x.mode }));
     const taskIds = new Set(doc.tasks.map((t) => t.id));
     const child = (r) => { if (!r || !isId(r.id) || !taskIds.has(r.task_id)) throw fail(DAMAGED); return { id: r.id, task_id: r.task_id, created_at: stamp(r.created_at) || 0 }; };
     doc.comments = list('comments').map((c) => ({ ...child(c), user_id: stamp(c.user_id), author: text(100)(c.author), body: text(5000)(c.body), updated_at: stamp(c.updated_at) || 0 }));
@@ -372,9 +434,35 @@
   //   only       (tipo, id) → è in cur, ma il server non ce l'ha
   // others: quanti diversi stanno in un progetto con più persone.
   // Niente si elimina mai. Un progetto in sola lettura non si tocca.
+  // In arrivo è uno solo per persona: quello della copia è quello di qui, e ci
+  // vanno i task che nella copia non hanno progetto. Le sezioni nate da una
+  // colonna durante la copia (si riconoscono dall'id) sono quelle che la
+  // migrazione ha già creato qui, se nel progetto ce n'è una con lo stesso nome.
+  function sameHere(doc, cur, ids) {
+    const map = { ...ids }, matched = { projects: new Set(), sections: new Set() };
+    const to = (x) => (x && Object.prototype.hasOwnProperty.call(map, x) ? map[x] : x);
+    const box = alive(cur.projects).find((p) => p.inbox_project) || null, theirs = doc.projects.find((p) => p.inbox_project);
+    if (box && theirs && theirs.id !== box.id) { map[theirs.id] = box.id; matched.projects.add(theirs.id); }
+    const fromCols = doc.sections.filter((x) => x.id.startsWith(colPrefix(x.project_id)));
+    if (fromCols.length) {
+      const here = new Map();
+      for (const x of M.sortSections(alive(cur.sections))) { if (!here.has(x.project_id)) here.set(x.project_id, []); here.get(x.project_id).push(x); }
+      const mine = new Set(doc.sections.map((x) => to(x.id)));
+      for (const x of fromCols) {
+        const prev = own(cur.sections, to(x.id));
+        if (prev && !prev.deleted) continue;
+        const same = (here.get(to(x.project_id)) || []).find((y) => y.name === x.name && !mine.has(y.id));
+        if (same) { mine.add(same.id); map[x.id] = same.id; matched.sections.add(x.id); }
+      }
+    }
+    return { to, box, matched };
+  }
   function plan(doc, cur, { ids = {}, absent = {}, people = null, me = null, overwrite = false, now = Date.now(), peopleOf = null, lacks = () => false, ahead = () => false, only = () => false } = {}) {
-    const to = (x) => (x && Object.prototype.hasOwnProperty.call(ids, x) ? ids[x] : x);
-    const missing = Object.fromEntries(KINDS.map((k) => [k, new Set((absent[k] || []).map(to))]));
+    doc = { ...Object.fromEntries(KINDS.map((k) => [k, []])), ...doc };
+    const { to, box, matched } = sameHere(doc, cur, ids);
+    // Quello che manca sul server, con gli id di qui: gli elementi ritrovati sopra ci sono.
+    const gone = (kind, list) => new Set((list || []).filter((x) => !matched[kind]?.has(x)).map(to));
+    const missing = Object.fromEntries(KINDS.map((k) => [k, gone(k, absent[k])]));
     const live = (kind, x) => { const r = own(cur[kind], x); return r && !r.deleted && !missing[kind].has(x) ? r : null; };
     const locked = (pid) => live('projects', pid)?.role === 'read';
     const stats = Object.fromEntries(KINDS.map((k) => [k, { add: 0, change: 0, same: 0, locked: 0 }]));
@@ -386,39 +474,36 @@
     const exists = (kind, x) => !!x && (inFile[kind].has(x) || !!live(kind, x));
     // C'è ma non lo vedo (o non lo so): il legame con lui resta com'è. Salvo quello
     // che stava in un mio progetto della copia: torna con lui, sotto un altro id.
-    const byId = new Map(doc.projects.map((p) => [p.id, p])), taskIn = new Map(doc.tasks.map((t) => [t.id, t.project_id]));
+    const byId = new Map(doc.projects.map((p) => [p.id, p])), homeIn = Object.fromEntries(['sections', 'tasks', 'events'].map((k) => [k, new Map(doc[k].map((r) => [r.id, r.project_id]))]));
     const inMine = (pid) => { for (let p = byId.get(pid), n = 0; p && n < 10; p = byId.get(p.parent_id), n++) if (!p.theirs) return true; return false; };
-    const unseen = (kind, x) => !!x && !inFile[kind].has(x) && !isRow(kind, own(cur[kind], x)) && !inMine(kind === 'projects' ? x : taskIn.get(x));
+    const unseen = (kind, x) => !!x && !inFile[kind].has(x) && !isRow(kind, own(cur[kind], x)) && !inMine(kind === 'projects' ? x : homeIn[kind]?.get(x));
+    const keep = (kind, x) => (exists(kind, x) || unseen(kind, x) ? x : null);
     const ref = (kind, x) => { const y = x && to(x); return exists(kind, y) ? y : null; };
 
+    const inBox = (pid) => !!box && pid === box.id; // In arrivo è solo mio: niente assegnati
     // Si assegna solo a chi vede il progetto (uno che torna, lo vedo io).
     const audience = (pid, list) => { const who = new Set(((peopleOf && peopleOf(pid)) || live('projects', pid)?.people || []).map((u) => u.id).concat(me || [])); return list.filter((u) => who.has(u)); };
     const assigneesHere = (pid, list) => [...new Set(audience(pid, list.map((u) => own(people, String(u)))))];
-    function boardHere(board, pid, prev) {
-      const clean = Board.clean(board);
-      if (!clean) return null;
-      const current = people ? null : Board.clean(prev?.board);
-      for (const col of clean.cols) {
-        const assign = col.rules.assign;
-        if (!assign?.to.length) continue; // to: [] è una regola esplicita che toglie gli assegnati.
-        if (people) {
-          const to = assigneesHere(pid, assign.to);
-          if (to.length) { col.rules.assign = { ...assign, to }; continue; }
-        } else {
-          const rule = current?.cols.find((c) => c.id === col.id)?.rules.assign;
-          if (rule) { col.rules.assign = rule; continue; }
-        }
-        delete col.rules.assign;
+    function configHere(config, pid, prev) {
+      const assign = config.rules.assign;
+      if (!assign?.to.length) return config; // to: [] è una regola esplicita che toglie gli assegnati.
+      const { assign: _, ...rules } = config.rules;
+      if (people) {
+        const to = inBox(pid) ? [] : assigneesHere(pid, assign.to);
+        if (to.length) rules.assign = { ...assign, to };
+      } else {
+        const rule = prev && pick('sections', prev).config.rules.assign;
+        if (rule) rules.assign = rule;
       }
-      return clean;
+      return { ...config, rules };
     }
     // La riga di adesso, senza i riferimenti a cose che non ci sono più: la
     // copia non li riporta, e da soli non sono una differenza.
     function current(kind, prev) {
-      const was = pick(kind, prev, !people), keep = (k, x) => (exists(k, x) || unseen(k, x) ? x : null);
+      const was = pick(kind, prev, !people);
       if ('project_id' in was) was.project_id = keep('projects', was.project_id);
       if ('parent_id' in was) was.parent_id = keep(kind, was.parent_id);
-      if (kind === 'tasks') { was.deps = [...was.deps.filter((d) => exists('tasks', d)), ...was.deps.filter((d) => unseen('tasks', d))]; if (people) was.assignees = audience(was.project_id, was.assignees); }
+      if (kind === 'tasks') { was.section_id = keep('sections', was.section_id); was.deps = [...was.deps.filter((d) => exists('tasks', d)), ...was.deps.filter((d) => unseen('tasks', d))]; if (people) was.assignees = audience(was.project_id, was.assignees); }
       return was;
     }
 
@@ -428,7 +513,7 @@
       if (!prev && isLocked) { s.locked++; return; }
       if (!prev) { s.add++; rows[kind].set(row.id, { ...row, ...alreadyRung(row, now), created_at: row.created_at || now, deleted: 0 }); return; }
       const was = current(kind, prev);
-      if (!(overwrite && ahead(kind, row.id)) && Object.keys(SCHEMA[kind]).every((k) => QUIET.has(k) || canon(was[k]) === canon(row[k]))) { if (lacks(kind, row.id) && !isLocked) { s.add++; rows[kind].set(row.id, { ...prev }); } else s.same++; return; }
+      if (!(overwrite && ahead(kind, row.id)) && Object.keys(SCHEMA[kind]).every((k) => quiet(kind, k) || canon(was[k]) === canon(row[k]))) { if (lacks(kind, row.id) && !isLocked) { s.add++; rows[kind].set(row.id, { ...prev }); } else s.same++; return; }
       if (isLocked) { s.locked++; return; }
       if (lacks(kind, row.id) && !overwrite) { s.add++; rows[kind].set(row.id, { ...prev }); return; }
       s.change++;
@@ -462,8 +547,14 @@
     for (const p of [...doc.projects].sort((a, b) => depth(a) - depth(b))) {
       if (blocked('projects', p)) continue;
       const pid = to(p.id), prev = live('projects', pid);
+      // Di In arrivo cambiano solo colore e posto; se è uguale non è una riga da contare.
+      if (p.inbox_project) {
+        const now = box && pick('projects', box), row = now && { ...now, color: p.color, position: p.position };
+        if (now && (canon(now) !== canon(row) || (overwrite && ahead('projects', box.id)))) put('projects', row, false);
+        continue;
+      }
       const mine = !prev || ((!prev.role || prev.role === 'owner') && !prev.owner);
-      const row = { ...p, id: pid, parent_id: ref('projects', p.parent_id), board: boardHere(p.board, pid, prev) };
+      const row = { ...p, id: pid, parent_id: ref('projects', p.parent_id) };
       if (people) delete row.theirs; // col server lo dice lui
       if (prev && unseen('projects', prev.parent_id)) row.parent_id = prev.parent_id;
       // Dal cestino della copia torna nel cestino, con 30 giorni da oggi. Uno
@@ -481,55 +572,56 @@
     // a chi non li ha mai visti.
     const stays = (prev, c) => !!prev && !!c && (unseen('projects', prev.project_id) ? c.project_id === prev.project_id : unseen('tasks', prev.parent_id) && c.parent_id === prev.parent_id);
     const inCopy = new Map(doc.tasks.map((t) => [to(t.id), t]));
-    // Il task sotto cui sta nella copia: quello in cima, perché qui i sottotask hanno
-    // un livello solo. null se il task è in un giro (due task padre l'uno dell'altro) o la
-    // catena non finisce; chi sta sotto un giro resta sotto il primo che incontra.
-    const taskOf = new Map(doc.tasks.map((t) => [t.id, t])), flat = new Set();
-    function topOf(t) {
-      let up = taskOf.get(t.parent_id);
-      for (const seen = new Set([t.id]); up && taskOf.has(up.parent_id); up = taskOf.get(up.parent_id)) {
-        if (up.id === t.id || seen.size > 100) return null;
-        if (seen.has(up.id)) return up;
-        seen.add(up.id);
-      }
-      return up;
+    const sectionNow = (x) => rows.sections.get(x) || live('sections', x);
+    for (const x of doc.sections) {
+      if (blocked('sections', x)) continue;
+      const sid = to(x.id), prev = live('sections', sid), pid = ref('projects', x.project_id);
+      if (pid) put('sections', { ...x, id: sid, project_id: pid, config: configHere(x.config, pid, prev) }, locked(pid) || (!!prev && locked(prev.project_id)));
     }
+
+    // Una sezione vale solo per un task radice del suo progetto.
+    const sectionFor = (sid, pid, parent) => M.settleSection({ section_id: sid, project_id: pid }, !!parent, sectionNow);
     for (const t of doc.tasks) {
       if (blocked('tasks', t)) continue;
-      const top = taskOf.has(t.parent_id) ? topOf(t) : undefined, above = top === undefined ? ref('tasks', t.parent_id) : top && ref('tasks', top.id);
-      if (top && top.id !== t.parent_id) flat.add(to(t.id));
-      // Un sottotask sta nel progetto del padre, anche se il file dice altro.
-      const home = top && above && !locked(ref('projects', top.project_id)) ? top.project_id : t.project_id;
-      const tid = to(t.id), prev = live('tasks', tid), stay = stays(prev, t), pid = stay ? prev.project_id || null : ref('projects', home);
-      const assignees = people ? assigneesHere(pid, t.assignees) : pick('tasks', prev || { id: tid }).assignees;
-      put('tasks', { ...t, id: tid, project_id: pid, parent_id: stay ? prev.parent_id || null : above, deps: [...new Set([...t.deps.map((d) => ref('tasks', d)).filter(Boolean), ...(prev ? pick('tasks', prev).deps.filter((d) => unseen('tasks', d)) : [])])], assignees },
+      const tid = to(t.id), prev = live('tasks', tid), stay = stays(prev, t), pid = stay ? prev.project_id || null : ref('projects', t.project_id) || box?.id || null;
+      const parent_id = stay ? prev.parent_id || null : ref('tasks', t.parent_id);
+      const section_id = stay ? keep('sections', pick('tasks', prev).section_id) : sectionFor(ref('sections', t.section_id), pid, parent_id);
+      const assignees = !people ? pick('tasks', prev || { id: tid }).assignees : inBox(pid) ? [] : assigneesHere(pid, t.assignees);
+      put('tasks', { ...t, id: tid, project_id: pid, parent_id, section_id, deps: [...new Set([...t.deps.map((d) => ref('tasks', d)).filter(Boolean), ...(prev ? pick('tasks', prev).deps.filter((d) => unseen('tasks', d)) : [])])], assignees },
         locked(pid) || (!!prev && locked(prev.project_id)));
     }
-    // Sottotask: un livello solo, nel progetto del padre, anche quando il
-    // padre (o i figli già presenti) nel frattempo sono stati spostati.
+    // Le regole dell'albero valgono anche quando il padre, o i figli già
+    // presenti, nel frattempo sono stati spostati: un padre che non si può
+    // modificare non prende sottotask, niente giri, quattro livelli, e tutto il
+    // ramo sta nel progetto della radice.
     const taskNow = (x) => rows.tasks.get(x) || live('tasks', x);
-    // Prima si sciolgono i giri nati tra la copia e i dati di adesso, così chi ci sta sotto tiene il padre.
-    for (const t of rows.tasks.values()) {
-      if (stays(live('tasks', t.id), inCopy.get(t.id))) continue;
-      const seen = new Set();
-      let up = taskNow(t.parent_id);
-      while (up && up.id !== t.id && !seen.has(up.id)) { seen.add(up.id); up = taskNow(up.parent_id); }
-      if (up && up.id === t.id) t.parent_id = null;
-    }
-    for (const t of rows.tasks.values()) {
-      if (stays(live('tasks', t.id), inCopy.get(t.id))) continue;
-      let up = taskNow(t.parent_id);
-      const seen = new Set([t.id]);
-      while (up && !seen.has(up.id) && taskNow(up.parent_id)) { seen.add(up.id); up = taskNow(up.parent_id); }
-      if (!up || seen.has(up.id) || locked(up.project_id) || unseen('projects', up.project_id)) { t.parent_id = null; continue; }
-      t.parent_id = up.id;
-      t.project_id = up.project_id || null;
-    }
-    const kids = new Map();
-    for (const k of alive(cur.tasks)) if (k.parent_id && !rows.tasks.has(k.id)) { if (!kids.has(k.parent_id)) kids.set(k.parent_id, []); kids.get(k.parent_id).push(k); }
-    for (const t of [...rows.tasks.values()]) for (const k of kids.get(t.id) || []) {
-      const parent_id = t.parent_id || t.id, project_id = t.project_id || null;
-      if (k.parent_id !== parent_id || (k.project_id || null) !== project_id) rows.tasks.set(k.id, { ...k, parent_id, project_id });
+    const still = (t) => stays(live('tasks', t.id), inCopy.get(t.id));
+    if (rows.tasks.size) {
+      for (const t of rows.tasks.values()) {
+        if (still(t)) continue;
+        const up = taskNow(t.parent_id);
+        if (!up || locked(up.project_id) || unseen('projects', up.project_id)) t.parent_id = null;
+      }
+      const tree = new Map(alive(cur.tasks).filter((t) => !missing.tasks.has(t.id)).map((t) => [t.id, t]));
+      for (const t of rows.tasks.values()) tree.set(t.id, t);
+      const set = (x, fix) => {
+        const t = tree.get(x);
+        if (!t || locked(t.project_id)) return;
+        const row = rows.tasks.has(x) ? Object.assign(t, fix) : { ...t, ...fix };
+        rows.tasks.set(x, row); tree.set(x, row);
+      };
+      const rootOf = (t) => { for (let n = 0; n < 1000 && tree.get(t.parent_id); n++) t = tree.get(t.parent_id); return t; };
+      const touched = (t) => { for (let n = 0; t && n < 1000; n++, t = tree.get(t.parent_id)) if (rows.tasks.has(t.id)) return true; return false; };
+      for (const { id: x, parent_id } of M.repairTree([...tree.values()])) if (touched(tree.get(x))) set(x, { parent_id });
+      const kids = M.childIndex([...tree.values()]);
+      for (const root of new Set([...rows.tasks.values()].map(rootOf))) {
+        for (const { id: x, project_id } of M.treeFixes(root, null, kids)) if (project_id !== undefined) set(x, { project_id });
+      }
+      for (const t of rows.tasks.values()) {
+        if (still(t)) continue;
+        t.section_id = sectionFor(t.section_id, t.project_id, t.parent_id);
+        if (people) t.assignees = inBox(t.project_id) ? [] : audience(t.project_id, array(t.assignees));
+      }
     }
 
     for (const e of doc.events) {
@@ -543,8 +635,7 @@
     const writable = (x) => { const t = taskNow(to(x)); return !!t && !locked(t.project_id); };
     const inTrash = (pid) => { for (let p = projectNow(pid), n = 0; p && n < 10; p = projectNow(p.parent_id), n++) if (p.trashed_at) return true; return false; };
     const trashed = [...rows.tasks.values()].filter((t) => !live('tasks', t.id) && inTrash(t.project_id)).length;
-    const flattened = [...flat].filter((x) => rows.tasks.has(x)).length;
-    return { rows: Object.fromEntries(KINDS.map((k) => [k, [...rows[k].values()]])), stats, writable, to, projectNow, others, trashed, flattened };
+    return { rows: Object.fromEntries(KINDS.map((k) => [k, [...rows[k].values()]])), stats, writable, to, gone, projectNow, sectionNow, taskNow, others, trashed };
   }
 
   // Le preferenze si possono recuperare anche quando i progetti sono già presenti.
@@ -562,6 +653,26 @@
       if (isId(x) && projectNow(pid) && ['kanban', 'list', 'gantt'].includes(v) && (overwrite || !own(next.views, pid))) next.views[pid] = v;
     }
     if (keys.some((k) => next[k].length !== current[k].length) || canon(next.views) !== canon(current.views)) return next;
+  }
+
+  // Ordine a mano, Automatico/Manuale e stati compressi: solo le voci che qui
+  // mancano, o con overwrite anche quelle diverse. null se non c'è nulla.
+  function mergePersonal(data, doc, { to, projectNow, sectionNow, taskNow }, overwrite) {
+    const out = { collapsed: {}, sectionCollapsed: {}, taskOrder: {}, viewSort: {} };
+    const add = (state, key, value) => {
+      const now = own(data[state] || {}, key);
+      if (now && (!overwrite || Object.keys(value).every((k) => (now[k] ?? null) === value[k]))) return;
+      out[state][key] = value;
+    };
+    for (const x of doc.collapsed || []) if (taskNow(to(x.id))) add('collapsed', to(x.id), { collapsed: x.collapsed });
+    for (const x of doc.section_collapsed || []) if (sectionNow(to(x.id))) add('sectionCollapsed', to(x.id), { collapsed: x.collapsed });
+    for (const x of doc.task_order || []) if (taskNow(to(x.task_id))) add('taskOrder', `${x.scope}:${to(x.task_id)}`, { position: x.position, day: x.day });
+    for (const x of doc.view_sort || []) {
+      const [kind, of] = x.key.split(':');
+      if (!of) add('viewSort', x.key, { mode: x.mode });
+      else if ((kind === 'task' ? taskNow : projectNow)(to(of))) add('viewSort', `${kind}:${to(of)}`, { mode: x.mode });
+    }
+    return Object.values(out).some((m) => Object.keys(m).length) ? out : null;
   }
 
   function savedHere(doc, storage) {
@@ -591,13 +702,15 @@
 
   // ── Ripristinare ────────────────────────────────────────────
   // check: allinea col server e dice cosa cambierebbe. Non scrive nulla.
+  const OLD_SERVER = 'Il server è di una versione precedente: aggiornalo, poi ripristina';
   // fixed: id della copia → id con cui l'ha già scritto questo ripristino,
   // quando non è quello del controllo (vedi restore). Vale più di ids.
   async function ask(S, doc, fixed = {}) {
     const at = (x) => own(fixed, x) || x;
     const here = await S.api('/api/backup/check', { timeout: 120000, body: {
-      user: doc.user, people: doc.people,
+      format: FORMAT, user: doc.user, people: doc.people,
       projects: doc.projects.map((p) => (p.theirs ? [at(p.id), 0, p.theirs] : [at(p.id), 1])),
+      sections: doc.sections.map((x) => [at(x.id), at(x.project_id)]),
       tasks: doc.tasks.map((t) => [at(t.id), at(t.project_id)]), events: doc.events.map((e) => [at(e.id), at(e.project_id)]),
       alarms: doc.alarms.map((a) => at(a.id)),
       comments: doc.comments.map((c) => [c.id, at(c.task_id), c.updated_at]), attachments: doc.attachments.map((a) => [a.id, at(a.task_id)]),
@@ -611,7 +724,7 @@
   }
   // Una riga vera: gli avvisi di «non più visibile» hanno solo l'id.
   const isRow = (k, r) => !!r && (k === 'alarms' || !r.deleted || 'project_id' in r || 'color' in r);
-  const same = (k, a, b) => { const x = pick(k, a), y = pick(k, b); return Object.keys(SCHEMA[k]).every((f) => QUIET.has(f) || canon(x[f]) === canon(y[f])); };
+  const same = (k, a, b) => { const x = pick(k, a), y = pick(k, b); return Object.keys(SCHEMA[k]).every((f) => quiet(k, f) || canon(x[f]) === canon(y[f])); };
   // La più recente fra server (v) e dispositivo (l): un server rimesso a una sua
   // copia più vecchia ha meno di quello che c'è qui. Ruolo, persone e
   // proprietario li sa il server, ma non di un progetto che lì è eliminato.
@@ -622,7 +735,8 @@
       for (const id in l[k]) if (isRow(k, l[k][id])) out[k][id] = l[k][id];
       for (const id in v[k]) {
         const a = v[k][id], b = own(out[k], id);
-        if (!b || b.updated_at <= a.updated_at) out[k][id] = a;
+        // Un server che non conosce le sezioni non dice dove sta un task: lo sa il dispositivo.
+        if (!b || b.updated_at <= a.updated_at) out[k][id] = k === 'tasks' && b?.section_id && !('section_id' in a) && (a.project_id || null) === (b.project_id || null) ? { ...a, section_id: b.section_id } : a;
         else if (k === 'projects' && !a.deleted) out[k][id] = { ...b, role: a.role, people: a.people, owner: a.owner };
       }
     }
@@ -631,9 +745,11 @@
     // posto che hanno sul server se è solo mio, altrimenti nessuno.
     const there = (k, id) => { const s = own(v[k], id); return s && !s.deleted ? s : null; };
     const mine = (pid) => { const p = there('projects', pid); return !pid || (!!p && !p.owner && (!p.role || p.role === 'owner') && (p.people || []).length < 2); };
-    for (const [k, f] of [['projects', 'parent_id'], ['tasks', 'project_id'], ['events', 'project_id']]) for (const id in out[k]) {
+    for (const [k, f] of [['projects', 'parent_id'], ['sections', 'project_id'], ['tasks', 'project_id'], ['events', 'project_id']]) for (const id in out[k]) {
       const r = out[k][id], s = there(k, id);
       if (r.deleted || !own(l.projects, r[f])?.was || (s && s[f] === r[f])) continue;
+      // Una sezione non sta fuori da un progetto.
+      if (k === 'sections') { if (s) out[k][id] = s; else delete out[k][id]; continue; }
       out[k][id] = { ...r, [f]: (s && mine(s[f]) && s[f]) || null };
       // Un sottotask seguirebbe il padre.
       if (k === 'tasks' && r.parent_id && !mine(there(k, r.parent_id)?.project_id)) out[k][id].parent_id = null;
@@ -670,7 +786,7 @@
       for (const id in phone[k]) { const to = own(moves[k], id); l[k][to || id] = to ? { ...phone[k][id], id: to } : phone[k][id]; }
     }
     const at = (k, x) => own(links[k], x) || x;
-    const linked = (k, r) => ({ ...r, ...('project_id' in r && { project_id: at('projects', r.project_id) }), ...('parent_id' in r && { parent_id: at(k, r.parent_id) }), ...(array(r.deps).length && { deps: array(r.deps).map((x) => at('tasks', x)) }) });
+    const linked = (k, r) => ({ ...r, ...('project_id' in r && { project_id: at('projects', r.project_id) }), ...('parent_id' in r && { parent_id: at(k, r.parent_id) }), ...(r.section_id && { section_id: at('sections', r.section_id) }), ...(array(r.deps).length && { deps: array(r.deps).map((x) => at('tasks', x)) }) });
     const lost = (pid) => { for (let p = own(l.projects, pid), n = 0; p && n < 10; p = own(l.projects, p.parent_id), n++) if (p.was) return true; return false; };
     const can = (pid) => {
       const there = own(v.projects, pid), p = own(l.projects, pid);
@@ -703,7 +819,7 @@
     const all = await S.api('/api/sync?since=0', { timeout: 120000 }), out = { rev: all.rev };
     for (const k of KINDS) {
       out[k] = Object.create(null);
-      for (const r of all[k]) if (isRow(k, r)) out[k][r.id] = r;
+      for (const r of all[k] || []) if (isRow(k, r)) out[k][r.id] = r;
     }
     return out;
   }
@@ -720,8 +836,10 @@
         here = await ask(S, doc);
       } catch (e) {
         if (e.code === 'twice') throw early(`${e.message}: non è stato cambiato nulla`);
-        throw e.status === 404 ? fail('Il server è di una versione precedente: aggiornalo, poi ripristina', 'old') : e;
+        throw e.status === 404 ? fail(OLD_SERVER, 'old') : e;
       }
+      // Un server che non conosce le sezioni le scarterebbe in silenzio.
+      if (here.format !== FORMAT) throw fail(OLD_SERVER, 'old');
     }
     const again = async (fixed) => { here = await ask(S, doc, fixed); };
     const preview = (overwrite, peopleOf) => {
@@ -734,11 +852,11 @@
           const r = back[k].get(c.id);
           return r ? { ...pick(k, r), ...Object.fromEntries(links.map((f) => [f, c[f]])) } : c;
         }));
-        const from = { ...doc, projects: newer('projects', ['id', 'parent_id', 'board', 'theirs']), tasks: newer('tasks', ['id', 'project_id', 'parent_id', 'deps', 'assignees']), events: newer('events', ['id', 'project_id']) };
+        const from = { ...doc, projects: newer('projects', ['id', 'parent_id', 'inbox_project', 'theirs']), sections: newer('sections', ['id', 'project_id', 'config']), tasks: newer('tasks', ['id', 'project_id', 'section_id', 'parent_id', 'deps', 'assignees']), events: newer('events', ['id', 'project_id']) };
         p = plan(from, cur, { ...here, absent, overwrite, peopleOf, lacks, ahead: (k, x) => ahead[k].has(x), only: (k, x) => only[k].has(x) });
         p.links = links;
-        // Colonne e regole cambiate qui dopo la copia: tornano quelle della copia.
-        p.boards = overwrite ? 0 : doc.projects.filter((c) => { const r = back.projects.get(c.id); return r && canon(Board.clean(r.board)) !== canon(Board.clean(c.board)); }).length;
+        // Regole delle sezioni cambiate qui dopo la copia: tornano quelle della copia.
+        p.configs = overwrite ? 0 : doc.sections.filter((c) => { const r = back.sections.get(c.id); return r && canon(pick('sections', r).config) !== canon(c.config); }).length;
         const written = new Set(KINDS.flatMap((k) => p.rows[k].map((r) => k + r.id)));
         p.resend = Object.fromEntries(KINDS.map((k) => [k, late[k].filter((r) => !written.has(k + r.id))]));
         p.resent = KINDS.reduce((n, k) => n + p.resend[k].length, 0);
@@ -752,9 +870,10 @@
       const writableComments = comments.filter(canWrite), writableAttachments = attachments.filter(canWrite);
       const have = new Set(here.templates);
       const prefs = mergePrefs(S.prefs(), doc.prefs, p, overwrite);
-      // Opzione di sovrascrittura anche se differiscono solo le viste di apertura.
-      const prefsOverwrite = !overwrite && canon(prefs) !== canon(mergePrefs(S.prefs(), doc.prefs, p, true));
-      return { ...p, ...savedHere(doc, storage), prefs, prefsOverwrite,
+      // Opzione di sovrascrittura anche se differiscono solo le viste di apertura o l'ordine.
+      const personal = mergePersonal(S.snapshot(), doc, p, overwrite);
+      const prefsOverwrite = !overwrite && (canon(prefs) !== canon(mergePrefs(S.prefs(), doc.prefs, p, true)) || canon(personal) !== canon(mergePersonal(S.snapshot(), doc, p, true)));
+      return { ...p, ...savedHere(doc, storage), prefs, personal, prefsOverwrite,
         comments: writableComments, attachments: writableAttachments,
         blockedComments: comments.length - writableComments.length, blockedAttachments: attachments.length - writableAttachments.length,
         templates: S.hasServer() ? doc.templates.filter((t) => !have.has(JSON.stringify(t))) : [],
@@ -799,26 +918,17 @@
       if (S.resend(first.resend, bases, first.links)) p = preview(overwrite);
       if (p.rows.projects.length) {
         await send({ projects: free('projects') });
-        // Ora si sa a chi si può assegnare: la regola «assegna a» si rimanda sopra la
-        // riga appena arrivata, senza bases (con la vista di prima l'unione non
-        // vedrebbe nessuna modifica). Una board già cambiata dall'utente resta.
-        const sent = new Map(first.rows.projects.map((r) => [r.id, canon(Board.clean(r.board))]));
+        // Ora si sa a chi si può assegnare, nei task e nelle regole delle sezioni.
         p = preview(overwrite, peopleOf);
-        const before = new Map(doc.projects.map(({ id }) => [p.to(id), sent.get(first.to(id))]));
-        const boards = p.rows.projects.filter((r) => {
-          const old = before.get(r.id), here = S.project(r.id);
-          return here && old !== canon(r.board) && old === canon(Board.clean(here.board));
-        }).map((r) => ({ ...S.project(r.id), board: r.board }));
-        if (boards.length) await send({ projects: boards }, { bases: undefined });
       }
-      await send({ tasks: free('tasks'), events: free('events'), alarms: free('alarms') }, { prefs: p.prefs });
-    } else await S.putRows(p.rows, { prefs: p.prefs, prefsAt: doc.prefs?.updated_at, local: p.local, link });
+      await send({ sections: free('sections'), tasks: free('tasks'), events: free('events'), alarms: free('alarms') }, { prefs: p.prefs, personal: p.personal });
+    } else await S.putRows(p.rows, { prefs: p.prefs, prefsAt: doc.prefs?.updated_at, personal: p.personal, local: p.local, link });
     const failed = [];
     let files = 0, addedComments = 0, copied = 0;
     if (S.hasServer()) {
-      const names = { projects: 'progetti', tasks: 'task', events: 'eventi', alarms: 'sveglie' };
+      const names = { projects: 'progetti', sections: 'sezioni', tasks: 'task', events: 'eventi', alarms: 'sveglie' };
       for (const k of KINDS) {
-        if (k === 'projects' && first.boards) failed.push(`progetti con le colonne tornate a quelle della copia: ${first.boards}`);
+        if (k === 'sections' && first.configs) failed.push(`sezioni con le regole tornate a quelle della copia: ${first.configs}`);
         if (first.stats[k].locked) failed.push(`${names[k]} senza permesso di modifica: ${first.stats[k].locked}`);
         if (p.stats[k].blocked) failed.push(`${names[k]} senza un posto libero: ${p.stats[k].blocked}`);
       }
@@ -860,7 +970,7 @@
       onStep('Controllo il risultato…');
       const after = await patient(() => ask(S, doc, fixed), wait);
       for (const k of KINDS) {
-        const unavailable = new Set(after.absent[k].map(p.to));
+        const unavailable = p.gone(k, after.absent[k]);
         for (const row of rejected) if (row.kind === k) unavailable.add(row.id);
         // Id nel primo piano → id di adesso (null: non c'è più un posto, già detto sopra).
         const now = new Map(doc[k].map(({ id }) => [first.to(id), p.to(id)]));
@@ -870,7 +980,7 @@
         if (refusedRows) failed.push(`${names[k]} non accettati dal server: ${refusedRows}`);
         // Cambiate dall'utente durante il ripristino: non è un errore, ma non sono tornate alla copia.
         lost.push(...first.rows[k].filter((r) => skipped.has(now.get(r.id))));
-        const originallyMissing = new Set(here.absent[k].map(first.to));
+        const originallyMissing = first.gone(k, here.absent[k]);
         for (const row of lost) {
           if (!now.has(row.id)) continue; // nei conti stanno solo le righe della copia
           const stat = originallyMissing.has(row.id) ? 'add' : 'change';
@@ -887,7 +997,7 @@
       if (lostFiles) failed.push(`allegati non ripristinati sul server: ${lostFiles}`);
       if (Object.keys(first.local).length) S.putBackupLocal(first.local);
     }
-    return { stats: first.stats, copied, comments: addedComments, attachments: files, localCounts: first.localCounts, localSkipped: first.localSkipped, trashed: first.trashed, edited: here.edited?.length || 0, prefs: !!first.prefs, failed, resent: first.resent, kept: first.kept, templates };
+    return { stats: first.stats, copied, comments: addedComments, attachments: files, localCounts: first.localCounts, localSkipped: first.localSkipped, trashed: first.trashed, edited: here.edited?.length || 0, prefs: !!first.prefs, personal: !!first.personal, failed, resent: first.resent, kept: first.kept, templates };
   }
 
   return { FORMAT, KINDS, SCHEMA, pack, unpack, exportAll, read, plan, check, restore };

@@ -379,48 +379,49 @@ test('kanban: colonne pulite, posto del task, regole e raccolta', () => {
   assert.equal(b.cols[1].status, 'todo');
   assert.equal(b.cols[1].limit, 99);
   assert.deepEqual(b.cols[1].rules, { due: 'tomorrow', priority: 1, remind: 'notify', subsDone: true, subs: ['Controlla', 'Firma'] });
+  // Dopo le sezioni: lo stesso vecchio board dà la colonna di un task solo alla migrazione.
   const list = [
     { id: 'todo', status: 'todo' }, { id: 'rev', status: 'doing', pull: 'late', rules: { priority: 1 } },
     { id: 'doing', status: 'doing' }, { id: 'done', status: 'done' },
   ];
-  // il task sta nella sua colonna se lo stato combacia, altrimenti nella prima giusta
   assert.equal(B.colOf({ col: 'rev', status: 'doing' }, list).id, 'rev');
   assert.equal(B.colOf({ col: 'rev', status: 'done' }, list).id, 'done');
   assert.equal(B.colOf({ status: 'doing' }, list).id, 'doing');
   assert.equal(B.colOf({ status: 'doing' }, list.filter((c) => c.id !== 'doing')).id, 'rev');
   assert.equal(B.colOf({ status: 'done' }, [{ id: 'a', status: 'todo' }]), null);
-  const t0 = '2026-03-10';
-  assert.deepEqual(B.entryPatch({ due_date: null, priority: 0, remind: 'none' }, { rules: { due: '+3', priority: 2, remind: 'alarm' } }, t0), { due_date: '2026-03-13', priority: 2, remind: 'alarm' });
-  assert.deepEqual(B.entryPatch({ due_date: null, remind: 'none' }, { rules: { remind: 'notify' } }, t0), { remind: 'notify', due_date: t0 });
-  assert.deepEqual(B.entryPatch({ due_date: t0, due_time: '09:00', priority: 2 }, { rules: { due: 'none', priority: 2 } }, t0), { due_date: null, due_time: null });
-  // raccolta: i task in ritardo vanno in «rev», una volta lì ci restano
-  assert.equal(B.pullTarget({ status: 'todo', due_date: '2026-03-09' }, list, t0).id, 'rev');
-  assert.equal(B.pullTarget({ status: 'doing', col: 'rev', due_date: '2026-03-09' }, list, t0), null);
-  assert.equal(B.pullTarget({ status: 'todo', due_date: t0 }, list, t0), null);
-  assert.equal(B.pullTarget({ status: 'done', due_date: '2026-03-01' }, list, t0), null);
 });
 
-test('kanban: le colonne viaggiano col progetto; il membro cambia solo quelle', async () => {
-  const a = client(), b = client();
+test('sezioni: regole d\'ingresso e raccolta', () => {
+  const M = require('../public/js/model.js');
+  const t0 = '2026-03-10';
+  const rev = { id: 'rev', config: { pull: 'late', rules: { priority: 1 } } };
+  const sezioni = [{ id: 'a', config: { pull: '', rules: {} } }, rev];
+  assert.deepEqual(M.entryPatch({ due_date: null, priority: 0, remind: 'none' }, { due: '+3', priority: 2, remind: 'alarm' }, t0), { due_date: '2026-03-13', priority: 2, remind: 'alarm' });
+  assert.deepEqual(M.entryPatch({ due_date: null, remind: 'none' }, { remind: 'notify' }, t0), { remind: 'notify', due_date: t0 });
+  assert.deepEqual(M.entryPatch({ due_date: t0, due_time: '09:00', priority: 2 }, { due: 'none', priority: 2 }, t0), { due_date: null, due_time: null });
+  // raccolta: i task in ritardo vanno in «rev», una volta lì ci restano
+  assert.equal(M.pullTarget({ status: 'todo', due_date: '2026-03-09' }, sezioni, t0).id, 'rev');
+  assert.equal(M.pullTarget({ status: 'doing', section_id: 'rev', due_date: '2026-03-09' }, sezioni, t0), null);
+  assert.equal(M.pullTarget({ status: 'todo', due_date: t0 }, sezioni, t0), null);
+  assert.equal(M.pullTarget({ status: 'done', due_date: '2026-03-01' }, sezioni, t0), null);
+});
+
+test('board e col: il server non li scrive né li espone più (taglio netto), un\'app vecchia che li manda non rompe il sync', async () => {
+  const a = client();
   await a('/api/login', { body: { username: 'marco', password: 'password-lunga' } });
-  await b('/api/login', { body: { username: 'collega', password: 'password-lunga' } });
   const now = Date.now() + 100000;
   const board = { cols: [{ id: 'todo', name: 'Da fare', status: 'todo' }, { id: 'c4', name: 'Verifica', status: 'doing', rules: { priority: 1 } }, { id: 'done', name: 'Fatto', status: 'done' }] };
-  await a('/api/sync', { body: { since: 0, projects: [{ id: 'board-p1', name: 'Officina', board, updated_at: now }],
+  const w = await a('/api/sync', { body: { since: 0, projects: [{ id: 'board-p1', name: 'Officina', board, updated_at: now }],
     tasks: [{ id: 'board-t1', title: 'Collaudo', project_id: 'board-p1', status: 'doing', col: 'c4', updated_at: now }, { id: 'board-t2', title: 'x', col: '../hack', updated_at: now }] } });
-  let r = await a('/api/sync', { body: { since: 0 } });
+  assert.equal(w.status, 200);
+  const r = await a('/api/sync', { body: { since: 0 } });
   const p = r.json.projects.find((x) => x.id === 'board-p1');
-  assert.equal(p.board.cols[1].name, 'Verifica');
-  assert.deepEqual(p.board.cols[1].rules, { priority: 1 });
-  assert.equal(r.json.tasks.find((x) => x.id === 'board-t1').col, 'c4');
-  assert.equal(r.json.tasks.find((x) => x.id === 'board-t2').col, null);
-  await a('/api/projects/board-p1/members', { body: { username: 'collega' } });
-  const nb = { cols: [...board.cols.slice(0, 2), { id: 'c5', name: 'Spedito', status: 'done' }] };
-  await b('/api/sync', { body: { since: 0, projects: [{ id: 'board-p1', name: 'Rinominato', color: '#000000', board: nb, updated_at: now + 10 }] } });
-  r = await a('/api/sync', { body: { since: 0 } });
-  const q = r.json.projects.find((x) => x.id === 'board-p1');
-  assert.equal(q.name, 'Officina');
-  assert.equal(q.board.cols[2].name, 'Spedito');
+  assert.equal(p.name, 'Officina');
+  assert.ok(!('board' in p));
+  const t = r.json.tasks.find((x) => x.id === 'board-t1');
+  assert.ok(!('col' in t));
+  assert.equal(r.json.sections.find((x) => x.id === t.section_id)?.name, 'Verifica'); // la colonna è diventata una sezione
+  assert.equal(t.status, 'doing');
 });
 
 test('dipendenze: pulizia, blocchi, giri e spostamento a cascata', () => {

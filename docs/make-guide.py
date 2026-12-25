@@ -55,7 +55,10 @@ SHORTCUTS = [
     (("A",), "Sveglie"), (("/",), "Cerca"), (("1", "2", "3"), "Oggi, Prossimi, Progetti"),
     (("T",), "Modifica come testo i task della vista (Scrivi in blocco)"), (("S",), "La tua settimana"),
     (("P",), "Ferma o riprendi il pomodoro"), (("G",), "Vai a oggi nel calendario"),
-    (("Ctrl", "clic"), "Seleziona più task"), (("Ctrl", "Invio"), "Salva il task"),
+    (("Ctrl", "clic"), "Seleziona più task"),
+    (("Ctrl", "]"), "In un progetto o in In arrivo: il task della riga rientra sotto quello sopra"),
+    (("Ctrl", "["), "Il sottotask esce di un livello e va dopo il ramo del padre"),
+    (("Ctrl", "Invio"), "Salva il task"),
     (("Esc",), "Chiudi pannello o ricerca"), (("?",), "Elenco delle scorciatoie"),
 ]
 shortcut_rows = "".join(f"<tr><td>{kbd(*k)}</td><td>{E(v)}</td></tr>" for k, v in SHORTCUTS)
@@ -77,7 +80,7 @@ syntax_rows = "".join(f"<tr><td><code>{E(a)}</code></td><td>{b}</td></tr>" for a
 
 ROLES = [
     ("Sola lettura", "Vede task ed eventi del progetto, commenta."),
-    ("Lettura e scrittura", "Aggiunge, modifica, completa e sposta i task; cambia le colonne del Kanban."),
+    ("Lettura e scrittura", "Aggiunge, modifica, completa e sposta i task; cambia le sezioni."),
     ("Admin", "In più gestisce chi è nel progetto, rinomina il progetto, crea link senza account e webhook."),
 ]
 
@@ -257,9 +260,18 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h3>Progetti</h3>
   <p>Quanti task restano in ogni progetto, cosa è in ritardo e cosa viene dopo. I sottoprogetti stanno rientrati sotto la madre.
   Dentro un progetto si sceglie la vista: <strong>Kanban</strong>, <strong>Elenco</strong> o <strong>Gantt</strong>.</p>
+  <h3>Ordinare a mano</h3>
+  <p>Oggi, Prossimi, ogni progetto (anche In arrivo, in Elenco e Kanban) e i sottotask di un task hanno «<strong>Ordinamento: Automatico / Manuale</strong>».
+  Automatico, di serie, mette i task per data, ora e priorità; i sottotask restano nell’ordine in cui li hai messi. <strong>Trascinando</strong> un task lo lasci dove vuoi (una linea dice dove entra) e la vista passa a Manuale;
+  in un’altra sezione o colonna il task ci entra in quel punto, in Prossimi su un altro giorno ne prende la data. Tornando ad Automatico l’ordine a mano resta salvato e riappare rimettendo Manuale.
+  Un task scritto dopo entra prima del primo che per data, ora e priorità verrebbe dopo di lui; gli altri restano fermi. Gli <strong>in ritardo</strong> di Oggi non si riordinano, si portano su un giorno.
+  L’ordine di un progetto condiviso è lo stesso per tutti e chi ha sola lettura non lo cambia; l’ordine di Oggi e Prossimi e la scelta Automatico/Manuale sono tuoi e ti seguono sugli altri dispositivi.
+  Il menu sta in alto nella vista (nell’app: ⋯ in Oggi e Prossimi, il tasto Vista nel progetto, ⋯ nel task per i sottotask). Con un server non ancora aggiornato c’è solo Automatico.
+  Un progetto importato da Todoist (anche uno che c’era già, o In arrivo) si apre in Manuale: i task che c’erano tengono l’ordine che avevi dato a mano o, se non l’avevi dato, quello in cui li vedevi; quelli importati vengono dopo, con l’ordine del file.</p>
   <h3>Sul telefono</h3>
   <p>Le schede sono in basso (Oggi, Prossimi, Sveglie, Progetti) e il <strong>+</strong> scrive un task.
-  <strong>Swipe a destra</strong> segna fatto, <strong>swipe a sinistra</strong> rimanda; con la <strong>pressione lunga</strong> si trascina o si selezionano più task.</p>
+  <strong>Swipe a destra</strong> segna fatto, <strong>swipe a sinistra</strong> rimanda; con la <strong>pressione lunga</strong> si trascina o si selezionano più task.
+  Tenendo premuto il <strong>+</strong> lo porti nel punto della lista dove deve nascere il task: in quel giorno, in quella sezione o sotto quel task.</p>
   <div class="phones">
     {fig("telefono-oggi", "Oggi")}
     {fig("telefono-progetti", "Progetti e sottoprogetti")}
@@ -285,7 +297,11 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
       <ul>
         <li><strong>Rimanda</strong>: +1 ora, Sera, Domani, Lunedì con un tocco.</li>
         <li><strong>Sottotask</strong>, anche con la data («domani alle 10 provare la demo»). Nelle liste il task mostra quanti sono fatti (1/3).
-          «Rendi i sottotask task singoli» li trasforma in task veri.</li>
+          «Rendi i sottotask task singoli» li trasforma in task veri.
+          Un sottotask può avere i suoi sottotask, fino a 4 livelli sotto il task in cima: spuntare un task completa tutto il suo ramo.
+          Il chevron comprime o apre l'albero (solo per te, su tutti i tuoi dispositivi); sul telefono l'albero si apre in progetto e In arrivo, sul PC in ogni vista.
+          Per cambiare livello, nel progetto e in In arrivo, trascina la riga a destra o a sinistra, oppure sul PC usa <kbd>Ctrl</kbd>+<kbd>]</kbd> (rientra) e <kbd>Ctrl</kbd>+<kbd>[</kbd> (esce);
+          dal menu del task, in ogni vista, ci sono «Sposta sotto un task…» e «Porta su di un livello».</li>
         <li><strong>Dipende da</strong>: i task da fare prima (vedi <a href="#gantt">Gantt</a>).</li>
         <li><strong>Quando</strong>: data, ora, inizio (se dura più giorni), scadenza, ripetizione.</li>
         <li><strong>Promemoria</strong>: notifica o sveglia, all’ora o prima (10, 30 minuti, un’ora, un giorno). Dalla notifica: Fatto o Tra 10 minuti.</li>
@@ -299,7 +315,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 </section>
 
 <section id="progetti">
-  <h2>Progetti, sottoprogetti e Kanban</h2>
+  <h2>Progetti, sottoprogetti, sezioni e Kanban</h2>
   <p>I progetti raggruppano e colorano i task. Si creano da Progetti › Nuovo progetto, dalla barra (<code>#nome</code>) o da un <strong>modello</strong>
   (evento, trasloco, sprint, inserimento di una persona, lancio di un prodotto; un progetto qualsiasi si salva come modello).</p>
   <h3>Sottoprogetti</h3>
@@ -311,12 +327,21 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <p>Il ⋯ accanto a ogni progetto (sul PC anche il tasto destro, sul telefono la pressione lunga) ha tutto: modifica, nuovo sottoprogetto,
   preferito, condividi, duplica, salva come modello, archivia, elimina. In Modifica progetto ci sono anche stato (pianificato, in corso, in pausa, concluso),
   obiettivo e descrizione. I <strong>preferiti</strong> stanno in cima. <strong>Archivia</strong> nasconde il progetto e i suoi task da elenchi,
-  calendario e promemoria finché non lo ripristini; <strong>Elimina</strong> lo mette nel <strong>cestino</strong> con i task (si recupera per 30 giorni)
-  oppure toglie solo il progetto lasciando i task. Sul PC il tasto destro funziona anche su task, colonne, eventi, sveglie e giorni.</p>
+  calendario e promemoria finché non lo ripristini; <strong>Elimina</strong> lo mette nel <strong>cestino</strong> (si recupera per 30 giorni) con i task,
+  le sue sezioni e i sottoprogetti. Sul PC il tasto destro funziona anche su task, sezioni, eventi, sveglie e giorni.</p>
+  <h3>Sezioni</h3>
+  <p>Un progetto nuovo non ha sezioni; se ne aggiungono fino a 20 con <strong>Aggiungi sezione</strong> in fondo all'Elenco, dal menu ⋯ di un'altra sezione
+  (sopra o sotto) o scrivendo <code>/nome</code> nella barra. Nell'<strong>Elenco</strong> in cima stanno i task senza sezione, poi le sezioni nel loro ordine,
+  ognuna con il numero di task aperti e <strong>+ Aggiungi task</strong> in fondo; la data resta sulla riga, in rosso se è passata. La freccia comprime
+  una sezione solo per te, su tutti i tuoi dispositivi. Si trascina l'intestazione per cambiare l'ordine (sul telefono con la pressione lunga) e un task
+  su un'altra sezione per spostarlo lì: lasciato sull'intestazione di una sezione compressa entra in fondo. Il menu ⋯ rinomina, aggiunge sezioni,
+  imposta limite e regole, sposta la sezione con i suoi task in un altro progetto, la archivia (i suoi task diventano fatti) o la elimina con i suoi task;
+  ogni azione si annulla dallo snackbar. Le sezioni archiviate si ritrovano e si ripristinano da «Sezioni archiviate» in fondo all'Elenco.
+  <strong>Fatti</strong>, in fondo, mostra i task completati, ognuno in fondo alla sua sezione.</p>
   <h3>Kanban</h3>
-  <p>Colonne Da fare / In corso / Fatto, che si rinominano, si aggiungono (fino a 12), si spostano e si eliminano. Ogni colonna può avere un limite di task
-  e delle <strong>regole</strong> che scattano quando un task ci entra: scadenza, priorità, avviso, sottotask, etichette, assegnati.
-  Una colonna può anche raccogliere da sola i task in ritardo o di oggi. Nei progetti condivisi <strong>Corsie</strong> mostra una riga per persona:
+  <p>Le colonne del Kanban sono le sezioni del progetto, nello stesso ordine, con in testa «Senza sezione» per i task che non ne hanno.
+  Ogni sezione può avere un limite di task e delle <strong>regole</strong> che scattano quando un task ci entra: stato, scadenza, priorità, avviso, sottotask, etichette, assegnati.
+  Una sezione può anche raccogliere da sola i task in ritardo o di oggi. Nei progetti condivisi <strong>Corsie</strong> mostra una riga per persona:
   trascinando un task nella corsia di un altro glielo passi.</p>
   {fig("kanban", "Kanban del progetto «Sito web»: il lucchetto indica un task che aspetta un altro.")}
 </section>
@@ -406,7 +431,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 
 <section id="copia">
   <h2>Copia dei tuoi dati</h2>
-  <p>Impostazioni › <strong>Esporta i miei dati</strong> scarica un file <code>.zip</code> con tutto quello che vedi: task (anche fatti), progetti, eventi, sveglie,
+  <p>Impostazioni › <strong>Esporta i miei dati</strong> scarica un file <code>.zip</code> con tutto quello che vedi: task (anche fatti), progetti, sezioni, eventi, sveglie,
   commenti, allegati e i progetti che altri condividono con te. Funziona nel browser e nell’app Android, anche senza server. Password, chiavi e collegamenti ad altri servizi
   non ci sono, ma i dati sono leggibili da chi apre il file: conservalo in un posto sicuro.</p>
   <p>Impostazioni › <strong>Ripristina da una copia</strong> rilegge quel file e mostra cosa cambierà prima di farlo. Aggiunge quello che manca; gli elementi cambiati nel frattempo,
@@ -416,6 +441,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <li><strong>Copie nuove</strong>: se un elemento della copia sul server ora è di un’altra persona, il suo resta com’è e a te ne torna uno nuovo. Alla fine Raptor dice quanti sono.</li>
     <li><strong>Commenti</strong>: tornano quelli che mancano. Un commento modificato dopo la copia resta com’è adesso: il testo di prima non torna, e alla fine Raptor dice quanti sono. Quelli tornati hanno «(dal backup)» dopo il nome, anche i tuoi.</li>
   </ul>
+  <p>Vale anche per le copie fatte prima delle sezioni: le colonne del Kanban diventano sezioni e i task senza progetto vanno in <strong>In arrivo</strong>.</p>
   <p>Nell’app senza server commenti, allegati e modelli restano nel file: collegato un server, ripeti il ripristino.</p>
   <h3>Se ripristini senza server e poi ne colleghi uno</h3>
   <p>Vince il lavoro più recente. Quello che sul server non c’è ancora arriva tutto. Quello che c’è già resta com’è sul server, e dal telefono arriva solo ciò che hai modificato

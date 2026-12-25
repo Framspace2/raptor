@@ -2,6 +2,7 @@
 // vero e server vero, con la rete che cade quando lo decide la prova (#209, #210).
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
+const { equal: uguale, deepEqual: uguali } = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -29,7 +30,7 @@ const pause = () => new Promise((r) => setTimeout(r, 3)); // modifiche in millis
 const row = (k, id) => db.raw.prepare(`SELECT * FROM ${k} WHERE id = ?`).get(id);
 const offline = () => { throw new TypeError('Rete assente'); };
 // Un'app collegata. net.lost: il server riceve, la risposta no. net.down: non parte.
-function device(uid, mem = new Map(), code = src) {
+function device(uid, mem = new Map(), code = src, request = fetch) {
   if (uid) mem.set('raptor.server', JSON.stringify({ url: base, token: db.createDevice(uid, 'prova') }));
   const net = { lost: 0, down: false, sent: [], timers: [] };
   const localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
@@ -39,7 +40,7 @@ function device(uid, mem = new Map(), code = src) {
     fetch: async (url, o) => {
       if (net.down) offline();
       if (url.endsWith('/api/sync') && o.body) net.sent.push(JSON.parse(o.body));
-      const res = await fetch(url, { ...o, signal: undefined });
+      const res = await request(url, { ...o, signal: undefined });
       if (net.lost) { net.lost--; await res.text(); offline(); }
       return res;
     } });
@@ -453,7 +454,7 @@ test('il controllo di una copia non dice nulla dei commenti e degli allegati che
   const seen = A.saveTask({ title: 'Condiviso', project_id: p.id }), secret = A.saveTask({ title: 'Privato' }); await A.syncAll(); await B.syncAll();
   const ids = [seen, secret].map((t) => [db.addComment(anna, t.id, 'Testo').id, t.id]);
   const files = [seen, secret].map((t) => [db.addAttachment(anna, t.id, { name: 'a.txt', mime: 'text/plain', data: Buffer.from('x') }).id, t.id]);
-  const check = async (S, tasks = []) => { const r = await S.api('/api/backup/check', { body: { format: 5, projects: [[p.id, 0, db.getUser(anna).username]], tasks, comments: ids, attachments: files } }); return [r.comments, r.attachments]; };
+  const check = async (S, tasks = []) => { const r = await S.api('/api/backup/check', { body: { format: 2, projects: [[p.id, 0, db.getUser(anna).username]], tasks, comments: ids, attachments: files } }); return [r.comments, r.attachments]; };
   assert.deepEqual(await check(A), [[], []]);
   for (const tasks of [[], [[secret.id, null], [seen.id, p.id]]]) assert.deepEqual(await check(B, tasks), [[ids[1][0]], [files[1][0]]]);
 });
@@ -463,6 +464,148 @@ test('il limite di richieste conta per persona anche dall\'app, non per indirizz
   const [a, b] = [newcomer(), newcomer()].map((u) => db.createDevice(u, 'telefono'));
   const first = await left(a); assert.ok(first > 0);
   assert.deepEqual([await left(a), await left(b), await left(a)], [first - 1, first, first - 2]);
+});
+
+// ── Sezioni, In arrivo e spostamenti ──
+const config = (limit) => ({ limit, rules: {} });
+const limitOf = (id) => JSON.parse(row('sections', id).config).limit;
+test('risposta persa per una sezione, nuova o già arrivata: vale l\'ultima modifica, e quella di un altro dispositivo resta', async () => {
+  const { A, B } = await pair(), p = B.saveProject({ name: 'P' }), old = B.saveSection({ project_id: p.id, name: 'Una' });
+  await B.syncAll(); await A.syncAll(); await pause();
+  B.saveSection({ id: old.id, name: 'Due' });
+  const born = B.saveSection({ project_id: p.id, name: 'Nuova' });
+  B.net.lost = 1; await B.sync(); await A.syncAll(); await pause();
+  for (const x of [old, born]) A.saveSection({ id: x.id, config: config(7) });
+  await A.syncAll(); await pause();
+  B.saveSection({ id: old.id, name: 'Una' }); B.saveSection({ id: born.id, name: 'Nuova 2' }); await B.syncAll(); await A.syncAll();
+  for (const [x, name] of [[old, 'Una'], [born, 'Nuova 2']]) {
+    assert.deepEqual([row('sections', x.id).name, limitOf(x.id)], [name, 7]);
+    for (const S of [A, B]) assert.deepEqual([S.section(x.id).name, S.section(x.id).config.limit], [name, 7]);
+  }
+  assert.deepEqual([A.conflicts().length, B.conflicts().length, B.unsent()], [0, 0, false]);
+});
+
+test('risposta persa mentre un task va da In arrivo a una sezione: tornandoci resta lì, con la nota di un altro', async () => {
+  const { A, B, id } = await pair(), p = B.saveProject({ name: 'P' }), x = B.saveSection({ project_id: p.id, name: 'X' });
+  await B.syncAll(); await A.syncAll(); await pause();
+  const box = B.inbox().id;
+  assert.equal(B.task(id).project_id, box);
+  B.saveTask({ id, project_id: p.id, section_id: x.id });
+  B.net.lost = 1; await B.sync(); await pause();
+  assert.deepEqual([row('tasks', id).project_id, row('tasks', id).section_id], [p.id, x.id]);
+  await A.syncAll(); A.saveTask({ id, notes: 'Di A' }); await A.syncAll(); await pause();
+  B.saveTask({ id, project_id: box, section_id: null }); await B.syncAll(); await A.syncAll();
+  for (const t of [row('tasks', id), A.task(id), B.task(id)]) assert.deepEqual([t.project_id, t.section_id, t.notes], [box, null, 'Di A']);
+  assert.equal(B.conflicts().length, 0);
+});
+
+test('scollegando e tornando: sezioni e task spostati si uniscono campo per campo', async () => {
+  const { uid, A, S, id } = await linked(), p = A.saveProject({ name: 'P' }), [x, y] = ['X', 'Y'].map((name) => A.saveSection({ project_id: p.id, name }));
+  await A.syncAll(); await S.syncAll(); S.setServer(null); await pause();
+  S.saveSection({ id: x.id, name: 'X da scollegato' }); S.saveTask({ id, project_id: p.id, section_id: x.id }); await pause();
+  A.saveSection({ id: x.id, config: config(4) }); A.saveSection({ id: y.id, name: 'Y di A' }); A.saveTask({ id, notes: 'Di A' }); await A.syncAll();
+  S.setServer(LINK(uid)); await S.syncAll(); await A.syncAll();
+  assert.deepEqual([row('sections', x.id).name, limitOf(x.id), row('sections', y.id).name], ['X da scollegato', 4, 'Y di A']);
+  for (const t of [row('tasks', id), A.task(id), S.task(id)]) assert.deepEqual([t.project_id, t.section_id, t.notes], [p.id, x.id, 'Di A']);
+  assert.deepEqual([S.inbox().id, S.section(y.id).name, S.conflicts().length, S.takeLost()], [A.inbox().id, 'Y di A', 0, null]);
+});
+
+test('scollegando da un server senza sezioni e tornando dopo l’aggiornamento, i task restano nelle loro sezioni', async () => {
+  const uid = newcomer();
+  let vecchio = true, richiesteDopo = 0;
+  // Il server del test scrive davvero le righe. Prima dell'aggiornamento si
+  // simulano le risposte senza sezioni e i task senza section_id.
+  const request = async (url, opts) => {
+    if (!url.endsWith('/api/sync')) return fetch(url, opts);
+    if (!vecchio) {
+      uguale(++richiesteDopo <= 12, true, 'la coda deve finire');
+      return fetch(url, opts);
+    }
+    const body = JSON.parse(opts.body);
+    body.tasks = body.tasks.map((t) => ({ ...t, section_id: null }));
+    const response = await fetch(url, { ...opts, body: JSON.stringify(body) });
+    const data = await response.json();
+    delete data.sections;
+    return Response.json(data, { status: response.status });
+  };
+  const S = device(uid, new Map(), src, request);
+  await S.syncAll();
+  const p = S.saveProject({ name: 'P' });
+  const x = S.saveSection({ project_id: p.id, name: 'Sezione' });
+  const y = S.saveSection({ project_id: S.inbox().id, name: 'In arrivo da fare' });
+  const [fermo, qui, altrove, inbox] = ['Fermo', 'Qui', 'Altrove', 'In arrivo'].map((title, i) => {
+    const section = i === 3 ? y : x;
+    return S.saveTask({ title, project_id: section.project_id, section_id: section.id });
+  });
+  await S.syncAll();
+  for (const t of [fermo, qui, altrove, inbox]) {
+    uguale(row('tasks', t.id).section_id, null);
+    uguale(S.task(t.id).section_id, t.section_id);
+  }
+
+  S.setServer(null);
+  S.saveTask({ id: qui.id, title: 'Cambiato sul telefono' });
+  db.patchTask(uid, altrove.id, { notes: 'Cambiato altrove' });
+  vecchio = false;
+
+  // Anche riaprendo l'app da scollegata, deve ricordare le capacità di quel server.
+  await pause();
+  const T = device(null, S.mem, src, request);
+  T.setServer(LINK(uid));
+  await T.syncAll();
+  for (const t of [fermo, qui, altrove, inbox]) {
+    uguale(row('tasks', t.id).section_id, t.section_id, t.title + ' sul server');
+    uguale(T.task(t.id).section_id, t.section_id, t.title + ' sul telefono');
+  }
+  for (const t of [T.task(qui.id), row('tasks', qui.id)]) uguale(t.title, 'Cambiato sul telefono');
+  for (const t of [T.task(altrove.id), row('tasks', altrove.id)]) uguale(t.notes, 'Cambiato altrove');
+  uguali([T.conflicts().length, T.pending(), T.unsent()], [0, false, false]);
+});
+
+test('risposta persa, poi un altro account sullo stesso server: sezioni e task passano con id nuovi, interi', async () => {
+  const { S, id } = await linked(), p = S.saveProject({ name: 'P' }), x = S.saveSection({ project_id: p.id, name: 'X' });
+  await S.syncAll(); await pause();
+  S.saveSection({ id: x.id, name: 'X 2' }); S.saveTask({ id, project_id: p.id, section_id: x.id });
+  S.net.lost = 1; await S.sync(); await pause();
+  S.setServer(null); S.saveTask({ id, notes: 'Dopo' });
+  const other = newcomer(); S.setServer(LINK(other)); await S.syncAll();
+  const t = S.tasks().find((r) => r.title === 'Titolo'), s = S.section(t.section_id);
+  assert.ok(t.id !== id && s.id !== x.id && s.project_id === t.project_id);
+  assert.deepEqual([row('tasks', t.id).user_id, row('tasks', t.id).section_id, row('tasks', t.id).notes, row('sections', s.id).name], [other, s.id, 'Dopo', 'X 2']);
+  assert.deepEqual([row('tasks', id).notes, row('sections', x.id).name], ['v5', 'X 2']);
+});
+
+test('sezione nuova o cambiata in un progetto diventato in sola lettura: torna com\'era, e si dice', async () => {
+  const { anna, bea, A, B, p } = await shared(), x = A.saveSection({ project_id: p.id, name: 'Di Anna' });
+  await A.syncAll(); await B.syncAll(); await pause();
+  db.shareProject(anna, p.id, bea, 'read');
+  B.saveSection({ id: x.id, name: 'Di Bea' }); B.saveSection({ project_id: p.id, name: 'Nuova' });
+  await B.syncAll();
+  assert.equal(row('sections', x.id).name, 'Di Anna');
+  assert.deepEqual([B.sections(p.id).map((s) => s.name), B.takeLost()?.denied, B.unsent()], [['Di Anna'], 2, false]);
+});
+
+test('due schede: la sezione e gli stati compressi in coda nell\'altra non si perdono', async () => {
+  const { uid, one, two } = await twoTabs(), p = one.saveProject({ name: 'P' }), t = one.saveTask({ title: 'T', project_id: p.id });
+  await one.syncAll(); await two.syncAll();
+  one.page.down = two.page.down = true;
+  const x = two.saveSection({ project_id: p.id, name: 'X' }); two.setCollapsed(t.id, true); two.setSectionCollapsed(x.id, true); await flushed();
+  one.saveTask({ title: 'Nella prima' }); await flushed(); // riscrive tutta la memoria
+  assert.deepEqual([one.section(x.id)?.name, one.isCollapsed(t.id), one.sectionCollapsed(x.id)], ['X', true, true]);
+  one.page.down = false; await one.syncAll();
+  const count = (k) => db.raw.prepare(`SELECT COUNT(*) n FROM ${k} WHERE user_id = ? AND collapsed = 1`).get(uid).n;
+  assert.deepEqual([row('sections', x.id).name, count('task_collapsed'), count('section_collapsed')], ['X', 1, 1]);
+});
+
+test('senza rete, un ramo e una sezione escono da un progetto che poi si elimina: restano con i loro task', async () => {
+  const { A, B } = await pair(), root = A.saveProject({ name: 'Radice' }), p2 = A.saveProject({ name: '2', parent_id: root.id }), p3 = A.saveProject({ name: '3', parent_id: p2.id }), p4 = A.saveProject({ name: '4', parent_id: p3.id });
+  const x = A.saveSection({ project_id: p4.id, name: 'X' }), t = A.saveTask({ title: 'In X', project_id: p4.id, section_id: x.id }), deep = A.saveProject({ name: 'Altra' }), d2 = A.saveProject({ name: 'Altra 2', parent_id: deep.id }), d3 = A.saveProject({ name: 'Altra 3', parent_id: d2.id });
+  await A.syncAll(); await pause();
+  A.net.down = true; A.moveSectionToProject(x.id, p3.id); A.destroyProject(p4.id); A.saveProject({ id: p2.id, parent_id: d3.id }); await A.sync();
+  A.net.down = false; await A.syncAll(); await B.syncAll();
+  assert.ok(A.net.sent.some((b) => b.deleting?.includes(p4.id)));
+  for (const S of [A, B]) assert.deepEqual([S.project(p2.id).parent_id, S.section(x.id)?.project_id, S.task(t.id).project_id, S.task(t.id).section_id], [d3.id, p3.id, p3.id, x.id]);
+  assert.deepEqual([row('projects', p4.id).deleted, row('sections', x.id).deleted, row('tasks', t.id).deleted], [1, 0, 0]);
 });
 
 // ── Versioni miste: le app già installate (fixtures) con questo server ──

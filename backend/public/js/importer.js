@@ -2,10 +2,11 @@
 // Converte in progetti e task di Raptor; chi chiama li salva.
 // Condiviso da browser, app Android e test (Node).
 (function (root, factory) {
-  const m = factory();
-  if (typeof module === 'object' && module.exports) module.exports = m;
+  const node = typeof module === 'object' && module.exports;
+  const m = factory(node ? require('./model.js') : root.RaptorModel);
+  if (node) module.exports = m;
   else root.RaptorImport = m;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (M) {
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
@@ -47,16 +48,44 @@
     return { due_date: m[1], due_time: m[2] ? `${m[2]}:${m[3]}` : null };
   }
 
-  function fromApi({ projects = [], tasks = [] }) {
+  // L'Inbox di Todoist non diventa un progetto: i suoi task (project null) entrano
+  // nell'In arrivo di Raptor, chi salva li mette lì (E1, #81).
+  const INBOX_NAMES = /^(inbox|posta in arrivo|in arrivo)$/i;
+
+  // Dall'API è l'Inbox il progetto col segno (inbox_project, o is_inbox_project
+  // della v2). Solo se i dati non portano il segno, per nome; un progetto
+  // ordinario «Inbox» col segno falso resta ordinario.
+  const isInboxApi = (p) => !!(p.inbox_project || p.is_inbox_project) || (p.inbox_project === undefined && p.is_inbox_project === undefined && p.name === 'Inbox');
+
+  function fromApi({ projects = [], tasks = [], sections = [] }) {
+    const inboxIds = new Set(projects.filter(isInboxApi).map((p) => String(p.id)));
+    const kept = projects.filter((p) => !p.is_deleted && !p.is_archived && !isInboxApi(p));
+    const keptIds = new Set(kept.map((p) => String(p.id)));
+    // Sezioni (B3): nell'ordine di Todoist, solo dei progetti che si importano (o
+    // dell'Inbox); collapsed è la compressione di chi importa (B4: è per utente).
+    const secs = sections.filter((x) => !x.is_deleted && x.name && x.project_id != null && (keptIds.has(String(x.project_id)) || inboxIds.has(String(x.project_id))))
+      .sort((a, b) => (Number(a.section_order ?? a.order) || 0) - (Number(b.section_order ?? b.order) || 0))
+      .map((x) => ({ key: String(x.id), project: inboxIds.has(String(x.project_id)) ? null : String(x.project_id), name: String(x.name).slice(0, M.SECTION_NAME_MAX),
+        archived: !!(x.is_archived || x.archived_at), collapsed: !!x.is_collapsed }));
+    const secOf = new Map(secs.map((x) => [x.key, x]));
     return {
-      projects: projects.filter((p) => !p.is_deleted && !p.is_archived && !p.inbox_project && p.name !== 'Inbox')
+      sections: secs,
+      projects: kept
         .map((p) => ({ key: String(p.id), name: String(p.name || 'Todoist').slice(0, 120), color: COLORS[p.color] || '#2f6f9f' })),
-      tasks: tasks.filter((t) => !t.is_deleted && !t.checked).map((t) => ({
-        key: String(t.id), parent: t.parent_id ? String(t.parent_id) : null, project: t.project_id ? String(t.project_id) : null,
+      // In ordine di livello (M.byLevel): chi salva trova sempre il padre già
+      // creato; oltre L4 ci si aggancia all'antenato L3.
+      // Ordine manuale (F1): order è il posto del task nell'ordine di Todoist
+      // (child_order dell'API v1, order della REST v2), che vale fra fratelli;
+      // chi salva ne fa la posizione e apre il progetto in Manuale.
+      tasks: M.byLevel(tasks.filter((t) => !t.is_deleted && !t.checked)
+        .map((t, i) => ({ t, i, o: Number.isFinite(Number(t.child_order ?? t.order)) ? Number(t.child_order ?? t.order) : Number.MAX_VALUE })).sort((a, b) => a.o - b.o || a.i - b.i)
+        .map(({ t }, order) => ({
+        id: String(t.id), order, parent_id: t.parent_id ? String(t.parent_id) : null, project: t.project_id && !inboxIds.has(String(t.project_id)) ? String(t.project_id) : null,
         title: String(t.content || '').slice(0, 500), notes: String(t.description || ''), priority: prio(t.priority),
         ...dueFromApi(t.due), repeat: t.due && t.due.is_recurring ? repeatFrom(t.due.string) : 'none',
         labels: t.labels || [],
-      })),
+        section: t.section_id && !t.parent_id ? String(t.section_id) : null,
+      }))).map(({ id, parent_id, section, ...t }) => ({ key: id, parent: parent_id, ...t, section: section && secOf.has(section) && secOf.get(section).project === t.project ? section : null })),
     };
   }
 
@@ -121,27 +150,44 @@
     const head = (rows.shift() || []).map((h) => h.trim().toUpperCase());
     const col = (r, name) => { const i = head.indexOf(name); return i < 0 ? '' : (r[i] || '').trim(); };
     if (!head.includes('CONTENT')) throw new Error('Non sembra un CSV esportato da Todoist (manca la colonna CONTENT)');
-    const pkey = 'csv:' + projectName;
+    // Il CSV non porta il segno: l'Inbox si riconosce solo dal nome del file/progetto.
+    const inbox = INBOX_NAMES.test(String(projectName || '').trim());
+    const pkey = inbox ? null : 'csv:' + projectName;
     const tasks = [];
+    const sections = [];
     const stack = [];
-    let n = 0;
+    let n = 0, section = null, view = null;
     for (const r of rows) {
       const type = col(r, 'TYPE').toLowerCase() || 'task';
       const content = col(r, 'CONTENT');
+      // Sezioni nell'ordine del file: le radici che seguono ci entrano. IS_COLLAPSED
+      // è la compressione di chi importa (per utente). Una sezione senza nome non si
+      // crea, e le radici che la seguono restano senza sezione.
+      if (type === 'section') {
+        const name = content.slice(0, M.SECTION_NAME_MAX);
+        section = name ? `${pkey || 'csv:inbox'}:s${sections.length}` : null;
+        if (name) sections.push({ key: section, project: pkey, name, archived: false, collapsed: col(r, 'IS_COLLAPSED').toUpperCase() === 'TRUE' });
+        continue;
+      }
+      if (type === 'meta') { const v = /^view_style\s*[=:]\s*(\w+)/i.exec(content) || (/^view_style$/i.test(content) && [null, col(r, 'DESCRIPTION')]); if (v) view = String(v[1]).toLowerCase(); continue; }
       if (type === 'note' && tasks.length) { tasks[tasks.length - 1].notes += (tasks[tasks.length - 1].notes ? '\n\n' : '') + content; continue; }
       if (type !== 'task' || !content) continue;
-      const indent = Math.max(1, Number(col(r, 'INDENT')) || 1);
-      const key = `${pkey}:${n++}`;
+      // INDENT 1 è la radice, 5 è L4 (A2): oltre si resta a L4; un salto si
+      // aggancia all'antenato più profondo che c'è.
+      const indent = Math.min(1 + M.MAX_LEVEL, Math.max(1, Number(col(r, 'INDENT')) || 1));
+      const key = `${pkey || 'csv:inbox'}:${n++}`;
       stack.length = indent - 1;
-      const parent = indent > 1 ? stack.filter(Boolean)[0] || null : null; // un livello solo in Raptor
+      const parent = stack.filter(Boolean).pop() || null;
       stack[indent - 1] = key;
       const date = col(r, 'DATE');
+      // order: il posto nel file, che chi salva conserva come ordine manuale (F1).
       tasks.push({
-        key, parent, project: pkey, title: content.slice(0, 500), notes: col(r, 'DESCRIPTION'), priority: prio(col(r, 'PRIORITY')),
+        key, order: tasks.length, parent, project: pkey, section: !parent ? section : null, title: content.slice(0, 500), notes: col(r, 'DESCRIPTION'), priority: prio(col(r, 'PRIORITY')),
         ...dateFromText(date, col(r, 'DATE_LANG'), now, parse), repeat: repeatFrom(date),
       });
     }
-    return { projects: [{ key: pkey, name: String(projectName || 'Todoist').slice(0, 120), color: '#2f6f9f' }], tasks };
+    // view_style=board: chi salva passa il progetto alla vista Kanban se ha la vista per progetto.
+    return { projects: inbox ? [] : [{ key: pkey, name: String(projectName || 'Todoist').slice(0, 120), color: '#2f6f9f', ...(view === 'board' ? { view: 'kanban' } : {}) }], sections, tasks };
   }
 
   return { fromApi, fromCsv, repeatFrom, csvRows, dateFromText, COLORS };

@@ -105,11 +105,25 @@ for (const known of [true, false]) test(`Backup, «Scollega» e ricollega: resta
   if (known) assert.deepEqual([row(t.id).title, row(t.id).notes, S.task(t.id).notes], ['Toccato 2', 'nuove', 'nuove']);
 });
 
+test('dopo il ritorno a un Backup anche una sezione ritoccata porta il resto del suo lavoro, e il task resta nella sua sezione', async () => {
+  const uid = newcomer('sara'), S = device(db.createDevice(uid, 'uno')), p = S.saveProject({ name: 'P' }), q = S.saveProject({ name: 'Q' });
+  const x = S.saveSection({ project_id: p.id, name: 'X' }), t = S.saveTask({ title: 'T', project_id: p.id }); await S.syncAll();
+  const to = backup(); await pause();
+  S.saveSection({ id: x.id, config: { limit: 6, rules: {} } }); S.saveTask({ id: t.id, section_id: x.id }); S.moveSectionToProject(x.id, q.id); await S.syncAll();
+  await restart(to); await pause(); await S.syncAll();
+  S.saveSection({ id: x.id, name: 'X 2' }); S.saveTask({ id: t.id, notes: 'Dopo' }); await S.syncAll();
+  const s = db.raw.prepare('SELECT * FROM sections WHERE id = ?').get(x.id);
+  assert.deepEqual([s.name, s.project_id, JSON.parse(s.config).limit], ['X 2', q.id, 6]);
+  for (const r of [row(t.id), S.task(t.id)]) assert.deepEqual([r.notes, r.project_id, r.section_id], ['Dopo', q.id, x.id]);
+});
+
 test('un server sano non si crede tornato a un Backup: utente eliminato, since inventato', async () => {
   const uid = newcomer('carla'), gino = newcomer('gino'), S = device(db.createDevice(uid, 'uno')), G = device(db.createDevice(gino, 'g'));
   const marks = () => db.raw.prepare("SELECT key, value FROM settings WHERE key LIKE 'restored%' ORDER BY key").all();
-  S.saveTask({ title: 'Di Carla' }); await S.syncAll(); await pause();
+  S.saveTask({ title: 'Di Carla' });
+  const p = S.saveProject({ name: 'P' }), q = S.saveProject({ name: 'Q' }), x = S.saveSection({ project_id: p.id, name: 'X' }); await S.syncAll(); await pause();
   const was = marks();
+  S.moveSectionToProject(x.id, q.id); await S.syncAll(); await restart(); await S.syncAll();
   G.saveTask({ title: 'Di Gino' }); await G.syncAll(); await S.syncAll(); db.deleteUser(gino); await restart(); await S.syncAll();
   assert.deepEqual(marks(), was);
   // Chi inventa una revisione cambia al più l'unione delle proprie modifiche.

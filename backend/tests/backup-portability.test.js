@@ -73,9 +73,8 @@ test('la copia viaggia fra due server indipendenti e rimappa le persone', { time
   await A.syncAll();
   await origin.share(p.id, task.id);
   await A.syncAll();
-  const board = { cols: [{ id: 'todo', name: 'Da fare', status: 'todo', rules: { assign: { to: [origin.owner, origin.teammate] } } }] };
-  A.saveProject({ id: p.id, board });
-  A.saveTask({ id: task.id, assignees: [origin.owner, origin.teammate] });
+  const section = A.saveSection({ project_id: p.id, name: 'Da fare', config: { rules: { assign: { to: [origin.owner, origin.teammate] } } } });
+  A.saveTask({ id: task.id, section_id: section.id, assignees: [origin.owner, origin.teammate] });
   await A.syncAll();
   await A.api(`/api/tasks/${task.id}/comments`, { body: { body: 'Nota mia' } });
   const bytes = Buffer.from([0, 7, 42, 255, 0, 32, 127]);
@@ -87,28 +86,25 @@ test('la copia viaggia fra due server indipendenti e rimappa le persone', { time
   const result = await B.restore(T, doc);
   assert.deepEqual(result.failed, []);
   assert.deepEqual([...T.task(task.id).assignees], [target.owner]);
-  assert.deepEqual([...T.project(p.id).board.cols[0].rules.assign.to], [target.owner]);
+  assert.deepEqual([...T.section(section.id).config.rules.assign.to], [target.owner]);
 
   // Dopo avere ricreato la condivisione, la stessa copia riconosce Bea per nome.
   await target.share(p.id);
   assert.deepEqual((await B.restore(T, doc, { overwrite: true })).failed, []);
   assert.deepEqual([...T.task(task.id).assignees], [target.owner, target.teammate]);
-  assert.deepEqual([...T.project(p.id).board.cols[0].rules.assign.to], [target.owner, target.teammate]);
+  assert.deepEqual([...T.section(section.id).config.rules.assign.to], [target.owner, target.teammate]);
 
   const reexport = await B.read((await B.exportAll(device(target))).blob);
   const assigneeNames = (copy, values) => values.map((id) => copy.people.find((person) => person.id === id)?.username);
   for (const kind of B.KINDS) {
     const rows = (copy) => copy[kind].map(({ updated_at, ...row }) => {
       if (kind === 'tasks') row.assignees = assigneeNames(copy, row.assignees);
-      if (kind === 'projects' && row.board) {
-        row.board = { ...row.board, cols: row.board.cols.map((col) => {
-          const assign = col.rules.assign;
-          if (!assign) return col;
-          return { ...col, rules: { ...col.rules, assign: { ...assign, to: assigneeNames(copy, assign.to) } } };
-        }) };
-      }
+      const assign = row.config?.rules.assign;
+      if (assign) row.config = { ...row.config, rules: { ...row.config.rules, assign: { ...assign, to: assigneeNames(copy, assign.to) } } };
+      // In arrivo è uno per persona, con un id suo.
+      if (row.inbox_project) { delete row.id; delete row.created_at; }
       return row;
-    }).sort((a, b) => a.id.localeCompare(b.id));
+    }).sort((a, b) => String(a.id).localeCompare(String(b.id)));
     assert.deepEqual(rows(reexport), rows(doc));
   }
   assert.equal(reexport.attachments.length, 1);

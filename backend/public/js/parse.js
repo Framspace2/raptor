@@ -112,7 +112,12 @@
     // ── Etichette: «*urgente» (come Vikunja), più d'una ──
     { kind: 'label', re: /(?<![\p{L}\p{N}_*])\*([\p{L}\p{N}][\p{L}\p{N}_\-]{0,39})(?![\p{L}\p{N}_\-*])/gu, get: (m) => ({ label: m[1] }) },
 
+    // ── Sezione: «/Fatture» (dopo inizio testo o spazio: date, URL, «1/2» e «/etc/hosts» non contano) ──
+    { kind: 'section', re: /(?<!\S)\/([\p{L}\p{N}_\-.]*[\p{L}\p{N}])(?![\p{L}\p{N}_\-.\/])/gu, get: (m) => ({ section: m[1] }) },
+
     // ── Progetto ──
+    // «#In arrivo» con lo spazio è un alias di In arrivo (i nomi a più parole usano «_»: #In_arrivo, #inarrivo).
+    { kind: 'project', re: /(?<![\p{L}\p{N}])#in\s+arrivo(?![\p{L}\p{N}_\-.#])/giu, get: () => ({ project: 'In_arrivo' }) },
     // «#madre#figlio»: sottoprogetto (anche più livelli).
     { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}](?:#[\p{L}\p{N}_\-.]*[\p{L}\p{N}])*)/gu, get: (m) => ({ project: m[1] }) },
 
@@ -233,6 +238,10 @@
   /**
    * text: quello che ha scritto la persona.
    * opts.now: Date di riferimento; opts.projects: [{id, name}];
+   * opts.sections: [{id, project_id, name, position, archived, deleted}], per «/sezione»
+   *   (non per i sottotask, che non ne hanno): si cerca fra quelle attive del
+   *   progetto di «#progetto» o, senza, di opts.project_id. opts.createSections:
+   *   nomi di sezioni da creare (scelte dal menu /), che non esistono ancora.
    * opts.ignore: testi riconosciuti che la persona vuole tenere nel titolo;
    *   ogni voce salta un'occorrenza, dalla prima («domani spesa domani»).
    */
@@ -247,6 +256,23 @@
     const inShield = (a, b) => shield.some(([s, e]) => a < e && b > s);
 
     const today = at(now, 0);
+
+    // Sezione: la prima «/nome» che esiste (o che si crea) nel progetto scritto con #, o in quello di contesto.
+    const sectionOf = (name, pid) => {
+      const key = soloLettere(name), asked = (opts.createSections || []).some((n) => soloLettere(n) === key);
+      if (!pid) return { found: null, create: newProject && asked };
+      const list = (opts.sections || []).filter((x) => !x.deleted && !x.archived && (x.project_id ?? null) === pid)
+        .sort((a, b) => (a.position || 0) - (b.position || 0) || (a.created_at || 0) - (b.created_at || 0) || (a.id < b.id ? -1 : 1));
+      const found = findProject(name, list);
+      return { found, create: !found && asked };
+    };
+    // Progetto a cui guardano le sezioni: quello del primo #progetto che esiste, nessuno se è nuovo.
+    let sectionProject = opts.project_id || null, newProject = false;
+    {
+      const firstP = RULES.map((r, order) => ({ r, order })).filter(({ r }) => r.kind === 'project').flatMap(({ r }) => { r.re.lastIndex = 0; return [...text.matchAll(r.re)].map((m) => ({ start: m.index, v: r.get(m) })); })
+        .filter((x) => !inShield(x.start, x.start + 1)).sort((a, b) => a.start - b.start)[0];
+      if (firstP) { sectionProject = resolvePath(firstP.v.project, projects).found?.id || null; newProject = !sectionProject && !!opts.newProjects; }
+    }
 
     const nextWeekday = (wd, allowToday) => {
       let d = (wd - now.getDay() + 7) % 7;
@@ -321,11 +347,16 @@
       }
       if (first[k]) continue;
       if (k === 'project' && !resolvePath(f.v.project, projects).found && !opts.newProjects) continue;
+      if (k === 'section') {
+        const r = sectionOf(f.v.section, sectionProject);
+        if (!r.found && !r.create) continue;
+        f.sec = r;
+      }
       first[k] = f;
       taken.push(f);
     }
 
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_parent_id: null, project_missing: [], repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_parent_id: null, project_missing: [], repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, section_id: null, section_name: null, section_missing: null, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
     let date = null; let time = null; let part = null;
     const D = first.date?.v;
     if (D) {
@@ -406,6 +437,12 @@
       }
     }
 
+    if (first.section) {
+      const f = first.section;
+      if (f.sec.found) { out.section_id = f.sec.found.id; out.section_name = f.sec.found.name; }
+      else { out.section_missing = (opts.createSections || []).find((n) => soloLettere(n) === soloLettere(f.v.section)); out.section_name = out.section_missing; }
+    }
+
     if (date) out.due_date = ymd(date);
     if (time) out.due_time = hm(time[0], time[1]);
 
@@ -424,6 +461,7 @@
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
       part: () => label.time(),
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
+      section: () => (out.section_id ? 'Sezione ' : 'Nuova sezione «') + out.section_name + (out.section_id ? '' : '»'),
       project: () => {
         if (out.project_id) { const chain = []; let p = projects.find((x) => x.id === out.project_id); while (p && chain.length < 6) { chain.unshift(p.name); p = projects.find((x) => x.id === p.parent_id); } return chain.join(' › '); }
         const where = out.project_parent_name ? ` in «${out.project_parent_name}»` : '';
@@ -433,7 +471,7 @@
     // Già passata: la chip si colora come i task scaduti.
     const due = date && new Date(date.getFullYear(), date.getMonth(), date.getDate(), ...(time || [23, 59]));
     const past = due && due < now;
-    for (const k of ['date', 'time', 'part', 'repeat', 'priority', 'place', 'remind', 'offset', 'project']) {
+    for (const k of ['date', 'time', 'part', 'repeat', 'priority', 'place', 'remind', 'offset', 'project', 'section']) {
       const f = first[k];
       if (!f) continue;
       const tok = { kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() };

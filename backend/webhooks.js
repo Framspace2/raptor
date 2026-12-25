@@ -46,7 +46,7 @@ function start(db, base) {
       const p = db.raw.prepare('SELECT id, name FROM projects WHERE id = ?').get(ev.project_id);
       if (!t || !p) return;
       const task = { id: t.id, title: t.title, notes: t.notes, status: t.status, due_date: t.due_date, due_time: t.due_time, deadline: t.deadline, priority: t.priority,
-        project_id: t.project_id, parent_id: t.parent_id, col: t.col, deleted: !!t.deleted, completed_at: t.completed_at, updated_at: t.updated_at,
+        project_id: t.project_id, parent_id: t.parent_id, section_id: t.section_id || null, deleted: !!t.deleted, completed_at: t.completed_at, updated_at: t.updated_at,
         assignees: db.cleanAssigneesNames(t.assignees), labels: (() => { try { return JSON.parse(t.labels || '[]'); } catch { return []; } })() };
       for (const h of hooks) {
         const payload = { event: ev.event, at: new Date().toISOString(), project: p, task, by: ev.by || null, ...(ev.comment ? { comment: ev.comment } : {}), url: base ? base + '/' : undefined };

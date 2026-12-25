@@ -211,10 +211,11 @@ test('progetto eliminato mentre un altro ci lavora: niente righe appese', async 
     assert.ok(!u.rows.projects.has(P) && !u.rows.projects.has(C), `${u.name}: progetto e sottoprogetto eliminati spariscono`);
     assert.ok(!u.rows.tasks.has(tA), `${u.name}: task eliminato sparisce`);
   }
-  // Il sottoprogetto e il task di B restano a B, fuori dal progetto eliminato.
-  assert.equal(b.rows.projects.get(C2)?.parent_id, null);
-  assert.equal(b.rows.tasks.get(tB)?.project_id, null);
-  assert.ok(!c.rows.tasks.has(tB) && !c.rows.projects.has(C2), 'C non vede più le cose di B');
+  // Il task di B stava nel progetto di A e va via con lui (ADR 0003), anche se A non
+  // l'aveva ancora ricevuto. Il sottoprogetto di B è di B: sale in cima, solo suo.
+  for (const u of [a, b, c]) assert.ok(!u.rows.tasks.has(tB), `${u.name}: il task di B sparisce`);
+  assert.deepEqual([a, b, c].map((u) => u.rows.projects.has(C2)), [false, true, false]);
+  assert.equal(b.rows.projects.get(C2).parent_id, null);
   for (const u of [a, b, c]) {
     const full = (await u.c('/api/sync', { body: { since: 0 } })).json;
     for (const k of KINDS) assert.deepEqual(full[k].filter((r) => !r.deleted).map((r) => r.id).sort(), [...u.rows[k].keys()].sort(), `${u.name} ${k}`);
@@ -256,7 +257,7 @@ test('avvio: ripara sottoprogetti e task rimasti in progetti eliminati prima del
   assert.equal(db.repairOrphans(), 0, 'la seconda volta non c\'è nulla da fare');
   await b.sync();
   assert.equal(b.rows.projects.get(C).parent_id, null);
-  assert.equal(b.rows.tasks.get(x).project_id, null);
+  assert.equal(b.rows.projects.get(b.rows.tasks.get(x).project_id)?.inbox_project, 1, 'il task va in In arrivo');
 });
 
 test('sync completi in fila: tutti rispondono, chi chiude mentre aspetta non blocca la fila', async () => {

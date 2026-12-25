@@ -97,6 +97,20 @@ test('cestino: nascosto dall\'API, dopo 30 giorni cancellato con sottoprogetti e
   await A('/api/sync', { body: { since: 0, projects: [{ id: 'pj-lavoro-01', name: 'Lavoro', status: 'run', trashed_at: null, updated_at: now + 5 }] } });
 });
 
+test('cestino: dopo 30 giorni il sottoprogetto di un altro sale in cima, con i suoi task', async () => {
+  const mia = 'pj-mamma-001', sua = 'pj-altrui-01', put = (c, body) => c('/api/sync', { body: { since: 0, order: 1, ...body } });
+  await put(A, { projects: [{ id: mia, name: 'Madre', updated_at: now }] });
+  await A(`/api/projects/${mia}/members`, { body: { username: 'bruno', role: 'write' } });
+  await put(B, { projects: [{ id: sua, name: 'Di Bruno', updated_at: now }], tasks: [{ id: 'pj-t-bruno1', title: 'B', project_id: sua, updated_at: now }] });
+  db.raw.prepare('UPDATE projects SET parent_id = ? WHERE id = ?').run(mia, sua);
+  await put(A, { projects: [{ id: mia, name: 'Madre', trashed_at: now - 31 * 86400000, updated_at: now + 5 }] });
+  db.purgeTrash();
+  const get = (t, id) => db.raw.prepare(`SELECT * FROM ${t} WHERE id = ?`).get(id);
+  assert.deepEqual([get('projects', mia).deleted, get('projects', sua).deleted, get('projects', sua).parent_id, get('tasks', 'pj-t-bruno1').deleted], [1, 0, null, 0]);
+  const s = (await put(B, {})).json;
+  assert.ok(s.projects.some((p) => p.id === sua && !p.deleted) && s.tasks.some((t) => t.id === 'pj-t-bruno1' && !t.deleted));
+});
+
 test('permessi: scrittura non archivia, admin sì ma non cestina, il proprietario sì', async () => {
   await A('/api/projects/pj-lavoro-01/members', { body: { username: 'bruno', role: 'write' } });
   await A('/api/projects/pj-lavoro-01/members', { body: { username: 'carla', role: 'admin' } });
