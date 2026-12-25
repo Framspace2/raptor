@@ -2172,7 +2172,7 @@ ${ui.tab === 'oggi' ? '' : `
       pickSheet('Menu', [...(k ? [sortItem(k)] : []),
         ...(p && canSwim(p) ? [{ label: 'Corsie per persona', sub: ui.swim ? 'Mostrate' : 'Nascoste', run: toggleSwim }] : []),
         ...(p?.people?.length > 1 ? [{ label: 'Carico di lavoro', sub: `${p.people.length} persone`, run: () => openWorkload(pid) }] : []),
-        ...(prog || ui.tab === 'oggi' || ui.tab === 'prossimi' ? [{ label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore }] : []),
+        ...(prog || ui.tab === 'oggi' || ui.tab === 'prossimi' ? [{ label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore }, { label: 'Registro attività', run: () => openActivity() }] : []),
         ...(ui.tab === 'oggi' ? [{ label: 'La tua settimana', run: openStats }] : []),
         ...(ui.tab === 'progetti' && !ui.reorder ? [{ label: 'Nuovo progetto', run: () => openProjectForm(null) }] : []),
         ...(projectItems(pid) ? [{ label: 'Menu del progetto', run: () => openProjectSheet(pid) }] : []),
@@ -7759,11 +7759,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
-  function openActivity(kind = '', back = null) {
+  function openActivity(kind = '') {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     let list = [], done = false, busy = false;
-    body.innerHTML = head('Registro attività', back) + `<div class="setList">
+    body.innerHTML = head('Registro attività') + `<div class="setList">
       <p class="hint spieg">Task, progetti, eventi e sveglie creati, modificati, completati o eliminati${S.hasServer() ? ', da tutti i dispositivi' : ' su questo telefono'}. Si tiene un anno.</p>
       <div class="seg" role="group" aria-label="Mostra" id="actSeg">${ACT_KINDS.map(([k, l]) => `<button type="button" data-act-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join('')}</div>
       <div class="btns"><button type="button" class="btn sm" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn sm" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
@@ -7800,7 +7800,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onclick = async (e) => {
       const k = e.target.closest('[data-act-kind]');
-      if (k) return openActivity(k.dataset.actKind, back);
+      if (k) return openActivity(k.dataset.actKind);
       const o = e.target.closest('[data-act-open]');
       if (o) { side.close(); return openTask(S.task(o.dataset.actOpen)); }
       if (e.target.closest('#actMore')) return more();
@@ -7838,24 +7838,23 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null;
     let editSet = withChildren((opts.tasks || []).filter((t) => t && !t.deleted));
     let plan = null, timer = null;
-    const reminderBase = opts.reminderBase || new Map();
+    const reminderBase = new Map();
     const capture = (list) => { for (const t of list) if (!reminderBase.has(t.id)) reminderBase.set(t.id, S.myReminders(t.id)); };
     capture(editSet);
     const reminders = (id) => reminderBase.get(id);
-    const original = opts.original || new Set();
+    const original = new Set();
     const fmt = (list) => {
       const text = BK.format(list, { projects: S.projects(), reminders });
       for (const line of text.trimEnd().split('\n')) original.add(line.trim());
       return text;
     };
-    // opts.raw: il testo com'era, tornando dal Registro attività.
-    const start = opts.raw ?? (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
+    const start = (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
     body.innerHTML = head(editSet.length ? `Modifica ${editSet.length === 1 ? '1 task' : editSet.length + ' task'} come testo` : 'Scrivi in blocco') + `<div class="setList">
       <p class="hint">Un task per riga, come nella barra: «venerdì alle 10 chiama Mario #lavoro p1». Righe rientrate: sottotask. <b>[x]</b> fatto, <b>[~]</b> in corso.
       Nelle righe con <b>{id}</b> il titolo è a sinistra di «|». A destra puoi cambiare anche i tuoi anticipi. Per gli istanti precisi apri il task.</p>
       <label class="sr" for="bkText">Task, uno per riga</label>
       <textarea class="inp bkText" id="bkText" spellcheck="false" autocapitalize="sentences" placeholder="Comprare toner domani #ufficio&#10;Rinnovo licenze 2027-01-15 p1&#10;Riunione fornitori venerdì alle 10&#10;  Preparare listino">${esc(start)}</textarea>
-      <div class="btns"><button type="button" class="btn sm" data-bk="view">+ Task di questa vista</button><button type="button" class="btn sm" data-bk="log">Registro attività</button></div>
+      <div class="btns"><button type="button" class="btn sm" data-bk="view">+ Task di questa vista</button></div>
       <label class="bkDel" id="bkDelBox" hidden><input type="checkbox" id="bkDel"> <span id="bkDelTxt"></span></label>
       <div class="bkPrev" id="bkPrev" aria-live="polite"></div>
       <div class="btns"><button type="button" class="btn primary grow" id="bkApply" disabled>Applica</button></div></div>`;
@@ -7895,7 +7894,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = (e) => { if (e.target.id === 'bkDel') paint(); };
     body.onclick = (e) => {
       const b = e.target.closest('[data-bk]');
-      if (b?.dataset.bk === 'log') return openActivity('', () => openBulk({ tasks: editSet, raw: ta.value, reminderBase, original }));
       if (b?.dataset.bk === 'view') {
         const known = new Set(editSet.map((t) => t.id));
         const add = withChildren(visibleTasks()).filter((t) => !known.has(t.id));
