@@ -192,7 +192,9 @@
       if (it.type === 'new') {
         if (lvl && stack[lvl - 1].type === 'error') { it.type = 'error'; it.error = 'Il task padre ha un errore'; return; }
         if (lvl) it.parent = stack[lvl - 1];
-        if (it.fields.remind && it.fields.remind !== 'none' && !it.fields.due_date) it.fields.due_date = r.due_date;
+        it.explicitRemind = r.remind !== 'none';
+        if (!it.explicitRemind) it.fields.remind = M.defaultRemind(it.fields, opts.now ? opts.now.getTime() : Date.now());
+        else if (!it.fields.due_date) it.fields.due_date = r.due_date;
       } else {
         // Sottotask: il progetto è quello del padre.
         if (it.task.parent_id) { delete it.fields.project_id; delete it.fields.project_name; }

@@ -10,7 +10,7 @@ Una riga per ADR: il titolo e quando leggerlo. Che cosa è stato deciso sta solo
 | [0004 · Ordine manuale dei Task](0004-ordine-manuale.md) | l'ordine dei task o il punto in cui entra un task nuovo |
 | [0005 · Copia dei propri dati: formato del file e ripristino](0005-backup-utente.md) | un campo salvato che deve entrare nella copia, il ripristino, o come il sync tratta le righe nuove |
 | [0006 · Ricorrenze dei task e degli eventi](0006-ricorrenze.md) | come si salvano, si leggono o si calcolano le ripetizioni |
-| [0007 · Sintassi della creazione da testo](0007-sintassi-inserimento-rapido.md) | simboli e date riconosciuti nella barra, in Scrivi in blocco, nel `text` dell'API e nelle mail |
+| [0007 · Sintassi della creazione da testo](0007-sintassi-inserimento-rapido.md) | simboli e date riconosciuti nella barra, in Scrivi in blocco, nel `text` dell'API e nelle mail, o il promemoria di un task nuovo |
 | [0008 · Dati della durata dei task](0008-dati-della-durata.md) | la durata dei task |
 | [0009 · Filtri personali e attribuzione dei task](0009-filtri-personali.md) | ricerca, filtri salvati, creatore di un task o chi lo ha assegnato |
 | [0010 · Aggiornamento automatico del server](0010-aggiornamento-del-server.md) | `aggiorna.sh`, `installa.sh` o la pubblicazione dell'immagine |

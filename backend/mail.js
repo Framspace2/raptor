@@ -118,6 +118,7 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   if (t.section_id && !t.project_id) t.project_id = sections.find((s) => s.id === t.section_id)?.project_id || null;
   const explicit = M.explicitFields(t);
   if (r.tokens.some((token) => token.kind === 'priority')) explicit.push('priority');
+  if (t.remind === 'none') Object.assign(t, M.defaultRemindFields(t, now.getTime()));
   const after = db.enterSection(user.id, t, null, explicit);
   if (t.remind !== 'none' && !t.due_date) t.due_date = M.today();
   t.remind_at = M.computeRemindAt(t);

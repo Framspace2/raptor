@@ -628,6 +628,8 @@ body.selecting .composer, body.selecting .qParsed{ display: none !important; }
 .tips::backdrop{ background: rgb(10 12 16 / .5); }
 .tips h2{ margin: 18px 0 6px; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
 .tips p{ margin: 0; color: var(--text-secondary); line-height: 1.45; min-height: 3em; }
+.tips.perm p{ min-height: 0; margin-top: 8px; }
+.tips.perm .tipBtns{ margin-top: 18px; }
 .tipDemo{ height: 132px; border-radius: 14px; background: var(--surface-sunken); display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 0 18px; overflow: hidden; position: relative; text-align: left; }
 .dRow{ position: relative; height: 46px; }
 .dCard{ position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; gap: 12px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border-soft); background: var(--surface-raised); font-size: 15px; font-weight: 500; }
@@ -1281,6 +1283,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .qaChip svg.i{ width: 16px; height: 16px; }
   html.app .qaChip .pdot{ width: 10px; height: 10px; border-radius: 3px; }
   html.app .qaChip.on{ color: var(--text); }
+  html.app .qaChip.avviso{ background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
   html.app .qaChip.today{ color: var(--success); }
   html.app .qaChip.tomorrow{ color: var(--warn); }
   html.app .qaChip.late{ color: var(--danger); }

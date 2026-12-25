@@ -72,6 +72,26 @@
     return d.getTime() - (Number(t.remind_offset) || 0) * 60000;
   }
 
+  // Avviso di serie: un task nuovo con un'ora avvisa a quell'ora, se chi lo crea
+  // non ha scelto altro («Nessuno» compreso). Non per un'ora già passata, a meno
+  // che si ripeta: allora avvisa dalla volta dopo. Chi crea un task non lo conta fra i campi scritti
+  // (explicitFields), così la regola della sezione prevale.
+  const WHEN = /^\d{4}-\d\d-\d\d (?:[01]\d|2[0-3]):[0-5]\d$/;
+  function defaultRemind(t, now = Date.now()) {
+    return WHEN.test(`${t.due_date} ${t.due_time}`) && (isRepeat(t.repeat) || computeRemindAt({ due_date: t.due_date, due_time: t.due_time, remind: 'notify' }) > now) ? 'notify' : 'none';
+  }
+  // I campi da salvare: una prima volta già passata nasce come già avvisata, se no il server la manderebbe subito.
+  function defaultRemindFields(t, now = Date.now()) {
+    const remind = defaultRemind(t, now), at = computeRemindAt({ ...t, remind });
+    return { remind, ...(at && at <= now ? { reminded_at: now } : {}) };
+  }
+  // In un progetto condiviso avvisa chi ha creato il task e chi ci è assegnato, come il server (push.js).
+  // Se l'autore non è più nel progetto, il suo task è passato al proprietario. me vuoto: app senza server.
+  function remindsMe(t, me, project) {
+    if (!me || !t.created_by || t.created_by === me || (t.assignees || []).includes(me)) return true;
+    return !!project && project.role === 'owner' && !(project.people || []).some((p) => p.id === t.created_by);
+  }
+
   // Ora locale «2026-12-10T09:00» di un istante.
   const stamp = (at) => { const d = new Date(at); return `${ymd(d)}T${d.toTimeString().slice(0, 5)}`; };
   // Quando suona il promemoria di un task su questo dispositivo. remind_at è
@@ -755,7 +775,7 @@
   // Priorità: 0 nessuna, 1 alta, 2 media, 3 bassa (come !1 !2 !3 o p1 p2 p3).
   const PRIORITY_LABEL = { 0: 'Nessuna', 1: 'Alta', 2: 'Media', 3: 'Bassa' };
   const PRIORITY_COLOR = { 1: '#d64545', 2: '#d98c00', 3: '#2f6f9f' };
-  const OFFSETS = [[0, "All'ora"], [10, '10 min prima'], [30, '30 min prima'], [60, '1 ora prima'], [1440, '1 giorno prima']];
+  const OFFSETS = [[0, "All'orario del task"], [10, '10 min prima'], [30, '30 min prima'], [60, '1 ora prima'], [1440, '1 giorno prima']];
 
   // ── Data di un task ─────────────────────────────────────────
   const GIORNI_B = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
@@ -1185,7 +1205,7 @@
   // da padre, come nel pannello del task. Restituisce l'id del padre o null.
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
-  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
+  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,

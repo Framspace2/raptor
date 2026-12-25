@@ -7,7 +7,7 @@ const express = require('express');
 const crypto = require('crypto');
 const Parse = require('./public/js/parse.js');
 const Plan = require('./public/js/plan.js');
-const { nextAfterDone, childrenAfterDone, computeRemindAt, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase, isInbox, isProjectView, projectView, PROJECT_VIEWS } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone, computeRemindAt, defaultRemindFields, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase, isInbox, isProjectView, projectView, PROJECT_VIEWS } = require('./public/js/model.js');
 
 module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req, res, next) => next() }) {
   const r = express.Router();
@@ -31,7 +31,7 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
   // che ha perso il posto, senza position nella richiesta.
   function write(req, row, cur = null, place = false) {
     if (!cur && row.remind && row.remind !== 'none' && !row.due_date) row.due_date = today();
-    if (!cur || REMIND_KEYS.some((k) => (row[k] ?? null) !== (cur[k] ?? null))) { row.remind_at = computeRemindAt(row); row.reminded_at = null; }
+    if (!cur || REMIND_KEYS.some((k) => (row[k] ?? null) !== (cur[k] ?? null))) { row.remind_at = computeRemindAt(row); row.reminded_at = (!cur && row.reminded_at) || null; }
     const notices = [];
     const ok = db.applyChanges(req.user.id, { tasks: [row], place }, [], notices) > 0;
     const by = req.user.display_name || req.user.username;
@@ -213,6 +213,9 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     // Senza position entra per data, ora e priorità secondo la regola d'inserimento (F1).
     const placed = 'position' in b;
     const row = { status: 'todo', ...f, id, ...(placed ? { position: Number(b.position) } : {}), created_at: now, updated_at: now };
+    // «remind: none» rifiuta l'avviso di serie, e vale anche contro la regola della sezione.
+    if (b.remind === 'none') { row.remind = 'none'; explicit.push('remind', 'remind_offset'); }
+    else if (!row.remind || row.remind === 'none') Object.assign(row, defaultRemindFields(row));
     const after = db.enterSection(req.user.id, row, null, explicit);
     write(req, row, null, !placed);
     after();

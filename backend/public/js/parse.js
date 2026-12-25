@@ -262,7 +262,7 @@
       (key.length >= 3 ? projects.find((p) => norm(p).startsWith(key)) : null) || null;
   }
 
-  const OFFSET_LABEL = (min) => (min === 0 ? "all'ora" : min % 1440 === 0 ? `${min / 1440 === 1 ? '1 giorno' : min / 1440 + ' giorni'} prima` : min % 60 === 0 ? `${min / 60 === 1 ? '1 ora' : min / 60 + ' ore'} prima` : min > 60 ? `${Math.floor(min / 60)} h ${min % 60} min prima` : `${min} min prima`);
+  const OFFSET_LABEL = (min) => (min === 0 ? "all'orario del task" : min % 1440 === 0 ? `${min / 1440 === 1 ? '1 giorno' : min / 1440 + ' giorni'} prima` : min % 60 === 0 ? `${min / 60 === 1 ? '1 ora' : min / 60 + ' ore'} prima` : min > 60 ? `${Math.floor(min / 60)} h ${min % 60} min prima` : `${min} min prima`);
   const GG = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
   const MM = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 

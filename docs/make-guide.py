@@ -73,7 +73,7 @@ SYNTAX = [
     ("p1, p2, p3, p4", "Priorità alta, media, bassa e nessuna."),
     ("ogni lunedì, ogni 31, il primo di ogni mese, ogni 2 settimane, giorni feriali, ogni giorno per 2 settimane", "La ripetizione. «Ogni mese» segue la data del task, «ogni 31» torna sempre al 31. Anche «per 2 settimane» da solo ripete ogni giorno: se non lo vuoi, tocca il pezzo riconosciuto."),
     ("\"tra virgolette\"", "Un titolo citato resta com'è. Una data da sola tra virgolette vale lo stesso."),
-    ("!14:00, !30m prima, !30m, !14:00!", "Notifica all’ora, in anticipo (se il task ha un’ora) o fra 30 minuti da adesso. Il ! finale imposta una sveglia sul telefono."),
+    ("!14:00, !30m prima, !30m, !14:00!", "Notifica a quell’ora, in anticipo (se il task ha un’ora) o fra 30 minuti da adesso. Il ! finale imposta una sveglia sul telefono."),
 ]
 syntax_rows = "".join(f"<tr><td><code>{E(a)}</code></td><td>{b}</td></tr>" for a, b in SYNTAX)
 
@@ -315,7 +315,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
           dal menu del task, in ogni vista, ci sono «Sposta sotto un task…» e «Porta su di un livello».</li>
         <li><strong>Dipende da</strong>: i task da fare prima (vedi <a href="#gantt">Gantt</a>).</li>
         <li><strong>Quando</strong>: data, ora, inizio (se dura più giorni), scadenza, ripetizione.</li>
-        <li><strong>Promemoria</strong>: notifica o sveglia, all’ora o prima (10, 30 minuti, un’ora, un giorno). Dalla notifica: Fatto o Tra 10 minuti.</li>
+        <li><strong>Promemoria</strong>: notifica o sveglia, all’orario del task o prima (10, 30 minuti, un’ora, un giorno). Un task nuovo con un’ora ha già la notifica a quell’ora: per toglierla scegli «Nessuno». Dalla notifica: Fatto o Tra 10 minuti.</li>
         <li><strong>Progetto, etichette, assegnati, priorità, luogo</strong>, note, allegati (foto e file), pomodoro.</li>
         <li><strong>Commenti e storico</strong> nei progetti condivisi.</li>
       </ul>
@@ -448,7 +448,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <p>Scarica <code>raptor.apk</code> dalle release <code>android-v*</code> del progetto e installalo; poi è l’app ad avvisarti quando esce una versione nuova.
   L’app parte subito, <strong>senza server</strong>: i task stanno sul telefono e i promemoria partono dal telefono.</p>
   <p>Per sincronizzare: Impostazioni › Server, indirizzo e utente/password. Con l’SSO: dal browser Impostazioni › Collega l’app Android › Crea codice, e incolla il codice nell’app.</p>
-  <p>Al primo promemoria l’app chiede il permesso per le notifiche; da Impostazioni si controllano sveglie esatte, sveglia a schermo intero e posizione
+  <p>Al primo avvio l’app spiega a cosa servono le notifiche e chiede il permesso; se manca, lo richiede quando crei un promemoria. Da Impostazioni si controllano sveglie esatte, sveglia a schermo intero e posizione
   (per i promemoria per luogo). C’è anche il widget «Raptor · Oggi».</p>
   <div class="warn">Senza server i task esistono solo sul telefono: collega un server appena puoi, o almeno <a href="#copia">fai una copia</a> ogni tanto.</div>
 </section>
