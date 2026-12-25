@@ -1,7 +1,7 @@
 // Task via email: Raptor legge una casella IMAP dedicata (es.
 // raptor@azienda.it). Ogni mail non letta da un mittente registrato in
 // Impostazioni › Task via email diventa un task: l'oggetto si legge come la
-// barra di inserimento («domani alle 9 chiama Mario #lavoro !1»), il testo
+// barra di inserimento («domani alle 9 chiama Mario #lavoro p1»), il testo
 // va nelle note, gli allegati diventano allegati del task.
 const crypto = require('crypto');
 const db = require('./db');
@@ -103,17 +103,21 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   if (c.requireAuth) {
     if (mail.from.value.length !== 1 || !verified(mail, norm(from).split('@')[1], c.authserv)) return { skipped: 'mittente non verificato (DMARC o DKIM del suo dominio): ' + from };
   }
-  const projects = db.liveRows(user.id).projects;
+  const projects = db.raw.prepare(`SELECT id, name, inbox_project FROM projects WHERE deleted = 0 AND archived_at IS NULL
+    AND trashed_at IS NULL AND id IN ${db.MINE_OR_SHARED}`).all({ u: user.id }).filter((p) => db.projectRight(user.id, p.id) >= 2);
   const subject = String(mail.subject || '').replace(/^\s*((re|r|fw|fwd|i|inoltra)\s*:\s*)+/i, '').trim() || 'Task da email';
   const sections = db.visibleSections(user.id);
-  const r = P.parse(subject, { now, projects, sections, newProjects: false });
+  const r = P.parse(subject, { now, projects, sections, newProjects: false, project_id: projects.find((p) => p.inbox_project)?.id,
+    me: user.id, peopleForProject: (pid) => db.projectAudience(pid).map(db.personOf).filter(Boolean) });
   const t = {
     id: crypto.randomUUID(), title: r.title || subject, notes: cleanBody(mail.text), status: 'todo', project_id: r.project_id,
-    due_date: r.due_date, due_time: r.due_time, repeat: r.repeat, priority: r.priority || 0, remind: r.remind,
-    remind_offset: r.remind_offset, section_id: r.section_id || null, created_at: Date.now(), updated_at: Date.now(),
+    due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority, remind: r.remind,
+    remind_offset: r.remind_offset, section_id: r.section_id || null, labels: r.labels, assignees: r.assignees, created_at: Date.now(), updated_at: Date.now(),
   };
   // Una «/sezione» riconosciuta fa scattare le regole d'ingresso; quello che l'oggetto ha scritto prevale.
-  const explicit = [...(r.due_date ? ['due_date', 'due_time'] : []), ...(r.priority ? ['priority'] : []), ...(r.remind !== 'none' ? ['remind', 'remind_offset'] : [])];
+  if (t.section_id && !t.project_id) t.project_id = sections.find((s) => s.id === t.section_id)?.project_id || null;
+  const explicit = M.explicitFields(t);
+  if (r.tokens.some((token) => token.kind === 'priority')) explicit.push('priority');
   const after = db.enterSection(user.id, t, null, explicit);
   if (t.remind !== 'none' && !t.due_date) t.due_date = M.today();
   t.remind_at = M.computeRemindAt(t);

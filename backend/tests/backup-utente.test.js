@@ -83,7 +83,7 @@ const user = (name) => { db.createUser({ username: name, password: 'password-lun
 const live = (S, k) => Object.values(S.snapshot()[k]).filter((r) => !r.deleted && !r.inbox_project); // In arrivo c'è sempre: non si conta
 const everyRow = (S, k) => Object.values(S.snapshot()[k]).filter((r) => !r.deleted);
 // Le sezioni si contano solo se ci sono.
-const count = (S) => Object.fromEntries(B.KINDS.map((k) => [k, live(S, k).length]).filter(([k, n]) => k !== 'sections' || n));
+const count = (S) => Object.fromEntries(B.KINDS.map((k) => [k, live(S, k).length]).filter(([k, n]) => !['sections', 'filters'].includes(k) || n));
 // Gli elementi come stanno nel file, con i titoli al posto degli id.
 function shape(S) {
   const d = S.snapshot(), name = (k, x) => (x ? d[k][x]?.title ?? d[k][x]?.name ?? `?${x}` : null);
@@ -114,12 +114,12 @@ function fill(S) {
   const bagno = S.saveProject({ name: 'Bagno', parent_id: casa.id });
   const vecchio = S.saveProject({ name: 'Vecchio' });
   S.archiveProject(vecchio.id, true);
-  const a = S.saveTask({ title: 'Tinteggiare', notes: 'però «così»\n€', project_id: casa.id, due_date: '2026-12-20', due_time: '09:00', remind: 'notify', priority: 1, labels: ['casa', 'urgente'], section_id: verifica.id, status: 'doing',
+  const a = S.saveTask({ title: 'Tinteggiare', notes: 'però «così»\n€', project_id: casa.id, due_date: '2026-12-20', due_time: '09:00', duration: 45, duration_unit: 'minute', remind: 'notify', priority: 1, labels: ['casa', 'urgente'], section_id: verifica.id, status: 'doing',
     place: { name: 'Ferramenta', lat: 45.1, lng: 9.2, radius: 300, on: 'leave' } });
   const vernice = S.saveTask({ title: 'Comprare la vernice', parent_id: a.id, status: 'done' });
   const bianca = S.saveTask({ title: 'Bianca', parent_id: vernice.id });
   S.saveTask({ title: 'Opaca', parent_id: bianca.id });
-  const b = S.saveTask({ title: 'Piastrelle', project_id: bagno.id, deps: [a.id], start_date: '2026-12-21', due_date: '2026-12-24', deadline: '2026-12-31', repeat: 'every:2:week', time_spent: 1500 });
+  const b = S.saveTask({ title: 'Piastrelle', project_id: bagno.id, deps: [a.id], start_date: '2026-12-21', due_date: '2026-12-24', deadline: '2026-12-31', duration: 2, duration_unit: 'day', repeat: 'every:2:week', time_spent: 1500 });
   S.saveTask({ title: 'Senza progetto', status: 'done' });
   S.saveTask({ title: 'Archiviato', project_id: vecchio.id });
   S.saveEvent({ title: 'Idraulico', project_id: casa.id, location: 'Via Roma', start_date: '2026-12-22', start_time: '10:00', end_time: '11:30', repeat: 'weekly', skip: '2026-12-29', color: '#445566' });
@@ -140,7 +140,7 @@ async function rewrite(blob, fn) {
 }
 
 test('il formato comprende ogni colonna del database: una nuova va aggiunta a SCHEMA', () => {
-  const system = new Set(['id', 'user_id', 'rev', 'deleted', 'updated_at']);
+  const system = new Set(['id', 'user_id', 'rev', 'deleted', 'updated_at', 'created_by', 'assigned_by']);
   // Le colonne di prima delle sezioni: restano nel database, nessuno le usa più.
   const legacy = { projects: ['board'], tasks: ['col'] };
   for (const k of B.KINDS) {
@@ -170,9 +170,9 @@ test('col server: esporta, ripristina su un account vuoto, stessi dati; ripetere
 
   const out = await B.exportAll(A, { local: { searches: ['#casa oggi'], places: [{ name: 'Casa', lat: 45, lng: 9, radius: 200 }] }, now: new Date(2026, 11, 19, 14, 5) });
   assert.equal(out.name, 'raptor-2026-12-19-1405.zip');
-  assert.deepEqual(out.counts, { projects: 3, sections: 3, tasks: 7, events: 1, alarms: 1, comments: 1, attachments: 2, templates: 1 });
+  assert.deepEqual(out.counts, { projects: 3, sections: 3, tasks: 7, events: 1, alarms: 1, filters: 0, comments: 1, attachments: 2, templates: 1 });
   const doc = await B.read(out.blob);
-  assert.deepEqual(doc.searches, ['#casa oggi']);
+  assert.equal('searches' in doc, false);
   assert.equal(doc.places[0].name, 'Casa');
 
   // Sullo stesso account non cambia niente.
@@ -538,7 +538,7 @@ test('endpoint: permessi su commenti e allegati; niente commenti a nome di altri
   const r = await T.api('/api/backup/comments', { body: { comments: [{ id: 'commento-0001', task_id: t.id, author: 'sara', body: 'intruso', mine: false }] } });
   assert.deepEqual(r, { added: 0, skipped: 1 });
   await assert.rejects(T.fetchRaw(`/api/backup/attachments/allegato-0001?task=${t.id}&name=x`, { method: 'POST', body: 'x' }), (e) => e.status === 404);
-  assert.equal((await T.api('/api/backup?format=2')).comments.length, 0);
+  assert.equal((await T.api(`/api/backup?format=${B.FORMAT}`)).comments.length, 0);
   await S.api('/api/backup/comments', { body: { comments: [{ id: 'commento-0002', task_id: t.id, author: 'teo', body: 'finto', mine: false }] } });
   assert.deepEqual(db.listComments(t.id).map((c) => [c.author, c.user_id]), [['teo (dal backup)', null]]);
   await assert.rejects(T.fetchRaw(`/api/backup/attachments/..%2F..%2Fraptor.db?task=${t.id}&name=x`, { method: 'POST', body: 'x' }), (e) => e.status === 404);
@@ -607,8 +607,8 @@ test('spazio finito senza server: l\'errore dice che non è cambiato nulla', asy
 test('spazio finito col server, a righe già arrivate: l\'errore non dice che non è cambiato nulla', async () => {
   const A = device();
   A.saveTask({ title: 'Nella copia' });
-  const doc = await B.read((await B.exportAll(A, { local: { searches: ['vernice'] } })).blob);
-  const S = device(user('spazio-finito'), (k) => k === 'raptor.saved');
+  const doc = await B.read((await B.exportAll(A, { local: { places: [{ name: 'Casa', lat: 45.1, lng: 9.2 }] } })).blob);
+  const S = device(user('spazio-finito'), (k) => k === 'raptor.places');
   await assert.rejects(B.restore(S, doc, { storage: S.localStorage }), (e) => { assert.match(e.message, /abbastanza spazio/); assert.doesNotMatch(e.message, /non è stato cambiato nulla/); assert.ok(!e.unchanged); return true; });
   assert.deepEqual([count(S).tasks, queued(S)], [1, []]);
 });
@@ -892,37 +892,38 @@ test('anteprima e ripristino includono anche le sole ricerche, i luoghi e le pre
   const { preview } = await B.check(T, doc, options);
   const plan = preview(false);
   assert.ok(B.KINDS.every((k) => plan.stats[k].add === 0 && plan.stats[k].change === 0));
-  assert.deepEqual(plan.localCounts, { searches: 1, places: 1 });
+  assert.deepEqual(plan.localCounts, { places: 1 });
   assert.ok(plan.prefs);
   assert.equal(plan.prefs.views[p.id], 'list');
   assert.equal(preview(true).prefs.views[p.id], 'gantt');
   await B.restore(T, doc, options);
-  assert.deepEqual(JSON.parse(T.mem.get('raptor.saved')), ['ricerca salvata']);
+  assert.equal(T.mem.has('raptor.saved'), false);
   assert.equal(JSON.parse(T.mem.get('raptor.places'))[0].name, 'Casa');
   assert.deepEqual(db.projectPrefs(uid).fav, [p.id]);
   const again = (await B.check(T, doc, options)).preview(false);
   assert.equal(again.prefs, undefined);
   assert.equal(again.prefsOverwrite, true);
-  assert.deepEqual(again.localCounts, { searches: 0, places: 0 });
+  assert.deepEqual(again.localCounts, { places: 0 });
   await B.restore(T, doc, { ...options, overwrite: true });
   assert.equal(db.projectPrefs(uid).views[p.id], 'gantt');
 });
 
-test('la copia offline conserva per intero le ricerche e i nomi dei luoghi lunghi', async () => {
+test('la copia offline conserva filtri e nomi dei luoghi lunghi', async () => {
   const S = device(), T = device();
   const name = 'Luogo 🗺️ ' + 'zona storica '.repeat(8) + 'fine';
   const place = { name, lat: 45, lng: 9, radius: 200, on: 'leave' };
   const query = 'parola lunga 🦕 '.repeat(29) + 'ultima';
   const task = S.saveTask({ title: 'Avviso per luogo', place });
-  const copy = await B.exportAll(S, { local: { places: [place], searches: [query] } });
+  const filter = S.saveFilter({ name: 'Ricerca lunga', query: 'cerca: ' + query, favorite: 1 });
+  const copy = await B.exportAll(S, { local: { places: [place] } });
   const data = (await B.unpack(copy.blob)).get('raptor.json');
   const raw = JSON.parse(await (await data()).text());
   assert.deepEqual(raw.tasks[0].place, place);
   assert.deepEqual(raw.places, [place]);
-  assert.deepEqual(raw.searches, [query]);
+  assert.equal(raw.filters[0].query, filter.query);
   await B.restore(T, await B.read(copy.blob), { storage: T.localStorage });
   assert.deepEqual(T.task(task.id).place, place);
-  assert.deepEqual(JSON.parse(T.mem.get('raptor.saved')), [query]);
+  assert.equal(T.filter(filter.id).query, filter.query);
   assert.deepEqual(JSON.parse(T.mem.get('raptor.places')), [place]);
 });
 
@@ -1448,7 +1449,7 @@ function neighbour(bea) {
     async others() {
       const S = device(bob);
       await S.syncAll();
-      const { rev, ...extras } = await S.api('/api/backup?format=2'), d = S.snapshot();
+      const { rev, ...extras } = await S.api(`/api/backup?format=${B.FORMAT}`), d = S.snapshot();
       const read = JSON.stringify([B.KINDS.map((k) => Object.values(d[k])), extras]).match(/Riservat[^"\\]*/g) || [];
       assert.deepEqual([...new Set(read)], [], 'l\'altro non legge nulla della copia');
       for (const [kind, id, row] of rows) assert.deepEqual(asIs(kind, id), row, 'la riga dell\'altro resta com\'era');
@@ -2257,7 +2258,7 @@ test('check: oltre 100.000 elementi 413', async (t) => {
   const token = db.createDevice(newcomer('bea'), 'prova');
   const ask = async (body) => { const res = await fetch(base + '/api/backup/check', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body }); return [res.status, (await res.json()).error]; };
   // Appena sotto i 20 MB che il server accetta.
-  const big = JSON.stringify({ format: 2, projects: [], tasks: Array.from({ length: 435000 }, () => [crypto.randomUUID(), null]) });
+  const big = JSON.stringify({ format: B.FORMAT, projects: [], tasks: Array.from({ length: 435000 }, () => [crypto.randomUUID(), null]) });
   assert.ok(big.length > 19e6 && big.length < 20 * 2 ** 20, `preparazione: ${big.length} byte`);
   const from = Date.now(), [status, error] = await ask(big), ms = Date.now() - from;
   t.diagnostic(`${(big.length / 1e6).toFixed(1)} MB: ${status} in ${ms} ms`);
@@ -2265,8 +2266,8 @@ test('check: oltre 100.000 elementi 413', async (t) => {
   assert.match(error, /più di 100\.000 elementi/);
   assert.ok(ms < 1000, `${ms} ms`);
   // Il tetto vale per ogni elenco, e 100.000 ci stanno ancora.
-  for (const k of [...B.KINDS, 'people', 'comments', 'attachments']) assert.equal((await ask(JSON.stringify({ format: 2, [k]: Array(100001).fill(0) })))[0], 413, k);
-  assert.equal((await ask(JSON.stringify({ format: 2, tasks: Array(100000).fill(0) })))[0], 200);
+  for (const k of [...B.KINDS, 'people', 'comments', 'attachments']) assert.equal((await ask(JSON.stringify({ format: B.FORMAT, [k]: Array(100001).fill(0) })))[0], 413, k);
+  assert.equal((await ask(JSON.stringify({ format: B.FORMAT, tasks: Array(100000).fill(0) })))[0], 200);
 });
 
 test('check: 25.000 task e 20.000 commenti passano', async (t) => {
@@ -2275,7 +2276,7 @@ test('check: 25.000 task e 20.000 commenti passano', async (t) => {
   // Tutti già di un'altra persona: per ognuno serve un sostitutivo.
   for (const from of [0, 12500]) writes(anna, { tasks: tasks.slice(from, from + 12500) });
   await pause();
-  const doc = { user: null, people: [], projects: [], sections: [], tasks, events: [], alarms: [], attachments: [], comments: tasks.slice(0, 20000).map((x) => ({ id: crypto.randomUUID(), task_id: x.id })) };
+  const doc = { user: null, people: [], projects: [], sections: [], tasks, events: [], alarms: [], filters: [], attachments: [], comments: tasks.slice(0, 20000).map((x) => ({ id: crypto.randomUUID(), task_id: x.id })) };
   const store = { ...S, async api(route, opts) { const from = Date.now(), res = await S.api(route, opts); if (route === '/api/backup/check') t.diagnostic(`${Date.now() - from} ms`); return res; } };
   const { here } = await B.check(store, doc);
   assert.deepEqual([Object.keys(here.ids).length, here.absent.tasks.length, here.comments.length], [25000, 25000, 20000]);
@@ -2838,7 +2839,7 @@ test('modifica scritta fra la fase dei progetti e quella dei task, con «Riporta
   }
   assert.deepEqual([inDb('projects', p.id).name, inDb('tasks', other.id).title, failed, queued(S)], ['Nella copia', 'Nella copia', [], []]);
   // Nei conti stanno solo quelli riportati davvero.
-  assert.deepEqual(B.KINDS.map((k) => stats[k].change), [1, 0, 1, 0, 0]);
+  assert.deepEqual(B.KINDS.map((k) => stats[k].change), [1, 0, 1, 0, 0, 0]);
 });
 
 for (const route of ['/api/sync?since=0', '/api/backup/check']) test(`modifica scritta mentre risponde ${route.split('?')[0]}, con «Riporta»: resta`, async () => {
@@ -2874,7 +2875,7 @@ for (const overwrite of [false, true]) test(`sola lettura e copia identica: ripr
   writes(bob, { tasks: [{ id: crypto.randomUUID(), project_id: hall }], events: [{ id: crypto.randomUUID(), project_id: hall }] });
   db.shareProject(bob, hall, bea, 'read');
   const r = await B.restore(S, await copied(S), { overwrite });
-  assert.deepEqual(B.KINDS.map((k) => [r.stats[k].same, r.stats[k].locked]), [[1, 0], [0, 0], [1, 0], [1, 0], [0, 0]]);
+  assert.deepEqual(B.KINDS.map((k) => [r.stats[k].same, r.stats[k].locked]), [[1, 0], [0, 0], [1, 0], [1, 0], [0, 0], [0, 0]]);
   assert.deepEqual(r.failed, []);
 });
 
@@ -4110,13 +4111,13 @@ function second(t, uid, { ids = {}, down = () => false } = {}) {
   const sent = network(t, async (url, body, pass) => {
     if (!url.startsWith('http://secondo.')) return pass();
     if (isCheck(url)) {
-      const vacant = Object.fromEntries(B.KINDS.map((k) => [k, body[k].map((x) => (Array.isArray(x) ? x[0] : x)).filter((id) => !has[k].has(ids[id] ?? id))]));
+      const vacant = Object.fromEntries(B.KINDS.map((k) => [k, (body[k] || []).map((x) => (Array.isArray(x) ? x[0] : x)).filter((id) => !has[k].has(ids[id] ?? id))]));
       return Response.json({ me: uid, ids, people: {}, absent: vacant, vacant, seen: {}, comments: [], attachments: [], templates: [] });
     }
-    if (!body) return Response.json({ rev: 7, me: uid, ...Object.fromEntries(B.KINDS.map((k) => [k, [...has[k].values()]])) });
+    if (!body) return Response.json({ rev: 7, me: uid, rrule: 1, ...Object.fromEntries(B.KINDS.map((k) => [k, [...has[k].values()]])) });
     if (down(body)) return offline();
     for (const k of B.KINDS) for (const { _base, theirs, was, owner, people, ...row } of body[k]) has[k].set(row.id, k === 'projects' ? { ...row, role: 'owner', people: [] } : row);
-    return Response.json({ rev: 7, me: uid, ...Object.fromEntries(B.KINDS.map((k) => [k, body[k].map((x) => has[k].get(x.id))])) });
+    return Response.json({ rev: 7, me: uid, rrule: 1, ...Object.fromEntries(B.KINDS.map((k) => [k, body[k].map((x) => has[k].get(x.id))])) });
   }, /\/api\/(sync(\?since=0)?|backup\/check)$/);
   return { sent, url: 'http://secondo.esempio', token: 'x' };
 }
@@ -4614,4 +4615,90 @@ test('la domanda al collegamento: di chi era ogni progetto, senza gli avvisi di 
   assert.deepEqual(Object.fromEntries(body.projects.filter(([id]) => id !== S.inbox().id).map(([id, mine, owner]) => [id, mine ? [1] : [0, owner]])), { [x.p.id]: [0, name(x.anna)], [y.p.id]: [0, name(y.anna)], [mine.id]: [1] });
   assert.deepEqual(Object.fromEntries(body.tasks), { [x.t.id]: x.p.id, [y.t.id]: y.p.id });
   assert.deepEqual(Object.fromEntries(body.events), { [x.e.id]: x.p.id, [y.e.id]: y.p.id });
+});
+
+test('copia formato 3 senza durata: si ripristina nel nuovo store con la coppia nulla', async () => {
+  const S = device();
+  S.saveTask({ title: 'Prima della durata', due_date: '2026-12-20', deadline: '2026-12-31' });
+  const { blob } = await B.exportAll(S);
+  const old = await rewrite(blob, (raw) => {
+    raw.format = 3;
+    delete raw.tasks[0].duration;
+    delete raw.tasks[0].duration_unit;
+  });
+  const doc = await B.read(old), other = device();
+  await B.restore(other, doc);
+  const t = live(other, 'tasks')[0];
+  assert.deepEqual([t.title, t.due_date, t.deadline, t.duration, t.duration_unit], ['Prima della durata', '2026-12-20', '2026-12-31', null, null]);
+});
+
+test('i filtri sincronizzano modifiche e cancellazioni tra dispositivi dello stesso account', async () => {
+  const account = user('filtri-dispositivi'), A = device(account), Bphone = device(account);
+  const other = device(user('altri-filtri'));
+  const f = A.saveFilter({ name: 'Completi', query: 'fatti', color: '#0099aa', favorite: 1 });
+  await A.syncAll();
+  await Bphone.syncAll();
+  await other.syncAll();
+  assert.equal(Bphone.filter(f.id).favorite, 1);
+  assert.equal(other.filter(f.id), null);
+  Bphone.saveFilter({ id: f.id, query: 'ieri', description: 'Scritto sul telefono' });
+  await Bphone.syncAll();
+  await A.syncAll();
+  assert.equal(A.filter(f.id).query, 'ieri');
+  assert.equal(A.filter(f.id).description, 'Scritto sul telefono');
+  A.saveFilter({ id: f.id, deleted: 1 });
+  await A.syncAll();
+  await Bphone.syncAll();
+  assert.equal(Bphone.filter(f.id), null);
+});
+
+test('cambio account: filtri, basi e modifiche rimangono nel contenitore dell’account verificato', async () => {
+  const accountA = user('primo-account-filtri'), accountB = user('secondo-account-filtri');
+  const S = device();
+  const local = S.saveFilter({ name: 'Locale', query: 'oggi' });
+  const a = { url: base, token: db.createDevice(accountA, 'a') };
+  const b = { url: base, token: db.createDevice(accountB, 'b') };
+  S.setServer(a);
+  await S.syncAll();
+  assert.equal(db.getFilter(accountA, local.id).name, 'Locale');
+  S.saveFilter({ id: local.id, description: 'Modifica ancora in coda' });
+  S.setServer(b);
+  assert.equal(S.filter(local.id), null);
+  await S.syncAll();
+  assert.equal(S.filter(local.id), null);
+  assert.equal(db.getFilter(accountB, local.id), null);
+  const ownB = S.saveFilter({ name: 'Solo B', query: 'domani' });
+  await S.syncAll();
+  S.setServer(null);
+  assert.equal(S.filter(ownB.id), null);
+  const anotherLocal = S.saveFilter({ name: 'Offline', query: 'ieri' });
+  S.setServer({ url: base, token: db.createDevice(accountA, 'a di nuovo') });
+  await S.syncAll();
+  assert.equal(S.filter(local.id).description, 'Modifica ancora in coda');
+  assert.equal(db.getFilter(accountA, local.id).description, 'Modifica ancora in coda');
+  assert.equal(S.filter(ownB.id), null);
+  assert.equal(db.getFilter(accountA, ownB.id), null);
+  assert.equal(db.getFilter(accountA, anotherLocal.id).name, 'Offline');
+  S.setServer(b);
+  await S.syncAll();
+  assert.equal(S.filter(ownB.id).name, 'Solo B');
+  assert.equal(S.filter(anotherLocal.id), null);
+});
+
+test('l’assegnante locale riflette le regole della sezione e lo spostamento in In arrivo', async () => {
+  const owner = user('filtri-sezione-owner'), recipient = user('filtri-sezione-recipient');
+  const S = device(owner);
+  const p = S.saveProject({ name: 'Condiviso' });
+  await S.syncAll();
+  db.shareProject(owner, p.id, recipient, 'write');
+  await S.syncAll();
+  const section = S.saveSection({ project_id: p.id, name: 'Assegnazione', config: { rules: { assign: { to: [recipient] } } } });
+  const root = S.saveTask({ title: 'Capostipite', project_id: p.id, section_id: section.id });
+  const child = S.saveTask({ title: 'Sotto', parent_id: root.id, project_id: p.id, assignees: [recipient] });
+  assert.equal(root.assigned_by, owner);
+  assert.equal(child.assigned_by, owner);
+  S.saveTask({ id: root.id, project_id: S.inbox().id });
+  assert.equal(S.task(root.id).assigned_by, null);
+  assert.equal(S.task(child.id).assigned_by, null);
+  assert.equal(S.task(child.id).assignees.length, 0);
 });

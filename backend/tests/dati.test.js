@@ -33,8 +33,8 @@ const anna = utente('anna'), bruno = utente('bruno');
 
 test('le migrazioni trovano tutte le tabelle e le colonne', () => {
   const dopo = db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name);
-  // Queste le creano le migrazioni stesse (3, 6, 7 e 8).
-  const nuove = ['task_collapsed', 'sections', 'section_collapsed', 'task_order', 'view_sort'];
+  // Queste le creano le migrazioni stesse (3, 6, 7, 8 e 11).
+  const nuove = ['task_collapsed', 'sections', 'section_collapsed', 'task_order', 'view_sort', 'filters'];
   for (const t of dopo.filter((x) => !x.startsWith('sqlite_') && !nuove.includes(x))) assert.ok(prima[t], t);
   for (const c of ['archived_at', 'trashed_at', 'description', 'status', 'target_date']) assert.ok(prima.projects.includes(c), c);
   assert.ok(prima.users.includes('project_prefs'));

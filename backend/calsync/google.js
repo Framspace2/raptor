@@ -2,10 +2,10 @@
 // Attivo se nel .env ci sono GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET.
 //
 // Le serie che Raptor sa ripetere restano serie (con i giorni saltati); le
-// volte modificate in Google arrivano come eventi a sé. Le serie più complesse
-// («il secondo martedì», con una fine) arrivano una volta per volta.
+// volte modificate in Google arrivano come eventi a sé. Le serie che non sa
+// ripetere (dopo N volte, in un fuso con altre ore) arrivano una volta per volta.
 const M = require('../public/js/model.js');
-const { TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, HttpError } = require('./common');
+const { TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, HttpError } = require('./common');
 
 const API = 'https://www.googleapis.com/calendar/v3';
 const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly';
@@ -83,11 +83,20 @@ function skipFrom(lines) {
   return out;
 }
 // Serie che Raptor sa esprimere? Allora repeat, altrimenti null.
-function seriesRepeat(o, f) {
+function seriesRepeat(o, f, known) {
   const lines = o.recurrence || [];
   const rr = lines.filter((x) => /^RRULE:/i.test(x));
   if (rr.length !== 1 || lines.some((x) => /^(RDATE|EXRULE)/i.test(x))) return null;
-  return repeatFromRRule(rr[0], f.start_date);
+  if (f.start_time && !known.length && otherClock(o.start?.timeZone, msOf(o.start))) return null;
+  return repeatFromRRule(rr[0], f, known);
+}
+// Completa un evento letto se è una serie. unreadable: Raptor non la sa ripetere.
+function asSeries(item, o, ctx) {
+  const rep = seriesRepeat(o, item.fields, ctx.known(o.id, item.mark));
+  item.series = true;
+  if (rep) item.fields.repeat = rep; else item.unreadable = true;
+  item.fields.skip = skipFrom(o.recurrence).join(',');
+  return item;
 }
 // Il segno di Raptor, ma non ereditato: lo portano anche le volte di una serie e
 // la serie nuova che nasce da «questo e i successivi» (id «…_R20270401»).
@@ -139,27 +148,26 @@ async function handle(ctx, o, seen) {
   }
   const item = itemOf(o, ctx);
   if (o.recurrence?.length) {
-    const rep = seriesRepeat(o, item.fields);
-    if (!rep) { seen?.add(o.id); for (const r of await expand(ctx, o)) seen?.add(r); return; }
-    // Prima era complessa: via le volte singole.
-    for (const m of ctx.mapsUnder(o.id)) if (m.remote_id.includes('#')) ctx.removeMap(m);
-    Object.assign(item, { series: true });
-    item.fields.repeat = rep;
-    item.fields.skip = skipFrom(o.recurrence).join(',');
+    asSeries(item, o, ctx);
+    if (item.unreadable && !ctx.keeps(item)) { seen?.add(o.id); for (const r of await expand(ctx, o)) seen?.add(r); return; }
   }
   seen?.add(o.id);
+  const single = ctx.mapsUnder(o.id).filter((m) => m.remote_id.includes('#'));
   ctx.upsertItem(item);
+  // Prima era complessa: via le volte singole. Quelle modificate fuori non sono
+  // fra le novità: si rilegge tutto al giro dopo.
+  if (!ctx.mapByRemote(o.id)) return; // niente che le sostituisca
+  for (const m of single) ctx.removeMap(m);
+  if (single.length && !seen) ctx.saveState({ fullAt: null });
 }
 
-// Un evento letto da solo. null se è una serie che Raptor non sa ripetere.
+// Un evento letto da solo. null se è una serie che Raptor non sa ripetere, e
+// l'evento di Raptor non deve restare com'è.
 function readItem(o, ctx, rid = o.id) {
   const item = itemOf(o, ctx, rid);
   if (!rid.includes('#') && o.recurrence?.length) {
-    const rep = seriesRepeat(o, item.fields);
-    if (!rep) return null;
-    item.series = true;
-    item.fields.repeat = rep;
-    item.fields.skip = skipFrom(o.recurrence).join(',');
+    asSeries(item, o, ctx);
+    if (item.unreadable && !ctx.keeps(item)) return null;
   }
   return item;
 }
@@ -226,6 +234,8 @@ module.exports = {
     return o.status === 'cancelled' ? null : readItem(o, ctx, rid);
   },
   calendar: () => process.env.GOOGLE_CALENDAR_ID || 'primary',
+  // Una volta di una serie non può a sua volta ripetersi.
+  canRepeat: (rid) => !/#|_\d{8}(T\d{6}Z?)?$/.test(rid),
   // Google segnala i limiti di frequenza anche con 403.
   limited: (status, text) => status === 403 && /"(rateLimitExceeded|userRateLimitExceeded|quotaExceeded|dailyLimitExceeded)"/.test(text),
   async find(ctx, eventId, mark) {
@@ -250,7 +260,7 @@ module.exports = {
     return { rid: o.id, etag: o.etag || null };
   },
   async update(ctx, m, e, changed, before = {}) {
-    const series = !m.remote_id.includes('#') && (m.series || (m.origin === 'raptor' && M.isRepeat(e.repeat)));
+    const series = !m.remote_id.includes('#') && !!m.series;
     // Le volte modificate a parte non vanno tolte con un EXDATE.
     const keep = new Set();
     for (const x of ctx.mapsOf('remote')) {
@@ -270,7 +280,17 @@ module.exports = {
     if (has('location')) patch.location = want.location;
     if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end });
     if (has('remind', 'remind_offset')) patch.reminders = want.reminders;
-    if (series && (has('repeat', 'skip') || patch.start)) patch.recurrence = want.recurrence;
+    if (series && (has('repeat', 'skip') || patch.start)) {
+      patch.recurrence = want.recurrence;
+      if (m.keepRule) {
+        const mine = (await api(ctx, 'GET', evUrl(m.remote_id))).recurrence?.find((l) => /^RRULE:/i.test(l));
+        if (mine) patch.recurrence = [m.keepRule(mine), ...exdates(e, keep)];
+      }
+      // Vuota toglierebbe la serie che c'è: solo se in Raptor non si ripete più.
+      if (!patch.recurrence.length && M.isRepeat(e.repeat)) delete patch.recurrence;
+    }
+    // Un evento che comincia ora a ripetersi: Google vuole anche il fuso dell'inizio.
+    if (patch.recurrence?.length && (before.repeat || 'none') === 'none') Object.assign(patch, { start: want.start, end: want.end });
     if (!Object.keys(patch).length) return { unsent };
     const o = await api(ctx, 'PATCH', evUrl(gidOf(m.remote_id)), patch);
     return { etag: o?.etag || null, unsent };

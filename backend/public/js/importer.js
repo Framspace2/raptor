@@ -3,10 +3,10 @@
 // Condiviso da browser, app Android e test (Node).
 (function (root, factory) {
   const node = typeof module === 'object' && module.exports;
-  const m = factory(node ? require('./model.js') : root.RaptorModel);
+  const m = factory(node ? require('./model.js') : root.RaptorModel, node ? require('./ricorrenza.js') : root.RaptorRicorrenza);
   if (node) module.exports = m;
   else root.RaptorImport = m;
-})(typeof self !== 'undefined' ? self : this, function (M) {
+})(typeof self !== 'undefined' ? self : this, function (M, R) {
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
@@ -18,27 +18,88 @@
   };
   // Todoist: 4 = urgente (p1) … 1 = normale
   const prio = (p) => ({ 4: 1, 3: 2, 2: 3 }[Number(p)] || 0);
+  // Nel CSV invece il numero è quello che si vede: 1 = p1 … 4 = nessuna.
+  const prioCsv = (p) => (/^[123]$/.test(p) ? Number(p) : 0);
+  // Nel CSV le etichette stanno in fondo al titolo: «Latte @spesa %urgente».
+  function splitLabels(content) {
+    const m = /^(.*?\S)((?:\s+[@%][^\s@%]+)+)$/s.exec(content);
+    return m ? { title: m[1], labels: [...new Set(m[2].trim().split(/\s+/).map((x) => x.slice(1)))] } : { title: content, labels: [] };
+  }
 
-  // «every day», «every 2 weeks», «every monday», «ogni giorno», «ogni 3 mesi»…
-  function repeatFrom(s) {
-    const f = String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    if (!/\b(every|ogni|tutti|tutte|daily|weekly|monthly|yearly)\b/.test(f)) return 'none';
-    if (/weekday|workday|giorn[oi] feriali|giorno lavorativo/.test(f)) return 'weekdays';
-    const n = /(?:every|ogni)\s+(\d+)\s*(day|week|month|year|giorn|settiman|mes|ann)/.exec(f);
-    if (n) {
-      const unit = { day: 'day', giorn: 'day', week: 'week', settiman: 'week', month: 'month', mes: 'month', year: 'year', ann: 'year' }[n[2]];
-      const k = Number(n[1]);
-      if (k === 1) return { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' }[unit];
-      if (k > 1 && k < 1000) return `every:${k}:${unit}`;
+  // L'inglese di due.string e della colonna DATE passa per la stessa grammatica
+  // della Data dei task. Si traducono solo parole di ricorrenza, senza
+  // indovinare una serie troncando quello che avanza.
+  const EN_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], EN_M = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const EN_FULL_DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const EN_FULL_MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const EN_MONTH_FIRST = new RegExp('\\b(' + [...new Set([...EN_FULL_MONTHS, ...EN_M])].join('|') + ')\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b', 'g');
+  const WORDS = {
+    every: 'ogni', day: 'giorno', days: 'giorni', week: 'settimana', weeks: 'settimane', month: 'mese', months: 'mesi', year: 'anno', years: 'anni',
+    daily: 'giornalmente', weekly: 'settimanalmente', monthly: 'mensilmente', yearly: 'annualmente',
+    weekday: 'giorni feriali', weekdays: 'giorni feriali', workday: 'giorni feriali', workdays: 'giorni feriali',
+    weekend: 'fine settimana', weekends: 'fine settimana', first: 'primo', second: 'secondo', third: 'terzo', fourth: 'quarto', last: 'ultimo',
+    today: 'oggi', tomorrow: 'domani', and: 'e', of: 'di', from: 'dal', starting: 'dal', until: 'fino al', ending: 'fino al', to: 'al',
+  };
+  EN_DAYS.forEach((v, i) => { WORDS[v] = WORDS[EN_FULL_DAYS[i]] = WORDS[EN_FULL_DAYS[i] + 's'] = M.DAY_IT[i]; });
+  EN_M.forEach((v, i) => { WORDS[v] = WORDS[EN_FULL_MONTHS[i]] = M.MONTH_IT[i]; });
+  const EN_RECURRING = /^(?:every|daily|weekly|monthly|yearly|weekdays?|workdays?)\b/i;
+  const IT_RECURRING = /^(?:ogni|giorni feriali|nei giorni feriali|tutti|tutte|giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente)\b/i;
+
+  function english(text) {
+    return text.toLowerCase().replace(/\bstart(?:s|ing)?\s+on\s+/g, 'starting ')
+      .replace(/\b(?:ends?|ending)\s+on\s+/g, 'until ')
+      .replace(/\b(last day of (?:the )?month|last day of every month)\b/g, 'ultimo giorno')
+      .replace(/\b(weeks?|months?|years?) on (?:the )?/g, '$1 ')
+      .replace(/\b(of|until|from|starting|ending) the\b/g, '$1')
+      .replace(EN_MONTH_FIRST, '$2 $1')
+      .replace(/^(every\s+)(\d{1,2})(?:st|nd|rd|th)(?: of (?:the )?month)?(?= *(?:(?:from|until|starting|ending)\b|$))/g, '$1$2 del mese')
+      .replace(/\b(1st|2nd|3rd|4th)(?= [a-z]+day\b)/g, (v) => ['primo', 'secondo', 'terzo', 'quarto'][Number(v[0]) - 1])
+      .replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/g, '$1')
+      .replace(/\b[a-z]+\b/g, (word) => Object.prototype.hasOwnProperty.call(WORDS, word) ? WORDS[word] : word)
+      .replace(/^ogni ((?:primo|secondo|terzo|quarto|ultimo) [^ ]+) di mese(?= |$)/, 'ogni $1 del mese');
+  }
+
+  // L'ora dentro la frase («every day at 9am», «ogni lunedì alle 9») non fa parte
+  // della ricorrenza: si legge a parte e si toglie. Senza «at» o «alle» serve
+  // una forma che sia per forza un'ora (18:30, 8am).
+  const TIME = /\s+(?:(?:at|@|alle|all[’']|ore)\s*(\d{1,2})(?:[:.](\d{2}))?\s*([ap]m)?|(\d{1,2})(?::(\d{2})\s*([ap]m)?|\s*([ap]m)))(?![\w:])/i;
+  const PARTS = { morning: '09:00', mattina: '09:00', afternoon: '12:00', pomeriggio: '12:00', evening: '19:00', sera: '19:00', night: '22:00', notte: '22:00' };
+  function splitTime(text) {
+    const m = TIME.exec(text);
+    if (m) {
+      let h = Number(m[1] ?? m[4]);
+      const min = Number(m[2] ?? m[5] ?? 0), ap = (m[3] || m[6] || m[7] || '').toLowerCase();
+      if (ap && (h < 1 || h > 12)) return { text, time: null };
+      if (ap) h = (h % 12) + (ap === 'pm' ? 12 : 0);
+      if (h > 23 || min > 59) return { text, time: null };
+      return { text: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trim(), time: `${pad(h)}:${pad(min)}` };
     }
-    if (/\b(day|giorno|daily)\b|every (morning|evening|night)|ogni (mattina|sera)/.test(f)) return 'daily';
-    if (/\b(week|settimana|weekly)\b|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\b(lun|mar|mer|gio|ven|sab|dom)\w*/.test(f)) return 'weekly';
-    if (/\b(month|mese|monthly)\b/.test(f)) return 'monthly';
-    if (/\b(year|anno|yearly)\b/.test(f)) return 'yearly';
-    return 'none';
+    const p = /^(every|ogni)\s+(morning|afternoon|evening|night|mattina|pomeriggio|sera|notte)(?=\s|$)/i.exec(text);
+    if (p) return { text: `${p[1]} ${/^e/i.test(p[1]) ? 'day' : 'giorno'}${text.slice(p[0].length)}`, time: PARTS[p[2].toLowerCase()] };
+    return { text, time: null };
+  }
+
+  function recurringDate(text, due, now, declared = false) {
+    const full = String(text || '').trim();
+    if (!full) return null;
+    const { text: plain, time } = splitTime(full);
+    // La fine della serie nell'esportazione italiana: «ogni giorno finale 20 gen 2027».
+    const original = IT_RECURRING.test(plain) ? plain.replace(/\sfinale\s+(?=\d)/i, ' fino al ') : plain;
+    const translated = EN_RECURRING.test(original) ? english(original) : original;
+    const date = due || M.ymd(now);
+    // «per 3 settimane» si conta dall'inizio della serie, che qui non si sa: resta nelle note.
+    const found = /\sper\s+\S+\s+(?:giorn|settiman|mes|ann)/i.test(translated) ? null : R.read(translated, date);
+    if (found) return { ...M.settleRepeat({ ...found, repeat_text: original }), due_date: due || found.date, time };
+    return declared || EN_RECURRING.test(original) || IT_RECURRING.test(original) ? { repeat: 'none', unsupported: full } : null;
+  }
+
+  function importFields(notes, dates, recurrence) {
+    const { unsupported, time, ...rule } = recurrence || { repeat: 'none' };
+    return { ...dates, ...rule, notes: [notes, unsupported && 'Ricorrenza originale: ' + unsupported].filter(Boolean).join('\n\n') };
   }
 
   // Data Todoist dell'API: "2026-12-15", "2026-12-15T09:00:00" o con Z (UTC).
+  const importedDuration = (amount, unit) => M.settleDuration({ duration: Number(amount), duration_unit: unit });
   function dueFromApi(due) {
     if (!due || !due.date) return { due_date: null, due_time: null };
     const s = due.datetime || due.date;
@@ -57,7 +118,7 @@
   // ordinario «Inbox» col segno falso resta ordinario.
   const isInboxApi = (p) => !!(p.inbox_project || p.is_inbox_project) || (p.inbox_project === undefined && p.is_inbox_project === undefined && p.name === 'Inbox');
 
-  function fromApi({ projects = [], tasks = [], sections = [] }) {
+  function fromApi({ projects = [], tasks = [], sections = [] }, { now = new Date() } = {}) {
     const inboxIds = new Set(projects.filter(isInboxApi).map((p) => String(p.id)));
     const kept = projects.filter((p) => !p.is_deleted && !p.is_archived && !isInboxApi(p));
     const keptIds = new Set(kept.map((p) => String(p.id)));
@@ -79,13 +140,16 @@
       // chi salva ne fa la posizione e apre il progetto in Manuale.
       tasks: M.byLevel(tasks.filter((t) => !t.is_deleted && !t.checked)
         .map((t, i) => ({ t, i, o: Number.isFinite(Number(t.child_order ?? t.order)) ? Number(t.child_order ?? t.order) : Number.MAX_VALUE })).sort((a, b) => a.o - b.o || a.i - b.i)
-        .map(({ t }, order) => ({
-        id: String(t.id), order, parent_id: t.parent_id ? String(t.parent_id) : null, project: t.project_id && !inboxIds.has(String(t.project_id)) ? String(t.project_id) : null,
-        title: String(t.content || '').slice(0, 500), notes: String(t.description || ''), priority: prio(t.priority),
-        ...dueFromApi(t.due), repeat: t.due && t.due.is_recurring ? repeatFrom(t.due.string) : 'none',
-        labels: t.labels || [],
-        section: t.section_id && !t.parent_id ? String(t.section_id) : null,
-      }))).map(({ id, parent_id, section, ...t }) => ({ key: id, parent: parent_id, ...t, section: section && secOf.has(section) && secOf.get(section).project === t.project ? section : null })),
+        .map(({ t }, order) => {
+          const due = dueFromApi(t.due);
+          const recurrence = t.due?.is_recurring ? recurringDate(t.due.string, due.due_date, now, true) : null;
+          return {
+            id: String(t.id), order, parent_id: t.parent_id ? String(t.parent_id) : null, project: t.project_id && !inboxIds.has(String(t.project_id)) ? String(t.project_id) : null,
+            title: String(t.content || '').slice(0, 500), priority: prio(t.priority), ...importFields(String(t.description || ''), due, recurrence),
+            ...importedDuration(t.duration?.amount, t.duration?.unit), deadline: dueFromApi(t.deadline).due_date,
+            labels: t.labels || [], section: t.section_id && !t.parent_id ? String(t.section_id) : null,
+          };
+        })).map(({ id, parent_id, section, ...t }) => ({ key: id, parent: parent_id, ...t, section: section && secOf.has(section) && secOf.get(section).project === t.project ? section : null })),
     };
   }
 
@@ -116,10 +180,13 @@
 
   // Data scritta a parole nel CSV: inglese («Dec 15», «tomorrow 3pm»);
   // l'italiano lo capisce il parser di Raptor (opts.parse).
-  const EN_M = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   function dateFromText(s, lang, now, parse) {
     s = String(s || '').trim();
     if (!s) return { due_date: null, due_time: null };
+    // I giorni già passati («5 days ago», «ieri») li scrive solo l'esportazione:
+    // il parser dei task non li conosce.
+    const ago = /^(?:(yesterday|ieri)|(\d{1,4})\s+(?:days?\s+ago|giorn[oi]\s+fa))(?=\s|$)/i.exec(s);
+    if (ago) return { due_date: M.addDays(ymd(now), -(ago[1] ? 1 : Number(ago[2]))), due_time: splitTime(s).time };
     if (lang && lang !== 'en' && parse) { const r = parse(s, { now }); return { due_date: r.due_date, due_time: r.due_time }; }
     const f = s.toLowerCase();
     let d = null;
@@ -179,16 +246,21 @@
       stack.length = indent - 1;
       const parent = stack.filter(Boolean).pop() || null;
       stack[indent - 1] = key;
+      const { title, labels } = splitLabels(content);
       const date = col(r, 'DATE');
+      const recurrence = recurringDate(date, null, now);
+      const due = recurrence?.due_date ? { due_date: recurrence.due_date, due_time: recurrence.time } : dateFromText(date, col(r, 'DATE_LANG'), now, parse);
       // order: il posto nel file, che chi salva conserva come ordine manuale (F1).
       tasks.push({
-        key, order: tasks.length, parent, project: pkey, section: !parent ? section : null, title: content.slice(0, 500), notes: col(r, 'DESCRIPTION'), priority: prio(col(r, 'PRIORITY')),
-        ...dateFromText(date, col(r, 'DATE_LANG'), now, parse), repeat: repeatFrom(date),
+        key, order: tasks.length, parent, project: pkey, section: !parent ? section : null, title: title.slice(0, 500), labels, priority: prioCsv(col(r, 'PRIORITY')),
+        ...importFields(col(r, 'DESCRIPTION'), due, recurrence),
+        ...importedDuration(col(r, 'DURATION'), col(r, 'DURATION_UNIT').toLowerCase()),
+        deadline: dateFromText(col(r, 'DEADLINE'), col(r, 'DEADLINE_LANG'), now, parse).due_date,
       });
     }
     // view_style=board: chi salva passa il progetto alla vista Kanban se ha la vista per progetto.
     return { projects: inbox ? [] : [{ key: pkey, name: String(projectName || 'Todoist').slice(0, 120), color: '#2f6f9f', ...(view === 'board' ? { view: 'kanban' } : {}) }], sections, tasks };
   }
 
-  return { fromApi, fromCsv, repeatFrom, csvRows, dateFromText, COLORS };
+  return { fromApi, fromCsv, csvRows, dateFromText, COLORS };
 });

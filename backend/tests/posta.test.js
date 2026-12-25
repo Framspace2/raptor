@@ -137,7 +137,7 @@ test('mail in arrivo: oggetto, testo e allegati diventano un task', async () => 
   const u = db.createUser({ username: 'marta', password: 'password-lunga' });
   mail.addSender(u.id, 'marta@example.com');
   const pdf = Buffer.from(Array.from({ length: 3000 }, (_, i) => i % 256));
-  const r = await arriva({ subject: 'Fwd: domani alle 9 chiama Niccolò !1', text: 'Così è più chiaro.\n\n> citato\n-- \nfirma',
+  const r = await arriva({ subject: 'Fwd: domani alle 9 chiama Niccolò p1', text: 'Così è più chiaro.\n\n> citato\n-- \nfirma',
     attachments: [{ filename: 'offerta è pronta.pdf', contentType: 'application/pdf', content: pdf }, { filename: 'note.txt', content: 'ciao' }] });
   assert.equal(r.task.title, 'Chiama Niccolò');
   assert.equal(r.task.due_time, '09:00');

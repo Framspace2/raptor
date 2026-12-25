@@ -30,11 +30,14 @@
   };
   if (!isApp) window.addEventListener('storage', () => { if (stale()) reload(); });
 
-  const KINDS = ['tasks', 'projects', 'events', 'alarms', 'sections'];
+  try { localStorage.removeItem('raptor.saved'); } catch {}
+  const KINDS = ['tasks', 'projects', 'events', 'alarms', 'sections', 'filters'];
   const emptyKinds = () => Object.fromEntries(KINDS.map((k) => [k, {}]));
+  // La data da cui parte una ricorrenza (serve già a load).
+  const DUE_KEY = { tasks: 'due_date', events: 'start_date' };
   let data = load();
   const listeners = new Set(), movers = new Set();
-  let syncTimer = null, syncing = null;
+  let syncTimer = null, syncing = null, filtersChecked = false;
   // Cambia a ogni collegamento o scollegamento: riconosce le risposte e i
   // ripristini iniziati col server di prima.
   let link = 0;
@@ -56,16 +59,43 @@
         d.taskOrder = d.taskOrder || {}; d.dirtyTaskOrder = d.dirtyTaskOrder || {}; d.viewSort = d.viewSort || {}; d.dirtyViewSort = d.dirtyViewSort || {};
         // Più utenti: una volta si riprende tutto per avere permessi e persone dei progetti.
         if (!d.mu) { d.since = 0; d.mu = 1; }
+        d.myViews = d.myViews || {};
+        upgradeRules(d);
         d.prefs = cleanPrefs(d.prefs);
         return d;
       }
     } catch {}
     return { ...emptyKinds(), since: 0, dirty: emptyKinds(), base: emptyKinds(), tries: emptyKinds(), conflicts: [], lastSync: 0, collapsed: {}, dirtyCollapsed: {}, sectionCollapsed: {}, dirtySectionCollapsed: {},
-      taskOrder: {}, dirtyTaskOrder: {}, viewSort: {}, dirtyViewSort: {}, prefs: cleanPrefs(null) };
+      taskOrder: {}, dirtyTaskOrder: {}, viewSort: {}, dirtyViewSort: {}, myViews: {}, prefs: cleanPrefs(null) };
   }
-  // Preferenze dei progetti, di questa persona: preferiti (in ordine), vista
-  // con cui si apre ogni progetto, sottoprogetti chiusi nella barra, madri che
-  // non mostrano i task dei sottoprogetti. Col server si sincronizzano.
+  // Le ricorrenze scritte prima delle RRULE, nei dati salvati e in quelli di un
+  // server vecchio: stessa conversione del server (M.upgradeRepeat). Non sono
+  // modifiche: updated_at e dirty restano come sono.
+  // Un task segue la sua data; la serie di un evento sta sul giorno d'inizio.
+  function ruleDay(kind, row) { return (kind === 'events' && row.start_date) || null; }
+  function upgradeRow(kind, row, day = row) {
+    return row && DUE_KEY[kind] && M.isLegacyRepeat(row.repeat) ? { ...row, repeat: M.upgradeRepeat(row.repeat, ruleDay(kind, day)) } : row;
+  }
+  function upgradeRules(d) {
+    for (const kind in DUE_KEY) {
+      for (const id in d[kind]) {
+        // Modificata e non ancora partita: la regola è quella della versione che il server conosce.
+        const base = d.base[kind][id];
+        d[kind][id] = upgradeRow(kind, d[kind][id], base && base.repeat === d[kind][id].repeat ? base : d[kind][id]);
+        if (base) d.base[kind][id] = upgradeRow(kind, base);
+      }
+    }
+  }
+  // I campi della ricorrenza in ordine, e la frase di prima via se la regola è cambiata.
+  const settleRule = (kind, prev, row) => {
+    const f = M.settleRepeat(row, ruleDay(kind, row));
+    if (kind === 'events') delete f.repeat_from;
+    return Object.assign(row, M.dropPhrase(prev, { ...row, ...f }));
+  };
+  // Preferenze dei progetti, di questa persona: preferiti (in ordine),
+  // sottoprogetti chiusi nella barra, madri che non mostrano i task dei
+  // sottoprogetti. Col server si sincronizzano. views è di prima di
+  // projects.view (#106): serve solo come valore di partenza (startView).
   function cleanPrefs(p) {
     const ids = (a) => [...new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string') : [])];
     return { fav: ids(p?.fav), closed: ids(p?.closed), nosubs: ids(p?.nosubs), views: p && typeof p.views === 'object' && p.views ? { ...p.views } : {}, updated_at: p?.updated_at || 0 };
@@ -104,6 +134,7 @@
     try { disk = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
     if (!disk?.dirty || !disk.base) return;
     for (const kind of KINDS) {
+      if (kind === 'filters' && (disk.filterScope || '') !== (data.filterScope || '')) continue;
       const theirs = disk[kind] || {}, queue = disk.dirty[kind] || {}, key = (id) => kind + ':' + id;
       for (const id of new Set([...Object.keys(queue), ...Object.keys(data.dirty[kind]).filter((x) => borrowed.has(key(x)))])) {
         const row = theirs[id], mine = data[kind][id], base = disk.base[kind]?.[id];
@@ -135,6 +166,31 @@
     if (!isApp) return { url: '', token: null };
     try { return JSON.parse(localStorage.getItem(SERVER_KEY) || 'null'); } catch { return null; }
   }
+  // Un indirizzo o una credenziale nuovi vanno autenticati prima di caricare
+  // o inviare le righe dell'account. Il contenitore senza account si adotta una
+  // sola volta, dopo la prima risposta autenticata del server.
+  function activateFilterScope(scope, adoptOffline = false) {
+    const current = data.filterScope || '';
+    if (current === scope) return;
+    data.filterAccounts = data.filterAccounts || {};
+    data.filterAccounts[current] = { rows: data.filters, base: data.base.filters, dirty: data.dirty.filters, tries: data.tries.filters };
+    const saved = data.filterAccounts[scope];
+    data.filters = saved?.rows || {};
+    data.base.filters = saved?.base || {};
+    data.dirty.filters = saved?.dirty || {};
+    data.tries.filters = saved?.tries || {};
+    delete data.filterAccounts[scope];
+    data.filterScope = scope;
+    if (!adoptOffline) return;
+    const offline = data.filterAccounts[''];
+    for (const [id, row] of Object.entries(offline?.rows || {})) {
+      if (row.deleted || data.filters[id]) continue;
+      data.filters[id] = row;
+      data.dirty.filters[id] = 1;
+    }
+    delete data.filterAccounts[''];
+  }
+
   // linking: collegamento non ancora finito. Finché c'è, prima di ogni invio si
   // chiede al server quali id si possono usare (vedi relink). Sta accanto
   // all'indirizzo: non si è mai collegati con tutto in coda e senza il segno.
@@ -147,7 +203,8 @@
       // Se non conosceva le sezioni, al ritorno si saprà quando mandare quelle rimaste qui.
       if (data.me) {
         const shared = Object.values(data.projects).filter((p) => p.people?.length > 1 || p.owner || !owns(p)).map(({ id, role, owner, people, was }) => [id, { role, owner, people, ...(was && { was }) }]);
-        data.home = { url: old.url, me: data.me, since: data.since, ...(data.noSections && { noSections: 1 }), shared: Object.fromEntries(shared) };
+        data.home = { url: old.url, me: data.me, since: data.since,
+          ...(data.noSections && { noSections: 1 }), ...(!data.viewsKnown && { noViews: 1 }), shared: Object.fromEntries(shared) };
         known = true;
         persist();
       }
@@ -160,6 +217,9 @@
       const p = data.projects[id];
       if (p?.role === 'owner' && !p.owner) Object.assign(p, data.home.shared[id]);
     }
+    filtersChecked = false;
+    news = null;
+    activateFilterScope('');
     // Cambiando server si riparte da zero col pull, tenendo i task locali
     // come modifiche da inviare.
     link++;
@@ -168,7 +228,9 @@
     data.since = 0;
     delete data.again;
     delete data.noSections;
-    for (const k of KINDS) for (const id in data[k]) {
+    delete data.skipped;
+    delete data.rrule; // il server nuovo deve ancora dire se conosce le RRULE
+    for (const k of KINDS) if (k !== 'filters') for (const id in data[k]) {
       if (known && !data.dirty[k][id] && isRow(k, data[k][id])) data.base[k][id] = 2;
       data.dirty[k][id] = 1;
     }
@@ -178,6 +240,12 @@
     for (const k in data.viewSort) data.dirtyViewSort[k] = 1;
     // Il nuovo server deve ancora dire se conosce l'ordine manuale.
     data.order = 0;
+    data.filtersSupported = 0;
+    // Si rimettono in attesa le viste che il server non aveva mai salvato.
+    if (cfg) {
+      delete data.viewsKnown;
+      data.viewWait = cfg.url !== data.home?.url || data.home.noViews ? localProjectViews() : {};
+    }
     persist();
     if (cfg) write(cfg);
     else {
@@ -209,6 +277,9 @@
     for (const k of ['tasks', 'sections']) for (const r of Object.values(data[k])) {
       if (!r.project_id && isRow(k, r) && !waits(k, r)) data[k][r.id] = { ...r, project_id: box.id };
     }
+    const view = data.boxView;
+    delete data.boxView;
+    if (view && !M.isProjectView(box.view)) saveProject({ id: box.id, view });
     const k = 'project:' + box.id, sort = data.boxSort;
     if (!sort) return false;
     delete data.boxSort;
@@ -227,7 +298,8 @@
     for (const rows of [data.tasks, data.base.tasks, data.sections, data.base.sections]) for (const id in rows) {
       if (rows[id]?.project_id === box.id) rows[id] = { ...rows[id], project_id: null };
     }
-    // L'ordinamento scelto per In arrivo aspetta quello nuovo (vedi fillInbox).
+    // Vista e ordinamento scelti per In arrivo aspettano quello nuovo (vedi fillInbox).
+    if (M.isProjectView(box.view)) data.boxView = box.view;
     const k = 'project:' + box.id;
     if (data.viewSort[k]) data.boxSort = data.viewSort[k];
     delete data.viewSort[k]; delete data.dirtyViewSort[k];
@@ -305,6 +377,13 @@
   const trashedProjects = () => allProjects().filter((p) => p.trashed_at);
   const tasks = () => Object.values(data.tasks).filter((t) => !t.deleted && !inHidden(t));
   const allTasks = () => Object.values(data.tasks).filter((t) => !t.deleted);
+  const filters = () => Object.values(data.filters).filter((f) => !f.deleted).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+  const filter = (id) => data.filters[id]?.deleted ? null : data.filters[id] || null;
+  function saveFilter(fields) {
+    const prev = fields.id ? filter(fields.id) : null;
+    return touch('filters', { id: M.uuid(), color: '#2f6f9f', description: '', favorite: 0, position: (filters().slice(-1)[0]?.position || 0) + 1,
+      deleted: 0, ...prev, ...fields });
+  }
   const task = (id) => data.tasks[id] || null;
   const project = (id) => (id && data.projects[id] && !data.projects[id].deleted ? data.projects[id] : null);
   // Sottotask fino a 4 livelli (regole in model.js), nell'ordine in cui sono stati aggiunti.
@@ -431,6 +510,7 @@
       due_date: null, due_time: null, repeat: 'none', remind: 'none', remind_offset: 0, created_at: Date.now(), deleted: 0,
       ...(prev || {}), ...fields,
     };
+    t.created_by = (prev ? prev.created_by : data.me) ?? null;
     if (t.status === 'done' && !t.completed_at) t.completed_at = Date.now();
     if (t.status !== 'done') t.completed_at = null;
     // Padre che farebbe un giro o porterebbe il task oltre L4: resta quello di prima.
@@ -442,11 +522,11 @@
     if (prev && prev.parent_id && !t.parent_id && !('section_id' in fields) && (prev.project_id ?? null) === (t.project_id ?? null)) t.section_id = ancestors(t.id).pop()?.section_id || null;
     // Solo le radici hanno una sezione, e dev'essere viva e del progetto del task.
     t.section_id = M.settleSection(t, !!parent(t), (id) => data.sections[id]);
-    // Una sezione archiviata non accoglie task: resta quella di prima.
-    if (t.section_id && t.section_id !== (prev?.section_id ?? null) && data.sections[t.section_id].archived) t.section_id = M.settleSection({ ...t, section_id: prev?.section_id }, !!parent(t), (id) => data.sections[id]);
+    // Lo split conserva la sezione esistente, anche se archiviata.
+    if (!opts.sameSection && t.section_id && t.section_id !== (prev?.section_id ?? null) && data.sections[t.section_id].archived) t.section_id = M.settleSection({ ...t, section_id: prev?.section_id }, !!parent(t), (id) => data.sections[id]);
     // Ingresso in una sezione (creato lì o spostato; non un sottotask promosso): scattano le sue regole.
     let entry = null;
-    if (!t.parent_id && t.section_id && t.section_id !== (prev?.section_id ?? null) && !prev?.parent_id) {
+    if (!opts.sameSection && !t.parent_id && t.section_id && t.section_id !== (prev?.section_id ?? null) && !prev?.parent_id) {
       entry = M.enterSection(t, data.sections[t.section_id], M.today(), { descendants: prev ? descendants(t.id) : [], children: prev ? children(t.id) : [], explicit: opts.explicit || (prev ? [] : explicitOf(fields)) });
       Object.assign(t, entry.patch);
     }
@@ -454,7 +534,9 @@
     if (!t.project_id && inbox()) t.project_id = inbox().id;
     // Spostato in In arrivo: gli assegnati si tolgono (i sottotask li segue treeFixes più sotto).
     const toInbox = !!prev && prev.project_id !== t.project_id && M.isInbox(project(t.project_id));
-    if (toInbox) t.assignees = [];
+    if (M.isInbox(project(t.project_id))) t.assignees = [];
+    if (!t.assignees?.length) t.assigned_by = null;
+    else if (t.assignees.some((id) => !(prev?.assignees || []).includes(id))) t.assigned_by = data.me || null;
     // Non piazzato a mano (nuovo, rimandato, cambio di progetto, sezione o padre, riaperto): la regola d'inserimento (F1).
     if (!('position' in fields) && M.needsPlace(prev, t)) place(t);
     // Rimandato: perde anche il posto in Oggi e Prossimi, anche se poi torna al giorno di prima.
@@ -462,6 +544,8 @@
       for (const sc of M.ORDER_SCOPES) { const o = data.taskOrder[sc + ':' + t.id]; if (o && o.day) setOrder(sc, { id: t.id, due_date: null }, o.position); }
     }
     if (!prev || (prev.due_date ?? null) !== (t.due_date ?? null)) placeMine(t);
+    settleRule('tasks', prev, t);
+    if (M.hasDurationFields(fields)) Object.assign(t, M.settleDuration(fields));
     const at = M.computeRemindAt(t);
     if (at !== t.remind_at) { t.remind_at = at; t.reminded_at = null; }
     const saved = touch('tasks', t);
@@ -471,7 +555,7 @@
       const root = ancestors(t.id).pop() || t;
       for (const { id, ...f } of M.treeFixes(root, [root, ...descendants(root.id)])) touch('tasks', { ...data.tasks[id], ...f });
     }
-    if (toInbox) for (const d of descendants(t.id)) if ((d.assignees || []).length) touch('tasks', { ...data.tasks[d.id], project_id: t.project_id, assignees: [] });
+    if (toInbox) for (const d of descendants(t.id)) if (d.assignees?.length || d.assigned_by != null) touch('tasks', { ...data.tasks[d.id], project_id: t.project_id, assignees: [], assigned_by: null });
     if (prev && (prev.due_date !== t.due_date || (prev.start_date || null) !== (t.start_date || null))) shiftAfter(prev);
     let result = saved;
     if (entry) {
@@ -481,6 +565,47 @@
       entry.added = entry.subs.map((title, i) => saveTask({ parent_id: t.id, project_id: t.project_id, title, status: 'todo', position: Date.now() + i }).id);
     }
     return { task: result, entry };
+  }
+  function moveTaskOccurrence(id, day, patch) {
+    const source = task(id);
+    if (!source || source.deleted || source.status === 'done' || !canEdit(source.project_id)) return null;
+    if (!source.due_date || day < source.due_date || day < M.today() || !M.isRepeat(source.repeat)) return null;
+    // La prossima data di «ogni!» nasce solo quando si spunta il task.
+    if (source.repeat_from === 'completion') return day === source.due_date ? saveTask({ id, ...patch }) : null;
+    const { series, tail } = window.RaptorCalendario.splitTask(source, day);
+    const single = { due_date: day, repeat: 'none', repeat_text: null, ...patch };
+    if (!series && !tail) return saveTask({ id, ...single });
+
+    const kids = descendants(id);
+    const plan = window.RaptorPlan;
+    const reopen = new Map(M.childrenAfterDone(source, kids, Date.now(), true).map((child) => [child.id, child]));
+    function cloneBranch(fields, freshChecklist) {
+      const ids = new Map([source, ...kids].map((row) => [row.id, M.uuid()]));
+      let root;
+      for (const row of [source, ...kids]) {
+        const { id: oldId, user_id, owner, rev, _base, created_at, updated_at, remind_at, reminded_at, last_done_at, ...copy } = row;
+        const isRoot = oldId === id;
+        const checklist = freshChecklist ? reopen.get(oldId) : null;
+        const saved = saveTask({
+          ...copy, ...(isRoot ? fields : checklist), id: ids.get(oldId),
+          parent_id: ids.get(row.parent_id) || row.parent_id,
+          deps: (plan?.deps(row) || []).map((dep) => ids.get(dep) || dep),
+          time_spent: 0,
+        }, { sameSection: true });
+        if (isRoot) root = saved;
+      }
+      return root;
+    }
+
+    if (series) {
+      saveTask({ id, ...series });
+      if (tail) cloneBranch(tail, true);
+      return cloneBranch(single, true);
+    }
+    const moved = cloneBranch(single, false);
+    saveTask({ id, ...tail });
+    for (const child of reopen.values()) touch('tasks', { ...task(child.id), ...child });
+    return moved;
   }
   // Gantt: spostando un task più avanti, quelli che ne dipendono lo seguono.
   // L'app riceve cosa si è mosso (e com'era prima) per offrire Annulla.
@@ -554,7 +679,55 @@
     // In arrivo non si rinomina, archivia, elimina né ha madre: restano colore, ordine e colonne.
     if (M.isInbox(prev)) fields = Object.fromEntries(Object.entries(fields).filter(([k]) => !M.INBOX_LOCKED.includes(k)));
     const pos = allProjects().reduce((m, p) => Math.max(m, p.position), 0) + 1;
-    return touch('projects', { id: M.uuid(), name: '', color: '#2f6f9f', position: pos, deleted: 0, ...(prev || {}), ...fields });
+    // Un progetto nuovo parte da Elenco (#106).
+    const row = { id: M.uuid(), name: '', color: '#2f6f9f', position: pos, deleted: 0, ...(prev || { view: 'list' }), ...fields };
+    if (!prev || 'view' in fields) waitView(row.id);
+    return touch('projects', row);
+  }
+  // ── Vista del progetto (#106) ───────────────────────────────
+  // projects.view, comune a chi vede il progetto. Chi ha la sola lettura la
+  // cambia per sé, su questo dispositivo (myViews), senza scrivere sul progetto.
+  // viewsKnown: il server la conosce (views: 1), o senza server i progetti di
+  // prima hanno già la loro. Finché non è così vale startView, e le viste scelte
+  // qui (viewWait) si rimandano quando il server si aggiorna.
+  const VIEW_KEY = 'raptor.projView'; // prima: l'ultima vista usata, una per tutti i progetti
+  function startView(p) {
+    const mine = data.prefs.views[p.id], last = localStorage.getItem(VIEW_KEY);
+    let board = p.board;
+    if (typeof board === 'string') { try { board = JSON.parse(board); } catch { board = null; } }
+    return M.isProjectView(mine) ? mine : !M.isDefaultBoard(board) ? 'kanban' : M.isProjectView(last) ? last : null;
+  }
+  function projectView(id) {
+    const p = project(id);
+    if ((!p || !canEdit(id)) && data.myViews[id]) return data.myViews[id];
+    return M.projectView(p && !data.viewsKnown && !M.isProjectView(p.view) ? { view: startView(p) } : p);
+  }
+  const localProjectViews = () => Object.fromEntries(Object.values(data.projects).filter((p) => M.isProjectView(p.view)).map((p) => [p.id, 1]));
+  const waitView = (id) => { if (hasServer() && !data.viewsKnown) (data.viewWait = data.viewWait || {})[id] = 1; };
+  function setProjectView(id, view) {
+    if (!M.isProjectView(view)) return;
+    const p = project(id);
+    if (p && canEdit(id)) { delete data.myViews[id]; if (p.view !== view) saveProject({ id, view }); return; }
+    // Scegliere quella comune vuol dire tornare a seguirla.
+    delete data.myViews[id];
+    if (projectView(id) !== view) data.myViews[id] = view;
+    persist();
+    emit();
+  }
+  // Una volta, quando si sa che la vista si salva: i progetti di prima ne
+  // prendono una e la preferenza del dispositivo sparisce. Col server solo i
+  // miei che non ce l'hanno; in sola lettura resta quella che vedevo io.
+  function adoptViews() {
+    for (const p of Object.values(data.projects)) {
+      if (p.deleted) continue;
+      const mine = data.prefs.views[p.id], view = M.isProjectView(p.view) ? null : startView(p);
+      if (hasServer() && !canEdit(p.id)) { if (M.isProjectView(mine) && mine !== M.projectView(p) && !data.myViews[p.id]) data.myViews[p.id] = mine; }
+      else if (!view) continue;
+      else if (!hasServer()) data.projects[p.id] = { ...p, view };
+      else if (owns(p)) touch('projects', { ...p, view }, false);
+    }
+    data.viewsKnown = 1;
+    try { localStorage.removeItem(VIEW_KEY); } catch {}
   }
   // Il progetto e tutti i suoi sottoprogetti (anche archiviati), lui per primo.
   function family(id) {
@@ -629,7 +802,8 @@
       const p = data.projects[x];
       const row = Object.fromEntries(PROJECT_FIELDS.map((k) => [k, p[k] ?? null]));
       touch('projects', { ...row, id: pmap.get(x), parent_id: x === id ? src.parent_id || null : pmap.get(p.parent_id) || null,
-        name: x === id ? name || `${p.name} (copia)` : p.name, position: x === id ? pos : p.position, archived_at: null, trashed_at: null, deleted: 0 });
+        name: x === id ? name || `${p.name} (copia)` : p.name, position: x === id ? pos : p.position, view: projectView(x), archived_at: null, trashed_at: null, deleted: 0 });
+      waitView(pmap.get(x));
     }
     const all = Object.values(data.tasks).filter((t) => !t.deleted && pmap.has(t.project_id));
     const top = all.filter((t) => !t.parent_id || !all.some((x) => x.id === t.parent_id));
@@ -830,8 +1004,8 @@
   }
   // Il + lasciato al posto index della lista mostrata: il task nuovo (fields, con
   // il giorno o la sezione di quel punto) nasce lì. Torna il task o null.
-  function placeNew(key, ids, index, fields) {
-    const t = saveTask(fields);
+  function placeNew(key, ids, index, fields, opts) {
+    const t = saveTask(fields, opts);
     return (t && reorder(key, ids, t.id, index)) || t;
   }
 
@@ -846,7 +1020,7 @@
     const projByKey = new Map();
     for (const p of I.projects) {
       const same = projects().find((x) => x.name.trim().toLowerCase() === p.name.trim().toLowerCase());
-      projByKey.set(p.key, same ? same.id : saveProject({ name: p.name, color: p.color }).id);
+      projByKey.set(p.key, same ? same.id : saveProject({ name: p.name, color: p.color, ...(p.view && { view: p.view }) }).id);
     }
     const projectOf = (key) => projByKey.get(key) || inbox()?.id || null;
     // Un progetto omonimo in sola lettura non riceve niente: i suoi task finiscono in In arrivo (saveTask).
@@ -879,10 +1053,10 @@
       const project_id = projectOf(t.project);
       const parent_id = t.parent ? idByKey.get(t.parent) || null : null;
       const base = parent_id || secByKey.has(t.section) ? 1 : ends.get(destOf(t.project)) || 1;
-      const repeat = M.isRepeat(t.repeat) ? t.repeat : 'none';
+      const repeat = M.settleRepeat(t);
       const notes = [t.notes, t.labels && t.labels.length ? 'Etichette: ' + t.labels.join(', ') : ''].filter(Boolean).join('\n\n');
       const saved = saveTask({ title: t.title || 'Senza titolo', notes, priority: t.priority || 0, project_id, parent_id,
-        due_date: t.due_date || (repeat !== 'none' ? M.today() : null), due_time: t.due_date ? t.due_time : null, repeat, position: base + (Number.isFinite(t.order) ? t.order : I.tasks.length + n),
+        due_date: t.due_date || (repeat.repeat !== 'none' ? M.today() : null), due_time: t.due_date ? t.due_time : null, deadline: t.deadline || null, ...M.settleDuration(t), ...repeat, position: base + (Number.isFinite(t.order) ? t.order : I.tasks.length + n),
         ...(t.section && secByKey.has(t.section) && !parent_id ? { section_id: secByKey.get(t.section) } : {}) });
       idByKey.set(t.key, saved.id);
       // Anche i sottotask restano nell'ordine del file: la vista del padre in Manuale.
@@ -891,8 +1065,7 @@
     }
     for (const x of I.sections || []) if (x.archived && secByKey.has(x.key)) archiveSection(secByKey.get(x.key));
     for (const k of keys) setSort(k, 'manual');
-    // La vista Kanban del progetto non c'è ancora per progetto: non si importa, e lo si dice.
-    return { n, skipped: I.tasks.length - n, projects: I.projects.length, sections: secByKey.size, kanban: I.projects.filter((p) => p.view === 'kanban').length };
+    return { n, skipped: I.tasks.length - n, projects: I.projects.length, sections: secByKey.size };
   }
 
   // ── Sezioni (B2 #70, B3 #71; ticket #126) ──────────────────
@@ -1033,6 +1206,7 @@
     if (e.end_date && e.end_date <= e.start_date) e.end_date = null;
     if (!e.start_time) e.end_time = null;
     if (e.remind === 'none') e.remind_offset = 0;
+    settleRule('events', prev, e);
     return touch('events', e);
   }
   function deleteEvent(id) { const e = data.events[id]; if (e && !canEdit(e.project_id)) return deny(e); if (e) touch('events', { ...e, deleted: 1 }); }
@@ -1193,8 +1367,9 @@
     persist();
     return moved;
   }
-  // Un server che non conosce le sezioni non le manda mai: restano in coda, ferme.
-  const queued = () => KINDS.some((k) => !(k === 'sections' && data.noSections) && Object.keys(data.dirty[k]).length);
+  // Qualcosa in coda può partire: non le righe trattenute per un server vecchio,
+  // né i filtri prima che il server dica di chi sono, né le sezioni se non le conosce.
+  const queued = (held = heldForSync()) => KINDS.some((k) => (k !== 'filters' || filtersReady()) && !(k === 'sections' && data.noSections) && Object.keys(data.dirty[k]).some((id) => !held.has(id)));
   // C'è ancora qualcosa da mandare o da rileggere.
   const pending = () => !!data.prefsDirty || data.again != null || queued();
   // Modifiche fatte qui, o in un'altra scheda, che il server non ha: uscendo si perdono.
@@ -1244,6 +1419,7 @@
       for (const rows of [data[kind], data.base[kind], data.dirty[kind]]) if (id in rows) { rows[next] = rows[id]; delete rows[id]; }
       delete data.tries[kind][id]; // con l'id nuovo non è mai partita
     }
+    for (const rows of [data.viewWait, data.myViews]) for (const id in moves.projects) if (rows && id in rows) { rows[moves.projects[id]] = rows[id]; delete rows[id]; }
     // I riferimenti cambiano solo nelle righe in coda: in una già allineata
     // quell'id può essere la riga di un altro, ricevuta dal server.
     const deps = (list) => (Array.isArray(list) ? list.map((x) => to('tasks', x)) : list);
@@ -1334,7 +1510,11 @@
     if (link !== from) return null;
 
     const { ids, vacant = {}, seen = {} } = here, same = there && data.home.me === here.me;
-    if (!same) forgetHome();
+    if (!same) {
+      forgetHome();
+      // Lo stesso indirizzo può ora usare un altro account.
+      if (there && !data.since) data.viewWait = localProjectViews();
+    }
     seenBefore = same ? data.home.since || 0 : 0;
     // relink può ripetersi fra lotti: si riprende il dato solo prima della prima risposta.
     if (same && !data.since && data.home.noSections) data.noSections = 1;
@@ -1440,11 +1620,37 @@
   // Più righe di così non partono in una richiesta sola: il server ha un
   // limite di dimensione e di numero. Le altre partono subito dopo.
   const MAX_SEND = 4e6;
-  const MAX_ROWS = { projects: 5000, sections: 5000, tasks: 10000, events: 10000, alarms: 500 };
+  const MAX_ROWS = { projects: 5000, sections: 5000, tasks: 10000, events: 10000, alarms: 500, filters: 5000 };
   function projectDepth(id) {
     let depth = 0;
     for (let p = project(id); p?.parent_id && depth < 5; p = project(p.parent_id)) depth++;
     return depth;
+  }
+  // Task ed eventi ricorrenti modificati qui restano in coda finché il server non
+  // dice di conoscere le RRULE (rrule: 1): uno vecchio perderebbe la regola (C2).
+  // Lo stesso i task con una durata, che è uscita con le RRULE; eliminarli non perde niente e parte subito.
+  // Aspettano anche i sottotask di un ricorrente che il server non ha ancora.
+  // news: durante un collegamento, le righe che questo server non ha (vedi relink).
+  // La base che hanno viene dal server di prima, e qui non conta.
+  let news = null;
+  const filtersReady = () => filtersChecked && !!data.filtersSupported;
+  const notThere = (id) => !data.base.tasks[id] || !!news?.tasks?.has(id);
+  function heldRows() {
+    const held = new Set();
+    if (data.rrule === 1) return held;
+    for (const kind in DUE_KEY) for (const id in data.dirty[kind]) if (M.isRepeat(data[kind][id]?.repeat) || M.isRepeat(data.base[kind][id]?.repeat) || (data[kind][id]?.duration && !data[kind][id].deleted)) held.add(id);
+    const fresh = (t) => held.has(t.id) && notThere(t.id);
+    for (const id in data.dirty.tasks) if (data.tasks[id] && ancestors(id).some(fresh)) held.add(id);
+    return held;
+  }
+  function heldForSync() {
+    const held = heldRows();
+    // Un progetto eliminato aspetta le righe trattenute che ne stanno uscendo.
+    for (const id of held) {
+      const pid = (data.base.tasks[id] || data.base.events[id])?.project_id;
+      if (data.projects[pid]?.deleted) held.add(pid);
+    }
+    return held;
   }
   async function sync() {
     if (!hasServer()) return;
@@ -1462,15 +1668,19 @@
         if (data[k][id] && !isRow(k, data[k][id])) settle(k, id);
       }
       absorb();
+      news = server().linking && !linked ? fresh : null;
       const sent = emptyKinds(), copied = emptyKinds();
       // Una riga ricevuta e saltata perché era in coda: a coda vuota si rilegge da lì.
       const again = data.again != null && !queued();
       const body = { since: again ? data.again : data.since || 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) };
       // Il server può essere tornato a un Backup mentre si era scollegati.
       if (server().linking && !linked && seenBefore) body.seen = seenBefore;
+      if (filtersChecked && data.me) body.filter_owner = data.me;
       const prefsSent = data.prefsDirty ? data.prefs.updated_at : null;
       if (prefsSent) body.prefs = data.prefs;
       let size = 0, more = false, restore = null;
+      const held = heldForSync();
+      const awaitingTask = (id) => held.has(id) && notThere(id);
       // Prima i progetti, in ordine di profondità (gli eventi sono elaborati dal
       // server prima dei progetti della stessa richiesta), poi le sezioni e i task.
       // I progetti eliminati per ultimi, in una richiesta a parte: il server tocca
@@ -1480,8 +1690,8 @@
       // A parità di livello prima le righe della copia: le regole del ripristino
       // valgono per una richiesta intera, che finisce dove cambia il tipo di riga.
       queue: for (const [kind, gone] of [...['projects', 'sections', 'tasks', ...KINDS.filter((k) => !['projects', 'sections', 'tasks'].includes(k))].map((k) => [k, false]), ['projects', true]]) {
-        const ids = Object.keys(data.dirty[kind]).filter((id) => kind !== 'projects' || !!data.projects[id]?.deleted === gone);
-        if (kind === 'sections' && data.noSections) continue;
+        if ((kind === 'filters' && !filtersReady()) || (kind === 'sections' && data.noSections)) continue;
+        const ids = Object.keys(data.dirty[kind]).filter((id) => !held.has(id) && (kind !== 'projects' || !!data.projects[id]?.deleted === gone));
         if (gone && (more || size)) { more = more || ids.length > 0; break; }
         if (kind !== 'projects' && body.projects.length) { more = more || ids.length > 0; continue; }
         const depth = new Map(ids.map((id) => [id, kind === 'projects' ? projectDepth(id) : kind === 'tasks' && data.tasks[id] ? M.level(data.tasks[id], task) : 0])), level = (id) => depth.get(id);
@@ -1491,12 +1701,17 @@
           if (!row) { settle(kind, id); continue; }
           const copy = data.dirty[kind][id] === 2;
           if (restore !== null && copy !== restore) { more = true; break queue; }
-          const isNew = fresh[kind]?.has(id), base = isNew ? null : baseOf(kind, id);
+          const isNew = fresh[kind]?.has(id);
+          let base = isNew ? null : baseOf(kind, id);
+          // Un server vecchio non ha salvato la vista: se si è aggiornato, per lui è una modifica.
+          const waitingView = kind === 'projects' && base && !data.viewsKnown && data.viewWait?.[id];
+          if (waitingView) { base = { ...base }; delete base.view; }
           // Senza una riga di partenza (_base null) è nuova: il server non la mette
           // sopra quella di un altro. Se la voce manca del tutto, non si dice nulla.
           // Nemmeno di una riga in coda solo perché ci si è scollegati (2): non è una
           // modifica, e se il server è tornato a un Backup la sua è la più vecchia.
-          const out = isNew || (id in data.base[kind] && data.base[kind][id] !== 2) ? { ...row, _base: base || null } : row;
+          // Fa eccezione una vista da far arrivare per la prima volta.
+          const out = isNew || waitingView || (id in data.base[kind] && data.base[kind][id] !== 2) ? { ...row, _base: base || null } : row;
           // Una riga di prima delle sezioni non ha section_id: detto null, il server unisce
           // la sezione invece di credere che la base avesse già la sua.
           if (kind === 'tasks' && out._base) {
@@ -1521,7 +1736,7 @@
       // Compressione e ordine personale solo con l'ultimo lotto: il server scarta
       // quelli di righe che non ha ancora ricevuto.
       const sentCollapsed = {};
-      body.collapsed = more ? [] : Object.keys(data.dirtyCollapsed).filter((id) => data.collapsed[id]).map((id) => {
+      body.collapsed = more ? [] : Object.keys(data.dirtyCollapsed).filter((id) => data.collapsed[id] && !awaitingTask(id)).map((id) => {
         sentCollapsed[id] = data.collapsed[id].updated_at;
         return { task_id: id, ...data.collapsed[id] };
       });
@@ -1531,7 +1746,7 @@
         return { section_id: id, ...data.sectionCollapsed[id] };
       });
       const sentOrder = {}, sentSort = {};
-      body.task_order = more ? [] : Object.keys(data.dirtyTaskOrder).filter((k) => data.taskOrder[k]).map((k) => {
+      body.task_order = more ? [] : Object.keys(data.dirtyTaskOrder).filter((k) => data.taskOrder[k] && !awaitingTask(k.slice(k.indexOf(':') + 1))).map((k) => {
         sentOrder[k] = data.taskOrder[k].updated_at;
         const i = k.indexOf(':');
         return { scope: k.slice(0, i), task_id: k.slice(i + 1), ...data.taskOrder[k] };
@@ -1542,6 +1757,8 @@
       });
       // Questa app gestisce le posizioni (F1): senza, il server le ignora come da un'app vecchia.
       body.order = 1;
+      // …e le ricorrenze come RRULE: senza, il server tiene le sue.
+      body.rrule = 1;
       // Si segna prima di partire, e sul disco: l'app può chiudersi mentre aspetta.
       let noted = false;
       for (const k of KINDS) for (const id in sent[k]) if (id in data.base[k]) { rememberTry(k, id); noted = true; }
@@ -1582,11 +1799,18 @@
           delete data.noSections;
           if (data.home?.url === server().url && data.home.me === res.me) delete data.home.noSections;
         }
+        const scope = res.me ? JSON.stringify([server().url, res.me]) : null;
+        const firstAccount = !!scope && data.filterScope !== scope;
+        if (scope) {
+          activateFilterScope(scope, true);
+          filtersChecked = true;
+          if (firstAccount) sent.filters = {};
+        }
         // denied: non ho (più) il permesso. Senza una base non si sa se qui era cambiata.
         const denied = (res.denied || []).filter(({ kind, id }) => sent[kind] && id in sent[kind] && id in data.base[kind]);
         for (const x of [...(res.rejected || []), ...denied]) {
           const { kind, id } = x;
-          if (!(id in sent[kind]) || data[kind][id]?.updated_at !== sent[kind][id]) continue;
+          if (!sent[kind] || !(id in sent[kind]) || data[kind][id]?.updated_at !== sent[kind][id]) continue;
           if (denied.includes(x) && Object.keys(changes(data[kind][id], baseOf(kind, id))).length) data.lost = { ...data.lost, denied: (data.lost?.denied || 0) + 1 };
           const before = baseOf(kind, id);
           if (before) data[kind][id] = before;
@@ -1596,17 +1820,22 @@
         // Senza progetto qui, nell'In arrivo là: è lo stesso posto.
         const theirBox = ((res.projects || []).find((p) => !p.deleted && M.isInbox(p)) || inbox())?.id;
         const theirs = new Map(); // learned: la sezione che ogni task ha sul server
+        // Il server salva la vista dei progetti e fin qui non lo si sapeva: quelle scelte
+        // intanto si rimandano, a partire da quella che ha lui (serverView).
+        const viewsLearned = res.views === 1 && !data.viewsKnown, serverView = {};
         const samePlace = (a, b) => (a.project_id || theirBox || null) === (b.project_id || theirBox || null);
         for (const kind of KINDS) {
           if (kind === 'sections' && noSections) continue;
+          if (kind === 'filters' && (!scope || !Array.isArray(res.filters))) continue;
           // Inviato e non più modificato nel frattempo: non è più "sporco"
           for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) settle(kind, id);
           // Inviato e poi modificato ancora: il server ha già la prima versione, quindi
           // è da quella che si riparte. Con la base di prima riproporrebbe come sue
           // anche le modifiche già mandate.
           const refused = new Set([...(res.rejected || []), ...denied].filter((x) => x.kind === kind).map((x) => x.id));
-          for (const { _base, _sent, ...row } of body[kind]) if (data.dirty[kind][row.id] && !refused.has(row.id)) { data.base[kind][row.id] = row; delete data.tries[kind][row.id]; }
-          for (const row of res[kind] || []) {
+          for (const { _base, _sent, ...row } of body[kind]) if (row.id in sent[kind] && data.dirty[kind][row.id] && !refused.has(row.id)) { data.base[kind][row.id] = row; delete data.tries[kind][row.id]; }
+          for (const raw of res[kind] || []) {
+            const row = upgradeRow(kind, raw);
             const local = data[kind][row.id];
             if (learned && kind === 'tasks' && !row.deleted) theirs.set(row.id, row.section_id || null);
             // Toccata qui quando non si vedeva: non c'è niente da unire, vale quella che arriva.
@@ -1622,7 +1851,9 @@
               // senza base) e là è più recente, se qui non è più visibile, e per i progetti,
               // che portano anche ruolo e persone.
               const newer = data.base[kind][row.id] === 2 && row.updated_at > local.updated_at;
-              if (kind === 'projects' || row.deleted || !data.base[kind][row.id] || newer) data.again = Math.min(data.again ?? Infinity, body.since);
+              const reread = kind === 'projects' || row.deleted || !data.base[kind][row.id] || newer;
+              if (reread && held.has(row.id)) data.skipped = 1;
+              else if (reread) data.again = Math.min(data.again ?? Infinity, body.since);
               continue;
             }
             // L'unione lascia eliminata una riga della copia senza segnalare un conflitto.
@@ -1634,8 +1865,29 @@
             if (kind === 'projects' && row.role !== 'owner' && (local?.was || (local?.role === 'owner' && !local.owner && !row.deleted))) row.was = 1;
             if (kind === 'tasks' && (noSections || learned) && !row.deleted && local && samePlace(local, row)
               && (row.section_id ? data.placed?.[row.id] && data.dirty.sections[row.section_id] : local.section_id)) row.section_id = local.section_id || null;
+            // Un server vecchio non manda la vista: resta quella di qui.
+            if (kind === 'projects' && !row.deleted && M.isProjectView(local?.view)) {
+              if (!('view' in row)) row.view = local.view;
+              else if (viewsLearned && row.role !== 'read' && data.viewWait?.[row.id] && !(row.id in sent.projects)) { serverView[row.id] = row.view; row.view = local.view; }
+            }
             data[kind][row.id] = row;
           }
+        }
+        if (viewsLearned) {
+          for (const id in data.viewWait) {
+            const p = project(id), was = serverView[id] ?? null;
+            if (!p || !canEdit(id) || id in sent.projects) continue;
+            if (data.dirty.projects[id]) {
+              // Parte con un altro lotto: anche lì la vista è una modifica.
+              const b = data.base.projects[id], { view, ...rest } = baseOf('projects', id) || {};
+              if (b) data.base.projects[id] = b === 1 ? { ...rest, _copy: 1 } : rest;
+              continue;
+            }
+            if (p.view === was) continue;
+            data.base.projects[id] = { ...p, view: was };
+            data.dirty.projects[id] = 1;
+          }
+          delete data.viewWait;
         }
         if (learned) for (const t of Object.values(data.tasks)) {
           // Il server aggiornandosi ha messo il task nella sezione della sua colonna: si
@@ -1672,6 +1924,13 @@
         }
         // Un server vecchio non manda order, task_order né view_sort: niente Manuale, e l'ordine resta locale e «sporco».
         data.order = res.order === 1 ? 1 : 0;
+        data.rrule = res.rrule === 1 ? 1 : 0;
+        // Ora si sa che il server le conosce: le righe trattenute partono subito.
+        if (held.size && data.rrule) {
+          more = true;
+          if (data.skipped) data.again = 0;
+          delete data.skipped;
+        }
         if (Array.isArray(res.task_order)) {
           for (const k in sentOrder) if (data.taskOrder[k]?.updated_at === sentOrder[k]) delete data.dirtyTaskOrder[k];
           for (const row of res.task_order) {
@@ -1693,10 +1952,19 @@
           data.conflicts.push({ ...c, at: Date.now() });
         }
         data.conflicts = data.conflicts.slice(-100);
-        data.since = res.rev || data.since;
+        const firstFilters = !!scope && Array.isArray(res.filters) && (!data.filtersSupported || firstAccount);
+        data.filtersSupported = Number(!!scope && Array.isArray(res.filters));
+        if (firstFilters && (data.since || Object.keys(data.dirty.filters).length)) more = true;
+        data.since = firstFilters && data.since ? 0 : res.rev || data.since;
         if (res.me) data.me = res.me;
         if (prefsSent && data.prefs.updated_at === prefsSent) data.prefsDirty = 0;
         if (res.prefs && !data.prefsDirty && (res.prefs.updated_at || 0) >= (data.prefs.updated_at || 0)) data.prefs = cleanPrefs(res.prefs);
+        // Chi ora può scrivere vede e cambia quella comune.
+        for (const id in data.myViews) if (data.projects[id] && canEdit(id)) delete data.myViews[id];
+        if (res.views === 1) {
+          if (viewsLearned) adoptViews();
+          if (data.home?.url === server().url && data.home.me === res.me) delete data.home.noViews;
+        } else data.viewsKnown = 0;
         data.lastSync = Date.now();
         dropOldTombstones();
         status = { ...status, lastSync: data.lastSync, error: null, online: true };
@@ -1704,6 +1972,9 @@
         const { linking, ...cfg } = server();
         if (linking && !queued()) {
           linked = true;
+          // Trattenute e mai arrivate qui: partiranno come nuove, non con la base di un altro server.
+          for (const id of heldForSync()) for (const k of KINDS) if (news?.[k]?.has(id)) data.base[k][id] = null;
+          news = null;
           // Sul disco c'è ancora la coda di prima: riaprendo l'app si ricontrolla.
           if (!storageFull) localStorage.setItem(SERVER_KEY, JSON.stringify(cfg));
         }
@@ -1829,7 +2100,7 @@
   }
 
   function start() {
-    if (!hasServer()) { ensureLocalInbox(); migrateLocalSections(); purgeTrash(); dropOldTombstones(); persist(); }
+    if (!hasServer()) { ensureLocalInbox(); migrateLocalSections(); if (!data.viewsKnown) adoptViews(); purgeTrash(); dropOldTombstones(); persist(); }
     tellNativeServer();
     takeNativeActions();
     scheduleNative();
@@ -1853,17 +2124,30 @@
       if (useOther) {
         const v = c.kept === 'mine' ? c.theirs : c.mine;
         const row = data[c.kind][c.id];
-        let val = v;
-        if (c.field === 'deps' && typeof v === 'string') { try { val = JSON.parse(v); } catch { val = []; } }
         // L'elenco può essere rimasto aperto da prima.
         if (vanished(c.kind, row)) deny(row, true);
-        else if (row) touch(c.kind, { ...row, [c.field]: val });
+        else if (row) {
+          if (c.field === 'repeat' && DUE_KEY[c.kind]) {
+            const values = v && typeof v === 'object' ? v : { repeat: v };
+            const fields = Object.fromEntries(M.REPEAT_FIELDS.map((k) => [k, values[k] ?? null]));
+            if (c.kind === 'events') delete fields.repeat_from;
+            touch(c.kind, settleRule(c.kind, null, { ...row, ...fields }));
+          } else if (c.field === 'duration' && c.kind === 'tasks') {
+            touch(c.kind, { ...row, ...M.settleDuration(v || {}) });
+          } else {
+            let val = v;
+            if (c.field === 'deps' && typeof v === 'string') { try { val = JSON.parse(v); } catch { val = []; } }
+            touch(c.kind, DUE_KEY[c.kind] ? settleRule(c.kind, row, { ...row, [c.field]: val }) : { ...row, [c.field]: val });
+          }
+        }
       }
       persist(); emit();
     },
     events, event, saveEvent, deleteEvent, describeEvent, alarms, alarm, saveAlarm, deleteAlarm,
+    // Ricorrenti che aspettano un server aggiornato (0 se il server le conosce o non si sa ancora).
+    heldByServer: () => (hasServer() && data.rrule === 0 ? heldRows().size : 0),
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
-    inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
+    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, projectView, setProjectView, deleteProject, describe,
     manualSupported, sortMode, setSort, sorted, reorder, placeNew, importTodoist,
     sections, section, allSections, archivedSections, sectionTasks, saveSection, moveSection, deleteSection, archiveSection, unarchiveSection, moveSectionToProject, enterTask,
     allTasks, allProjects, archivedProjects, trashedProjects, family, doomed, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,

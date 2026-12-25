@@ -6,7 +6,7 @@
 // e ricorrenze complesse restano giuste. Le serie nate in Raptor restano serie
 // in Outlook e si rileggono intere quando cambiano.
 const M = require('../public/js/model.js');
-const { TZ, localStamp, span, fieldsFromSpan, HttpError } = require('./common');
+const { TZ, localStamp, span, fieldsFromSpan, HttpError, ruleFor, repeatFromRRule } = require('./common');
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const SCOPE = 'offline_access openid email Calendars.ReadWrite User.Read';
@@ -35,33 +35,46 @@ const calBase = () => (process.env.MS_CALENDAR_ID ? `/me/calendars/${encodeURICo
 const evPath = (id) => `/me/events/${encodeURIComponent(id)}`;
 
 // ── Conversioni ──────────────────────────────────────────────
-const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
-const DOW = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+// Il modello di Graph è più povero di una RRULE, ma le forme di Raptor ci stanno
+// tutte: un giorno che il mese non ha vale l'ultimo del mese (lo dice la guida
+// di Exchange, DayOfMonth), come in Raptor. La fine è compresa in tutti e due.
+const DOW = { MO: 'monday', TU: 'tuesday', WE: 'wednesday', TH: 'thursday', FR: 'friday', SA: 'saturday', SU: 'sunday' };
+const CODE = Object.fromEntries(Object.entries(DOW).map(([k, v]) => [v, k]));
+const INDEX = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', '-1': 'last' };
+const monthLength = (month) => (month === 2 ? 29 : [4, 6, 9, 11].includes(month) ? 30 : 31);
 function recurrenceOf(e) {
-  if (!M.isRepeat(e.repeat)) return null;
-  const ev = M.parseEvery(e.repeat);
-  const unit = ev ? ev.unit : { daily: 'day', weekdays: 'weekdays', weekly: 'week', monthly: 'month', yearly: 'year' }[e.repeat];
-  const d = M.parseYmd(e.start_date);
-  const p = { interval: ev ? ev.n : 1, firstDayOfWeek: 'monday' };
-  if (unit === 'day') p.type = 'daily';
-  else if (unit === 'weekdays') Object.assign(p, { type: 'weekly', daysOfWeek: WEEKDAYS });
-  else if (unit === 'week') Object.assign(p, { type: 'weekly', daysOfWeek: [DOW[d.getDay()]] });
-  else if (unit === 'month') Object.assign(p, { type: 'absoluteMonthly', dayOfMonth: d.getDate() });
-  else Object.assign(p, { type: 'absoluteYearly', dayOfMonth: d.getDate(), month: d.getMonth() + 1 });
-  return { pattern: p, range: { type: 'noEnd', startDate: e.start_date, recurrenceTimeZone: TZ } };
+  const rule = ruleFor(e);
+  if (!rule) return null;
+  const p = { interval: rule.n }, [day] = rule.days, month = rule.months[0];
+  if (rule.freq === 'DAILY') p.type = 'daily';
+  else if (rule.freq === 'WEEKLY') Object.assign(p, { type: 'weekly', daysOfWeek: rule.days.map((x) => DOW[x.d]), firstDayOfWeek: 'monday' });
+  else {
+    const yearly = rule.freq === 'YEARLY';
+    if (day) Object.assign(p, { type: yearly ? 'relativeYearly' : 'relativeMonthly', daysOfWeek: [DOW[day.d]], index: INDEX[day.n] });
+    // «Il 31 o l'ultimo» è salvato con tutti i giorni possibili: conta il più alto.
+    else Object.assign(p, { type: yearly ? 'absoluteYearly' : 'absoluteMonthly', dayOfMonth: rule.mdays[0] === -1 ? monthLength(month) : rule.mdays.at(-1) });
+    if (yearly) p.month = month;
+  }
+  return { pattern: p, range: { ...(rule.until ? { type: 'endDate', endDate: rule.until } : { type: 'noEnd' }), startDate: e.start_date, recurrenceTimeZone: TZ } };
 }
-function repeatFrom(rec) {
-  const p = rec?.pattern;
-  if (!p || (rec.range && rec.range.type !== 'noEnd')) return null;
-  const n = Number(p.interval) || 1;
-  const every = (unit, simple) => (n === 1 ? simple : `every:${n}:${unit}`);
-  const days = (p.daysOfWeek || []).map((x) => String(x).toLowerCase());
-  if (p.type === 'daily') return every('day', 'daily');
-  if (p.type === 'weekly' && n === 1 && days.length === 5 && WEEKDAYS.every((x) => days.includes(x))) return 'weekdays';
-  if (p.type === 'weekly' && days.length === 1) return every('week', 'weekly');
-  if (p.type === 'absoluteMonthly') return every('month', 'monthly');
-  if (p.type === 'absoluteYearly') return every('year', 'yearly');
-  return null;
+// Ripetizione di Graph → Raptor, o null se Raptor non la sa calcolare. start: YYYY-MM-DD.
+function repeatFrom(rec, start, known) {
+  const p = rec?.pattern, type = rec?.range?.type || 'noEnd';
+  if (!p || !['noEnd', 'endDate'].includes(type)) return null;
+  const days = (p.daysOfWeek || []).map((x) => CODE[String(x).toLowerCase()]), month = Number(p.month);
+  const nth = Object.keys(INDEX).find((k) => INDEX[k] === String(p.index || 'first').toLowerCase());
+  const monthDay = (max) => { const d = Math.min(Number(p.dayOfMonth), max); return max === 29 && d === 29 ? 'BYMONTHDAY=-1' : `BYMONTHDAY=${d}`; };
+  const body = {
+    daily: () => 'FREQ=DAILY',
+    weekly: () => `FREQ=WEEKLY;BYDAY=${days};WKST=${CODE[String(p.firstDayOfWeek || 'sunday').toLowerCase()]}`,
+    absoluteMonthly: () => `FREQ=MONTHLY;${M.monthDay(Number(p.dayOfMonth))}`,
+    relativeMonthly: () => days.length === 1 && `FREQ=MONTHLY;BYDAY=${nth}${days[0]}`,
+    absoluteYearly: () => `FREQ=YEARLY;BYMONTH=${month};${monthDay(monthLength(month))}`,
+    relativeYearly: () => days.length === 1 && `FREQ=YEARLY;BYMONTH=${month};BYDAY=${nth}${days[0]}`,
+  }[p.type]?.();
+  if (!body) return null;
+  const until = type === 'endDate' ? `;UNTIL=${String(rec.range.endDate).slice(0, 10).replace(/-/g, '')}` : '';
+  return repeatFromRRule(`${body};INTERVAL=${Number(p.interval) || 1}${until}`, { start_date: start }, known);
 }
 
 function toGraph(e, { recurrence = true } = {}) {
@@ -102,19 +115,25 @@ function fromGraph(o) {
   f.remind_offset = o.isReminderOn ? Number(o.reminderMinutesBeforeStart) || 0 : 0;
   return f;
 }
-function itemOf(o) {
+function itemOf(o, known) {
   const fields = fromGraph(o);
   const series = o.type === 'seriesMaster';
-  if (series) { const rep = repeatFrom(o.recurrence); if (rep) fields.repeat = rep; }
-  return { rid: o.id, etag: o.changeKey || null, modifiedAt: Date.parse(o.lastModifiedDateTime) || 0, cancelled: !!o.isCancelled, series, fields };
+  const rep = series ? repeatFrom(o.recurrence, fields.start_date, known) : null;
+  if (rep) fields.repeat = rep;
+  return { rid: o.id, etag: o.changeKey || null, modifiedAt: Date.parse(o.lastModifiedDateTime) || 0, cancelled: !!o.isCancelled, series, ...(series && !rep ? { unreadable: true } : {}), fields };
 }
 
 // Giorni saltati in Raptor: in Outlook si cancella quella volta della serie.
+// Mezzanotte locale con il suo scarto: senza, Graph la legge in UTC.
+const midnight = (d) => {
+  const min = -M.parseYmd(d).getTimezoneOffset(), p = (n) => String(n).padStart(2, '0'), a = Math.abs(min);
+  return encodeURIComponent(`${d}T00:00:00${min < 0 ? '-' : '+'}${p(Math.floor(a / 60))}:${p(a % 60)}`);
+};
 async function applySkips(ctx, masterId, skip, prevSkip = '') {
   const before = new Set(String(prevSkip || '').split(',').filter(Boolean));
   for (const d of String(skip || '').split(',').filter(Boolean)) {
     if (before.has(d) || d < M.addDays(M.today(), -PAST_DAYS)) continue;
-    const r = await graph(ctx, 'GET', `${evPath(masterId)}/instances?startDateTime=${d}T00:00:00&endDateTime=${M.addDays(d, 1)}T00:00:00&$select=id,start,type,originalStart,isAllDay`, null, PREFER);
+    const r = await graph(ctx, 'GET', `${evPath(masterId)}/instances?startDateTime=${midnight(d)}&endDateTime=${midnight(M.addDays(d, 1))}&$select=id,start,type,originalStart,isAllDay`, null, PREFER);
     for (const o of r?.value || []) {
       if (M.ymd(new Date(msOf(o.start))) !== d) continue;
       // Una volta di un altro giorno, spostata qui a mano: non è quella saltata.
@@ -185,7 +204,7 @@ module.exports = {
   },
 
   async get(ctx, rid) {
-    try { return itemOf(await graph(ctx, 'GET', evPath(rid), null, PREFER)); } catch (err) { if (err.status === 404) return null; throw err; }
+    try { return itemOf(await graph(ctx, 'GET', evPath(rid), null, PREFER), ctx.known(rid)); } catch (err) { if (err.status === 404) return null; throw err; }
   },
   calendar: () => process.env.MS_CALENDAR_ID || 'me',
   async find(ctx, eventId, mark) {
@@ -213,7 +232,7 @@ module.exports = {
     return { rid: o.id, etag: o.changeKey || null };
   },
   async update(ctx, m, e, changed, before) {
-    const series = m.origin === 'raptor' && (M.isRepeat(e.repeat) || m.series);
+    const series = !!m.series;
     const want = toGraph(e, { recurrence: series });
     const patch = {};
     const has = (...k) => k.some((x) => changed.includes(x));
@@ -223,10 +242,11 @@ module.exports = {
     if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end, isAllDay: want.isAllDay });
     if (has('remind', 'remind_offset')) { patch.isReminderOn = want.isReminderOn; if (want.isReminderOn) patch.reminderMinutesBeforeStart = want.reminderMinutesBeforeStart; }
     // La ripetizione dipende dal giorno d'inizio (giorno della settimana, del mese).
-    if (series && (has('repeat') || patch.start)) patch.recurrence = want.recurrence;
+    if (series && (has('repeat') || patch.start) && (want.recurrence || !M.isRepeat(e.repeat))) patch.recurrence = want.recurrence;
     let etag;
     if (Object.keys(patch).length) etag = (await graph(ctx, 'PATCH', evPath(m.remote_id), patch, PREFER))?.changeKey || null;
-    if (series && M.isRepeat(e.repeat) && has('skip')) await applySkips(ctx, m.remote_id, e.skip, before.skip);
+    // Con una regola nuova le volte cancellate possono tornare: si ricontrollano tutte.
+    if (series && M.isRepeat(e.repeat) && (has('skip') || patch.recurrence)) await applySkips(ctx, m.remote_id, e.skip, patch.recurrence ? '' : before.skip);
     return { etag };
   },
   async remove(ctx, m) {

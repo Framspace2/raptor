@@ -261,7 +261,7 @@ app.get('/auth/oidc/callback', async (req, res) => {
   if (!cfg.enabled || !pending || !req.query.code || req.query.state !== pending.state) return res.redirect('/login.html?error=sso');
   try {
     const info = await auth.finishLogin(cfg, pending, String(req.query.code));
-    const u = auth.syncOidcUser(cfg, info.username, info.displayName);
+    const u = auth.syncOidcUser(cfg, info);
     loginSession(req, u, () => res.redirect('/'));
   } catch (e) {
     console.error('[oidc] callback fallito:', e.message);
@@ -330,8 +330,9 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const conflicts = [], notices = [], taken = [], denied = [];
   const rejected = req.body.restore ? [] : null;
   // Un'app che non annuncia order: 1 (APK vecchio) non gestisce le posizioni: le sue non cancellano quelle salvate (F1).
+  // Senza rrule: 1 le ricorrenze sono per lei valori sconosciuti: la regola salvata non si tocca (C2).
   const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], sections: req.body.sections || [], events: req.body.events || [], alarms: req.body.alarms || [], collapsed: req.body.collapsed || [], section_collapsed: req.body.section_collapsed || [],
-    task_order: req.body.task_order || [], view_sort: req.body.view_sort || [], deleting: req.body.deleting, place: req.body.order !== 1, legacy: req.body.order !== 1 }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
+    filters: req.body.filter_owner == null || req.body.filter_owner === req.user.id ? req.body.filters || [] : [], deleting: req.body.deleting, task_order: req.body.task_order || [], view_sort: req.body.view_sort || [], place: req.body.order !== 1, rules: req.body.rrule === 1, legacy: req.body.order !== 1 }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
   // Righe nuove con un id già di un altro: non è stato scritto nulla. Il
   // dispositivo dà loro un altro id e rimanda tutto.
   if (taken.length) return res.json({ taken: userBackup.substitute(req.user.id, taken) });
@@ -565,18 +566,18 @@ app.delete('/api/attachments/:id', requireAuth, (req, res) => {
 // Il file lo fa e lo legge il dispositivo (public/js/backup.js): qui c'è
 // quello che sta solo sul server. Le righe passano dal sync, con i suoi permessi.
 const userBackup = require('./user-backup')(db);
-// Un'app che conosce solo il formato 1 farebbe una copia senza sezioni, o le
-// perderebbe ripristinando: le si dice di aggiornarsi. Collegarsi invece può
+// Un'app ferma a un formato precedente farebbe una copia senza i campi nuovi, o
+// li perderebbe ripristinando: le si dice di aggiornarsi. Collegarsi invece può
 // (link): lì il controllo riguarda solo gli id delle righe che ha.
 const backupFormat = (from) => (req, res, next) => (Number(req[from]?.format) === userBackup.FORMAT || (from === 'body' && req.body?.link) ? next()
-  : res.status(409).json({ error: 'Questa versione di Raptor non conosce le sezioni: aggiorna l\'app (o ricarica la pagina) e riprova' }));
+  : res.status(409).json({ error: 'Questa versione di Raptor è ferma a un formato precedente della copia: aggiorna l\'app (o ricarica la pagina) e riprova' }));
 // seen: fin dove è arrivato il dispositivo. changed: per lui c'è dell'altro, e
 // quello che ha non corrisponde a commenti e allegati (le scritture che non
 // vede non contano).
 app.get('/api/backup', requireAuth, backupFormat('query'), fullSyncSlot, (req, res) => {
   const news = db.changesSince(req.user.id, Number(req.query.seen) || 0);
   res.json({
-    rev: news.rev, changed: ['projects', 'sections', 'tasks', 'events', 'alarms'].some((k) => news[k].length > 0),
+    rev: news.rev, changed: ['projects', 'sections', 'tasks', 'events', 'alarms', 'filters'].some((k) => news[k].length > 0),
     user: { id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username },
     version, // va nel file: il browser da solo non la sa
     ...userBackup.extras(req.user.id),
@@ -585,7 +586,7 @@ app.get('/api/backup', requireAuth, backupFormat('query'), fullSyncSlot, (req, r
 const CHECK_MAX = 100000;
 app.post('/api/backup/check', requireAuth, backupFormat('body'), (req, res) => {
   const body = req.body || {};
-  if (['projects', 'sections', 'tasks', 'events', 'alarms', 'people', 'comments', 'attachments'].some((k) => body[k]?.length > CHECK_MAX)) {
+  if (['projects', 'sections', 'tasks', 'events', 'alarms', 'filters', 'people', 'comments', 'attachments'].some((k) => body[k]?.length > CHECK_MAX)) {
     return res.status(413).json({ error: 'La copia ha più di 100.000 elementi di un tipo: non si può controllare in una volta' });
   }
   res.json(userBackup.check(req.user.id, body));
@@ -638,7 +639,7 @@ app.post('/api/projects/:id/webhooks/:hid/ping', requireAuth, async (req, res) =
   db.webhookResult(h.id, r.ok, r.status);
   res.json({ ok: r.ok, status: r.status, webhooks: db.listWebhooks(req.params.id) });
 });
-app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, comment: (req, taskId, body) => {
+app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, slot: fullSyncSlot, comment: (req, taskId, body) => {
   const c = db.addComment(req.user.id, taskId, body);
   commentNotices(taskId, c, req.user.id);
   return c;

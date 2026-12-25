@@ -25,54 +25,139 @@ function fieldsFromSpan(startMs, endMs, allDay) {
   return { start_date: a.date, start_time: a.time, end_date: b.date !== a.date ? b.date : null, end_time: b.time };
 }
 
-const DOW2 = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-// Ripetizione di Raptor → RRULE (senza «RRULE:»), null se non si ripete.
+// ── Ripetizioni ──────────────────────────────────────────────
+// La stessa serie si scrive in più modi («ogni 2 settimane» o «ogni 2 settimane
+// il venerdì», se parte di venerdì). Questa è la forma con i giorni scritti:
+// si manda fuori così, e così si confrontano due regole. date: l'inizio.
+function explicit(rule, date) {
+  if (!rule) return null;
+  const { n, freq } = rule, iv = n > 1 ? `;INTERVAL=${n}` : '', d = M.parseYmd(date);
+  if (rule.plain && freq === 'WEEKLY') return `FREQ=WEEKLY${iv};BYDAY=${M.DAYS[M.isoDow(d) - 1]}`;
+  if (rule.plain && freq === 'MONTHLY') return `FREQ=MONTHLY${iv};${M.monthDay(d.getDate())}`;
+  if (rule.plain && freq === 'YEARLY') return `FREQ=YEARLY${iv};BYMONTH=${d.getMonth() + 1};BYMONTHDAY=${d.getMonth() === 1 && d.getDate() === 29 ? -1 : d.getDate()}`;
+  if (freq === 'DAILY' && rule.days.length) return rule.body.replace('FREQ=DAILY', 'FREQ=WEEKLY');
+  return rule.body;
+}
+// Il giorno 31 (o l'ultimo) e «l'ultimo del mese» sono le stesse date.
+const seriesKey = (repeat, date) => {
+  const rule = M.readRule(M.upgradeRepeat(repeat, date));
+  return rule && explicit(rule, date).replace('BYMONTHDAY=28,29,30,31;BYSETPOS=-1', 'BYMONTHDAY=-1') + (rule.until ? `;UNTIL=${rule.until}` : '');
+};
+const sameSeries = (a, b, date) => !!seriesKey(a, date) && seriesKey(a, date) === seriesKey(b, date);
+
+// La regola da scrivere fuori, letta (body con i giorni scritti, until), o null
+// se nessun calendario la sa esprimere: un giorno feriale ogni N (C6, #110), e
+// una serie che parte in un giorno fuori dalla sua regola, che la RFC 5545
+// (§3.8.5.3) lascia indefinita. Per quest'ultima vedi outward.
+function ruleFor(e) {
+  const rule = M.readRule(M.upgradeRepeat(e.repeat, e.start_date));
+  if (!rule || M.stepOf({ ...e, repeat: rule.text }) > 1 || M.firstDue(e.start_date, rule.text) !== e.start_date) return null;
+  return M.readRule(explicit(rule, e.start_date) + (rule.until ? `;UNTIL=${rule.until.replace(/-/g, '')}` : ''));
+}
+// L'evento come si manda fuori. In Raptor l'inizio è sempre una volta, anche
+// fuori dalla regola («giorni feriali» da sabato); là la serie parte dalla prima
+// data della regola, e il primo giorno manca. null se non si sa scrivere.
+function outward(e) {
+  if (!M.isRepeat(e.repeat) || ruleFor(e)) return e;
+  if (M.stepOf(e) > 1) return null;
+  const first = M.eventStarts({ ...e, skip: null }, e.start_date, '9999-12-31', 2)[1];
+  return first ? moveTo({ ...e, skip: String(e.skip || '').split(',').filter((d) => d >= first).join(',') || null }, first) : null;
+}
+// Lo stesso evento, con la stessa durata, da un altro giorno.
+function moveTo(e, start_date) {
+  const days = M.daysBetween(e.start_date, M.evEnd(e));
+  return { ...e, start_date, end_date: days ? M.addDays(start_date, days) : null };
+}
+// Ripetizione di Raptor → RRULE (senza «RRULE:»), null se non si ripete o non
+// si sa scrivere. Con un'ora la fine è un istante in UTC: l'ultimo del giorno.
 function rruleOf(e) {
-  if (!M.isRepeat(e.repeat)) return null;
-  const ev = M.parseEvery(e.repeat);
-  const unit = ev ? ev.unit : { daily: 'day', weekdays: 'weekdays', weekly: 'week', monthly: 'month', yearly: 'year' }[e.repeat];
-  const n = ev ? ev.n : 1;
-  const d = M.parseYmd(e.start_date);
-  const iv = n > 1 ? `;INTERVAL=${n}` : '';
-  if (unit === 'day') return `FREQ=DAILY${iv}`;
-  if (unit === 'weekdays') return 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR';
-  if (unit === 'week') return `FREQ=WEEKLY${iv};BYDAY=${DOW2[d.getDay()]}`;
-  if (unit === 'month') return `FREQ=MONTHLY${iv};BYMONTHDAY=${d.getDate()}`;
-  return `FREQ=YEARLY${iv};BYMONTH=${d.getMonth() + 1};BYMONTHDAY=${d.getDate()}`;
+  const rule = ruleFor(e);
+  if (!rule) return null;
+  if (!rule.until) return rule.body;
+  const end = new Date(localMs(M.addDays(rule.until, 1)) - 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  return `${rule.body};UNTIL=${e.start_time ? end : rule.until.replace(/-/g, '')}`;
 }
 
-// RRULE → ripetizione di Raptor, se Raptor la sa esprimere (senza fine,
-// senza «il secondo martedì»…). Altrimenti null.
-function repeatFromRRule(rule, startDate) {
+// RRULE → ripetizione di Raptor, o null se Raptor non sa calcolare proprio
+// quelle date (COUNT, «il 31» che salta i mesi corti, più regole insieme…): in
+// quel caso le volte arrivano una per una. f: i campi dell'evento già letti.
+// known: le regole con cui la serie è già abbinata. Le versioni di prima
+// scrivevano e leggevano «il 31» come BYMONTHDAY=31, e mandavano anche un inizio
+// fuori dalla regola: quelle serie restano serie.
+function repeatFromRRule(rule, f, known = []) {
   if (!rule) return null;
+  const { start_date: start, start_time: at = null } = f;
   const r = {};
   for (const part of String(rule).replace(/^RRULE:/i, '').split(';')) {
     const [k, v] = part.split('=');
     if (k) r[k.toUpperCase()] = (v || '').toUpperCase();
   }
-  if (r.COUNT || r.UNTIL || r.BYSETPOS || r.BYHOUR || r.BYMINUTE || r.BYYEARDAY || r.BYWEEKNO) return null;
-  const n = Number(r.INTERVAL || 1);
-  if (!(n >= 1 && n <= 999)) return null;
-  const every = (unit, simple) => (n === 1 ? simple : `every:${n}:${unit}`);
-  const d = M.parseYmd(startDate);
-  const days = r.BYDAY ? r.BYDAY.split(',') : [];
-  if (days.some((x) => !/^(MO|TU|WE|TH|FR|SA|SU)$/.test(x))) return null;
-  const okDay = !r.BYMONTHDAY || Number(r.BYMONTHDAY) === d.getDate();
-  const okMonth = !r.BYMONTH || Number(r.BYMONTH) === d.getMonth() + 1;
-  switch (r.FREQ) {
-    case 'DAILY': return days.length || r.BYMONTHDAY || r.BYMONTH ? null : every('day', 'daily');
-    case 'WEEKLY':
-      if (n === 1 && days.length === 5 && ['MO', 'TU', 'WE', 'TH', 'FR'].every((x) => days.includes(x))) return 'weekdays';
-      if (days.length > 1 || (days.length === 1 && days[0] !== DOW2[d.getDay()]) || r.BYMONTHDAY || r.BYMONTH) return null;
-      return every('week', 'weekly');
-    case 'MONTHLY': return days.length || !okDay || r.BYMONTH ? null : every('month', 'monthly');
-    case 'YEARLY': return days.length || !okDay || !okMonth ? null : every('year', 'yearly');
-    default: return null;
+  const d = M.parseYmd(start), n = Number(r.INTERVAL || 1), days = r.BYDAY ? r.BYDAY.split(',') : [];
+  if (r.UNTIL) {
+    r.UNTIL = untilDay(r.UNTIL, at);
+    if (!r.UNTIL) return null;
   }
+  // La settimana che comincia di domenica conta solo se la domenica è fra più giorni.
+  if (r.WKST === 'SU' && (days.length < 2 || !days.includes('SU'))) delete r.WKST;
+  if (/^([1-4]|-1)$/.test(r.BYSETPOS || '') && days.length === 1 && /^[A-Z]{2}$/.test(days[0]) && ['MONTHLY', 'YEARLY'].includes(r.FREQ)) {
+    r.BYDAY = r.BYSETPOS + days[0]; delete r.BYSETPOS;
+  }
+  if (r.FREQ === 'YEARLY' && r.BYMONTH && !r.BYDAY && !r.BYMONTHDAY) r.BYMONTHDAY = String(d.getDate());
+  const text = Object.entries(r).map(([k, v]) => `${k}=${v}`).join(';');
+  const until = r.UNTIL ? `;UNTIL=${r.UNTIL}` : '';
+  // Un giorno che certi mesi non hanno: fuori quei mesi si saltano, in Raptor no.
+  const unit = { MONTHLY: 'month', YEARLY: 'year' }[r.FREQ];
+  const short = !r.BYDAY && !r.BYSETPOS && Number(r.BYMONTHDAY || d.getDate()) === d.getDate()
+    && (unit === 'month' ? d.getDate() > 28 && !r.BYMONTH : unit === 'year' && d.getMonth() === 1 && d.getDate() === 29);
+  if (short) {
+    const old = M.readRule(M.everyRule(n, unit, start) + until)?.text;
+    return (old && known.find((k) => sameSeries(k, old, start))) || null;
+  }
+  const got = M.readRule(text);
+  if (!got) return null;
+  if (M.firstDue(start, got.text) !== start) return known.find((k) => sameSeries(k, got.text, start)) || null;
+  const every = M.everyRule(got.n, M.FREQ[got.freq], start) + until;
+  return sameSeries(every, got.text, start) ? every : got.text;
+}
+// UNTIL → ultimo giorno buono (YYYYMMDD), o null se non è del tipo dell'inizio
+// (RFC 5545): che cosa voglia dire lì lo decide il servizio.
+function untilDay(until, at) {
+  if (!at) return /^\d{8}$/.test(until) ? until : null;
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(until);
+  if (!m) return null;
+  const ms = Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6]), day = localParts(ms).date;
+  return (localMs(day, at) <= ms ? day : M.addDays(day, -1)).replace(/-/g, '');
+}
+
+// Un fuso in cui una serie non si può leggere con le ore di qua: l'ora legale
+// cambia in altri giorni (New York, UTC), o a quell'ora là è un altro giorno.
+// Londra e Atene cambiano insieme a Roma: vanno bene. Un nome che non si conosce
+// («W. Europe Standard Time») vale come il fuso del server. ms: l'inizio.
+const clocks = new Map();
+function otherClock(tz, ms) {
+  if (!tz || tz === TZ || tz === 'floating') return false;
+  if (!clocks.has(tz)) {
+    let gap = 0; // differenza con le ore di qua, o null se cambia
+    try {
+      const fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+      const at = (t) => {
+        const p = Object.fromEntries(fmt.formatToParts(t).map((x) => [x.type, Number(x.value)])), d = new Date(t);
+        return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes());
+      };
+      const from = Date.now();
+      gap = at(from);
+      for (let i = 1; i < 105 && gap !== null; i++) if (at(from + i * 7 * 86400000) !== gap) gap = null;
+    } catch {}
+    clocks.set(tz, gap);
+  }
+  const gap = clocks.get(tz), d = new Date(ms);
+  if (gap === null) return true;
+  const there = d.getHours() * 60 + d.getMinutes() + gap / 60000;
+  return there < 0 || there >= 1440;
 }
 
 class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
-module.exports = { TZ, pad, localParts, localStamp, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, HttpError };
+module.exports = { TZ, pad, localParts, localStamp, localMs, span, fieldsFromSpan, seriesKey, sameSeries, ruleFor, outward, moveTo, rruleOf, repeatFromRRule, otherClock, HttpError };

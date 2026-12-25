@@ -274,7 +274,7 @@ test('calendario: con l\'interruttore anche assegnati ed eventi condivisi', asyn
   assert.ok(!rows().events.some((e) => e.id === 'mu-event-2')); // privato di Anna
 });
 
-test('Kanban: regola «assegna a» e @nome nella barra', () => {
+test('Kanban: regola «assegna a» e +nome nella barra', () => {
   const M2 = require('../public/js/model.js');
   const rules = M2.cleanRules({ assign: { to: [2, '3', -1], add: false } });
   assert.deepEqual(rules.assign, { to: [2, 3], add: false });
@@ -286,10 +286,10 @@ test('Kanban: regola «assegna a» e @nome nella barra', () => {
   assert.equal(M2.describeRules({ config: { rules } }, { 2: 'Luca', 3: 'Sara' })[0], 'assegna a Luca, Sara');
   const P = require('../public/js/parse.js');
   const people = [{ id: 1, name: 'Marco Ranzato', username: 'marco' }, { id: 2, name: 'Luca Bianchi', username: 'luca' }];
-  const r = P.parse('domani chiama mario@ditta.it @luca @io', { people, me: 1, projects: [] });
+  const r = P.parse('domani chiama mario@ditta.it +luca +io', { people, me: 1, projects: [] });
   assert.deepEqual(r.assignees, [2, 1]);
   assert.equal(r.title, 'Chiama mario@ditta.it');
-  assert.deepEqual(P.parse('ciao @nessuno', { people }).assignees, []);
+  assert.deepEqual(P.parse('ciao +nessuno', { people }).assignees, []);
 });
 
 test('inviti: link valido una volta sola', async () => {
@@ -336,19 +336,15 @@ test('sottoprogetti: chi vede il padre vede i figli, regole su genitore e cicli'
   assert.ok(!(await pull(D)).tasks.some((x) => x.id === 'sp-task-1' && !x.deleted));
 });
 
-test('sottoprogetti: #madre#figlio nella barra', () => {
+test('il nome di un sottoprogetto si scrive con un solo # (D2)', () => {
   const P = require('../public/js/parse.js');
-  const projects = [{ id: 'p1', name: 'Casa', parent_id: null }, { id: 'p2', name: 'Bagno', parent_id: 'p1' }, { id: 'p3', name: 'Bagno', parent_id: null }];
-  let r = P.parse('pulire #casa#bagno', { projects });
-  assert.equal(r.project_id, 'p2');
-  assert.equal(r.title, 'Pulire');
-  r = P.parse('pulire #casa#cucina#forno', { projects, newProjects: true });
-  assert.equal(r.project_id, null);
-  assert.equal(r.project_parent_id, 'p1');
-  assert.deepEqual(r.project_missing, ['Cucina', 'Forno']);
-  r = P.parse('pulire #orto#serra', { projects, newProjects: true });
-  assert.equal(r.project_parent_id, null);
-  assert.deepEqual(r.project_missing, ['Orto', 'Serra']);
+  const projects = [{ id: 'p1', name: 'Casa', parent_id: null }, { id: 'p2', name: 'Bagno', parent_id: 'p1' }];
+  const one = P.parse('pulire #bagno', { projects });
+  assert.deepEqual([one.project_id, one.title], ['p2', 'Pulire']);
+  for (const title of ['pulire #casa#bagno', 'pulire #casa#cucina#forno', 'pulire #orto#serra']) {
+    const r = P.parse(title, { projects, newProjects: true });
+    assert.deepEqual([r.title, r.project_id, r.project_missing], [title, null, []]);
+  }
 });
 
 test('menzioni: @nome nei commenti avvisa chi vede il task, gli altri no', async () => {
@@ -393,7 +389,7 @@ test('etichette: si salvano pulite, le vede chi vede il task, regole delle colon
   assert.deepEqual(r.json.tasks.find((t) => t.id === 'label-task-1').labels, ['Urgente', 'cliente', 'x'.repeat(40)]);
   assert.deepEqual((await pull(D)).tasks.find((t) => t.id === 'label-task-1').labels, ['Urgente', 'cliente', 'x'.repeat(40)]);
   const P = require('../public/js/parse.js');
-  const p = P.parse('manda preventivo *Cliente *nuova domani', { labels: ['cliente'] });
+  const p = P.parse('manda preventivo %Cliente %nuova domani', { labels: ['cliente'] });
   assert.deepEqual(p.labels, ['cliente', 'nuova']);
   assert.equal(p.title, 'Manda preventivo');
   assert.deepEqual(P.parse('conto 2*3', {}).labels, []);
@@ -454,7 +450,7 @@ test('chiavi API: solo /api/v1, lettura o scrittura, revoca; stessi permessi del
   assert.ok(list.includes('label-task-1'));
   assert.ok(!(await call(ro, '/api/v1/tasks')).json.tasks.some((t) => t.id === 'mu-task-1')); // non condiviso con Dario
   // scrive con il testo come nell'app
-  r = await call(rw, '/api/v1/tasks', { body: { text: 'domani chiama il fornitore #casa *urgente !1' } });
+  r = await call(rw, '/api/v1/tasks', { body: { text: 'domani chiama il fornitore #casa %urgente p1' } });
   assert.equal(r.status, 201);
   assert.equal(r.json.task.title, 'Chiama il fornitore');
   assert.equal(r.json.task.project_id, 'sp-madre');
@@ -465,7 +461,7 @@ test('chiavi API: solo /api/v1, lettura o scrittura, revoca; stessi permessi del
   assert.equal((await call(rw, '/api/v1/tasks/mu-task-1', { method: 'PATCH', body: { title: 'hack' } })).status, 404);
   assert.equal((await call(rw, `/api/v1/tasks/${id}/comments`, { body: { body: 'Fatto via API' } })).status, 201);
   // promemoria: l'ora la calcola il server (sennò non avvisa nessuno), e segue la data
-  r = await call(rw, '/api/v1/tasks', { body: { text: 'domani alle 9 chiama il geometra avvisami 30 min prima' } });
+  r = await call(rw, '/api/v1/tasks', { body: { text: 'domani alle 9 chiama il geometra !30m prima' } });
   const rid = r.json.task.id;
   const remindAt = () => db.raw.prepare('SELECT remind_at FROM tasks WHERE id = ?').get(rid).remind_at;
   const at = (ymd, hm) => { const d = M.parseYmd(ymd); const [h, m] = hm.split(':').map(Number); d.setHours(h, m, 0, 0); return d.getTime(); };

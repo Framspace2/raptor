@@ -54,6 +54,19 @@ test('eredità: il sottoprogetto non condiviso da solo segue la madre, con tutto
   assert.ok(righe.every((id) => riga('tasks', id).user_id === bea) && riga('events', ev).user_id === bea);
   assert.equal(riga('attachments', file.id).user_id, bea);
 });
+test('utente eliminato: il prossimo con lo stesso id non risulta autore dei suoi task', () => {
+  const [anna, bea] = ['anna', 'bea'].map(persona), p = progetto(anna, 'casa');
+  db.shareProject(anna, p, bea, 'write');
+  const t = task(bea, p);
+  assert.equal(riga('tasks', t).created_by, bea);
+  db.deleteUser(bea);
+  assert.equal(persona('carla'), bea); // SQLite riusa l'id
+  const vista = db.changesSince(anna).tasks.find((x) => x.id === t);
+  assert.deepEqual([vista.created_by, vista.creator_name], [null, null]);
+  // Chi poi lo modifica non ne diventa l'autore.
+  db.patchTask(anna, t, { title: 'nuovo titolo' });
+  assert.deepEqual([riga('tasks', t).title, riga('tasks', t).created_by], ['nuovo titolo', null]);
+});
 test('eredità: un sottoprogetto dentro il progetto di un altro va al proprietario della madre', () => {
   const [anna, bea, carla] = ['anna', 'bea', 'carla'].map(persona);
   const m = progetto(bea, 'madre');
@@ -142,12 +155,14 @@ test('all’avvio: le righe di un progetto che non esiste più tornano visibili,
   const ev = evento(bea, sparito), ok = task(anna, resta, { assignees: [anna] }), morto = task(anna, eliminato);
   const [sua, ferma] = ['sua', 'ferma'].map((nome) => { const id = `er-sezione-${++n}`; manda(anna, { sections: [{ id, name: nome, project_id: nome === 'sua' ? sparito : resta, created_at: now, updated_at: now }] }); return id; });
   db.raw.prepare('UPDATE tasks SET section_id = ? WHERE id = ?').run(sua, padre);
+  assert.equal(riga('tasks', padre).assigned_by, anna);
   const file = db.addAttachment(bea, padre, { name: 'a', mime: 'text/plain', data: Buffer.from('x') });
   db.raw.prepare('UPDATE projects SET deleted = 1 WHERE id = ?').run(eliminato);
   db.raw.prepare('DELETE FROM projects WHERE id = ?').run(sparito);
   const intatte = () => [ok, morto].map((id) => riga('tasks', id)), prima = intatte(), rev = db.currentRev();
   const arrivo = (u) => db.raw.prepare('SELECT id FROM projects WHERE user_id = ? AND inbox_project = 1').get(u).id;
   assert.equal(db.repairMissing(), 6);
+  assert.equal(riga('tasks', padre).assigned_by, null);
   assert.deepEqual([padre, figlio, mio].map((id) => { const t = riga('tasks', id); return [t.project_id, t.section_id, t.assignees, t.parent_id]; }),
     [[arrivo(anna), null, null, null], [arrivo(bea), null, null, null], [arrivo(anna), null, null, padre]]);
   assert.deepEqual([vivo('sections', sua), vivo('sections', ferma)], [false, true]);
@@ -162,6 +177,19 @@ test('all’avvio: le righe di un progetto che non esiste più tornano visibili,
   const fine = db.currentRev();
   assert.equal(db.repairMissing(), 0);
   assert.equal(db.currentRev(), fine);
+});
+
+test('il proprietario della madre riprende il suo task in In arrivo senza assegnante', () => {
+  const [anna, bea] = ['anna', 'bea'].map(persona);
+  const m = progetto(anna, 'madre');
+  db.shareProject(anna, m, bea, 'write');
+  const f = progetto(bea, 'figlio', { parent_id: m }), t = task(anna, f, { assignees: [bea] });
+  assert.equal(riga('tasks', t).assigned_by, anna);
+
+  manda(bea, { projects: [{ ...riga('projects', f), parent_id: null, updated_at: now + 1 }] });
+
+  const row = riga('tasks', t);
+  assert.deepEqual([row.project_id, row.assignees, row.assigned_by], [arrivo(anna), null, null]);
 });
 
 // ── Eliminazioni rifiutate ───────────────────────────────────

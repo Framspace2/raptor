@@ -90,22 +90,37 @@ async function finishLogin(cfg, pending, code) {
   if (!aud.includes(cfg.clientId)) throw new Error('audience non valida');
   if (payload.nonce !== pending.nonce) throw new Error('nonce non valido');
   if (payload.exp && payload.exp * 1000 < Date.now() - 60000) throw new Error('token scaduto');
+  if (!payload.sub) throw new Error('sub mancante');
   const username = String(payload.preferred_username || payload.email || payload.sub).slice(0, 64);
-  return { username, displayName: payload.name || username };
+  // Emittente sempre quello pubblico: con OIDC_INTERNAL_URL il provider può
+  // firmarsi con l'uno o con l'altro indirizzo, ma è lo stesso.
+  return { iss: cfg.issuer, sub: String(payload.sub), username, displayName: payload.name || username,
+    // Un'email che il provider dice non verificata non prova chi è l'utente.
+    nameTrusted: !!payload.preferred_username || ![false, 'false'].includes(payload.email_verified) };
 }
 
-// Utente da SSO: registrato al primo accesso. Uno username uguale a un
-// account locale non ne eredita l'accesso.
-function syncOidcUser(cfg, username, displayName) {
-  // Si cerca con lo stesso nome ripulito con cui l'account viene creato:
-  // altrimenti, con accenti o spazi, il secondo accesso non lo ritrova.
-  const clean = username.replace(/[^\w.@-]/g, '_');
-  let u = db.getUserByUsername(clean);
+// Utente da SSO: si riconosce da emittente e sub (ADR 0015), mai dal nome, che
+// nel provider si può cambiare. Al primo accesso si crea; un account SSO non
+// ancora collegato a questo emittente si aggancia per nome, una volta sola.
+// Un account locale con lo stesso nome non si eredita.
+function syncOidcUser(cfg, { iss, sub, username, displayName, nameTrusted = true }) {
+  let u = db.getUserByOidc(iss, sub);
   if (!u) {
-    if (!cfg.autoCreate) throw new Error('Utente non abilitato');
-    u = db.createUser({ username: clean, displayName, source: 'oidc', isAdmin: db.countUsers() === 0 });
+    const clean = username.replace(/[^\w.@-]/g, '_');
+    const same = db.getUserByUsername(clean);
+    if (same && same.source !== 'oidc') throw new Error('Esiste già un account locale con questo nome');
+    if (same && same.oidc_iss !== iss) {
+      if (!nameTrusted) throw new Error('Email non verificata dal provider: account esistente non collegato');
+      if (!same.is_active) throw new Error('Account disattivato');
+      u = same;
+    } else {
+      if (!cfg.autoCreate) throw new Error('Utente non abilitato');
+      let name = clean;
+      for (let n = 2; db.getUserByUsername(name); n++) name = `${clean.slice(0, 60)}-${n}`;
+      u = db.createUser({ username: name, displayName, source: 'oidc', isAdmin: db.countUsers() === 0 });
+    }
+    db.linkOidc(u.id, iss, sub);
   }
-  if (u.source !== 'oidc') throw new Error('Esiste già un account locale con questo nome');
   if (!u.is_active) throw new Error('Account disattivato');
   db.touchLogin(u.id);
   return u;

@@ -2,10 +2,11 @@
 // Le date sono stringhe locali YYYY-MM-DD e HH:MM: il promemoria si calcola
 // nel fuso del dispositivo (sul server: TZ del container).
 (function (root, factory) {
-  const m = factory();
-  if (typeof module === 'object' && module.exports) module.exports = m;
+  const node = typeof module === 'object' && module.exports;
+  const m = factory(node ? require('./ical.js') : root.ICAL);
+  if (node) module.exports = m;
   else root.RaptorModel = m;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (ICAL) {
   const DEFAULT_TIME = '09:00'; // promemoria di un task senza orario
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -27,6 +28,42 @@
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   }
 
+  const DURATION_FIELDS = ['duration', 'duration_unit'];
+  const hasDurationFields = (row) => DURATION_FIELDS.some((key) => Object.prototype.hasOwnProperty.call(row, key));
+  const validDuration = ({ duration, duration_unit }) => Number.isSafeInteger(duration) && duration > 0
+    && (duration_unit === 'minute' || duration_unit === 'day');
+  function settleDuration(row) {
+    return validDuration(row) ? { duration: row.duration, duration_unit: row.duration_unit } : { duration: null, duration_unit: null };
+  }
+  function durationError(row) {
+    if (!hasDurationFields(row) || validDuration(row)) return null;
+    if (row.duration == null && row.duration_unit == null && (row.duration === null || row.duration_unit === null)) return null;
+    return 'duration e duration_unit non validi: serve un intero positivo con unità minute o day, oppure null per cancellare la durata';
+  }
+
+  const MAX_QUICK_DURATION = 1440;
+  function durationLabel(t) {
+    if (!validDuration(t)) return '';
+    return t.duration_unit === 'day' ? t.duration + (t.duration === 1 ? ' giorno' : ' giorni') : t.duration + ' min';
+  }
+  function taskTimeLabel(t) {
+    const time = t.due_time || '';
+    if (!time || !validDuration(t)) return time;
+    const [h, m] = time.split(':').map(Number);
+    const minutes = t.duration_unit === 'minute' ? t.duration % 1440 : 0;
+    const total = h * 60 + m + minutes;
+    const days = t.duration_unit === 'day' ? t.duration : Math.floor(t.duration / 1440) + Math.floor(total / 1440);
+    const end = String(Math.floor(total / 60) % 24).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
+    return time + '–' + end + (days ? ' +' + days + ' g' : '');
+  }
+
+  // Anticipo di un avviso a un istante preciso («!30m»: remind_abs) sulla data e
+  // l'ora definitive del task, o null se l'avviso verrebbe dopo il task.
+  function remindOffset(r, due_date, due_time) {
+    if (!r.remind_abs) return r.remind_offset || 0;
+    const min = Math.round((computeRemindAt({ remind: r.remind, due_date, due_time }) - r.remind_abs) / 60000);
+    return due_date && min >= 0 && min <= 43200 ? min : null;
+  }
   function computeRemindAt(t) {
     if (!t.remind || t.remind === 'none' || !t.due_date) return null;
     const [hh, mm] = (t.due_time || DEFAULT_TIME).split(':').map(Number);
@@ -47,53 +84,308 @@
     return at != null && diff % 900000 === 0 && diff <= 26 * 3600000 ? { at, local: stamp(at) } : { at: t.remind_at, local: '' };
   }
 
-  // Ripetizione «ogni N»: every:N:day|week|month|year (es. every:2:week).
+  // ── Ricorrenza (vessel C: C2 #74, C4 #108, C5 #109, C6 #110) ─
+  // repeat è una RRULE (RFC 5545) senza prefisso, oppure 'none'. Accanto:
+  //   repeat_from  'completion' («ogni!»): si riparte dal giorno della spunta
+  //   repeat_step  N ≥ 2: un giorno feriale ogni N (una RRULE non lo sa dire)
+  //   repeat_text  la frase scritta da chi l'ha scelta
+  // Le date le calcola ical.js. La serie parte dalla data prevista.
+  const DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+  const WEEKDAYS = 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR';
+  const FREQ = { DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' };
+  const MAX_STEP = 999;
+
+  // I valori di prima (daily, weekly, every:2:week…): arrivano ancora da app,
+  // server e copie vecchi.
   const EVERY = /^every:(\d{1,3}):(day|week|month|year)$/;
-  const parseEvery = (r) => { const m = EVERY.exec(r || ''); return m && Number(m[1]) > 0 ? { n: Number(m[1]), unit: m[2] } : null; };
-  const isRepeat = (r) => !!r && r !== 'none' && (r in REPEAT_LABEL || !!parseEvery(r));
+  const LEGACY = { daily: [1, 'day'], weekly: [1, 'week'], monthly: [1, 'month'], yearly: [1, 'year'] };
+  function legacyParts(r) {
+    if (Object.prototype.hasOwnProperty.call(LEGACY, r)) return { n: LEGACY[r][0], unit: LEGACY[r][1] };
+    const m = EVERY.exec(r || '');
+    return m && Number(m[1]) > 0 ? { n: Number(m[1]), unit: m[2] } : null;
+  }
+  const isLegacyRepeat = (r) => r === 'weekdays' || !!legacyParts(r);
+  const dowOf = (date) => isoDow(parseYmd(date)); // 1 lunedì … 7 domenica
+  const compact = (date) => date.replace(/-/g, '');
+  // La regola di «ogni N unità» a partire da date. Con N = 1 ricorda il giorno
+  // (C4); con N ≥ 2 il conto segue la data. Un giorno che certi mesi non hanno
+  // vale l'ultimo del mese, e la serie torna al giorno scritto (C3).
+  function everyRule(n, unit, date = null) {
+    const freq = Object.keys(FREQ).find((k) => FREQ[k] === unit), head = `FREQ=${freq}` + (n > 1 ? `;INTERVAL=${n}` : '');
+    if (!date) return head;
+    const [, m, d] = date.split('-').map(Number);
+    if (unit === 'week' && n === 1) return `${head};BYDAY=${DAYS[dowOf(date) - 1]}`;
+    if (unit === 'month' && d > 28) return `${head};${monthDay(d)}`;
+    if (unit === 'month' && n === 1) return `${head};BYMONTHDAY=${d}`;
+    if (unit === 'year' && m === 2 && d === 29) return `${head};BYMONTH=2;BYMONTHDAY=-1`;
+    if (unit === 'year' && n === 1) return `${head};BYMONTH=${m};BYMONTHDAY=${d}`;
+    return head;
+  }
+  // Il giorno d del mese, o l'ultimo se il mese è più corto.
+  const monthDay = (d) => (d > 28 ? `BYMONTHDAY=${[28, 29, 30, 31].filter((x) => x <= d).join(',')};BYSETPOS=-1` : `BYMONTHDAY=${d}`);
+  // Un valore di prima → RRULE. date: la data prevista del task o l'inizio dell'evento.
+  // Un valore che non è di prima torna com'è.
+  function upgradeRepeat(r, date = null) {
+    if (r === 'weekdays') return WEEKDAYS;
+    const old = legacyParts(r);
+    return old ? everyRule(old.n, old.unit, date) : r;
+  }
+
+  // La regola letta, o null se Raptor non la calcola. Solo date intere: niente
+  // COUNT, ore, settimane dell'anno. text è la forma che si salva.
+  const rules = new Map();
+  function readRule(r) {
+    if (typeof r !== 'string' || !r || r === 'none' || r.length > 300) return null;
+    if (!rules.has(r)) {
+      if (rules.size > 1000) rules.clear();
+      rules.set(r, parseRule(r));
+    }
+    return rules.get(r);
+  }
+  function parseRule(src) {
+    const part = {};
+    for (const x of src.toUpperCase().split(';')) {
+      const m = /^(FREQ|INTERVAL|BYMONTH|BYMONTHDAY|BYDAY|BYSETPOS|UNTIL|WKST)=([A-Z0-9,+-]+)$/.exec(x);
+      if (!m || part[m[1]]) return null;
+      part[m[1]] = m[2];
+    }
+    if (!Object.prototype.hasOwnProperty.call(FREQ, part.FREQ || '')) return null;
+    const ints = (v, min, max) => {
+      const l = v ? v.split(',') : [];
+      if (!l.every((x) => /^[+-]?\d{1,3}$/.test(x) && Number(x) !== 0 && Number(x) >= min && Number(x) <= max)) return null;
+      return [...new Set(l.map(Number))].sort((a, b) => a - b);
+    };
+    const n = part.INTERVAL === undefined ? 1 : /^\d{1,3}$/.test(part.INTERVAL) ? Number(part.INTERVAL) : 0;
+    const months = ints(part.BYMONTH, 1, 12), mdays = ints(part.BYMONTHDAY, -31, 31), pos = ints(part.BYSETPOS, -366, 366);
+    const days = (part.BYDAY ? part.BYDAY.split(',') : []).map((x) => { const m = /^([+-]?\d)?(MO|TU|WE|TH|FR|SA|SU)$/.exec(x); return m && { n: m[1] === undefined ? 0 : Number(m[1]), d: m[2], bad: m[1] !== undefined && (Number(m[1]) === 0 || Math.abs(Number(m[1])) > 5) }; });
+    if (n < 1 || !months || !mdays || !pos || days.some((x) => !x || x.bad)) return null;
+    const f = part.FREQ;
+    // Con più settimane e un filtro, WKST cambia le date della serie.
+    if (part.WKST && (!DAYS.includes(part.WKST) || (part.WKST !== 'MO' && f === 'WEEKLY' && n > 1 && days.length))) return null;
+    let until = null;
+    if (part.UNTIL) {
+      const m = /^(\d{4})(\d{2})(\d{2})$/.exec(part.UNTIL);
+      until = m && `${m[1]}-${m[2]}-${m[3]}`;
+      if (!until || ymd(parseYmd(until)) !== until) return null;
+    }
+    const uniq = [...new Map(days.map((x) => [`${x.n}${x.d}`, x])).values()].sort((a, b) => a.n - b.n || DAYS.indexOf(a.d) - DAYS.indexOf(b.d));
+    const body = [`FREQ=${f}`, n > 1 && `INTERVAL=${n}`, months.length && `BYMONTH=${months}`, mdays.length && `BYMONTHDAY=${mdays}`,
+      uniq.length && `BYDAY=${uniq.map((x) => (x.n || '') + x.d)}`, pos.length && `BYSETPOS=${pos}`].filter(Boolean).join(';');
+    const rule = { freq: f, n, months, mdays, days: uniq, pos, until, body, text: body + (until ? `;UNTIL=${compact(until)}` : '') };
+    rule.plain = !months.length && !mdays.length && !uniq.length && !pos.length;
+    return supportedRule(rule) ? rule : null;
+  }
+
+  // I filtri ammessi lasciano una data in ogni periodo (ogni settimana per
+  // DAILY con BYDAY). Niente ricerca di prova nell'iteratore:
+  // una combinazione senza date richiederebbe una scansione senza limite utile.
+  function supportedRule({ freq, n, months, mdays, days, pos, plain }) {
+    if (plain) return true;
+    const day = mdays[0];
+    const fixedDay = (last) => mdays.length === 1 && (day === -1 || (day >= 1 && day <= last));
+    const ordinal = days.length === 1 && (days[0].n === -1 || (days[0].n >= 1 && days[0].n <= 4));
+    if (freq === 'DAILY' || freq === 'WEEKLY') {
+      return (freq === 'WEEKLY' || n === 1) && !months.length && !mdays.length && !pos.length && days.every((d) => d.n === 0);
+    }
+    if (freq === 'MONTHLY') {
+      if (months.length) return false;
+      if (days.length) return ordinal && !mdays.length && !pos.length;
+      if (!pos.length) return fixedDay(28);
+      return String(pos) === '-1' && ['28,29', '28,29,30', '28,29,30,31'].includes(String(mdays));
+    }
+    const last = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][months[0] - 1];
+    return months.length === 1 && !pos.length && (days.length ? ordinal && !mdays.length : fixedDay(last));
+  }
+  // La regola di un valore salvato, anche di prima. date: da dove parte la serie.
+  const ruleOf = (r, date = null) => readRule(isLegacyRepeat(r) ? upgradeRepeat(r, date) : r);
+  const isRepeat = (r) => !!ruleOf(r);
+  // Il valore da salvare: 'none', la regola in forma ordinata, o null se non va (anche i valori di prima).
+  const cleanRepeat = (r) => (r === undefined || r === null || r === '' || r === 'none' ? 'none' : readRule(r)?.text || null);
+  const isWeekdays = (rule) => !!rule && rule.body === WEEKDAYS;
+  // «Dal completamento» vale solo con un intervallo; il passo solo con i giorni feriali.
+  const canFromDone = (r) => { const rule = ruleOf(r); return !!rule && (rule.plain || isWeekdays(rule)); };
+  const canStep = (r) => isWeekdays(ruleOf(r));
+  const stepOf = (t) => (Number.isInteger(t.repeat_step) && t.repeat_step > 1 && t.repeat_step <= MAX_STEP && canStep(t.repeat) ? t.repeat_step : 1);
+
+  // Regola costruita dal menu Ripeti. Il giorno corrente è la base del modulo,
+  // mentre un intervallo dal completamento non fissa giorni nella regola.
+  function repeatChoice(date, { unit, n = 1, days = [], pattern = 'date', until = '', fromDone = false, previous = null }) {
+    if (!Number.isInteger(n) || n < 1 || n > MAX_STEP || ![...Object.values(FREQ), 'weekday'].includes(unit)) return null;
+    const [, m, d] = date.split('-').map(Number);
+    const weekday = DAYS[dowOf(date) - 1], ordinal = Math.ceil(d / 7);
+    let rule = unit === 'weekday' ? WEEKDAYS : everyRule(n, unit);
+    if (!fromDone && unit === 'week') {
+      const selected = DAYS.filter((day) => days.includes(day));
+      rule += ';BYDAY=' + (selected.length ? selected.join(',') : weekday);
+    }
+    const saved = pattern === 'current' && !fromDone ? readRule(previous) : null;
+    const keep = saved && FREQ[saved.freq] === unit;
+    if (!fromDone && ['month', 'year'].includes(unit)) {
+      if (keep) {
+        const parts = saved.body.split(';').slice(1).filter((part) => !part.startsWith('INTERVAL='));
+        if (parts.length) rule += ';' + parts.join(';');
+      } else {
+        if (unit === 'year') rule += ';BYMONTH=' + m;
+        if (pattern === 'ordinal' && ordinal < 5) rule += `;BYDAY=${ordinal}${weekday}`;
+        else if (pattern === 'last-weekday') rule += `;BYDAY=-1${weekday}`;
+        else if (pattern === 'last-day' || (unit === 'year' && m === 2 && d === 29)) rule += ';BYMONTHDAY=-1';
+        else rule += ';' + (unit === 'month' ? monthDay(d) : `BYMONTHDAY=${d}`);
+      }
+    }
+    if (until) rule += ';UNTIL=' + compact(until);
+    const repeat = cleanRepeat(rule);
+    const step = unit === 'weekday' ? n : 1;
+    const first = repeat && (keep && (!until || date <= until) ? date : firstDue(date, repeat, step));
+    if (!first) return null;
+    const fields = settleRepeat({ repeat, repeat_from: fromDone ? 'completion' : null, repeat_step: step });
+    return { ...fields, repeat_text: repeatLabel(repeat, fields), date: first };
+  }
+
+  // I campi della ricorrenza come si salvano, da qualunque parte arrivi la riga:
+  // i valori di prima si convertono (date: data prevista o inizio) e quello che
+  // non va con la regola cade.
+  const REPEAT_FIELDS = ['repeat', 'repeat_from', 'repeat_step', 'repeat_text'];
+  function settleRepeat(row, date = null) {
+    const repeat = cleanRepeat(isLegacyRepeat(row.repeat) ? upgradeRepeat(row.repeat, date) : row.repeat) || 'none';
+    const step = stepOf({ repeat, repeat_step: Number(row.repeat_step) });
+    const text = repeat !== 'none' && typeof row.repeat_text === 'string' ? row.repeat_text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200) : '';
+    return { repeat, repeat_from: row.repeat_from === 'completion' && canFromDone(repeat) ? 'completion' : null, repeat_step: step > 1 ? step : null, repeat_text: text || null };
+  }
+  const sameRule = (a, b) => ['repeat', 'repeat_from', 'repeat_step'].every((k) => (a[k] || null) === (b[k] || null));
+  // Regola cambiata senza una frase nuova: quella di prima non la descrive più (C4).
+  const dropPhrase = (prev, row) => (prev && row.repeat_text && row.repeat_text === prev.repeat_text && !sameRule(prev, row) ? { ...row, repeat_text: null } : row);
+
+  // Spostare l'inizio di un evento sposta la serie. Rimangono fissi i giorni
+  // scelti esplicitamente quando sono più d'uno e i vincoli come «giorni feriali».
+  function moveEventRepeat(fields, from, to) {
+    const rule = ruleOf(fields.repeat, from);
+    if (!from || !to || from === to || !rule || rule.plain || isWeekdays(rule)) return fields;
+    const unit = FREQ[rule.freq], old = parseYmd(from);
+    const weekday = DAYS[dowOf(from) - 1];
+    let pattern = 'date';
+    if (rule.days.length) {
+      if (rule.days.length !== 1 || rule.days[0].d !== weekday || unit === 'day') return fields;
+      const { n } = rule.days[0];
+      if (n === -1) pattern = 'last-weekday';
+      else if (n > 0) pattern = 'ordinal';
+    } else if (rule.mdays[0] === -1 && unit === 'month') pattern = 'last-day';
+    const start = repeatChoice(from, { unit, n: rule.n, pattern });
+    // Una regola che non corrispondeva all'inizio già prima resta com'era.
+    if (!start || start.repeat !== rule.body) return fields;
+    const next = repeatChoice(to, { unit, n: rule.n, pattern, until: rule.until });
+    if (!next || next.repeat === fields.repeat) return fields;
+    return settleRepeat({ ...fields, repeat: next.repeat, repeat_text: null });
+  }
+  // Perché una ricorrenza non si può salvare così com'è (API v1), o null.
+  function repeatError(row) {
+    const r = row.repeat ?? 'none';
+    if (cleanRepeat(r) === null) return 'repeat non valida: serve una RRULE (RFC 5545) che Raptor sa calcolare, ad esempio FREQ=WEEKLY;BYDAY=MO, oppure none';
+    if (row.repeat_from != null && row.repeat_from !== '' && !(row.repeat_from === 'completion' && canFromDone(r))) return 'repeat_from non valido: completion vale solo con un intervallo (FREQ e INTERVAL) o con i giorni feriali';
+    if (row.repeat_step != null && row.repeat_step !== '' && !(Number.isInteger(row.repeat_step) && row.repeat_step >= 1 && row.repeat_step <= MAX_STEP && canStep(r))) return 'repeat_step non valido: un intero da 1 a 999 solo con i giorni feriali (FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR)';
+    return row.repeat_text != null && typeof row.repeat_text !== 'string' ? 'repeat_text non valido: serve un testo' : null;
+  }
+
   function addMonths(d, n) {
     const day = d.getDate();
     d.setDate(1); d.setMonth(d.getMonth() + n);
     d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
   }
-
-  function nextDue(date, repeat) {
-    const d = parseYmd(date);
-    const ev = parseEvery(repeat);
-    if (ev) {
-      if (ev.unit === 'day') d.setDate(d.getDate() + ev.n);
-      else if (ev.unit === 'week') d.setDate(d.getDate() + 7 * ev.n);
-      else if (ev.unit === 'month') addMonths(d, ev.n);
-      else d.setFullYear(d.getFullYear() + ev.n);
-      return ymd(d);
+  const within = (date, rule) => (rule.until && date > rule.until ? null : date);
+  // L'n-esimo giorno feriale dopo date.
+  function weekdayAfter(date, n) {
+    let d = date;
+    while (n > 0) { d = addDays(d, 1); if (dowOf(d) < 6) n--; }
+    return d;
+  }
+  // Un inizio più vicino a target che dà le stesse date da target in poi.
+  function nearStart(date, rule, target) {
+    const step = rule.freq === 'WEEKLY' ? 7 * rule.n : rule.freq === 'DAILY' ? (rule.plain ? rule.n : 7) : 0;
+    if (step) return addDays(date, Math.max(0, Math.floor(daysBetween(date, target) / step)) * step);
+    if (rule.plain) return date;
+    // Si parte dall'inizio del periodo, anche quando il primo giorno che
+    // soddisfa la regola è prima di date. L'intervallo conta da quel periodo.
+    const a = parseYmd(date), b = parseYmd(target), yearly = rule.freq === 'YEARLY';
+    const startMonth = yearly ? rule.months[0] - 1 : a.getMonth();
+    const gap = (b.getFullYear() - a.getFullYear()) * 12 + (yearly ? 0 : b.getMonth() - startMonth);
+    const size = rule.n * (yearly ? 12 : 1);
+    const months = Math.max(0, Math.floor(gap / size)) * size;
+    return ymd(new Date(a.getFullYear(), startMonth + months, 1));
+  }
+  // «Ogni N mesi» o anni non dice il giorno: quando la data è al 29, 30 o 31 i
+  // mesi più corti usano l'ultimo, invece di saltare.
+  const pinned = (rule, date) => (!rule.plain || (rule.freq !== 'MONTHLY' && rule.freq !== 'YEARLY') ? rule
+    : readRule(everyRule(rule.n, FREQ[rule.freq], date) + (rule.until ? `;UNTIL=${compact(rule.until)}` : '')));
+  // Le date della serie che parte da date, dalla prima ≥ min in poi.
+  function* dates(date, rule, min = date) {
+    if (rule.until && min > rule.until) return;
+    rule = pinned(rule, date);
+    let text = rule.text;
+    // L'iteratore giornaliero può emettere un DTSTART fuori da BYDAY.
+    if (rule.freq === 'DAILY' && rule.days.length) text = text.replace('FREQ=DAILY', 'FREQ=WEEKLY');
+    // Un anno con mese esplicito equivale a ogni 12*N mesi. L'iteratore
+    // mensile mantiene l'anno di partenza anche con BYMONTHDAY negativo.
+    if (rule.freq === 'YEARLY' && !rule.plain) {
+      text = text.replace(/^FREQ=YEARLY(?:;INTERVAL=\d+)?;BYMONTH=\d+/, `FREQ=MONTHLY;INTERVAL=${12 * rule.n}`);
     }
-    switch (repeat) {
-      case 'daily': d.setDate(d.getDate() + 1); break;
-      case 'weekdays': do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6); break;
-      case 'weekly': d.setDate(d.getDate() + 7); break;
-      case 'monthly': addMonths(d, 1); break;
-      case 'yearly': d.setFullYear(d.getFullYear() + 1); break;
-      default: return null;
+    const it = ICAL.Recur.fromString(text).iterator(ICAL.Time.fromDateString(nearStart(date, rule, min)));
+    for (let t = it.next(), i = 0; t && i < 20000; t = it.next(), i++) {
+      const d = ymd(new Date(t.year, t.month - 1, t.day));
+      if (d >= min) yield d;
     }
-    return ymd(d);
+  }
+  // La prima data della serie da date in poi (date compresa), o null.
+  function firstDue(date, repeat, step = 1) {
+    const rule = ruleOf(repeat, date);
+    if (!rule) return null;
+    if (step > 1 && isWeekdays(rule)) return within(dowOf(date) < 6 ? date : weekdayAfter(date, 1), rule);
+    // Una serie nuova con giorni scelti prende il primo di quei giorni come
+    // inizio. Le settimane da saltare si contano da quell'inizio.
+    const first = rule.freq === 'WEEKLY' && rule.n > 1 && rule.days.length
+      ? readRule(rule.text.replace(/;INTERVAL=\d+/, '')) : rule;
+    return dates(date, first).next().value || null;
+  }
+  // La volta dopo date, o null se la serie è finita. after: la volta deve venire anche dopo quel giorno.
+  function nextDue(date, repeat, step = 1, after = date) {
+    const rule = ruleOf(repeat, date);
+    if (!rule) return null;
+    if (step > 1 && isWeekdays(rule)) {
+      let d = date;
+      do { d = weekdayAfter(d, step); } while (d <= after);
+      return within(d, rule);
+    }
+    return dates(date, rule, addDays(after > date ? after : date, 1)).next().value || null;
+  }
+  // «Dal completamento»: l'intervallo si conta dal giorno della spunta.
+  function dueFromDone(day, repeat, step = 1) {
+    const rule = ruleOf(repeat);
+    if (isWeekdays(rule)) return within(weekdayAfter(day, step), rule);
+    const d = parseYmd(day);
+    if (rule.freq === 'DAILY') d.setDate(d.getDate() + rule.n);
+    else if (rule.freq === 'WEEKLY') d.setDate(d.getDate() + 7 * rule.n);
+    else addMonths(d, rule.freq === 'MONTHLY' ? rule.n : 12 * rule.n);
+    return within(ymd(d), rule);
   }
 
-  // Cosa cambia quando si segna fatto: un task ricorrente passa alla
-  // prossima scadenza (non prima di oggi) e resta da fare.
+  // Cosa cambia quando si segna fatto: un task ricorrente passa alla volta
+  // successiva e resta da fare. La volta successiva viene dopo la data prevista
+  // e, se il task era scaduto, anche dopo oggi (#61). «Ogni settimana» o «ogni 3
+  // giorni», senza un giorno scritto, da scaduti ripartono dal giorno della spunta.
+  // Finita la serie è fatto.
   function nextAfterDone(t, now = Date.now()) {
-    if (!isRepeat(t.repeat)) return { status: 'done', completed_at: now, last_done_at: now };
-    let due = t.due_date || today();
-    const min = today();
-    do { due = nextDue(due, t.repeat); } while (due && due < min);
+    const day = ymd(new Date(now));
+    const due = !isRepeat(t.repeat) ? null
+      : (t.repeat_from === 'completion' && canFromDone(t.repeat)) || (t.due_date < day && ruleOf(t.repeat, t.due_date).plain) ? dueFromDone(day, t.repeat, stepOf(t))
+        : nextDue(t.due_date || day, t.repeat, stepOf(t), day);
+    if (!due) return { status: 'done', completed_at: now, last_done_at: now };
     const next = { ...t, due_date: due };
     return { due_date: due, status: 'todo', completed_at: null, last_done_at: now, remind_at: computeRemindAt(next), reminded_at: null };
   }
 
   // Discendenti quando si segna fatto il task padre (si passano tutti, a ogni
   // livello: descendants): se si chiude, si chiudono anche loro, i ricorrenti
-  // senza avanzare; se è ricorrente e passa alla prossima volta, ripartono da fare.
-  function childrenAfterDone(parent, children, now = Date.now()) {
-    const again = isRepeat(parent.repeat);
+  // senza avanzare; se passa alla volta successiva, ripartono da fare. parent è
+  // il task com'era prima della spunta; chi ha solo quello di dopo dice again.
+  function childrenAfterDone(parent, children, now = Date.now(), again = nextAfterDone(parent, now).status !== 'done') {
     return children
       .filter((c) => (again ? c.status === 'done' : c.status !== 'done'))
       .map((c) => (again ? { id: c.id, status: 'todo', completed_at: null } : { id: c.id, status: 'done', completed_at: now }));
@@ -323,17 +615,17 @@
   function eventStarts(e, from, to, max = 400) {
     if (!e || !e.start_date) return [];
     const out = [];
-    if (!isRepeat(e.repeat)) { if (e.start_date >= from && e.start_date <= to) out.push(e.start_date); return out; }
-    let d = e.start_date, n = 0;
+    const rule = ruleOf(e.repeat, e.start_date), step = stepOf(e);
     const skip = e.skip ? String(e.skip).split(',') : [];
-    // Ripetizione giornaliera o «ogni N giorni»: si salta subito vicino a from.
-    const ev = parseEvery(e.repeat);
-    const step = e.repeat === 'daily' ? 1 : ev && ev.unit === 'day' ? ev.n : ev && ev.unit === 'week' ? 7 * ev.n : e.repeat === 'weekly' ? 7 : 0;
-    if (step && d < from) d = addDays(d, Math.floor(daysBetween(d, from) / step) * step);
-    while (d && d <= to && n++ < 5000) {
-      if (d >= from && !skip.includes(d)) { out.push(d); if (out.length >= max) break; }
-      d = nextDue(d, e.repeat);
+    const add = (d) => { if (d >= from && d <= to && !(rule && skip.includes(d))) out.push(d); return out.length < max; };
+    // L'inizio è sempre la prima volta, anche se la regola non lo prevede (RFC 5545).
+    if (!add(e.start_date) || !rule) return out;
+    if (step > 1) {
+      for (let d = nextDue(e.start_date, e.repeat, step), n = 0; d && d <= to && n++ < 5000; d = nextDue(d, e.repeat, step)) if (!add(d)) break;
+      return out;
     }
+    const next = addDays(e.start_date, 1);
+    for (const d of dates(e.start_date, rule, from > next ? from : next)) if (d > to || !add(d)) break;
     return out;
   }
   // Giorni in cui l'evento è in calendario (anche quelli in mezzo a un evento lungo).
@@ -418,13 +710,47 @@
   // Testo della notifica; nell'app è anche in Rules.kt (casi comuni: tests/casi-sveglie.json).
   const alarmBody = (a) => `Sveglia delle ${a.time} · ${daysLabel(a.days).toLowerCase()}`;
 
-  const REPEAT_LABEL = { none: 'Non si ripete', daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' };
   const UNIT_LABEL = { day: ['giorno', 'giorni'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], year: ['anno', 'anni'] };
-  function repeatLabel(r) {
-    const ev = parseEvery(r);
-    if (!ev) return REPEAT_LABEL[r] || REPEAT_LABEL.none;
-    const [one, many] = UNIT_LABEL[ev.unit];
-    return ev.n === 1 ? `Ogni ${one}` : `Ogni ${ev.n} ${many}`;
+  const DAY_IT = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
+  const MONTH_IT = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+  const listIt = (l) => (l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1]);
+  const elide = (d) => (d === 8 || d === 11 ? `l'${d}` : d === 1 ? 'il 1º' : `il ${d}`);
+  // «il mercoledì», «la domenica», «il 3º mercoledì», «l'ultima domenica».
+  function dayIt({ n, d }) {
+    const i = DAYS.indexOf(d), f = i === 6;
+    if (!n) return `${f ? 'la' : 'il'} ${DAY_IT[i]}`;
+    if (n === -1) return `l'ultim${f ? 'a' : 'o'} ${DAY_IT[i]}`;
+    return n > 0 ? `${f ? 'la' : 'il'} ${n}${f ? 'ª' : 'º'} ${DAY_IT[i]}` : null;
+  }
+  // La parte dopo «Ogni …»: i giorni di una regola, '' se non ne ha, null se non si sa dire.
+  function daysIt(rule) {
+    const { freq, months, mdays, days, pos } = rule, md = String(mdays);
+    const of = freq === 'YEARLY' && months.length ? ' di ' + listIt(months.map((m) => MONTH_IT[m - 1])) : '';
+    if (rule.plain) return pos.length || months.length ? null : '';
+    if ((months.length && freq !== 'YEARLY') || (freq === 'YEARLY' && !months.length)) return null;
+    if (days.length) return mdays.length || pos.length || (freq === 'YEARLY' && days.some((x) => !x.n)) || days.some((x) => !dayIt(x)) ? null : ' ' + listIt(days.map(dayIt)) + of;
+    if (!mdays.length) return null;
+    if (md === '-1' && !pos.length) return String(months) === '2' ? ' il 29 febbraio' : " l'ultimo giorno" + of;
+    if (pos.length) return String(pos) === '-1' && ['28,29', '28,29,30', '28,29,30,31'].includes(md) && !of ? ` il ${mdays[mdays.length - 1]}` : null;
+    if (mdays.some((d) => d < 0)) return null;
+    return ' ' + listIt(mdays.map(elide)) + (of ? ' ' + listIt(months.map((m) => MONTH_IT[m - 1])) : '');
+  }
+  const dateIt = (s) => { const d = parseYmd(s); return `${d.getDate() === 1 ? '1º' : d.getDate()} ${MONTH_IT[d.getMonth()]} ${d.getFullYear()}`; };
+  // La ricorrenza a parole. r: la regola; x: il task o l'evento, per la frase
+  // scritta, il passo e «dal completamento».
+  function repeatLabel(r, x = {}) {
+    if (x.repeat_text && isRepeat(r)) return x.repeat_text;
+    const old = legacyParts(r), rule = old ? null : readRule(r);
+    const every = (n, unit) => (n === 1 ? `Ogni ${UNIT_LABEL[unit][0]}` : `Ogni ${n} ${UNIT_LABEL[unit][1]}`);
+    if (old) return every(old.n, old.unit);
+    if (!rule) return r === 'weekdays' ? 'Giorni feriali' : 'Non si ripete';
+    const step = stepOf({ ...x, repeat: r });
+    const days = daysIt(rule);
+    const dailyDays = rule.freq === 'DAILY' && rule.days.length ? days.trim() : '';
+    const base = isWeekdays(rule) ? (step > 1 ? `Ogni ${step} giorni feriali` : 'Giorni feriali')
+      : dailyDays ? dailyDays[0].toUpperCase() + dailyDays.slice(1)
+        : days === null ? 'Ricorrenza personalizzata' : every(rule.n, FREQ[rule.freq]) + days;
+    return base + (x.repeat_from === 'completion' && canFromDone(r) ? ' dal completamento' : '') + (rule.until ? ` fino ${[8, 11].includes(Number(rule.until.slice(8))) ? "all'" : 'al '}${dateIt(rule.until)}` : '');
   }
   // Priorità: 0 nessuna, 1 alta, 2 media, 3 bassa (come !1 !2 !3 o p1 p2 p3).
   const PRIORITY_LABEL = { 0: 'Nessuna', 1: 'Alta', 2: 'Media', 3: 'Bassa' };
@@ -479,11 +805,12 @@
   // task di quel giorno resta solo l'ora, e senza ora non c'è niente da dire.
   // null se non c'è niente da mostrare.
   function dataRiga(t, { giorno = null, oggi = today(), ora = nowHm() } = {}) {
-    if (!t.due_date) return null;
+    if (!t.due_date) return durationLabel(t) ? { testo: durationLabel(t), tono: '', soloOra: false } : null;
     const tono = isLate(t, oggi, ora) ? 'late' : t.status === 'done' ? ''
       : t.due_date === oggi ? 'today' : t.due_date === addDays(oggi, 1) ? 'tomorrow' : '';
     const soloOra = t.due_date === giorno;
-    const testo = soloOra ? t.due_time || '' : relDate(t.due_date, oggi) + (t.due_time ? ' ' + t.due_time : '');
+    const detail = taskTimeLabel(t) || durationLabel(t);
+    const testo = soloOra ? detail : relDate(t.due_date, oggi) + (detail ? ' ' + detail : '');
     return testo ? { testo, tono, soloOra } : null;
   }
   // ── Sezioni (B2/B3, #125; ticket #126) ──────────────────────
@@ -847,16 +1174,21 @@
   // (nome, madre, archiviazione, eliminazione, segno): una volta sola per client e server.
   const INBOX_NAME = 'In arrivo', INBOX_COLOR = '#808080';
   const INBOX_LOCKED = ['name', 'parent_id', 'archived', 'archived_at', 'trashed_at', 'deleted', 'inbox_project'];
+  // La vista con cui si apre un progetto (projects.view, #106): comune a chi lo
+  // vede. Vuota vale Elenco: nessuno l'ha ancora scelta.
+  const PROJECT_VIEWS = ['list', 'kanban', 'gantt', 'calendar'];
+  const isProjectView = (v) => PROJECT_VIEWS.includes(v);
+  const projectView = (p) => (isProjectView(p?.view) ? p.view : 'list');
   // Il + dell'Aggiunta rapida lasciato su un task: il task nuovo diventa suo
   // sottotask, ma un task a L4 non ne riceve (A2, #68). get(id): il task con
   // quell'id (S.task); un orfano vale come principale. Un task fatto può fare
   // da padre, come nel pannello del task. Restituisce l'id del padre o null.
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
-  return { DEFAULT_TIME, EXTERNAL_ID, uuid, remindHere, stamp, alarmBody, widgetDays, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
-    isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
+  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
+    isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
-    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
+    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS };
 });

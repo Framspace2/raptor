@@ -1,6 +1,6 @@
 // Scrivi in blocco: i task come testo, una riga per task.
 //
-//   [ ] Chiama Mario | 2026-12-11 alle 09:00 #Lavoro !1 {3f9a2b1c}
+//   [ ] Chiama Mario | 2026-12-11 alle 09:00 #Lavoro p1 {3f9a2b1c}
 //   [x] Preventivo stampante | 2026-12-09 {77c0d1e2}
 //     Sottotask nuovo domani
 //   Nuovo task venerdì alle 10 #Casa /Fatture
@@ -26,36 +26,36 @@
 })(typeof self !== 'undefined' ? self : this, function (M) {
   const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const loose = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, '');
-  const REPEAT_TEXT = { daily: 'ogni giorno', weekdays: 'giorni feriali', weekly: 'ogni settimana', monthly: 'ogni mese', yearly: 'ogni anno' };
   const UNIT_TEXT = { day: ['giorno', 'giorni'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], year: ['anno', 'anni'] };
   const STATUS_MARK = { todo: '[ ]', doing: '[~]', done: '[x]' };
   // I campi che la riga descrive; il resto (note, luogo, dipendenze…) non si tocca.
-  const FIELDS = ['title', 'status', 'due_date', 'due_time', 'repeat', 'remind', 'remind_offset', 'priority', 'project_id', 'section_id'];
+  const FIELDS = ['title', 'status', 'due_date', 'due_time', 'deadline', ...M.DURATION_FIELDS, ...M.REPEAT_FIELDS, 'remind', 'remind_offset', 'priority', 'project_id', 'section_id', 'labels', 'assignees'];
 
-  function repeatText(r) {
-    if (!r || r === 'none') return '';
-    if (REPEAT_TEXT[r]) return REPEAT_TEXT[r];
-    const m = /^every:(\d+):(day|week|month|year)$/.exec(r);
-    if (!m) return '';
-    const n = Number(m[1]);
-    return n === 1 ? 'ogni ' + UNIT_TEXT[m[2]][0] : `ogni ${n} ${UNIT_TEXT[m[2]][1]}`;
+  // Solo quello che il parser rilegge uguale, data compresa; il resto non si
+  // scrive e la riga lo lascia com'è (keepsRepeat).
+  function repeatText(t) {
+    const repeat = M.settleRepeat(t).repeat;
+    const rule = M.readRule(repeat);
+    if (!rule || t.repeat_from || t.repeat_step) return '';
+    const unit = M.FREQ[rule.freq];
+    for (const [old, text] of [['weekdays', 'giorni feriali'], [`every:${rule.n}:${unit}`, rule.n === 1 ? 'ogni ' + UNIT_TEXT[unit][0] : `ogni ${rule.n} ${UNIT_TEXT[unit][1]}`]]) {
+      if (M.upgradeRepeat(old) === repeat) return text;
+    }
+    return /^FREQ=WEEKLY;BYDAY=[A-Z]{2}$/.test(repeat) ? 'ogni ' + M.DAY_IT[M.DAYS.indexOf(rule.days[0].d)] : '';
   }
-  function offsetText(min) {
-    if (!min) return '';
-    if (min % 1440 === 0) return min === 1440 ? '1 giorno prima' : `${min / 1440} giorni prima`;
-    if (min % 60 === 0) return min === 60 ? '1 ora prima' : `${min / 60} ore prima`;
-    return `${min} min prima`;
-  }
+  const keepsRepeat = (t) => M.isRepeat(t.repeat) && !repeatText(t);
   const projectTag = (name) => '#' + String(name).trim().replace(/[^\p{L}\p{N}\-.]+/gu, '_').replace(/^_+|_+$/g, '');
 
   // La parte a destra di «|»: si rilegge con il parser e torna uguale.
   function attrs(t, projectName) {
     const out = [];
     if (t.due_date) out.push(t.due_date + (t.due_time ? ' alle ' + t.due_time : ''));
-    const rep = repeatText(t.repeat);
+    if (t.deadline) out.push('{' + t.deadline + '}');
+    if (t.duration_unit === 'minute' && t.duration <= M.MAX_QUICK_DURATION) out.push('per ' + t.duration + ' min');
+    const rep = repeatText(t);
     if (rep) out.push(rep);
-    if (t.remind === 'notify' || t.remind === 'alarm') out.push((t.remind === 'alarm' ? 'svegliami' : 'avvisami') + (t.remind_offset ? ' ' + offsetText(t.remind_offset) : ''));
-    if (t.priority) out.push('!' + t.priority);
+    if (t.remind === 'notify' || t.remind === 'alarm') out.push(`!${t.remind_offset || 0}m prima${t.remind === 'alarm' ? '!' : ''}`);
+    if (t.priority) out.push('p' + t.priority);
     if (projectName) out.push(projectTag(projectName));
     return out.join(' ');
   }
@@ -113,7 +113,7 @@
     const parse = opts.parse;
     const projects = opts.projects || [];
     const editSet = opts.tasks || [];
-    const base = { projects, newProjects: true, now: opts.now, places: opts.places || [] };
+    const base = { projects, newProjects: true, now: opts.now, labels: opts.labels || [], peopleForProject: opts.peopleForProject, me: opts.me };
     const items = [];
     const used = new Set();
     const stack = [];   // l'ultima riga di ogni livello
@@ -137,9 +137,11 @@
       if (sm) { it.fields.status = sm[1] === ' ' ? 'todo' : /[xX]/.test(sm[1]) ? 'done' : 'doing'; line = line.slice(sm[0].length); }
       // Id
       const im = /\s*\{([A-Za-z0-9_-]{4,64})\}\s*$/.exec(line);
-      if (im) {
+      const found = im ? editSet.filter((t) => t.id.startsWith(im[1])) : [];
+      // La scadenza e il riferimento del task condividono le graffe. Solo
+      // un id noto, o un prefisso UUID del formato generato, apre una modifica.
+      if (im && (found.length || /^[0-9a-f]{8}(?:-[0-9a-f-]*)?$/i.test(im[1]))) {
         line = line.slice(0, im.index);
-        const found = editSet.filter((t) => t.id.startsWith(im[1]));
         if (found.length !== 1) { it.type = 'error'; it.error = found.length ? `Id {${im[1]}} ambiguo` : `Task {${im[1]}} non trovato`; return; }
         if (used.has(found[0].id)) { it.type = 'error'; it.error = 'Questo task compare due volte'; return; }
         used.add(found[0].id);
@@ -148,7 +150,8 @@
       const pipe = line.lastIndexOf('|');
       // «/sezione»: righe nuove, o con id senza «|»; mai sui sottotask.
       const secOk = lvl === 0 && !(it.task && it.task.parent_id) && (it.type === 'new' || pipe < 0);
-      const popts = secOk ? { ...base, sections: opts.sections || [], project_id: it.task ? it.task.project_id : opts.project_id || null } : base;
+      const currentProject = it.task?.project_id || (lvl ? stack[lvl - 1]?.fields.project_id : null) || opts.project_id || null;
+      const popts = { ...base, dayRemind: pipe >= 0, ...(it.task && pipe < 0 ? { due_date: it.task.due_date, due_time: it.task.due_time, repeat: it.task.repeat } : {}), sections: secOk ? opts.sections || [] : [], project_id: currentProject };
       let r;
       if (pipe >= 0) {
         const title = line.slice(0, pipe).trim();
@@ -157,7 +160,7 @@
         const rest = leftover(right, r.tokens);
         if (rest) { it.type = 'error'; it.error = `Non capito dopo «|»: «${rest}»`; return; }
         if (!title) { it.type = 'error'; it.error = 'Manca il titolo'; return; }
-        Object.assign(it.fields, { title, due_date: r.due_date, due_time: r.due_date ? r.due_time : null, repeat: r.repeat, remind: r.remind, remind_offset: r.remind !== 'none' ? r.remind_offset : 0, priority: r.priority || 0 });
+        Object.assign(it.fields, { title, due_date: r.due_date, due_time: r.due_date ? r.due_time : null, remind: r.remind, remind_offset: r.remind !== 'none' ? r.remind_offset : 0, priority: r.priority || 0 });
         setProject(it, r, projects);
         if (r.section_id) it.fields.section_id = r.section_id;
       } else {
@@ -165,16 +168,27 @@
         if (!r.title) { it.type = 'error'; it.error = 'Manca il titolo'; return; }
         it.fields.title = r.title;
         const tk = new Set(r.tokens.map((t) => t.kind));
-        if (it.type === 'new' || tk.has('date') || tk.has('time') || tk.has('part') || tk.has('repeat')) {
+        if (it.type === 'new' || tk.has('date') || tk.has('time') || tk.has('part') || tk.has('repeat') || (tk.has('remind') && r.due_time)) {
           if (r.due_date || it.type === 'new') { it.fields.due_date = r.due_date; it.fields.due_time = r.due_date ? r.due_time : null; }
         }
-        if (it.type === 'new' || tk.has('repeat')) it.fields.repeat = r.repeat;
         if (it.type === 'new' || tk.has('remind') || tk.has('offset')) { it.fields.remind = r.remind; it.fields.remind_offset = r.remind !== 'none' ? r.remind_offset : 0; }
         if (it.type === 'new' || tk.has('priority')) it.fields.priority = r.priority || 0;
         if (tk.has('project')) setProject(it, r, projects);
-        if (r.place && it.type === 'new') it.fields.place = r.place;
         if (r.section_id) it.fields.section_id = r.section_id;
       }
+      const tk = new Set(r.tokens.map((t) => t.kind));
+      if (r.duration) Object.assign(it.fields, M.settleDuration(r));
+      else if (pipe >= 0 && it.task?.duration_unit === 'minute' && it.task.duration <= M.MAX_QUICK_DURATION) Object.assign(it.fields, M.settleDuration({}));
+      if (r.deadline || pipe >= 0) it.fields.deadline = r.deadline || null;
+      const writesRepeat = tk.has('repeat') || (tk.has('remind') && M.isRepeat(r.repeat));
+      if (writesRepeat || it.type === 'new' || (pipe >= 0 && !keepsRepeat(it.task))) {
+        const rule = M.settleRepeat(r);
+        const sameText = it.task && rule.repeat_text && rule.repeat_text === repeatText(it.task);
+        if (!sameText) Object.assign(it.fields, rule);
+      }
+      if (tk.has('label')) it.fields.labels = r.labels;
+      if (tk.has('assign')) it.fields.assignees = r.assignees;
+      it.explicitPriority = tk.has('priority');
       if (it.type === 'new') {
         if (lvl && stack[lvl - 1].type === 'error') { it.type = 'error'; it.error = 'Il task padre ha un errore'; return; }
         if (lvl) it.parent = stack[lvl - 1];
@@ -185,7 +199,7 @@
         for (const f of FIELDS) {
           if (!(f in it.fields) || (f === 'project_id' && it.fields.project_name)) continue;
           const a = it.task[f] ?? null, b = it.fields[f] ?? null;
-          if (a !== b && !(f === 'priority' && !a && !b) && !(f === 'remind_offset' && !a && !b)) it.changes.push({ f, from: a, to: b });
+          if (JSON.stringify(a) !== JSON.stringify(b) && !(f === 'priority' && !a && !b) && !(f === 'remind_offset' && !a && !b)) it.changes.push({ f, from: a, to: b });
         }
         if (it.fields.project_name && !it.fields.project_id) it.changes.push({ f: 'project_id', from: it.task.project_id, to: it.fields.project_name, isNew: true });
         if (!it.changes.length) it.type = 'same';
@@ -206,5 +220,5 @@
     else { it.fields.project_id = null; it.fields.project_name = r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1); }
   }
 
-  return { format, plan, attrs, repeatText, offsetText, FIELDS };
+  return { format, plan, attrs, repeatText, FIELDS };
 });

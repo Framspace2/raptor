@@ -48,6 +48,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «chiudere una sezione», «nascondere» per archiviare.
 - Ambiguità risolta: «comprimere» è personale, «archiviare» è comune a tutto il progetto (B3, #71; B4, #107).
 
+## Vista del progetto
+- Definizione: come si apre un progetto: Elenco, Kanban, Gantt o Calendario (`projects.view`: `list`, `kanban`, `gantt`, `calendar`). Un progetto nuovo parte da Elenco.
+- Confine: è del progetto e comune a chi lo vede; la cambia chi può scrivere. Con la sola lettura si cambia solo per sé, sul dispositivo, senza scrivere sul progetto. Non è l'Ordinamento, che è di ognuno.
+- Evita: «si apre in», «vista iniziale», «bacheca» per il Kanban di un progetto nei testi dell'interfaccia (la Bacheca dei Filtri resta).
+- Ambiguità risolta: vuota vale Elenco (#106). `raptor.projView` e `views` nelle preferenze dei progetti sono di prima: danno solo il valore di partenza.
+
 ## Naviga
 - Definizione: scheda della barra in basso dell'app Android che raccoglie Cerca, In arrivo, Filtri ed etichette, Report, i progetti, Modelli e Guida, con l'ingranaggio delle Impostazioni.
 - Confine: esiste solo nell'app sotto i 1280px (T5, #43); sul PC la stessa funzione la fanno la barra laterale e l'intestazione.
@@ -61,7 +67,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: decisa in T12 (#80), come la «Barra di navigazione» di Todoist; di serie Oggi · Prossimi · Sveglie · Naviga (T6, #44) con il + a destra.
 
 ## Aggiunta rapida
-- Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; resta aperto dopo l'invio.
+- Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; tirato su mostra la Descrizione; resta aperto dopo l'invio.
 - Confine: esiste solo nell'app sotto i 1280px (deciso in T8, #46, sulle superfici di T5, #43); non è il pannello «Nuovo task» con tutti i campi, che si apre da «Tutti i dettagli», né la barra di scrittura veloce (`#composer`), oggi nascosta ovunque, che il foglio riusa nel codice.
 - Evita: «Quick Add», «Inserimento veloce» nei testi dell'interfaccia.
 - Ambiguità risolta: decisa in T8 (#46), come l'Aggiunta rapida di Todoist; Evento, Sveglia e Scrivi in blocco stanno nel suo menu [+].

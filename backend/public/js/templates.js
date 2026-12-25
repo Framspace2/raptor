@@ -15,10 +15,11 @@
 
   const secId = (v) => (typeof v === 'string' && /^[a-z0-9]{1,16}$/i.test(v) ? v : null);
 
-  // Un modello valido o null. sections: { id, name, config } (fino a 20);
+  // Un modello valido o null. view: la vista del progetto, assente = Elenco;
+  // sections: { id, name, config } (fino a 20);
   // tasks: { title, notes, day (giorni dalla partenza, o null), time, priority,
   // labels, section (id di una sezione del modello), subs: [titoli] }. Il
-  // vecchio formato (board.cols e task.col) si converte in sezioni.
+  // vecchio formato (board.cols e task.col) si converte in sezioni, in Kanban.
   function cleanSections(t) {
     const src = Array.isArray(t.sections) ? t.sections : B && B.clean(t.board) ? B.clean(t.board).cols.map((c) => ({ id: c.id, name: c.name, config: { limit: c.limit, pull: c.pull, rules: { ...c.rules, status: c.status } } })) : [];
     const seen = new Set(), out = [];
@@ -51,7 +52,8 @@
         subs: (Array.isArray(x.subs) ? x.subs : []).map((s) => str(s, 500)).filter(Boolean).slice(0, 50) };
     }).filter(Boolean);
     for (const x of tasks) if (!sections.some((c) => c.id === x.section)) x.section = null;
-    return { name, description: str(t.description, 300), color: color(t.color), sections, tasks };
+    const view = M.isProjectView(t.view) ? t.view : !Array.isArray(t.sections) && sections.length ? 'kanban' : null;
+    return { name, description: str(t.description, 300), color: color(t.color), ...(view && { view }), sections, tasks };
   }
 
   // Dal progetto al modello: i task aperti (con i sottotask), le date come
@@ -65,7 +67,7 @@
     const utc = (d) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
     const diff = (a, b) => Math.round((utc(b) - utc(a)) / 86400000);
     return clean({
-      name: name || project.name, color: project.color, sections: secs.map((c) => ({ id: sid.get(c.id), name: c.name, config: c.config })),
+      name: name || project.name, color: project.color, view: project.view, sections: secs.map((c) => ({ id: sid.get(c.id), name: c.name, config: c.config })),
       tasks: top.sort((a, b) => (a.due_date || '9').localeCompare(b.due_date || '9') || (a.position || 0) - (b.position || 0)).map((t) => ({
         title: t.title, notes: t.notes, day: ymdOk(t.due_date) ? diff(start, t.due_date) : null, time: t.due_time, priority: t.priority,
         labels: t.labels, section: sid.get(t.section_id) || null, subs: tasks.filter((k) => k.parent_id === t.id && !k.deleted).sort((a, b) => (a.position || 0) - (b.position || 0)).map((k) => k.title),
@@ -78,7 +80,7 @@
     const t = clean(tpl);
     if (!t) return null;
     const add = (d, n) => { const [y, m, g] = d.split('-').map(Number); const x = new Date(Date.UTC(y, m - 1, g + n)); return x.toISOString().slice(0, 10); };
-    const project = { id: uuid(), name: str(name, 120) || t.name, color: t.color, parent_id: parentId };
+    const project = { id: uuid(), name: str(name, 120) || t.name, color: t.color, parent_id: parentId, view: M.projectView(t) };
     const sections = t.sections.map((c, i) => ({ id: uuid(), project_id: project.id, name: c.name, position: i + 1, archived: 0, deleted: 0, config: c.config, tpl: c.id }));
     const rows = [];
     let pos = Date.now();
@@ -114,7 +116,7 @@
         { title: 'Giorno del trasloco', day: 28, priority: 1 },
         { title: 'Aggiornare l\'indirizzo ovunque', day: 30, labels: ['burocrazia'] },
       ] },
-    { id: 'sprint', name: 'Sprint di sviluppo', description: 'Due settimane: pianificazione, lavoro, revisione e retrospettiva.', color: '#2f6f9f',
+    { id: 'sprint', name: 'Sprint di sviluppo', description: 'Due settimane: pianificazione, lavoro, revisione e retrospettiva.', color: '#2f6f9f', view: 'kanban',
       sections: [col('todo', 'Da fare', 'todo'), col('doing', 'In corso', 'doing'), col('rev', 'Revisione', 'doing'), col('done', 'Fatto', 'done')],
       tasks: [
         { title: 'Pianificazione dello sprint', day: 0, time: '10:00', priority: 1, subs: ['Rivedere il backlog', 'Stimare', 'Obiettivo dello sprint'] },
@@ -131,7 +133,7 @@
         { title: 'Punto dopo una settimana', day: 7 },
         { title: 'Punto dopo un mese', day: 30 },
       ] },
-    { id: 'lancio', name: 'Lancio di un prodotto', description: 'Preparazione, comunicazione, giorno del lancio e verifica.', color: '#d64545',
+    { id: 'lancio', name: 'Lancio di un prodotto', description: 'Preparazione, comunicazione, giorno del lancio e verifica.', color: '#d64545', view: 'kanban',
       sections: [col('idea', 'Idee', 'todo'), col('todo', 'Da fare', 'todo'), col('doing', 'In corso', 'doing'), col('done', 'Fatto', 'done')],
       tasks: [
         { title: 'Obiettivi e pubblico', day: 0, priority: 1 },

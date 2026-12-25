@@ -3,7 +3,7 @@
 // scorrimento del contenuto → nuovo stato, chiusura o scorrimento.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { esito, velocita, tiraGiu, SOGLIA } = require('../public/js/gesto.js');
+const { esito, prendi, velocita, tiraGiu, SOGLIA } = require('../public/js/gesto.js');
 
 const SU = -(SOGLIA + 20), GIU = SOGLIA + 20;
 const conMeta = (x) => esito({ meta: true, ...x });
@@ -94,4 +94,22 @@ test('tira giù: contenuto scorso, verso l\'alto o in orizzontale non è un tira
   assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 0, dy: -120 }), 'no');
   assert.strictEqual(tiraGiu({ scrollTop: 0, dx: 40, dy: 30 }), 'no');
   assert.strictEqual(tiraGiu({ scrollTop: 0, dx: -90, dy: 80 }), 'no');
+});
+
+// Aggiunta rapida (#219): foglio non scorrevole e aggancio verticale anche da input riga singola.
+test('esito con scorrevole: false: swipe su già esteso resta sul foglio', () => {
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'contenuto', dy: SU, meta: true, scorrevole: false }), 'tutto');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'contenuto', dy: SU, meta: false, scorrevole: false }), 'tutto');
+  assert.strictEqual(esito({ stato: 'tutto', origine: 'contenuto', dy: SU, meta: true, scorrevole: true }), 'scorri');
+});
+
+test('prendi: sotto PRESA aspetta, orizzontale e multilinea lasciano al browser, verticale aggancia', () => {
+  assert.strictEqual(prendi({ dx: 0, dy: 7 }), 'presto');
+  assert.strictEqual(prendi({ dx: -7, dy: 7, campo: true, rigaSingola: true }), 'presto');
+  assert.strictEqual(prendi({ dx: 20, dy: 5 }), 'no');
+  assert.strictEqual(prendi({ dx: -20, dy: 10, campo: true, rigaSingola: true }), 'no');
+  assert.strictEqual(prendi({ dx: 20, dy: 10, campo: true, rigaSingola: false }), 'no');
+  assert.strictEqual(prendi({ dx: 0, dy: 12 }), 'si');
+  assert.strictEqual(prendi({ dx: 2, dy: -12, campo: true, rigaSingola: true }), 'si');
+  assert.strictEqual(prendi({ dx: 2, dy: 12, campo: true, rigaSingola: false }), 'no');
 });

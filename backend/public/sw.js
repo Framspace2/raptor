@@ -1,7 +1,7 @@
 // Service worker di Raptor: notifiche push dei promemoria e copia
 // dell'interfaccia per aprire l'app anche senza rete.
-const CACHE = 'raptor-v57';
-const SHELL = ['/', '/index.html', '/css/tokens.css', '/css/app.css', '/js/model.js', '/js/calendario.js', '/js/board.js', '/js/templates.js', '/js/plan.js', '/js/store.js', '/js/parse.js', '/js/gesto.js', '/js/barra.js', '/js/foglio.js', '/js/activity.js', '/js/bulk.js', '/js/importer.js', '/js/backup.js', '/js/app.js', '/manifest.json', '/icons/icon.svg', '/icons/mark.svg', '/icons/icon-192.png', '/fonts/SpaceGrotesk%5Bwght%5D.woff2', '/login.html', '/guida.html',
+const CACHE = 'raptor-v61';
+const SHELL = ['/', '/index.html', '/css/tokens.css', '/css/app.css', '/js/ical.js', '/js/model.js', '/js/ricorrenza.js', '/js/calendario.js', '/js/board.js', '/js/templates.js', '/js/plan.js', '/js/store.js', '/js/parse.js', '/js/filtri.js', '/js/gesto.js', '/js/barra.js', '/js/foglio.js', '/js/activity.js', '/js/bulk.js', '/js/importer.js', '/js/backup.js', '/js/selettore-data.js', '/js/app.js', '/manifest.json', '/icons/icon.svg', '/icons/mark.svg', '/icons/icon-192.png', '/fonts/SpaceGrotesk%5Bwght%5D.woff2', '/login.html', '/guida.html',
   '/img/raptor/raptor-corre-scuro.gif', '/img/raptor/raptor-corre-chiaro.gif', '/img/raptor/raptor-frena-scuro.gif', '/img/raptor/raptor-frena-chiaro.gif', '/img/raptor/raptor-ruggisce-scuro.gif', '/img/raptor/raptor-ruggisce-chiaro.gif', '/img/raptor/raptor-aspetta-scuro.gif', '/img/raptor/raptor-aspetta-chiaro.gif', '/img/raptor/raptor-dorme-scuro.gif', '/img/raptor/raptor-dorme-chiaro.gif',
   '/img/raptor/raptor-aspetta-scuro-piccolo.gif', '/img/raptor/raptor-aspetta-chiaro-piccolo.gif', '/img/raptor/raptor-ruggisce-scuro-piccolo.gif', '/img/raptor/raptor-ruggisce-chiaro-piccolo.gif'];
 

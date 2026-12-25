@@ -39,15 +39,17 @@
   // vy: velocità verticale al rilascio, stesso verso di dy (0 se non si sa)
   // scrollTop: scorrimento del contenuto all'inizio del gesto
   // meta: se il foglio ha la metà schermo
+  // scorrevole: se il foglio ha contenuto che scorre verso l'alto
   // Esito: 'scorri' (il gesto è del contenuto), oppure 'meta', 'tutto',
   // 'chiudi'. Un esito uguale a stato vuol dire che il foglio torna com'era.
-  function esito({ stato, origine, dy, vy = 0, scrollTop = 0, meta = false }) {
+  function esito({ stato, origine, dy, vy = 0, scrollTop = 0, meta = false, scorrevole = true }) {
     const giu = dy > 0;
     if (origine === 'contenuto') {
       // Giù col contenuto scorso: si torna su nel contenuto.
       if (giu && scrollTop > 0) return 'scorri';
-      // Su quando il foglio è già alto quanto può: il contenuto scorre.
-      if (!giu && (stato === 'tutto' || !meta)) return 'scorri';
+      // Su quando il foglio è già alto quanto può: il contenuto scorre se c'è,
+      // altrimenti il gesto resta sul foglio e non sposta la schermata dietro.
+      if (!giu && (stato === 'tutto' || !meta)) return scorrevole ? 'scorri' : stato;
     }
     const d = Math.abs(dy);
     const lungo = d >= SOGLIA || (d >= SCATTO && Math.abs(vy) >= VELOCE && Math.sign(vy) === Math.sign(dy));
@@ -55,6 +57,18 @@
     if (!giu) return meta ? 'tutto' : stato;
     if (origine === 'maniglia' || !meta || stato === 'meta') return 'chiudi';
     return 'meta';
+  }
+
+  // Decide se un tocco appena mosso va agganciato dal foglio.
+  // dx, dy: spostamento dall'inizio
+  // campo: se parte da un campo editabile
+  // rigaSingola: se il campo è un <input> su una sola riga
+  // Esito: 'presto' (sotto PRESA), 'no' (orizzontale o campo multilinea), 'si'.
+  function prendi({ dx = 0, dy = 0, campo = false, rigaSingola = false }) {
+    if (Math.abs(dx) < PRESA && Math.abs(dy) < PRESA) return 'presto';
+    if (Math.abs(dx) > Math.abs(dy)) return 'no';
+    if (campo && !rigaSingola) return 'no';
+    return 'si';
   }
 
   // Tira giù per sincronizzare (#93, T6 #44): una lista o Naviga trascinata
@@ -72,5 +86,5 @@
     return dy >= TIRA ? 'sincronizza' : 'tira';
   }
 
-  return { esito, velocita, tiraGiu, PRESA, SOGLIA, VELOCE, SCATTO, PAUSA, TIRA };
+  return { esito, prendi, velocita, tiraGiu, PRESA, SOGLIA, VELOCE, SCATTO, PAUSA, TIRA };
 });

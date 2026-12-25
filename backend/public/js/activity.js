@@ -3,22 +3,23 @@
 // scrittura nel database) e l'app Android senza server (registro sul telefono).
 // Condiviso da browser, app e Node.
 (function (root, factory) {
-  const m = factory();
-  if (typeof module === 'object' && module.exports) module.exports = m;
+  const node = typeof module === 'object' && module.exports;
+  const m = factory(node ? require('./model.js') : root.RaptorModel);
+  if (node) module.exports = m;
   else root.RaptorActivity = m;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (M) {
   // I campi che contano per chi legge il registro. Ordine, orario del
   // promemoria calcolato e simili cambiano spesso e non dicono niente.
   const FIELDS = {
-    tasks: ['title', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'project_id', 'parent_id', 'priority', 'repeat', 'remind', 'remind_offset', 'notes', 'place', 'section_id', 'deps', 'time_spent'],
+    tasks: ['title', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'project_id', 'parent_id', 'priority', 'repeat', 'repeat_from', 'repeat_step', 'remind', 'remind_offset', 'notes', 'place', 'section_id', 'deps', 'time_spent'],
     projects: ['name', 'color'],
-    events: ['title', 'start_date', 'start_time', 'end_date', 'end_time', 'location', 'repeat', 'remind', 'remind_offset', 'color', 'notes', 'skip'],
+    events: ['title', 'start_date', 'start_time', 'end_date', 'end_time', 'location', 'repeat', 'repeat_step', 'remind', 'remind_offset', 'color', 'notes', 'skip'],
     alarms: ['label', 'time', 'days', 'date', 'enabled', 'snooze', 'skip'],
   };
   const KINDS = Object.keys(FIELDS);
   const LABEL = {
     title: 'titolo', name: 'nome', label: 'nome', status: 'stato', due_date: 'data', due_time: 'ora', start_date: 'inizio', deadline: 'scadenza',
-    project_id: 'progetto', parent_id: 'task padre', priority: 'priorità', repeat: 'ripetizione', remind: 'promemoria', remind_offset: 'anticipo',
+    project_id: 'progetto', parent_id: 'task padre', priority: 'priorità', repeat: 'ripetizione', repeat_from: 'ripetizione dal completamento', repeat_step: 'passo dei giorni feriali', remind: 'promemoria', remind_offset: 'anticipo',
     notes: 'note', place: 'luogo', section_id: 'sezione', deps: 'dipende da', time_spent: 'tempo lavorato', color: 'colore', board: 'colonne',
     start_time: 'ora di inizio', end_date: 'fine', end_time: 'ora di fine', location: 'luogo', skip: 'giorni saltati', time: 'ora', days: 'giorni',
     date: 'giorno', enabled: 'attiva', snooze: 'posticipa',
@@ -87,6 +88,9 @@
     if (f === 'priority') return PRIO[v] || String(v);
     if (f === 'remind') return REMIND[v] || v;
     if (f === 'remind_offset') return v ? (v % 1440 === 0 ? `${v / 1440} g prima` : v % 60 === 0 ? `${v / 60} h prima` : `${v} min prima`) : "all'ora";
+    if (f === 'repeat_from') return v === 'completion' ? 'sì' : String(v);
+    if (f === 'repeat' && M.readRule(v)) { const s = M.repeatLabel(v); return s.charAt(0).toLowerCase() + s.slice(1); }
+    // Voci scritte prima delle RRULE.
     if (f === 'repeat') return REPEAT[v] || String(v).replace(/^every:(\d+):(\w+)$/, (x, n, u) => `ogni ${n} ${{ day: 'giorni', week: 'settimane', month: 'mesi', year: 'anni' }[u]}`);
     if (f === 'project_id') return ctx.project ? ctx.project(v) : v;
     if (f === 'parent_id') return ctx.task ? ctx.task(v) : v;

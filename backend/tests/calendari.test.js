@@ -37,11 +37,8 @@ const res = (status, body, headers = {}) => ({
 // ── Comuni ───────────────────────────────────────────────────
 test('ripetizioni: RRULE ↔ Raptor, solo quelle esprimibili', () => {
   for (const r of ['daily', 'weekdays', 'weekly', 'monthly', 'yearly', 'every:2:week', 'every:3:month', 'every:5:day']) {
-    assert.strictEqual(common.repeatFromRRule(common.rruleOf({ start_date: '2026-07-10', repeat: r }), '2026-07-10'), r, r);
+    assert.strictEqual(common.repeatFromRRule(common.rruleOf({ start_date: '2026-07-10', repeat: r }), { start_date: '2026-07-10' }), M.upgradeRepeat(r, '2026-07-10'), r);
   }
-  assert.strictEqual(common.repeatFromRRule('FREQ=MONTHLY;BYDAY=2TU', '2026-07-14'), null);
-  assert.strictEqual(common.repeatFromRRule('FREQ=WEEKLY;COUNT=5', '2026-07-10'), null);
-  assert.strictEqual(common.repeatFromRRule('FREQ=WEEKLY;BYDAY=MO,WE', '2026-07-13'), null);
   const { seal, unseal } = cal._internal;
   const s = seal({ password: 'segreta' });
   assert.ok(!s.includes('segreta'));
@@ -80,7 +77,8 @@ function fakeGraph() {
     if (m) {
       const id = decodeURIComponent(m[1]);
       const o = g.events.get(id);
-      if (m[2]) return res(200, { value: o ? [{ id: id + '-' + u.searchParams.get('startDateTime').slice(0, 10), start: { dateTime: u.searchParams.get('startDateTime'), timeZone: 'Europe/Rome' } }] : [] });
+      if (m[2]) (g.windows ||= []).push(u.searchParams.get('startDateTime'));
+      if (m[2]) return res(200, { value: o ? [{ id: id + '-' + u.searchParams.get('startDateTime').slice(0, 10), start: { dateTime: u.searchParams.get('startDateTime').slice(0, 19), timeZone: 'Europe/Rome' } }] : [] });
       if (method === 'DELETE' && /-\d{4}-\d{2}-\d{2}$/.test(id)) return res(204, null);
       if (!o) return res(404, { error: { code: 'ErrorItemNotFound', message: 'not found' } });
       if (method === 'GET') return res(200, o);
@@ -110,7 +108,7 @@ test('Outlook: conversioni nel fuso, giornata intera, ripetizioni', () => {
   assert.deepStrictEqual([back.start_date, back.end_date], ['2026-08-10', '2026-08-14']);
   const utc = fromGraph({ subject: 'X', start: { dateTime: '2026-07-10T08:00:00.0000000', timeZone: 'UTC' }, end: { dateTime: '2026-07-10T09:00:00.0000000', timeZone: 'UTC' } });
   assert.strictEqual(utc.start_time, '10:00');
-  for (const r of ['daily', 'weekdays', 'weekly', 'monthly', 'yearly', 'every:2:week']) assert.strictEqual(repeatFrom(recurrenceOf({ start_date: '2026-07-10', repeat: r })), r);
+  for (const r of ['daily', 'weekdays', 'weekly', 'monthly', 'yearly', 'every:2:week']) assert.strictEqual(repeatFrom(recurrenceOf({ start_date: '2026-07-10', repeat: r }), '2026-07-10'), M.upgradeRepeat(r, '2026-07-10'));
 });
 
 test('Outlook: nei due sensi, senza giri a vuoto', async () => {
@@ -156,12 +154,14 @@ test('Outlook: nei due sensi, senza giri a vuoto', async () => {
   assert.ok(!g.events.has(created.id));
 });
 
+// Un lunedì vicino: le serie feriali di prova non dipendono dal giorno in cui girano i test.
+const lunedi = M.firstDue(M.addDays(M.today(), 2), 'FREQ=WEEKLY;BYDAY=MO');
 test('Outlook: serie nata in Raptor, saltare una volta la cancella lì', async () => {
   const g = fakeGraph();
   cal._setFetch(g.fetch);
   const u = db.createUser({ username: 'serie', password: 'password123' });
   await connectOAuth(u.id, 'outlook');
-  const s = ev({ title: 'Stand-up', repeat: 'weekdays', start_time: '09:00', end_time: '09:15' });
+  const s = ev({ title: 'Stand-up', repeat: 'weekdays', start_date: lunedi, start_time: '09:00', end_time: '09:15' });
   db.applyChanges(u.id, { events: [s] });
   await cal.syncUser(u.id);
   const master = [...g.events.values()].find((o) => o.subject === 'Stand-up');
@@ -172,6 +172,8 @@ test('Outlook: serie nata in Raptor, saltare una volta la cancella lì', async (
   edit(u.id, s.id, { skip: skipDay });
   await cal.syncUser(u.id);
   assert.ok(g.log.includes(`DELETE /me/events/${master.id}-${skipDay}`), g.log.join('\n'));
+  // La finestra ha lo scarto del fuso: senza, una volta alle 00:30 ne resterebbe fuori (#203).
+  assert.match(g.windows.at(-1), /^\d{4}-\d\d-\d\dT00:00:00\+0[12]:00$/);
   assert.ok(!g.log.some((l) => l.startsWith('PATCH')));
 });
 
@@ -231,7 +233,7 @@ test('Google: nei due sensi, serie con giorni saltati e volte modificate', async
   const dent = rows(u.id).find((e) => e.title === 'Dentista');
   assert.deepStrictEqual([dent.start_time, dent.end_time, dent.remind, dent.remind_offset], ['16:30', '17:30', 'notify', 10]);
   const serie = rows(u.id).find((e) => e.title === 'Calcetto');
-  assert.strictEqual(serie.repeat, 'weekly');
+  assert.strictEqual(serie.repeat, 'FREQ=WEEKLY;BYDAY=' + M.DAYS[(M.parseYmd(serie.start_date).getDay() + 6) % 7]);
   assert.deepStrictEqual(serie.skip.split(','), [M.addDays(first, 7), moved]);
   assert.ok(rows(u.id).some((e) => e.title === 'Calcetto (al chiuso)' && e.repeat === 'none'));
   const gm = [...g.events.values()].find((o) => o.summary === 'Revisione furgone');
@@ -304,7 +306,7 @@ test('CalDAV: scoperta, nei due sensi, serie e serie complesse', async () => {
   assert.deepStrictEqual([coll.start_time, coll.end_time, coll.location, coll.remind_offset], ['08:30', '09:30', 'Reparto B', 30]);
   assert.strictEqual(rows(u.id).find((e) => e.title === 'Call USA').start_time, '15:00');
   const brief = rows(u.id).find((e) => e.title === 'Briefing');
-  assert.deepStrictEqual([brief.repeat, brief.skip], ['daily', M.addDays(first, 1)]);
+  assert.deepStrictEqual([brief.repeat, brief.skip], ['FREQ=DAILY', M.addDays(first, 1)]);
   assert.strictEqual(rows(u.id).filter((e) => e.title === 'Riunione mensile').length, 3, 'serie complessa: tre volte singole');
 
   // Niente cambiato: solo il controllo del ctag.
@@ -951,4 +953,512 @@ test('una modifica fatta in Raptor durante la lettura parte, anche se fuori è c
   await cal.syncUser(u); await cal.syncUser(u); await cal.syncUser(u);
   assert.ok(fatto);
   assert.strictEqual(vivi(g).find((o) => o.recurrence?.length).summary, row(s.id).title);
+});
+
+test('CalDAV: una fine aggiunta in Raptor a una serie nata fuori non la riduce a un evento solo, né si perde', async () => {
+  const u = db.createUser({ username: 'serie-ricca', password: 'password-lunga' }), d = fakeDav();
+  cal._setFetch(d.fetch);
+  const day = M.addDays(M.today(), 4), c = day.replace(/-/g, ''), href = '/cal/marco/lavoro/ricca.ics', dow = M.DAYS[M.isoDow(M.parseYmd(day)) - 1];
+  d.put(href, `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:ricca\r\nDTSTAMP:20261201T000000Z\r\nDTSTART;VALUE=DATE:${c}\r\nDTEND;VALUE=DATE:${M.addDays(day, 1).replace(/-/g, '')}\r\nSUMMARY:Riunione\r\nRRULE:FREQ=WEEKLY;BYDAY=${dow}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`);
+  await cal.connectWithPassword(u.id, 'caldav', { url: 'https://dav.example.org/', username: 'marco', password: 'app-pass' });
+  await cal.syncUser(u.id, 'caldav');
+  const mio = () => db.changesSince(u.id, 0).events.find((e) => !e.deleted && /^Riunione/.test(e.title));
+  const cambia = (f) => db.applyChanges(u.id, { events: [{ ...mio(), ...f, updated_at: Date.now() + 5 }], rules: true });
+  const regola = `FREQ=WEEKLY;BYDAY=${dow};UNTIL=${M.addDays(day, 60).replace(/-/g, '')}`, salta = M.addDays(day, 7);
+  cambia({ repeat: regola });
+  await cal.syncUser(u.id, 'caldav');
+  assert.match(d.objs.get(href).ics, new RegExp(`RRULE:FREQ=WEEKLY;BYDAY=${dow}`));
+  cambia({ skip: salta });
+  await cal.syncUser(u.id, 'caldav');
+  assert.match(d.objs.get(href).ics, new RegExp(`EXDATE;VALUE=DATE:${salta.replace(/-/g, '')}`));
+  d.put(href, d.objs.get(href).ics.replace('Riunione', 'Riunione nuova').replace(/DTSTAMP:\w+/, 'DTSTAMP:20991201T000000Z'));
+  await cal.syncUser(u.id, 'caldav');
+  assert.deepEqual([mio().title, mio().repeat, mio().skip], ['Riunione nuova', regola, salta]);
+  cambia({ repeat: 'none' });
+  await cal.syncUser(u.id, 'caldav');
+  assert.doesNotMatch(d.objs.get(href).ics.replace(/BEGIN:VTIMEZONE[\s\S]*?END:VTIMEZONE/g, ''), /RRULE|EXDATE/);
+});
+
+// ── Ripetizioni estese (#140) ────────────────────────────────
+// Inizio, regola di Raptor, RRULE per Google e CalDAV, modello di Outlook.
+const FORME = [
+  ['2026-12-17', 'FREQ=WEEKLY;BYDAY=MO,TH', null, { type: 'weekly', interval: 1, daysOfWeek: ['monday', 'thursday'], firstDayOfWeek: 'monday' }],
+  ['2026-12-17', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH', null, { type: 'weekly', interval: 2, daysOfWeek: ['monday', 'thursday'], firstDayOfWeek: 'monday' }],
+  ['2026-12-18', 'FREQ=WEEKLY;INTERVAL=2', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR', { type: 'weekly', interval: 2, daysOfWeek: ['friday'], firstDayOfWeek: 'monday' }],
+  ['2026-12-19', 'FREQ=DAILY;BYDAY=SA,SU', 'FREQ=WEEKLY;BYDAY=SA,SU', { type: 'weekly', interval: 1, daysOfWeek: ['saturday', 'sunday'], firstDayOfWeek: 'monday' }],
+  ['2027-01-15', 'FREQ=MONTHLY;BYMONTHDAY=15', null, { type: 'absoluteMonthly', interval: 1, dayOfMonth: 15 }],
+  ['2026-12-31', 'FREQ=MONTHLY;BYMONTHDAY=-1', null, { type: 'absoluteMonthly', interval: 1, dayOfMonth: 31 }],
+  ['2026-12-31', 'FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1', null, { type: 'absoluteMonthly', interval: 1, dayOfMonth: 31 }],
+  ['2026-12-30', 'FREQ=MONTHLY;INTERVAL=2', 'FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=28,29,30;BYSETPOS=-1', { type: 'absoluteMonthly', interval: 2, dayOfMonth: 30 }],
+  ['2027-01-04', 'FREQ=MONTHLY;BYDAY=1MO', null, { type: 'relativeMonthly', interval: 1, daysOfWeek: ['monday'], index: 'first' }],
+  ['2026-12-25', 'FREQ=MONTHLY;INTERVAL=3;BYDAY=-1FR', null, { type: 'relativeMonthly', interval: 3, daysOfWeek: ['friday'], index: 'last' }],
+  ['2027-01-15', 'FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=15', null, { type: 'absoluteYearly', interval: 1, dayOfMonth: 15, month: 1 }],
+  ['2027-02-28', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1', null, { type: 'absoluteYearly', interval: 1, dayOfMonth: 29, month: 2 }],
+  ['2027-03-26', 'FREQ=YEARLY;BYMONTH=3;BYDAY=-1FR', null, { type: 'relativeYearly', interval: 1, daysOfWeek: ['friday'], index: 'last', month: 3 }],
+];
+test('ripetizioni estese: ogni forma va e torna uguale, per ogni servizio', () => {
+  const { recurrenceOf, repeatFrom } = outlookP._internal;
+  for (const [start_date, repeat, rrule, pattern] of FORME) {
+    for (const fine of ['', ';UNTIL=20280630']) {
+      const e = { start_date, repeat: repeat + fine }, f = { start_date, start_time: null };
+      assert.strictEqual(common.rruleOf(e), (rrule || repeat) + fine);
+      const rec = recurrenceOf(e);
+      assert.deepStrictEqual(rec.pattern, pattern, repeat);
+      assert.deepStrictEqual(rec.range, { ...(fine ? { type: 'endDate', endDate: '2028-06-30' } : { type: 'noEnd' }), startDate: start_date, recurrenceTimeZone: 'Europe/Rome' });
+      for (const back of [common.repeatFromRRule(common.rruleOf(e), f), repeatFrom(rec, start_date)]) {
+        assert.ok(common.sameSeries(back, e.repeat, start_date), `${repeat} → ${back}`);
+        // Le stesse date, calcolate da Raptor.
+        assert.deepStrictEqual(M.eventStarts({ start_date, repeat: back }, start_date, '2029-12-31', 30), M.eventStarts(e, start_date, '2029-12-31', 30));
+      }
+    }
+  }
+});
+
+test('ripetizioni estese: la fine è compresa, all\'ora giusta anche con l\'ora legale', () => {
+  const con = (start_time, until) => ({ start_date: '2027-01-04', start_time, repeat: `FREQ=WEEKLY;BYDAY=MO;UNTIL=${until}` });
+  assert.match(common.rruleOf(con('23:30', '20270329')), /UNTIL=20270329T215959Z$/); // ora legale: +2
+  assert.match(common.rruleOf(con('00:15', '20270125')), /UNTIL=20270125T225959Z$/); // ora solare: +1
+  const leggi = (until, start_time) => common.repeatFromRRule(`FREQ=WEEKLY;BYDAY=MO;UNTIL=${until}`, { start_date: '2027-01-04', start_time });
+  assert.match(leggi('20270329T215959Z', '23:30'), /UNTIL=20270329$/);
+  assert.match(leggi('20270329T070000Z', '09:00'), /UNTIL=20270329$/, 'proprio all\'ora dell\'ultima volta');
+  assert.match(leggi('20270329T065900Z', '09:00'), /UNTIL=20270328$/, 'un minuto prima: quella volta non c\'è');
+  // Un tipo diverso da quello dell'inizio non è nella norma: decide il servizio.
+  assert.strictEqual(leggi('20270329', '09:00'), null);
+  assert.strictEqual(leggi('20270329T215959Z', null), null);
+});
+
+test('ripetizioni estese: quello che Raptor non sa ripetere non si semplifica', () => {
+  const leggi = (r, start_date, known) => common.repeatFromRRule(r, { start_date, start_time: null }, known);
+  for (const [r, d] of [['FREQ=WEEKLY;COUNT=5', '2026-07-10'], ['FREQ=MONTHLY;BYMONTHDAY=31', '2026-12-31'], ['FREQ=MONTHLY', '2026-12-31'], ['FREQ=YEARLY', '2028-02-29'],
+    ['FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29', '2028-02-29'], ['FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1', '2026-12-01'], ['FREQ=MONTHLY;BYDAY=TU', '2026-12-01'], ['FREQ=DAILY;BYHOUR=9,15', '2026-12-01'],
+    ['FREQ=MONTHLY;BYMONTHDAY=1,15', '2026-12-01'], ['FREQ=WEEKLY;BYDAY=MO', '2026-12-01'], ['FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=SU,MO', '2026-12-06']]) assert.strictEqual(leggi(r, d), null, r);
+  assert.strictEqual(leggi('FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=MO,TU', '2026-12-01'), 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU');
+  assert.strictEqual(leggi('FREQ=MONTHLY;BYDAY=TU;BYSETPOS=-1', '2026-12-29'), 'FREQ=MONTHLY;BYDAY=-1TU');
+  // Una serie già abbinata, scritta «31» da una versione di prima, resta quella.
+  const vecchia = M.upgradeRepeat('monthly', '2026-12-31');
+  assert.strictEqual(leggi('FREQ=MONTHLY;BYMONTHDAY=31', '2026-12-31', [vecchia]), vecchia);
+  const { repeatFrom } = outlookP._internal;
+  const p = (pattern, range = { type: 'noEnd' }) => repeatFrom({ pattern: { interval: 1, ...pattern }, range }, '2026-12-01');
+  assert.strictEqual(p({ type: 'daily' }, { type: 'numbered', numberOfOccurrences: 5 }), null);
+  assert.strictEqual(p({ type: 'relativeMonthly', daysOfWeek: ['monday', 'tuesday'], index: 'first' }), null);
+  assert.strictEqual(p({ type: 'weekly', interval: 2, daysOfWeek: ['sunday', 'tuesday'], firstDayOfWeek: 'sunday' }), null);
+  // Un passo dei feriali e un inizio fuori regola non si scrivono.
+  assert.strictEqual(common.ruleFor({ start_date: '2026-12-16', repeat: M.WEEKDAYS, repeat_step: 3 }), null);
+  assert.strictEqual(common.ruleFor({ start_date: '2026-12-16', repeat: 'FREQ=WEEKLY;BYDAY=MO,TH' }), null);
+});
+
+// Com'è la serie nel servizio, e come si cambia da là.
+const giovedi = M.firstDue(M.addDays(M.today(), 3), 'FREQ=WEEKLY;BYDAY=TH');
+const FINE = M.addDays(giovedi, 70);
+const LUNGIO = 'FREQ=WEEKLY;BYDAY=MO,TH', CONFINE = `${LUNGIO};UNTIL=${compatta(FINE)}`;
+const dopo = () => new Date(Date.now() + 60000);
+const estese = {
+  google: {
+    regola: (f, t) => { const o = vivi(f).find((x) => x.summary === t); return o && (o.recurrence || []).join('\n'); },
+    cambia: (f, t, rrule) => fuori(f, vivi(f).find((x) => x.summary === t), { recurrence: [`RRULE:${rrule}`] }),
+    nuovo: (f) => f.add({ id: 'NATO', summary: 'Nato', start: { date: giovedi }, end: { date: M.addDays(giovedi, 1) } }),
+    scritte: (f) => f.log.filter((l) => !l.startsWith('GET')),
+    // Le volte, come le dà Google.
+    volte: (f) => async (url, o) => {
+      const id = /events\/([^/]+)\/instances/.exec(new URL(url).pathname)?.[1];
+      return id ? res(200, { items: [0, 7].map((n) => ({ id: `${id}_${compatta(M.addDays(giovedi, n))}`, status: 'confirmed', recurringEventId: id, summary: 'S', etag: 'v' + n, updated: dopo().toISOString(), start: { date: M.addDays(giovedi, n) }, end: { date: M.addDays(giovedi, n + 1) } })) }) : f.fetch(url, o);
+    },
+  },
+  caldav: {
+    regola: (f, t) => { const o = [...f.objs.values()].find((x) => x.ics.includes(`SUMMARY:${t}\r\n`)); return o && o.ics.replace(/BEGIN:VTIMEZONE[\s\S]*?END:VTIMEZONE\r\n/, '').split('\r\n').filter((l) => /^(RRULE|EXDATE)/.test(l)).join('\n'); },
+    cambia: (f, t, rrule) => { const [h, o] = [...f.objs].find(([, x]) => x.ics.includes(`SUMMARY:${t}\r\n`)); f.put(h, o.ics.replace(/(BEGIN:VEVENT[\s\S]*?)RRULE:[^\r]*/, `$1RRULE:${rrule}`).replace(/DTSTAMP:\w+/, 'DTSTAMP:20991201T000000Z')); },
+    nuovo: (f) => f.put('/cal/marco/lavoro/nato.ics', ics('BEGIN:VEVENT', 'UID:nato', 'DTSTAMP:20261201T000000Z', `DTSTART;VALUE=DATE:${compatta(giovedi)}`, 'SUMMARY:Nato', 'END:VEVENT')),
+    scritte: (f) => f.log.filter((l) => /^(PUT|DELETE)/.test(l)),
+    volte: (f) => f.fetch,
+  },
+  outlook: {
+    regola: (f, t) => { const o = vivi(f).find((x) => x.subject === t); return o && (o.recurrence ? `${o.recurrence.pattern.daysOfWeek || o.recurrence.pattern.type} ${o.recurrence.range.endDate || ''}`.trim() : ''); },
+    cambia: (f, t, rrule) => {
+      const o = vivi(f).find((x) => x.subject === t);
+      fuori(f, o, { recurrence: /COUNT/.test(rrule) ? { ...o.recurrence, range: { type: 'numbered', numberOfOccurrences: 2, startDate: giovedi } } : outlookP._internal.recurrenceOf({ start_date: giovedi, repeat: rrule }) });
+    },
+    nuovo: (f) => f.add({ id: 'NATO', subject: 'Nato', isAllDay: true, start: { dateTime: `${giovedi}T00:00:00`, timeZone: 'Europe/Rome' }, end: { dateTime: `${M.addDays(giovedi, 1)}T00:00:00`, timeZone: 'Europe/Rome' } }),
+    scritte: (f) => f.log.filter((l) => !l.startsWith('GET')),
+    volte: (f) => f.fetch,
+  },
+};
+const tuttoIlGiorno = (over) => ev({ title: 'S', start_date: giovedi, start_time: null, end_time: null, ...over });
+for (const [p, x] of Object.entries(estese)) {
+  const prepara = async (nome, ...events) => {
+    const f = servizi[p].finto(), u = nuovo(`${nome}-${p}`);
+    cal._setFetch(x.volte(f));
+    if (events.length) db.applyChanges(u, { events });
+    await servizi[p].collega(u); await cal.syncUser(u);
+    assert.strictEqual(statusOf(u, p).error, null);
+    return { f, u, giro: async () => { await cal.syncUser(u); assert.strictEqual(statusOf(u, p).error, null); } };
+  };
+
+  test(`${p}: una serie «lunedì e giovedì» con una fine va e torna, senza giri a vuoto`, async () => {
+    const s = tuttoIlGiorno({ repeat: CONFINE, repeat_text: 'ogni lun e gio' });
+    const { f, u, giro } = await prepara('estesa', s);
+    assert.match(x.regola(f, 'S'), p === 'outlook' ? new RegExp(`^monday,thursday ${FINE}$`) : new RegExp(`RRULE:${CONFINE}`));
+    await giro(); f.log.length = 0; await giro(); await giro();
+    assert.deepStrictEqual(x.scritte(f), []);
+    assert.deepStrictEqual([row(s.id).repeat, row(s.id).repeat_text, statusOf(u, p).warning], [CONFINE, 'ogni lun e gio', null]);
+    // Cambiata là: arriva la regola nuova, e la frase vecchia non vale più.
+    x.cambia(f, 'S', 'FREQ=WEEKLY;BYDAY=TU,TH'); await giro();
+    assert.deepStrictEqual([rows(u).length, row(s.id).repeat, row(s.id).repeat_text], [1, 'FREQ=WEEKLY;BYDAY=TU,TH', null]);
+    // Cambiata qui: parte.
+    db.applyChanges(u, { events: [{ ...row(s.id), repeat: 'FREQ=WEEKLY;BYDAY=TH,FR', updated_at: Date.now() + 120000 }] }); await giro();
+    assert.match(x.regola(f, 'S'), p === 'outlook' ? /^thursday,friday$/ : /BYDAY=TH,FR/);
+  });
+
+  test(`${p}: una ripetizione che non si sa scrivere resta in Raptor con un avviso, e non tocca la serie che c'è`, async () => {
+    const mercoledi = M.addDays(giovedi, -1);
+    const sola = tuttoIlGiorno({ title: 'Sola', repeat: M.WEEKDAYS, repeat_step: 3 }), s = tuttoIlGiorno({ repeat: LUNGIO });
+    const { f, u, giro } = await prepara('avviso', sola, s);
+    assert.strictEqual(x.regola(f, 'Sola'), undefined, 'niente evento con una volta sola');
+    assert.match(statusOf(u, p).warning, /«Sola»/);
+    const prima = x.regola(f, 'S');
+    const salta = M.addDays(giovedi, 7);
+    edit(u, s.id, { repeat: M.WEEKDAYS, repeat_step: 3, start_date: mercoledi, skip: salta, title: 'S nuovo' }); await giro(); await giro();
+    assert.strictEqual(x.regola(f, 'S nuovo'), prima, 'il titolo parte, la ripetizione di là resta');
+    assert.deepStrictEqual([row(s.id).start_date, row(s.id).repeat_step, row(s.id).skip], [mercoledi, 3, salta]);
+    assert.match(statusOf(u, p).warning, /«S nuovo»/);
+    // Torna scrivibile: partono insieme regola e giorni.
+    edit(u, sola.id, { deleted: 1 });
+    edit(u, s.id, { repeat: LUNGIO, repeat_step: null, start_date: giovedi, skip: null }); await giro();
+    edit(u, s.id, { repeat: 'FREQ=WEEKLY;BYDAY=TH,FR' }); await giro();
+    assert.match(x.regola(f, 'S nuovo'), p === 'outlook' ? /^thursday,friday$/ : /BYDAY=TH,FR/);
+    assert.strictEqual(statusOf(u, p).warning, null);
+  });
+
+  // In Outlook la serie resta, con l'avviso: vedi «con COUNT dato fuori».
+  if (p !== 'outlook') test(`${p}: una regola data fuori che Raptor non sa ripetere arriva una volta per volta, e là non si riscrive`, async () => {
+    const s = tuttoIlGiorno({ repeat: 'FREQ=WEEKLY;BYDAY=TH' });
+    const { f, u, giro } = await prepara('conteggio', s);
+    await giro();
+    x.cambia(f, 'S', 'FREQ=WEEKLY;BYDAY=TH;COUNT=2'); f.log.length = 0;
+    await giro(); await giro();
+    assert.deepStrictEqual(rows(u).map((e) => [e.start_date, e.repeat]).sort(), [[giovedi, 'none'], [M.addDays(giovedi, 7), 'none']]);
+    assert.deepStrictEqual(x.scritte(f), []);
+  });
+
+  test(`${p}: un evento nato fuori a cui in Raptor si dà una ripetizione`, async () => {
+    const { f, u, giro } = await prepara('nato');
+    x.nuovo(f); await giro();
+    const [e] = rows(u);
+    edit(u, e.id, { repeat: LUNGIO }); await giro(); await giro();
+    assert.strictEqual(row(e.id).repeat, LUNGIO);
+    if (p === 'outlook') { assert.strictEqual(x.regola(f, 'Nato'), ''); assert.match(statusOf(u, p).warning, /«Nato»/); }
+    else { assert.match(x.regola(f, 'Nato'), /BYDAY=MO,TH/); assert.strictEqual(statusOf(u, p).warning, null); }
+    // Un cambio di là non toglie la ripetizione di qua.
+    if (p === 'caldav') f.put('/cal/marco/lavoro/nato.ics', f.objs.get('/cal/marco/lavoro/nato.ics').ics.replace('SUMMARY:Nato', 'SUMMARY:Altro').replace(/DTSTAMP:\w+/, 'DTSTAMP:20991201T000000Z'));
+    else fuori(f, vivi(f)[0], { [servizi[p].titolo]: 'Altro' });
+    await giro();
+    assert.deepStrictEqual([row(e.id).title, row(e.id).repeat, rows(u).length], ['Altro', LUNGIO, 1]);
+  });
+
+  test(`${p}: le copie che una versione di prima aveva mandato una volta sola diventano serie`, async () => {
+    const s = tuttoIlGiorno({ repeat: LUNGIO }), { f, u, giro } = await prepara('di-prima', s);
+    // Com'era: fuori un evento solo, e l'abbinamento dà la regola per mandata.
+    if (p === 'caldav') { const [h, o] = [...f.objs][0]; f.objs.set(h, { ...o, ics: o.ics.replace(/RRULE:FREQ=WEEKLY[^\r]*\r\n/, '') }); }
+    else delete Object.assign(vivi(f)[0], { type: 'singleInstance' }).recurrence;
+    inAttesa(u, p, { rules: undefined }); assert.strictEqual(x.regola(f, 'S'), '');
+    await giro();
+    assert.match(x.regola(f, 'S'), p === 'outlook' ? /^monday,thursday$/ : /BYDAY=MO,TH/);
+    await giro(); f.log.length = 0; await giro();
+    assert.deepStrictEqual([x.scritte(f), row(s.id).repeat], [[], LUNGIO]);
+  });
+}
+
+test('CalDAV: una serie a ore in un fuso con un\'altra ora legale arriva una volta per volta', () => {
+  const { parseObject } = caldavP._internal, c = compatta(giovedi);
+  const leggi = (tz, righe = []) => parseObject('/z.ics', ics(...righe, 'BEGIN:VEVENT', 'UID:z', 'DTSTAMP:20261201T000000Z', `DTSTART;TZID=${tz}:${c}T090000`, 'DURATION:PT1H', 'RRULE:FREQ=WEEKLY;BYDAY=TH', 'SUMMARY:Z', 'END:VEVENT'), '"1"');
+  assert.deepStrictEqual([leggi('Europe/Berlin').length, leggi('Europe/Berlin')[0].series], [1, true]);
+  const fuso = ['BEGIN:VTIMEZONE', 'TZID:America/New_York', 'BEGIN:DAYLIGHT', 'DTSTART:20070311T020000', 'TZOFFSETFROM:-0500', 'TZOFFSETTO:-0400', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU', 'END:DAYLIGHT',
+    'BEGIN:STANDARD', 'DTSTART:20071104T020000', 'TZOFFSETFROM:-0400', 'TZOFFSETTO:-0500', 'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU', 'END:STANDARD', 'END:VTIMEZONE'];
+  for (const righe of [[], fuso]) {
+    const ny = leggi('America/New_York', righe);
+    assert.ok(ny.length > 40 && ny.every((i) => !i.series));
+    assert.deepStrictEqual([...new Set(ny.map((i) => i.fields.start_time))].sort(), ['14:00', '15:00'], 'nelle settimane in cui l\'ora legale è diversa l\'ora cambia');
+  }
+});
+
+// ── Dopo la revisione di #140 ────────────────────────────────
+const sabato = M.firstDue(M.addDays(M.today(), 3), 'FREQ=WEEKLY;BYDAY=SA');
+// Inizio e ora della serie, com'è nel servizio.
+const inizio = {
+  google: (f, t) => { const o = vivi(f).find((e) => e.summary === t); return o && (o.start.date || o.start.dateTime.slice(0, 16)); },
+  outlook: (f, t) => { const o = vivi(f).find((e) => e.subject === t); return o && (o.isAllDay ? o.start.dateTime.slice(0, 10) : o.start.dateTime.slice(0, 16)); },
+  caldav: (f, t) => { const o = [...f.objs.values()].find((x) => x.ics.includes(`SUMMARY:${t}\r\n`)); const m = o && /BEGIN:VEVENT[\s\S]*?DTSTART[^:]*:(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d))?/.exec(o.ics); return m && `${m[1]}-${m[2]}-${m[3]}${m[4] ? `T${m[4]}:${m[5]}` : ''}`; },
+};
+for (const [p, x] of Object.entries(estese)) {
+  const prepara = async (nome, ...events) => {
+    const f = servizi[p].finto(), u = nuovo(`rev-${nome}-${p}`), pr = `rev-${nome}-${p}`;
+    cal._setFetch(x.volte(f));
+    db.applyChanges(u, { projects: [{ id: pr, name: 'P', updated_at: Date.now() }], events: events.map((e) => ({ ...e, project_id: pr })) });
+    await servizi[p].collega(u); await cal.syncUser(u);
+    return { f, u, pr, giro: async (n = 1) => { while (n--) { await cal.syncUser(u); assert.strictEqual(statusOf(u, p).error, null); } } };
+  };
+  const GIO = 'FREQ=WEEKLY;BYDAY=TH', colorata = () => tuttoIlGiorno({ repeat: GIO, color: '#ff0000', remind: 'alarm', remind_offset: 5 });
+  const mia = (id, pr) => { const e = row(id); return [e.deleted, e.color, e.project_id === pr, e.remind]; };
+
+  test(`${p}: una serie di Raptor con COUNT dato fuori, e poi di nuovo una regola leggibile, non si perde`, async () => {
+    const s = colorata(), { f, u, pr, giro } = await prepara('ritorno', s);
+    x.cambia(f, 'S', `${GIO};COUNT=2`); f.log.length = 0; await giro(2);
+    if (p === 'outlook') {
+      assert.deepStrictEqual([rows(u).length, row(s.id).repeat, ...mia(s.id, pr)], [1, GIO, 0, '#ff0000', true, 'alarm']);
+      assert.match(statusOf(u, p).warning, /Raptor non sa leggere.*«S»/);
+      // Titolo e ora cambiati qui: la regola di là non si riscrive.
+      edit(u, s.id, { title: 'S2', start_time: '10:00', end_time: '11:00' }); await giro(2);
+      const o = vivi(f)[0];
+      assert.deepStrictEqual([o.subject, o.recurrence.range.type, row(s.id).start_time], ['S2', 'numbered', '10:00']);
+      edit(u, s.id, { title: 'S', start_time: null, end_time: null }); await giro();
+    } else assert.strictEqual(row(s.id).deleted, 1);
+    x.cambia(f, 'S', `${GIO};UNTIL=${compatta(FINE)}`); await giro(3);
+    assert.deepStrictEqual([rows(u).length, row(s.id).repeat, ...mia(s.id, pr)], [1, `${GIO};UNTIL=${compatta(FINE)}`, 0, '#ff0000', true, 'alarm']);
+    assert.strictEqual(statusOf(u, p).warning, null);
+    f.log.length = 0; await giro(2); assert.deepStrictEqual(x.scritte(f), []);
+  });
+
+  test(`${p}: una serie eliminata dall'utente da scollegato non torna quando la regola cambia fuori`, async () => {
+    const s = colorata(), { f, u, giro } = await prepara('eliminata', s);
+    cal.disconnect(u, p); edit(u, s.id, { deleted: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    x.cambia(f, 'S', `${GIO};COUNT=2`);
+    await servizi[p].collega(u); await giro(2);
+    x.cambia(f, 'S', `${GIO};UNTIL=${compatta(FINE)}`); await giro(3);
+    assert.strictEqual(row(s.id).deleted, 1);
+  });
+
+  test(`${p}: una serie che comincia fuori dalla sua regola esce dalla prima data valida, e in Raptor l'inizio resta`, async () => {
+    const feriali = ev({ title: 'Feriali', start_date: sabato, repeat: M.WEEKDAYS }), lun = M.addDays(sabato, 2);
+    // «Lun e gio, ogni 2 settimane» da martedì: la prima volta è giovedì, non il lunedì dopo.
+    const alterne = tuttoIlGiorno({ title: 'Alterne', start_date: M.addDays(giovedi, -2), repeat: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH' });
+    const buona = ev({ title: 'Buona', start_date: lun, repeat: M.WEEKDAYS });
+    const { f, u, giro } = await prepara('inizio', feriali, alterne, buona);
+    assert.deepStrictEqual([inizio[p](f, 'Feriali'), inizio[p](f, 'Alterne')], [`${lun}T10:00`, giovedi]);
+    assert.match(statusOf(u, p).warning, /^Qui manca il primo giorno[^.]*«Alterne», «Feriali»\.$|^Qui manca il primo giorno[^.]*«Feriali», «Alterne»\.$/);
+    f.log.length = 0; await giro(3); assert.deepStrictEqual(x.scritte(f), []);
+    // Spostata dal dettaglio dell'evento: giorno e ora arrivano.
+    edit(u, buona.id, { start_date: sabato, start_time: '15:00', end_time: '16:00' }); await giro(2);
+    assert.deepStrictEqual([inizio[p](f, 'Buona'), row(buona.id).start_date], [`${lun}T15:00`, sabato]);
+    // Cambiata fuori (titolo e ora): il sabato di Raptor non si muove.
+    if (p === 'caldav') { const [h, o] = [...f.objs].find(([, v]) => v.ics.includes('SUMMARY:Feriali\r\n')); f.put(h, o.ics.replace('SUMMARY:Feriali', 'SUMMARY:Cambiata').replace(/(DTSTART[^:]*:\d{8})T100000/, '$1T103000').replace(/DTSTAMP:\w+/, 'DTSTAMP:20991201T000000Z')); }
+    else {
+      const o = vivi(f).find((e) => e[servizi[p].titolo] === 'Feriali');
+      fuori(f, o, { [servizi[p].titolo]: 'Cambiata', start: { ...o.start, dateTime: `${lun}T10:30:00` } });
+      if (p === 'google') o.start.dateTime += M.parseYmd(lun).getTimezoneOffset() === -60 ? '+01:00' : '+02:00';
+    }
+    if (p === 'google') for (const o of vivi(f)) if (o.end.dateTime?.length === 19) o.end = { ...o.end, dateTime: o.end.dateTime + (M.parseYmd(lun).getTimezoneOffset() === -60 ? '+01:00' : '+02:00') };
+    await giro(2);
+    const e = row(feriali.id);
+    assert.deepStrictEqual([e.title, e.start_date, e.start_time, e.end_date, e.repeat], ['Cambiata', sabato, '10:30', null, M.WEEKDAYS]);
+    // Spostata davvero di giorno, fuori: vale quello.
+    const mar = M.addDays(lun, 1);
+    if (p === 'caldav') { const [h, o] = [...f.objs].find(([, v]) => v.ics.includes('SUMMARY:Cambiata\r\n')); f.put(h, o.ics.replace(new RegExp(`(DT(?:START|END)[^:]*:)${compatta(lun)}`, 'g'), `$1${compatta(mar)}`)); }
+    else { const o = vivi(f).find((v) => v[servizi[p].titolo] === 'Cambiata'); fuori(f, o, { start: { ...o.start, dateTime: o.start.dateTime.replace(lun, mar) }, end: { ...o.end, dateTime: o.end.dateTime.replace(lun, mar) } }); }
+    await giro(2);
+    assert.strictEqual(row(feriali.id).start_date, mar);
+  });
+
+  test(`${p}: una regola cambiata fuori prima del rinvio resta quella`, async () => {
+    const s = tuttoIlGiorno({ repeat: LUNGIO }), { f, u, giro } = await prepara('rinvio', s);
+    inAttesa(u, p, { rules: undefined });
+    x.cambia(f, 'S', 'FREQ=WEEKLY;BYDAY=TU,TH'); await giro(2);
+    assert.strictEqual(row(s.id).repeat, 'FREQ=WEEKLY;BYDAY=TU,TH');
+    assert.match(x.regola(f, 'S'), p === 'outlook' ? /^tuesday,thursday$/ : /BYDAY=TU,TH/);
+  });
+
+  test(`${p}: una ripetizione rifiutata lascia un avviso, senza riprovare a ogni giro`, async () => {
+    const s = tuttoIlGiorno({ repeat: LUNGIO }), { f, u, giro } = await prepara('rifiuto', s);
+    if (p === 'caldav') { const [h, o] = [...f.objs][0]; f.objs.set(h, { ...o, ics: o.ics.replace(/RRULE:FREQ=WEEKLY[^\r]*\r\n/, '') }); }
+    else delete Object.assign(vivi(f)[0], { type: 'singleInstance' }).recurrence;
+    inAttesa(u, p, { rules: undefined });
+    let prove = 0; const vero = x.volte(f);
+    cal._setFetch(async (url, o) => { if (/^(PATCH|PUT)$/.test(o?.method) && /recurrence|RRULE:FREQ=WEEKLY/.test(o.body)) { prove++; return res(403, { error: { message: 'no' } }); } return vero(url, o); });
+    await giro(4);
+    assert.deepStrictEqual([prove, row(s.id).repeat], [1, LUNGIO]);
+    assert.match(statusOf(u, p).warning, /ha rifiutato.*«S»/);
+    // Il resto continua a partire.
+    edit(u, s.id, { title: 'Titolo' }); await giro();
+    assert.deepStrictEqual([prove, x.regola(f, 'Titolo')], [1, '']);
+    // Cambiata la ripetizione, si riprova.
+    cal._setFetch(vero); edit(u, s.id, { repeat: 'FREQ=WEEKLY;BYDAY=TH,FR' }); await giro();
+    assert.match(x.regola(f, 'Titolo'), p === 'outlook' ? /^thursday,friday$/ : /BYDAY=TH,FR/);
+    assert.strictEqual(statusOf(u, p).warning, null);
+  });
+}
+
+test('«il 31» nato in Google o CalDAV non si riscrive, né col rinvio né saltando un giorno; una fine aggiunta in Raptor parte', async () => {
+  const anno = Number(M.today().slice(0, 4)) + 1, g31 = `${anno}-01-31`, marzo = `${anno}-03-31`, r = 'FREQ=MONTHLY;BYMONTHDAY=31';
+  for (const p of ['google', 'caldav']) {
+    const x = estese[p], f = servizi[p].finto(), u = nuovo('nato31-' + p), href = '/cal/marco/lavoro/m31.ics', dow = M.DAYS[M.isoDow(M.parseYmd(g31)) - 1];
+    cal._setFetch(x.volte(f));
+    for (const [id, i] of [['M31', 0], ['SETT', 1]]) {
+      if (p === 'google') f.add({ id, summary: id, start: { date: g31 }, end: { date: M.addDays(g31, 1) } });
+      else f.put(i ? '/cal/marco/lavoro/sett.ics' : href, ics('BEGIN:VEVENT', 'UID:' + id, 'DTSTAMP:20261201T000000Z', `DTSTART;VALUE=DATE:${compatta(g31)}`, 'SUMMARY:' + id, 'END:VEVENT'));
+    }
+    await servizi[p].collega(u); await cal.syncUser(u);
+    // Com'era con le versioni di prima: serie abbinate; alla settimanale in Raptor si è data una fine, mai mandata.
+    const fine = `FREQ=WEEKLY;BYDAY=${dow};UNTIL=${anno}0630`;
+    for (const [t, rep, regola] of [['M31', M.upgradeRepeat('monthly', g31), r], ['SETT', fine, `FREQ=WEEKLY;BYDAY=${dow}`]]) {
+      const e = rows(u).find((o) => o.title === t), m = db.raw.prepare('SELECT * FROM cal_map WHERE event_id = ?').get(e.id);
+      db.raw.prepare('UPDATE events SET repeat = ? WHERE id = ?').run(rep, e.id);
+      db.raw.prepare('UPDATE cal_map SET series = 1, snapshot = ? WHERE event_id = ?').run(JSON.stringify({ ...JSON.parse(m.snapshot), repeat: rep, skip: '' }), e.id);
+      if (p === 'google') f.events.get(t).recurrence = ['RRULE:' + regola];
+      else { const o = [...f.objs.values()].find((v) => v.ics.includes('SUMMARY:' + t)); o.ics = o.ics.replace('SUMMARY:', `RRULE:${regola}\r\nSUMMARY:`); }
+    }
+    inAttesa(u, p, { rules: undefined }); f.log.length = 0;
+    await cal.syncUser(u); await cal.syncUser(u);
+    assert.strictEqual(x.regola(f, 'M31'), 'RRULE:' + r, p);
+    assert.match(x.regola(f, 'SETT'), new RegExp(`UNTIL=${anno}0630`));
+    assert.strictEqual(x.scritte(f).length, 1, 'parte solo la fine');
+    const e = rows(u).find((o) => o.title === 'M31');
+    edit(u, e.id, { skip: marzo }); await cal.syncUser(u);
+    assert.strictEqual(x.regola(f, 'M31'), `RRULE:${r}\nEXDATE;VALUE=DATE:${compatta(marzo)}`, p);
+    assert.strictEqual(statusOf(u, p).error, null);
+  }
+});
+
+test('fusi: chi cambia ora insieme a noi resta una serie, se a quell\'ora là è lo stesso giorno', () => {
+  const alle = (h, m = 0) => { const d = M.parseYmd('2027-01-14'); d.setHours(h, m); return d.getTime(); };
+  for (const z of ['Europe/London', 'Europe/Lisbon', 'Europe/Athens', 'Europe/Berlin', 'W. Europe Standard Time']) assert.strictEqual(common.otherClock(z, alle(10)), false, z);
+  for (const z of ['America/New_York', 'UTC', 'Asia/Tokyo']) assert.strictEqual(common.otherClock(z, alle(10)), true, z);
+  assert.deepStrictEqual([common.otherClock('Europe/London', alle(0, 30)), common.otherClock('Europe/London', alle(1)), common.otherClock('Europe/Athens', alle(23, 30))], [true, false, true]);
+});
+
+// ── Seconda revisione di #140 ────────────────────────────────
+// Cambia una serie nel servizio: titolo, inizio (tutto il giorno) e regola.
+function cambiaSerie(p, f, titolo, { t = titolo, da, a, regola }) {
+  if (p === 'caldav') {
+    const [h, o] = [...f.objs].find(([, v]) => v.ics.includes(`SUMMARY:${titolo}\r\n`));
+    let s = o.ics.replace(`SUMMARY:${titolo}`, `SUMMARY:${t}`).replace(/DTSTAMP:\w+/, 'DTSTAMP:20991201T000000Z');
+    if (a) s = s.replace(/DTSTART;VALUE=DATE:\d+/, `DTSTART;VALUE=DATE:${compatta(a)}`).replace(/DTEND;VALUE=DATE:\d+/, `DTEND;VALUE=DATE:${compatta(M.addDays(a, 1))}`);
+    if (regola) s = s.replace(/(BEGIN:VEVENT[\s\S]*?)RRULE:[^\r]*/, `$1RRULE:${regola}`);
+    return f.put(h, s);
+  }
+  const o = vivi(f).find((v) => v[servizi[p].titolo] === titolo), g = p === 'google';
+  return fuori(f, o, { [servizi[p].titolo]: t,
+    ...(a ? g ? { start: { date: a }, end: { date: M.addDays(a, 1) } } : { start: { ...o.start, dateTime: `${a}T00:00:00` }, end: { ...o.end, dateTime: `${M.addDays(a, 1)}T00:00:00` } } : {}),
+    ...(regola ? { recurrence: g ? [`RRULE:${regola}`] : outlookP._internal.recurrenceOf({ start_date: a, repeat: regola }) } : {}) });
+}
+const nasceSerie = (p, f, regola, d) => (p === 'google' ? f.add({ id: 'NATO', summary: 'Nato', start: { date: d }, end: { date: M.addDays(d, 1) }, recurrence: [`RRULE:${regola}`] })
+  : f.put('/cal/marco/lavoro/nato.ics', ics('BEGIN:VEVENT', 'UID:nato', 'DTSTAMP:20261201T000000Z', `DTSTART;VALUE=DATE:${compatta(d)}`, `DTEND;VALUE=DATE:${compatta(M.addDays(d, 1))}`, `RRULE:${regola}`, 'SUMMARY:Nato', 'END:VEVENT')));
+const lunSerie = M.firstDue(M.addDays(M.today(), 3), 'FREQ=WEEKLY;BYDAY=MO'), merSerie = M.addDays(lunSerie, 2);
+const GIOV = 'FREQ=WEEKLY;BYDAY=TH', GIOVF = `${GIOV};UNTIL=${compatta(FINE)}`;
+
+for (const [p, x] of Object.entries(estese)) {
+  const prepara = async (nome, ...events) => {
+    const f = servizi[p].finto(), u = nuovo(`due-${nome}-${p}`);
+    cal._setFetch(x.volte(f));
+    if (events.length) db.applyChanges(u, { events });
+    await servizi[p].collega(u); await cal.syncUser(u);
+    return { f, u, giro: async (n = 1) => { while (n--) { await cal.syncUser(u); assert.strictEqual(statusOf(u, p).error, null); } } };
+  };
+  test(`${p}: una serie spostata tutta fuori, dal lunedì al mercoledì, si sposta anche in Raptor`, async () => {
+    const s = tuttoIlGiorno({ start_date: lunSerie, repeat: 'FREQ=WEEKLY;BYDAY=MO' }), { f, u, giro } = await prepara('sposta', s);
+    const casi = [[s.id, 'S']];
+    if (p !== 'outlook') { nasceSerie(p, f, 'FREQ=WEEKLY;BYDAY=MO', lunSerie); await giro(); casi.push([rows(u).find((e) => e.title === 'Nato').id, 'Nato']); }
+    for (const [id, t] of casi) {
+      cambiaSerie(p, f, t, { a: merSerie, regola: 'FREQ=WEEKLY;BYDAY=WE' }); await giro(2);
+      assert.deepStrictEqual([row(id).start_date, row(id).repeat, statusOf(u, p).warning], [merSerie, 'FREQ=WEEKLY;BYDAY=WE', null], t);
+      f.log.length = 0; await giro(); assert.deepStrictEqual(x.scritte(f), []);
+    }
+  });
+  if (p === 'outlook') continue; // là le serie nate fuori, e quelle con COUNT, non cambiano forma
+
+  test(`${p}: a una serie nata fuori si dà in Raptor una regola che non comprende il suo inizio`, async () => {
+    const { f, u, giro } = await prepara('regola');
+    nasceSerie(p, f, 'FREQ=WEEKLY;BYDAY=SA', sabato); await giro();
+    const [e] = rows(u);
+    edit(u, e.id, { repeat: M.WEEKDAYS }); await giro(3);
+    assert.deepStrictEqual([x.regola(f, 'Nato'), inizio[p](f, 'Nato')], [`RRULE:${M.WEEKDAYS}`, M.addDays(sabato, 2)]);
+    assert.deepStrictEqual([row(e.id).repeat, row(e.id).start_date], [M.WEEKDAYS, sabato]);
+    assert.match(statusOf(u, p).warning, /^Qui manca il primo giorno.*«Nato»/);
+  });
+
+  test(`${p}: una serie che si ripete non si scrive mai senza regola`, async () => {
+    // Una regola che non si sa scrivere, arrivata fino al connettore.
+    const e = tuttoIlGiorno({ repeat: M.WEEKDAYS, repeat_step: 3 }), { f, u, giro } = await prepara('vuota', tuttoIlGiorno({ repeat: GIOV }));
+    await giro();
+    const m = db.raw.prepare('SELECT * FROM cal_map WHERE user_id = ?').get(u);
+    if (p === 'caldav') assert.deepStrictEqual(Object.keys(caldavP._internal.eventLines(e, { changed: ['repeat', 'skip'], series: true })), []);
+    else {
+      let corpo = null; const ctx = { mapsOf: () => [], http: async (url, o) => { corpo = JSON.parse(o.body); return { ok: true, status: 200, json: () => ({}) }; } };
+      await require('../calsync/google').update(ctx, { ...m, series: 1 }, e, ['title', 'repeat', 'skip'], { repeat: GIOV });
+      assert.deepStrictEqual(Object.keys(corpo), ['summary']);
+      await require('../calsync/google').update(ctx, { ...m, series: 1 }, { ...e, repeat: 'none' }, ['repeat'], { repeat: GIOV });
+      assert.deepStrictEqual(corpo, { recurrence: [] }, 'tolta in Raptor, si toglie');
+    }
+  });
+
+  test(`${p}: scollegato e ricollegato mentre è a volte singole, la serie resta in Raptor come evento esterno`, async () => {
+    const s = tuttoIlGiorno({ repeat: GIOV }), { f, u, giro } = await prepara('ricollega', s);
+    const ricollega = async () => { cal.disconnect(u, p); await new Promise((r) => setTimeout(r, 20)); await servizi[p].collega(u); await giro(2); };
+    x.cambia(f, 'S', `${GIOV};COUNT=2`); await giro(); await ricollega();
+    assert.strictEqual(rows(u).length, 2);
+    const una = () => { assert.deepStrictEqual(rows(u).map((e) => [e.repeat, e.project_id, M.EXTERNAL_ID.test(e.id)]), [[GIOVF, null, true]]); assert.strictEqual(row(s.id).deleted, 1); };
+    x.cambia(f, 'S', GIOVF); await giro(3); una();
+    await ricollega(); una(); // e regge un altro ricollegamento
+  });
+
+  test(`${p}: progetto archiviato o non più accessibile, la serie entra come evento esterno e senza progetto`, async () => {
+    for (const caso of ['archiviato', 'altrui']) {
+      const s = tuttoIlGiorno({ repeat: GIOV }), { f, u, giro } = await prepara(caso, s), pid = `due-${caso}-${p}-pr`, di = caso === 'altrui' ? nuovo(`capo-${p}`) : u;
+      db.applyChanges(di, { projects: [{ id: pid, name: 'P', updated_at: Date.now() }] });
+      x.cambia(f, 'S', `${GIOV};COUNT=2`); await giro();
+      db.raw.prepare('UPDATE events SET project_id = ? WHERE id = ?').run(pid, s.id);
+      if (caso === 'archiviato') db.raw.prepare('UPDATE projects SET archived_at = ? WHERE id = ?').run(Date.now(), pid);
+      x.cambia(f, 'S', GIOVF); await giro(3);
+      assert.deepStrictEqual(rows(u).map((e) => [e.repeat, e.project_id]), [[GIOVF, null]], caso);
+      assert.strictEqual(row(s.id).deleted, 1, caso);
+      db.raw.prepare('UPDATE projects SET archived_at = NULL WHERE id = ?').run(pid); await giro(2);
+      assert.deepStrictEqual([rows(u).length, x.regola(f, 'S')], [1, `RRULE:${GIOVF}`], caso);
+    }
+  });
+
+  test(`${p}: l'evento di un progetto ripristinato prende il posto di quello entrato intanto da fuori`, async () => {
+    const pid = `due-posto-${p}`, s = tuttoIlGiorno({ repeat: GIOV, project_id: pid }), { f, u, giro } = await prepara('posto');
+    const pr = { id: pid, name: 'P', updated_at: Date.now() };
+    db.applyChanges(u, { projects: [pr], events: [s] }); await giro();
+    cal.disconnect(u, p);
+    db.applyChanges(u, { projects: [{ ...pr, archived_at: Date.now(), updated_at: pr.updated_at + 1000 }] });
+    x.cambia(f, 'S', `${GIOV};COUNT=2`); await servizi[p].collega(u); await giro();
+    x.cambia(f, 'S', GIOVF); await giro(2);
+    assert.deepStrictEqual(rows(u).filter((e) => e.id !== s.id).map((e) => e.repeat), [GIOVF]);
+    db.applyChanges(u, { projects: [{ ...pr, updated_at: pr.updated_at + 2000 }] }); await giro(3);
+    assert.deepStrictEqual([rows(u).map((e) => e.id), servizi[p].copie(f).length], [[s.id], 1]);
+    // Eliminato da scollegato: la vecchia riga dell'evento esterno non lo fa rientrare.
+    cal.disconnect(u, p); await new Promise((r) => setTimeout(r, 20));
+    edit(u, s.id, { deleted: 1, updated_at: Math.max(Date.now(), row(s.id).updated_at + 1) });
+    await new Promise((r) => setTimeout(r, 20));
+    await servizi[p].collega(u); await giro(3);
+    assert.deepStrictEqual(rows(u), []);
+  });
+
+  test(`${p}: una fine mai mandata non si perde se intanto fuori cambia solo il titolo`, async () => {
+    const { f, u, giro } = await prepara('fine');
+    nasceSerie(p, f, GIOV, giovedi); await giro();
+    const [e] = rows(u), m = db.raw.prepare('SELECT * FROM cal_map WHERE event_id = ?').get(e.id);
+    db.raw.prepare('UPDATE events SET repeat = ? WHERE id = ?').run(GIOVF, e.id);
+    db.raw.prepare('UPDATE cal_map SET snapshot = ? WHERE event_id = ?').run(JSON.stringify({ ...JSON.parse(m.snapshot), repeat: GIOVF }), e.id);
+    inAttesa(u, p, { rules: undefined });
+    cambiaSerie(p, f, 'Nato', { t: 'Nuovo' }); await giro(2);
+    assert.deepStrictEqual([row(e.id).title, row(e.id).repeat, x.regola(f, 'Nuovo')], ['Nuovo', GIOVF, `RRULE:${GIOVF}`]);
+  });
+}
+
+test('collegando un altro account senza scollegare, un evento eliminato dall\'utente non torna', async () => {
+  const A = fakeGoogle(), B = fakeGoogle(), u = nuovo('due-altro-account'), x = estese.google;
+  const collega = async (g, email) => {
+    cal._setFetch(async (url, o) => (new URL(url).hostname === 'oauth2.googleapis.com'
+      ? res(200, { access_token: 'a', refresh_token: 'r', expires_in: 3600, id_token: 'x.' + Buffer.from(JSON.stringify({ email })).toString('base64url') + '.y' }) : x.volte(g)(url, o)));
+    await connectOAuth(u, 'google'); await cal.syncUser(u); assert.strictEqual(statusOf(u, 'google').error, null);
+  };
+  const s = tuttoIlGiorno({ repeat: GIOV });
+  db.applyChanges(u, { events: [s] });
+  await collega(B, 'b@x'); cal.disconnect(u, 'google'); // in B resta la copia
+  await collega(A, 'a@x');
+  edit(u, s.id, { deleted: 1, updated_at: Date.now() }); await cal.syncUser(u);
+  await new Promise((r) => setTimeout(r, 30));
+  x.cambia(B, 'S', `${GIOV};COUNT=2`); await collega(B, 'b@x');
+  x.cambia(B, 'S', GIOVF); await cal.syncUser(u); await cal.syncUser(u);
+  assert.strictEqual(row(s.id).deleted, 1);
 });

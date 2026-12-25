@@ -84,7 +84,7 @@ test('A2 §1: il sync appiattisce a L4 un sottoalbero spostato sotto L3, senza e
 
 test('A2 §2 e §6: POST /api/v1/tasks/:id/done chiude tutti i discendenti, R resta aperto', async () => {
   const c = await chainV1(['R', 'A', 'B']);
-  const ci = (await v1('/tasks', { body: { title: 'C', parent_id: c.B, repeat: 'daily', due_date: '2026-12-15' } })).json.task.id;
+  const ci = (await v1('/tasks', { body: { title: 'C', parent_id: c.B, repeat: 'FREQ=DAILY', due_date: '2026-12-15' } })).json.task.id;
   const r = await v1(`/tasks/${c.A}/done`, { body: {} });
   assert.equal(r.status, 200);
   assert.deepEqual([c.A, c.B, ci].map((id) => row(id).status), ['done', 'done', 'done']);
@@ -166,7 +166,7 @@ test('A2 §2: PATCH /api/v1 da fatto a da fare su un sottotask riapre gli antena
 test('A2 §2: /done su un sottotask ricorrente già fatto (API v1 e notifica) lo riapre con gli antenati chiusi', async () => {
   for (const via of ['v1', 'notifica']) {
     const c = await chainV1(['R', 'A']);
-    const s = (await v1('/tasks', { body: { title: 'S', parent_id: c.A, repeat: 'daily', due_date: '2026-12-15' } })).json.task.id;
+    const s = (await v1('/tasks', { body: { title: 'S', parent_id: c.A, repeat: 'FREQ=DAILY', due_date: '2026-12-15' } })).json.task.id;
     for (const id of [c.R, c.A, s]) db.patchTask(row(id).user_id, id, { status: 'done', completed_at: 1 });
     const r = via === 'v1' ? await v1(`/tasks/${s}/done`, { body: {} }) : await call(`/api/tasks/${s}/done`, { body: {} });
     assert.equal(r.status, 200, via);
@@ -177,7 +177,7 @@ test('A2 §2: /done su un sottotask ricorrente già fatto (API v1 e notifica) lo
 test('A2 §3: POST /api/v1/tasks/:id/done su R giornaliero il 2026-12-15: 2026-12-16, L1 e L2 riaperti, L3 da fare', async () => {
   mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 15, 10).getTime() });
   try {
-    const R = (await v1('/tasks', { body: { title: 'R', repeat: 'daily', due_date: '2026-12-15' } })).json.task.id;
+    const R = (await v1('/tasks', { body: { title: 'R', repeat: 'FREQ=DAILY', due_date: '2026-12-15' } })).json.task.id;
     const c = await chainV1(['L1', 'L2', 'L3']);
     await v1(`/tasks/${c.L1}`, { method: 'PATCH', body: { parent_id: R } });
     for (const id of [c.L1, c.L2]) db.patchTask(row(id).user_id, id, { status: 'done', completed_at: 1 });

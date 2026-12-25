@@ -223,21 +223,19 @@ test('due task padre l\'uno dell\'altro: il giro si scioglie, nella copia e con 
   assert.equal(loops(E), 0);
 });
 
-test('l\'esito dice: task nel cestino, ricerche e luoghi saltati; un sottotask di un sottotask resta al suo livello', async () => {
+test('l\'esito dice: task nel cestino e luoghi saltati; un sottotask di un sottotask resta al suo livello', async () => {
   const S = device(), p = S.saveProject({ name: 'Via' }), a = S.saveTask({ title: 'A', project_id: p.id }), b = S.saveTask({ title: 'B', parent_id: a.id }), c = S.saveTask({ title: 'C', parent_id: a.id });
   S.trashProject(p.id, true);
   const doc = await reread(S, (d) => {
     d.tasks.find((t) => t.id === c.id).parent_id = b.id;
-    d.searches = ['nuova', 'già qui', 'altra'];
     d.places = [{ name: 'Casa', lat: 1, lng: 1 }, { name: 'Bar', lat: 2, lng: 2 }, { name: 'Uguale', lat: 3, lng: 3 }];
   });
   const D = device();
-  D.localStorage.setItem('raptor.saved', JSON.stringify(['già qui', ...Array.from({ length: 18 }, (_, i) => 'r' + i)]));
   D.localStorage.setItem('raptor.places', JSON.stringify([{ name: 'Casa', lat: 9, lng: 9 }, { name: 'Uguale', lat: 3, lng: 3 }]));
   const r = await B.restore(D, doc, { storage: D.localStorage });
   assert.equal(r.trashed, 3);
-  assert.deepEqual(r.localCounts, { searches: 1, places: 1 });
-  assert.deepEqual(r.localSkipped, { searches: 1, places: 1 });
+  assert.deepEqual(r.localCounts, { places: 1 });
+  assert.deepEqual(r.localSkipped, { places: 1 });
   assert.equal(D.task(c.id).parent_id, b.id);
 });
 

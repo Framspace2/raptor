@@ -139,6 +139,8 @@ div.app{ height: 100%; display: flex; flex-direction: column; }
 .hero .open{ flex-direction: row; align-items: center; gap: 14px; padding: 14px 6px 14px 16px; }
 .hero .when{ display: flex; flex-direction: column; gap: 2px; flex: none; }
 .hero .hm{ font-size: 28px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+/* Con la durata l'ora è un intervallo: sul telefono lascia posto al titolo. */
+@media (max-width: 699px){ .hero .hm.durata{ font-size: 17px; font-weight: 500; } }
 .hero .in{ font-size: 13px; color: var(--kick); }
 .hero .txt{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .hero .ttl{ font-size: 17px; font-weight: 600; }
@@ -294,14 +296,32 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .snooze{ display: flex; flex-wrap: wrap; gap: 8px; }
 .snooze .chip{ min-height: 40px; }
 .help{ margin: -4px 0 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
-.sheet.isNew .more-status, .sheet.isNew .more-notes{ display: none; }
+.sheet.isNew .more-status, .sheet.isNew:not(.show-notes) .more-notes{ display: none; }
 .sheet.isNew:not(.show-when) .more-when,
 .sheet.isNew:not(.show-remind) .more-remind{ display: none; }
-.sheet.isNew:not(.show-project):not(.show-repeat) .grid2.more-project{ display: none; }
-.sheet.isNew:not(.show-project) label.more-project,
-.sheet.isNew:not(.show-repeat) label.more-repeat{ display: none; }
-.sheet.isNew.show-project:not(.show-repeat) .grid2.more-project,
-.sheet.isNew.show-repeat:not(.show-project) .grid2.more-project{ grid-template-columns: minmax(0, 1fr); }
+.sheet.isNew:not(.show-project) .grid2.more-project{ display: none; }
+.grid2.more-project{ grid-template-columns: minmax(0, 1fr); }
+
+.taskDatePick, .dateRepeatToggle{ text-align: left; }
+.taskDatePick{ display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
+.taskDatePick .datePhrase{ grid-column: 1 / -1; text-align: right; }
+.datePhrase{ display: block; color: var(--text-secondary); font-size: 13px; white-space: normal; }
+.datePicker, .dateCalendar, .dateRepeat{ display: grid; gap: 8px; }
+.dateText{ display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
+.dateText .hint{ grid-column: 1 / -1; }
+.dateMonth, .dateRepeatBar{ display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dateMonth b::first-letter{ text-transform: uppercase; }
+.dateDays{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.dateDays > span{ font-size: 12px; font-weight: 600; color: var(--text-muted); line-height: 24px; }
+.dateDays button{ min-height: 40px; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: inherit; }
+.dateDays button.oggi{ color: var(--accent); font-weight: 700; }
+.dateDays button[aria-pressed="true"]{ background: var(--accent); color: var(--text-on-accent); }
+.dateRepeatToggle{ flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dateRepeatToggle small{ text-align: right; color: var(--text-secondary); }
+.dateRepeatCustom{ padding: 8px 0; }
+.dateRepeatDays{ display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; border: 0; padding: 0; }
+.dateRepeatDays legend{ font-weight: 600; }
+.dateRepeatDays .chkRow{ min-height: 36px; gap: 2px; }
 .sheet.isEdit .quick, .sheet.isEdit .help{ display: none; }
 .sheet.isEdit .btns .btn.grow{ flex: 1; }
 
@@ -1237,12 +1257,14 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
    sotto, menu # e * sopra il campo, snackbar sopra il foglio. Il + trascinato
    e il punto dove lo si lascia. */
 @media (max-width: 1279px){
-  html.app #qaSheet{ overflow: visible; }
+  html.app body.qaOpen{ overflow: hidden; }
+  html.app body.qaOpen .main{ overflow: hidden; touch-action: none; }
+  html.app #qaSheet{ overflow: visible; touch-action: none; }
   html.app #qaSheet .sheetIn{ padding: 6px 12px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
   html.app #qaSheet .composer{ display: flex !important; height: 48px; max-width: none; padding: 0; gap: 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   html.app #qaSheet .composer:focus-within{ box-shadow: none; }
   html.app #qaSheet .qInput, html.app #qaSheet .qSpecchio{ font-family: inherit; font-size: 17px; letter-spacing: normal; padding: 0 4px; }
-  html.app #qaSheet .qInput{ position: relative; color: transparent; caret-color: var(--text); }
+  html.app #qaSheet .qInput{ position: relative; color: transparent; caret-color: var(--text); touch-action: pan-x; }
   html.app #qaSheet .qInput:focus-visible{ box-shadow: none; }   /* il campo è tutto il foglio: niente anello */
   html.app #qaSheet .qSpecchio{ display: block; position: absolute; inset: 0; line-height: 48px; white-space: pre; overflow: hidden; color: var(--text); pointer-events: none; }
   html.app #qaSheet .qSpecchio mark{ background: rgba(128, 128, 128, .36); color: inherit; border-radius: 3px; }
@@ -1250,7 +1272,11 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #qaSheet.scritto #qMic, html.app #qaSheet:not(.scritto) #qMic:not([hidden]) ~ #qAdd{ display: none; }
   html.app #qaSheet #qMic, html.app #qaSheet #qAdd{ width: 42px; height: 42px; border-radius: 50%; }
   html.app #qaSheet #qMic{ background: var(--accent); color: var(--text-on-accent); }
-  html.app .qaChips{ display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  html.app .qaExtra{ overflow: hidden; max-height: 0; opacity: 0; visibility: hidden; pointer-events: none; margin-top: -8px; display: flex; flex-direction: column; gap: 8px; transition: max-height .2s ease, opacity .15s ease, margin-top .2s ease, visibility 0s linear .2s; }
+  html.app #qaSheet.qaEsteso .qaExtra{ max-height: 220px; opacity: 1; visibility: visible; pointer-events: auto; margin-top: 0; transition: max-height .2s ease, opacity .15s ease, margin-top .2s ease, visibility 0s; }
+  html.app .qaNotes{ width: 100%; min-height: 72px; max-height: 140px; resize: none; font-size: 15px; line-height: 1.4; touch-action: pan-y; overscroll-behavior-y: contain; }
+  html.app .qaExtraBar{ display: flex; gap: 6px; flex-wrap: wrap; }
+  html.app .qaChips{ display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
   html.app .qaChip{ flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
   html.app .qaChip svg.i{ width: 16px; height: 16px; }
   html.app .qaChip .pdot{ width: 10px; height: 10px; border-radius: 3px; }
@@ -1261,7 +1287,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .qaChip.pr1{ color: #d64545; border-color: #d64545; }
   html.app .qaChip.pr2{ color: #d98c00; border-color: #d98c00; }
   html.app .qaChip.pr3{ color: #2f6f9f; border-color: #2f6f9f; }
-  html.app .qaMenu{ display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; border: 1px solid var(--border-soft); border-radius: 10px; }
+  html.app .qaMenu{ display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; border: 1px solid var(--border-soft); border-radius: 10px; touch-action: pan-y; overscroll-behavior-y: contain; }
   html.app .qaMenu button{ display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; }
   html.app .qaMenu button:first-child{ border-top: 0; }
   html.app .qaMenu .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
@@ -1276,6 +1302,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .piuSu{ outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
+@media (max-width: 1279px) and (prefers-reduced-motion: reduce){ html.app .qaExtra{ transition: none; } }
 /* Foglio del task nell'app (#97, variante B di T9 #47): a metà schermo con
    la maniglia, a tutto schermo tirato su; in alto percorso e ⋯ (restano in
    vista scorrendo), spunta quadrata e titolo, righe degli attributi impostati
@@ -1316,15 +1343,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #taskSheet.fg .sheetIn > #fCommentAdd{ position: sticky; bottom: 0; z-index: 2; flex-wrap: nowrap; margin: auto -20px calc(-20px - env(safe-area-inset-bottom)); padding: 8px 20px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border-soft); background: var(--surface-raised); }
   html.app #taskSheet.fg .sheetIn > #fCommentAdd textarea{ min-height: 44px; height: 44px; resize: none; }
   html.app #taskSheet.fg .sheetIn > #fCommentAdd textarea::placeholder{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* Selettore della data a foglio: il calendario del mese sotto le scorciatoie. */
-  html.app .fgCal{ display: flex; flex-direction: column; gap: 4px; }
-  html.app .fgMese{ display: flex; align-items: center; justify-content: space-between; }
-  html.app .fgMese b{ font-size: 16px; }
-  html.app .fgGiorni{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
-  html.app .fgGiorni > span{ font-size: 12px; font-weight: 600; color: var(--text-muted); line-height: 24px; }
-  html.app .fgGiorni button{ height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--text); font: inherit; font-size: 15px; }
-  html.app .fgGiorni button.oggi{ color: var(--accent); font-weight: 700; }
-  html.app .fgGiorni button[aria-pressed="true"]{ background: var(--accent); color: var(--text-on-accent); }
+
 }
 /* Metà schermo solo dove il foglio sta in basso (sotto i 700px, come la
    maniglia): lì il contenuto non scorre finché il foglio non è tutto su. */
@@ -1588,3 +1607,58 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .pAct.danger, .pAct.danger svg.i{ color: var(--danger); }
 .pAct small{ font-size: 13px; color: var(--text-muted); }
 [data-theme="dark"] :is(.ctx button.danger:not(:focus), .pAct.danger, .delOpt.danger:not(:hover)) :is(span, b, svg.i), [data-theme="dark"] .ctx button.danger:not(:focus){ color: #f87171; }
+
+/* Calendario a ore. Niente inset, inset-inline e margin-block: la WebView 80 non li legge. */
+.hourBar{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-block-end:10px; }
+.hourBar b{ flex:1 1 11rem; font-size:.8rem; }
+.hourBar .inp{ width:auto; padding:4px 8px; }
+.hourScroll{ --hour:52px; max-height: min(68vh, 760px); max-height: min(68dvh, 760px); overflow:auto; border:1px solid var(--border); border-radius:12px; }
+.hourGrid{ min-width: max(100%, calc(44px + var(--days) * 90px)); }
+.hourHead, .hourBody{ display:grid; grid-template-columns:44px repeat(var(--days), minmax(0, 1fr)); }
+.hourHead{ position:sticky; top:0; z-index:4; background:var(--surface-raised); border-bottom:1px solid var(--border); }
+.hourHead > span{ font-size:.62rem; color:var(--text-muted); align-self:end; padding:4px; }
+.hourHead section, .hourCol{ border-inline-start:1px solid var(--border); min-width:0; }
+.hourDate{ display:block; width:100%; padding:6px 3px; border:0; background:none; color:inherit; font:inherit; font-size:.68rem; cursor:pointer; }
+.hourDate.today{ font-weight:700; color:var(--accent); }
+.hourAll{ min-height:32px; max-height:96px; padding:2px; overflow:auto; }
+.hourScale span{ display:block; height:var(--hour); padding:3px 4px; font-size:.67rem; color:var(--text-muted); }
+.hourCol{ position:relative; height:calc(24 * var(--hour)); background:repeating-linear-gradient(to bottom, transparent 0 calc(var(--hour) - 1px), var(--border) calc(var(--hour) - 1px) var(--hour)); }
+.hourCol.hourOver, .hourAll.hourOver{ background-color:color-mix(in srgb, currentColor 9%, transparent); }
+.hourItem{ position:relative; display:block; overflow:hidden; min-width:0; margin-bottom:2px; border-radius:5px; background:var(--c); user-select:none; }
+.hourItem.timed{ position:absolute; top:calc(var(--start) * var(--hour) / 60); height:calc(var(--length) * var(--hour) / 60);
+  left:calc(var(--lane) * 100% / var(--lanes) + 1px); width:calc(100% / var(--lanes) - 2px); }
+.hourItem.done{ opacity:.62; text-decoration:line-through; }
+.hourOpen{ width:100%; height:100%; padding:2px 4px; display:flex; gap:3px; align-items:baseline; color:inherit; border:0; background:none; overflow:hidden; font:inherit; font-size:.72rem; text-align:start; cursor:pointer; }
+.hourOpen span{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.hourOpen small{ font-size:.62rem; white-space:nowrap; }
+.hourItem.timed .hourOpen{ flex-direction:column; gap:0; }
+.hourItem.timed .hourOpen span{ max-width:100%; }
+.hourItem.short .hourOpen{ flex-direction:row-reverse; justify-content:flex-end; align-items:center; gap:6px; padding-top:0; padding-bottom:0; }
+.hourItem.short .hourOpen small{ flex:0 100 auto; min-width:0; overflow:hidden; text-overflow:clip; }
+.hourItem.short .hourOpen span{ flex:0 1 auto; min-width:0; line-height:1; }
+.hourItem.short .hourResize{ height:4px; }
+.hourItem.short .hourResize::after{ content:none; }
+.hourDragging{ opacity:.38; }
+.hourResize{ position:absolute; left:0; right:0; bottom:0; height:min(13px, 42%); cursor:ns-resize; touch-action:none; }
+.hourResize::after{ content:''; position:absolute; left:36%; right:36%; bottom:2px; height:2px; border-radius:2px; background:currentColor; opacity:.65; }
+.hourNow, .hourAlarm{ position:absolute; left:0; right:0; top:calc(var(--start) * var(--hour) / 60); }
+.hourNow{ height:1px; background:var(--accent); pointer-events:none; z-index:2; }
+.hourAlarm{ height:12px; transform:translateY(-50%); border:0; background:transparent; color:inherit; cursor:pointer; z-index:3; }
+.hourAlarm::before{ content:''; position:absolute; left:0; right:0; top:50%; border-top:2px dashed currentColor; }
+.hourMonth{ display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:2px; }
+.hourMonth > section{ min-width:0; min-height:64px; border:1px solid var(--border); border-radius:5px; padding:2px; }
+.hourMonth > section:first-child{ grid-column-start:calc(var(--lead) + 1); }
+.hourUndated{ margin:8px 0; }
+.hourUndated > div{ display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:center; gap:8px; margin:3px 0; }
+@media (max-width: 1279px) {
+  .hourGrid{ min-width:100%; }
+  .hourHead, .hourBody{ grid-template-columns:34px repeat(var(--days), minmax(0, 1fr)); }
+  .hourOpen{ font-size:.68rem; }
+}
+.hourItem.onDark{ color:var(--ink-on-dark); }
+.hourItem.onLight{ color:var(--ink-on-light); }
+
+.filterRow { display: flex; align-items: center; gap: .25rem; }
+.filterRow .navItem { flex: 1; min-width: 0; }
+/* Una colonna per ogni parte della query: alta quanto i suoi task. */
+.filterBoard{ min-height: 0; position: relative; } /* i testi .sr restano dentro lo scorrimento */

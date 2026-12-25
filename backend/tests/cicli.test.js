@@ -173,6 +173,9 @@ test('spostamenti in massa dentro un albero lungo: veloce, nessuno fuori dal ram
   for (let i = 0; i < Y.length; i++) assert.equal(parentOf(Y[i].id), X[3].id);
   // La radice di X non finisce sotto un suo discendente.
   assert.equal(parentOf(X[0].id), null);
+  // Il lavoro sopra blocca il processo per secondi: prima di richiamare il server
+  // si lascia chiudere la connessione rimasta ferma, sennò fetch la riusa (ECONNRESET).
+  await new Promise((r) => setTimeout(r, 50));
   const n = uid();
   await sync([{ id: n, title: 'nuovo', parent_id: X[2].id, updated_at: at() }]);
   assert.equal(parentOf(n), X[2].id);

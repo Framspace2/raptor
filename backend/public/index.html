@@ -55,7 +55,7 @@
         <button class="iconBtn" id="btnSettings" aria-label="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="dot" id="settingsDot" hidden></span></button>
       </div>
     </div>
-    <div class="search" id="searchBox"><label class="sr" for="q">Cerca nei task</label><div class="searchRow"><input id="q" type="search" placeholder="Cerca: parole, #progetto, !1, ritardo, oggi…" autocomplete="off"><button type="button" class="iconBtn searchClose" data-act="search" aria-label="Chiudi ricerca"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><div class="filters" id="filters" role="group" aria-label="Filtri"></div></div>
+    <div class="search" id="searchBox"><label class="sr" for="q">Cerca nei task</label><div class="searchRow"><input id="q" type="search" placeholder="Cerca: parole, #progetto, p1, scaduta, oggi…" autocomplete="off"><button type="button" class="iconBtn searchClose" data-act="search" aria-label="Chiudi ricerca"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><div class="filters" id="filters" role="group" aria-label="Filtri"></div></div>
     <div id="headMain"></div>
   </header>
 
@@ -115,9 +115,8 @@
     <div class="fgAttr" id="fgAttr" hidden></div>
     <div class="parsed" id="fParsed" aria-live="polite" hidden></div>
     <div class="quick" id="fQuick" role="group" aria-label="Cambia">
-      <button type="button" data-more="when" aria-expanded="false">Data</button>
+      <button type="button" data-more="when" aria-haspopup="dialog">Data</button>
       <button type="button" data-more="remind" aria-expanded="false">Promemoria</button>
-      <button type="button" data-more="repeat" aria-expanded="false">Ripeti</button>
       <button type="button" data-more="project" aria-expanded="false">Progetto</button>
       <button type="button" data-more="priority" aria-expanded="false">Priorità</button>
       <button type="button" data-more="place" aria-expanded="false">Luogo</button>
@@ -148,23 +147,16 @@
       <p class="depNext" id="fDepNext" hidden></p>
     </div>
     <div class="field more-when">
-      <span>Quando</span>
-      <div class="offs" id="quickDates">
-        <button type="button" class="chip" data-quick="today">Oggi</button>
-        <button type="button" class="chip" data-quick="tomorrow">Domani</button>
-        <button type="button" class="chip" data-quick="week">Tra una settimana</button>
-        <button type="button" class="chip" data-quick="none">Nessuna data</button>
-      </div>
-      <div class="grid2">
-        <label class="field"><span class="sr">Data</span><input class="inp" type="date" id="fDate" aria-label="Data"></label>
-        <label class="field"><span class="sr">Ora</span><input class="inp" type="time" id="fTime" aria-label="Ora"></label>
-      </div>
+      <button type="button" class="btn taskDatePick" id="fDatePick" aria-haspopup="dialog">
+        <span>Data</span><span id="fDateValue"></span><small class="datePhrase" id="fDateRepeat" hidden></small>
+      </button>
+      <input type="hidden" id="fDate">
+      <input type="hidden" id="fTime">
       <label class="field startF"><span>Inizio, se dura più giorni (per il Gantt)</span><input class="inp" type="date" id="fStart"></label>
       <label class="field"><span>Scadenza: entro quando va fatto</span><input class="inp" type="date" id="fDeadline"></label>
     </div>
-    <div class="grid2 more-project more-repeat">
+    <div class="grid2 more-project">
       <label class="field more-project"><span>Progetto</span><select class="inp" id="fProject"></select></label>
-      <label class="field more-repeat"><span>Ripeti</span><select class="inp" id="fRepeat"></select></label>
     </div>
     <div class="field" id="fLabelBox">
       <label class="lbl" for="fLabelIn">Etichette</label>
@@ -241,7 +233,7 @@
       <button type="button" class="btn danger" data-del="all">Tutta la serie</button>
       <button type="button" class="btn" data-del="no">Annulla</button>
     </div>
-    <p class="help" id="fHelp">Scrivi come parli: domani, venerdì alle 9, tra 2 ore, ogni lunedì, #progetto, @persona, *etichetta, avvisami. I pulsanti servono solo per cambiare quello che ho capito.</p>
+    <p class="help" id="fHelp">Scrivi come parli: domani, venerdì alle 9, tra 2 ore, ogni lunedì, #progetto, /sezione, +persona, %etichetta, p1, !30m prima. I pulsanti servono solo per cambiare quello che ho capito.</p>
   </form>
 </dialog>
 
@@ -254,6 +246,13 @@
     <div class="grab"></div>
     <div class="qaMenu" id="qaMenu" role="group" hidden></div>
     <div class="qaCampo" id="qaCampo"></div>
+    <div class="qaExtra" id="qaExtra" aria-hidden="true">
+      <textarea class="inp qaNotes" id="qaNotes" rows="3" maxlength="20000" placeholder="Descrizione…" aria-label="Descrizione"></textarea>
+      <div class="qaExtraBar">
+        <button type="button" class="qaChip" id="qaExtraScadenza" data-qa="scadenza">Scadenza</button>
+        <button type="button" class="qaChip" data-qa="dettagli">Tutti i dettagli</button>
+      </div>
+    </div>
     <div class="qaChips" id="qaChips"></div>
     <div class="qaChiedi" id="qaChiedi" role="alert" hidden><span>Vuoi chiudere? Il testo scritto andrà perso</span><button type="button" class="btn sm" data-qa="continua">Continua</button><button type="button" class="btn sm danger" data-qa="chiudi">Chiudi</button></div>
   </div>
@@ -274,13 +273,16 @@
   </div>
 </dialog>
 
+<script src="js/ical.js"></script>
 <script src="js/model.js"></script>
+<script src="js/ricorrenza.js"></script>
 <script src="js/calendario.js"></script>
 <script src="js/board.js"></script>
 <script src="js/templates.js"></script>
 <script src="js/plan.js"></script>
 <script src="js/store.js"></script>
 <script src="js/parse.js"></script>
+<script src="js/filtri.js"></script>
 <script src="js/gesto.js"></script>
 <script src="js/barra.js"></script>
 <script src="js/foglio.js"></script>
@@ -288,6 +290,7 @@
 <script src="js/bulk.js"></script>
 <script src="js/importer.js"></script>
 <script src="js/backup.js"></script>
+<script src="js/selettore-data.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
