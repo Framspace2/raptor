@@ -1154,12 +1154,18 @@ let lastRev = Math.max(
   Number(getSetting('told_rev')) || 0);
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
+// Una revisione successiva all'avvio e mai detta da questo processo viene da prima di un ritorno a
+// un Backup, con l'orologio indietro: le righe scritte da allora possono starle sotto. Si rimandano
+// quelle dall'avvio in poi, non quelle del Backup: il dispositivo può averne di più recenti.
+const bootRev = lastRev, told = new Set();
+const knownSince = (since) => (since > bootRev && !told.has(since) ? bootRev : since);
 
 // L'ultima revisione detta ai dispositivi, scritta prima di dirla e solo se è nuova: una
 // riga può sparire (utente eliminato) e il massimo delle tabelle non basta a saperla.
 let toldRev = Number(getSetting('told_rev')) || 0;
 function tellRev() {
   if (lastRev > toldRev) setSetting('told_rev', String(toldRev = lastRev));
+  told.add(lastRev);
   return lastRev;
 }
 // Database riportato a un Backup (ADR 0018). Le revisioni seguono l'orologio: fra
@@ -2585,6 +2591,7 @@ function projectsSince(userId, since) {
     });
 }
 function changesSince(userId, since = 0) {
+  since = knownSince(since);
   const q = { u: userId, s: since };
   const names = new Map();
   const name = (id) => {

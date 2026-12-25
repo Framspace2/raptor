@@ -547,7 +547,7 @@
     settleRule('tasks', prev, t);
     if (M.hasDurationFields(fields)) Object.assign(t, M.settleDuration(fields));
     const at = M.computeRemindAt(t);
-    if (at !== t.remind_at) { t.remind_at = at; t.reminded_at = null; }
+    if (at !== t.remind_at) { t.remind_at = at; t.reminded_at = (!prev && fields.reminded_at) || null; }
     const saved = touch('tasks', t);
     // Nuovo padre o progetto: l'albero torna nelle regole (discendenti oltre L4
     // appiattiti, tutti nel progetto della radice).
@@ -2005,7 +2005,7 @@
     // Anche quelli passati da meno di un giorno: se il telefono era spento
     // l'app li ha ancora in archivio e avvisa adesso, se no li ignora.
     const list = tasks()
-      .filter((t) => t.remind_at && t.remind !== 'none' && t.status !== 'done')
+      .filter((t) => t.remind_at && t.remind !== 'none' && t.status !== 'done' && M.remindsMe(t, data.me, project(t.project_id)))
       .map((t) => ({ id: t.id, ...M.remindHere(t), title: t.title || 'Task', body: describe(t), alarm: t.remind === 'alarm' }))
       .filter((r) => r.at > now - DAY);
     // Eventi: le prossime volte (30 giorni), ognuna con il suo id.

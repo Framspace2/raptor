@@ -66,6 +66,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «tab bar», «menu in basso» nei testi dell'interfaccia.
 - Ambiguità risolta: decisa in T12 (#80), come la «Barra di navigazione» di Todoist; di serie Oggi · Prossimi · Sveglie · Naviga (T6, #44) con il + a destra.
 
+## Avviso di serie
+- Definizione: la notifica all'orario del Task che Raptor mette da solo a un Task nuovo con un'ora, se chi lo crea non sceglie un altro promemoria né «Nessuno».
+- Confine: vale solo alla creazione e solo per i Task, non per gli Eventi né per i Task già esistenti o importati; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione prevale. Una volta salvato è un promemoria come gli altri.
+- Evita: «promemoria automatico», «avviso predefinito». Nei testi dell'interfaccia si dice «notifica» o «promemoria».
+- Ambiguità risolta: decisa nella #223.
+
 ## Aggiunta rapida
 - Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; tirato su mostra la Descrizione; resta aperto dopo l'invio.
 - Confine: esiste solo nell'app sotto i 1280px (deciso in T8, #46, sulle superfici di T5, #43); non è il pannello «Nuovo task» con tutti i campi, che si apre da «Tutti i dettagli», né la barra di scrittura veloce (`#composer`), oggi nascosta ovunque, che il foglio riusa nel codice.

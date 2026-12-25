@@ -37,6 +37,14 @@ test('bulk: righe nuove, sottotask, stato e progetto', () => {
   assert.deepStrictEqual([d.fields.title, d.fields.project_id, d.fields.project_name], ['Spesa', null, 'Casa']);
 });
 
+test('bulk: «il 15 di ogni mese» tiene il giorno nella regola', () => {
+  const p = plan('il 15 di ogni mese stipendio\nAffitto | il 31 di ogni mese\n');
+  assert.deepStrictEqual(p.items.map(({ fields: f }) => [f.title, f.repeat, f.due_date]), [
+    ['Stipendio', 'FREQ=MONTHLY;BYMONTHDAY=15', '2026-12-15'],
+    ['Affitto', 'FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1', '2026-12-31'],
+  ]);
+});
+
 test('bulk: modifiche, campi tolti, righe tolte, errori', () => {
   const text = B.format(tasks, { projects })
     .replace(' p1 #Lavoro', '')                     // toglie priorità e progetto

@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const M = require('../public/js/model.js');
 const R = require('../public/js/ricorrenza.js');
+const { parse } = require('../public/js/parse.js');
 
 const OGGI = '2026-12-16'; // mercoledì
 // Le prime n date di una frase (o di una regola) da oggi.
@@ -70,6 +71,7 @@ test('altre forme: abbreviazioni, intervalli di giorni, sinonimi, maiuscole', ()
   assert.equal(rule('lun-gio'), 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH');
   assert.equal(rule('tutte le domeniche'), 'FREQ=WEEKLY;BYDAY=SU');
   assert.equal(rule('il 15 di ogni mese'), 'FREQ=MONTHLY;BYMONTHDAY=15');
+  assert.equal(rule("l'8 di ogni mese"), 'FREQ=MONTHLY;BYMONTHDAY=8');
   assert.equal(rule('ogni due settimane'), 'FREQ=WEEKLY;INTERVAL=2');
   // Senza un giorno scritto la serie segue la data del task.
   assert.equal(rule('ogni mese'), 'FREQ=MONTHLY');
@@ -110,6 +112,10 @@ test('mensili e annuali: senza un giorno scritto seguono la data, col giorno scr
   };
   assert.deepEqual(serie('FREQ=MONTHLY', '2027-01-31', 3), ['2027-02-28', '2027-03-28', '2027-04-28']);
   assert.deepEqual(serie(R.read('ogni 31', OGGI).repeat, '2027-01-31', 3), ['2027-02-28', '2027-03-31', '2027-04-30']);
+  // La stessa cosa scritta nella barra.
+  const barra = parse('il 31 di ogni mese affitto', { now: new Date(2027, 0, 10, 12) });
+  assert.equal(barra.due_date, '2027-01-31');
+  assert.deepEqual(serie(barra.repeat, barra.due_date, 3), ['2027-02-28', '2027-03-31', '2027-04-30']);
   // Rimandata dal 25 al 28, continua dal 28; «ogni 25» torna al 25.
   assert.deepEqual(serie('FREQ=MONTHLY', '2026-12-28', 2), ['2027-01-28', '2027-02-28']);
   assert.deepEqual(serie(R.read('ogni 25 del mese', OGGI).repeat, '2026-12-28', 1), ['2027-01-25']);

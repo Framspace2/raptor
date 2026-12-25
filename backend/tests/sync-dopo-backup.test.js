@@ -139,3 +139,113 @@ test('senza niente di nuovo un sync non scrive sul disco', async () => {
   for (let i = 0; i < 3; i++) await S.syncAll();
   assert.equal(changes(), n);
 });
+
+// Dopo il ritorno a un Backup altri scrivono sul server prima che il telefono S si faccia
+// vivo: le loro righe devono arrivargli tutte, qualunque revisione ricordi. slow: di quanto
+// l'orologio del server è indietro dopo il ritorno, così le revisioni nuove restano sotto quella.
+const clock = Date.now;
+const slowClock = (t, ms) => { Date.now = () => clock() - ms; t.after(() => { Date.now = clock; }); };
+async function returned(t, name, slow) {
+  const uid = newcomer(name), other = newcomer(name + '-altro');
+  const [S, O] = ['telefono', 'computer'].map((n) => device(db.createDevice(uid, n))), G = device(db.createDevice(other, 'g'));
+  const p = S.saveProject({ name: 'Condiviso' }); await S.syncAll();
+  db.shareProject(uid, p.id, other, 'write');
+  const [mine, edited, both, erased, shared, sharedErased] = ['Solo mio', 'Cambiato', 'Cambiato da due', 'Eliminato', 'Di tutti', 'Tolto da un altro']
+    .map((title, i) => S.saveTask({ title, notes: 'vecchie', project_id: i > 3 ? p.id : null }));
+  await S.syncAll(); await O.syncAll(); await G.syncAll();
+  const to = backup(); await pause();
+  // Lavoro dopo il Backup: il server lo perde, il telefono ricorda la sua revisione.
+  S.saveTask({ title: 'Dopo il Backup' }); S.saveTask({ id: mine.id, notes: 'nuove' }); await S.syncAll();
+  const remembered = db.currentRev();
+  if (slow) slowClock(t, slow);
+  await restart(to);
+  assert.ok(db.currentRev() < remembered, 'preparazione');
+  return { S, O, G, p, remembered, mine, edited, both, erased, shared, sharedErased };
+}
+const revs = (...ids) => ids.map((id) => row(id).rev);
+
+for (const [when, slow] of [['revisioni nuove oltre quella ricordata', 0], ['revisioni nuove sotto quella ricordata', 30000]]) {
+  const tag = slow ? 'sotto' : 'oltre';
+  const check = (x, ...ids) => { for (const r of revs(...ids)) assert.equal(r <= x.remembered, !!slow, 'preparazione'); };
+
+  test(`ritorno a un Backup: righe nuove, modifiche ed eliminazioni di un altro dispositivo (${when})`, async (t) => {
+    const x = await returned(t, 'nuove-' + tag, slow), { S, O } = x;
+    const added = O.saveTask({ title: 'Nuovo' }); O.saveTask({ id: x.edited.id, title: 'Cambiato 2' }); O.deleteTask(x.erased.id);
+    await O.syncAll();
+    check(x, added.id, x.edited.id, x.erased.id);
+    await S.syncAll();
+    assert.equal(S.task(added.id)?.title, 'Nuovo');
+    assert.equal(S.task(x.edited.id).title, 'Cambiato 2');
+    assert.ok(!S.tasks().some((r) => r.id === x.erased.id), 'eliminato anche qui');
+    assert.equal(S.task(x.mine.id).notes, 'nuove', 'il lavoro più recente del telefono resta');
+  });
+
+  test(`ritorno a un Backup: righe di un'altra persona in un progetto condiviso (${when})`, async (t) => {
+    const x = await returned(t, 'condivise-' + tag, slow), { S, G } = x;
+    const added = G.saveTask({ title: 'Di un altro', project_id: x.p.id }); G.saveTask({ id: x.shared.id, title: 'Di tutti 2' }); G.deleteTask(x.sharedErased.id);
+    await G.syncAll();
+    check(x, added.id, x.shared.id, x.sharedErased.id);
+    await S.syncAll();
+    assert.equal(S.task(added.id)?.title, 'Di un altro');
+    assert.equal(S.task(x.shared.id).title, 'Di tutti 2');
+    assert.ok(!S.tasks().some((r) => r.id === x.sharedErased.id), 'eliminato anche qui');
+  });
+
+  test(`ritorno a un Backup: il telefono ha modifiche in coda (${when})`, async (t) => {
+    const x = await returned(t, 'coda-' + tag, slow), { S, O } = x;
+    const added = O.saveTask({ title: 'Nuovo' }); O.saveTask({ id: x.both.id, notes: 'scritte dal computer' }); O.deleteTask(x.erased.id);
+    await O.syncAll();
+    check(x, added.id, x.both.id, x.erased.id); await pause();
+    const queued = S.saveTask({ title: 'In coda' }); S.saveTask({ id: x.both.id, title: 'Titolo dal telefono' }); S.saveTask({ id: x.edited.id, title: 'Cambiato dal telefono' });
+    Date.now = clock; // l'orologio torna giusto: è questo invio a superare la revisione ricordata
+    await S.syncAll();
+    assert.equal(S.task(added.id)?.title, 'Nuovo');
+    assert.ok(!S.tasks().some((r) => r.id === x.erased.id), 'eliminato anche qui');
+    assert.equal(row(queued.id)?.title, 'In coda');
+    for (const r of [row(x.both.id), S.task(x.both.id)]) assert.deepEqual([r.title, r.notes], ['Titolo dal telefono', 'scritte dal computer']);
+    for (const r of [row(x.edited.id), S.task(x.edited.id)]) assert.equal(r.title, 'Cambiato dal telefono');
+  });
+}
+
+// Un estraneo scrive quando l'orologio del server ha superato la revisione ricordata dal telefono.
+test('ritorno a un Backup: un estraneo scrive oltre la revisione ricordata prima che il telefono si faccia vivo', async (t) => {
+  const { S, O, remembered } = await returned(t, 'estraneo', 30000), E = device(db.createDevice(newcomer('estranea'), 'e'));
+  const added = O.saveTask({ title: 'Nuovo' }); await O.syncAll();
+  Date.now = clock; await pause();
+  E.saveTask({ title: 'Di una estranea' }); await E.syncAll();
+  assert.ok(row(added.id).rev < remembered && db.currentRev() > remembered, 'preparazione');
+  await S.syncAll();
+  assert.equal(S.task(added.id)?.title, 'Nuovo');
+});
+
+test('ritorno a un Backup: la risposta al primo invio del telefono si perde', async (t) => {
+  const { S, O, mine, remembered } = await returned(t, 'persa', 30000);
+  const added = O.saveTask({ title: 'Nuovo' }); await O.syncAll();
+  Date.now = clock; await pause();
+  const queued = S.saveTask({ title: 'In coda' }), real = globalThis.fetch;
+  globalThis.fetch = async (...a) => { await (await real(...a)).text(); throw new TypeError('risposta persa'); };
+  try { await assert.rejects(S.syncAll()); } finally { globalThis.fetch = real; }
+  assert.ok(row(added.id).rev < remembered && row(queued.id).rev > remembered && S.snapshot().since === remembered, 'preparazione');
+  await S.syncAll();
+  assert.equal(S.task(added.id)?.title, 'Nuovo');
+  assert.equal(S.task(queued.id)?.title, 'In coda');
+  assert.equal(S.task(mine.id).notes, 'nuove');
+});
+
+test('senza un ritorno a un Backup un dispositivo in regola non riceve righe di troppo', async () => {
+  const uid = newcomer('regolare'), S = device(db.createDevice(uid, 'uno')), O = device(db.createDevice(uid, 'due'));
+  const { FORMAT } = require('../public/js/backup.js');
+  const ids = async (since) => (await S.api('/api/sync?since=' + since)).tasks.map((r) => r.id);
+  // La revisione può venire da ognuna delle risposte che la portano.
+  const told = { POST: async () => { await S.syncAll(); return S.snapshot().since; }, GET: async () => (await S.api('/api/sync?since=0')).rev, copia: async () => (await S.api('/api/backup?format=' + FORMAT)).rev };
+  for (const [from, rev] of Object.entries(told)) {
+    S.saveTask({ title: 'Di prima' }); await S.syncAll(); await pause();
+    O.saveTask({ title: 'Altro di prima' }); await O.syncAll();
+    const known = await rev(); await pause();
+    assert.deepEqual(await ids(known), [], from);
+    const added = O.saveTask({ title: 'Dopo' }); await O.syncAll();
+    assert.deepEqual(await ids(known), [added.id], from);
+    await restart();
+    assert.deepEqual(await ids(known), [added.id], from + ', dopo un riavvio');
+  }
+});

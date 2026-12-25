@@ -87,7 +87,7 @@
     if (f === 'status') return STATUS[v] || v;
     if (f === 'priority') return PRIO[v] || String(v);
     if (f === 'remind') return REMIND[v] || v;
-    if (f === 'remind_offset') return v ? (v % 1440 === 0 ? `${v / 1440} g prima` : v % 60 === 0 ? `${v / 60} h prima` : `${v} min prima`) : "all'ora";
+    if (f === 'remind_offset') return v ? (v % 1440 === 0 ? `${v / 1440} g prima` : v % 60 === 0 ? `${v / 60} h prima` : `${v} min prima`) : "all'orario";
     if (f === 'repeat_from') return v === 'completion' ? 'sì' : String(v);
     if (f === 'repeat' && M.readRule(v)) { const s = M.repeatLabel(v); return s.charAt(0).toLowerCase() + s.slice(1); }
     // Voci scritte prima delle RRULE.

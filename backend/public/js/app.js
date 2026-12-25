@@ -2224,7 +2224,22 @@
     if (k.startsWith('project:')) return !f.parent_id && k === projKey(f.project_id) && (f.section_id || null) === (d.section_id || null);
     return true;
   }
-  function quickSave() {
+  // I campi scritti da chi crea il task, che prevalgono sulle regole della sezione:
+  // la priorità anche se è «nessuna», l'avviso solo se scelto (anche «Nessuno»).
+  const scelti = (fields, priorita, avviso) => ({ explicit: [...M.explicitFields(fields).filter((k) => k !== 'remind'), ...(priorita ? ['priority'] : []), ...(avviso ? ['remind', 'remind_offset'] : [])] });
+  // «15 min prima» se c'è un anticipo, se no l'ora a cui suona. istante: «!30m», un'ora precisa.
+  const oraAvviso = (t, istante) => (t.remind_offset && !istante ? qaPrima(t.remind_offset) : ' ' + M.stamp(M.computeRemindAt(t)).slice(11));
+  // Per il messaggio dopo l'invio, che ha già detto l'ora del task.
+  const conAvviso = (t, istante) => (t.remind === 'none' || !t.due_date ? '' : (t.remind === 'alarm' ? ' con sveglia' : ' con notifica')
+    + (t.remind_offset && !istante ? qaPrima(t.remind_offset) : t.due_time && !istante && !t.parent_id ? '' : ' alle' + oraAvviso(t, istante)));
+  // Il promemoria del task scritto: vince il testo, poi il chip (anche «Nessuno»), poi quello di serie.
+  function qaAvviso(r, s, g) {
+    if (r && r.remind !== 'none') return { remind: r.remind, remind_offset: M.remindOffset(r, g.due, g.ora) ?? 0, istante: !!r.remind_abs, scelto: true };
+    if (s.remind) return { remind: s.remind, remind_offset: s.remind_offset || 0, scelto: true };
+    return { remind: M.defaultRemind({ due_date: g.due, due_time: g.ora, repeat: r?.repeat }), remind_offset: 0, scelto: false };
+  }
+  // poi: chi chiama chiede il permesso delle notifiche per conto suo.
+  function quickSave(poi = false) {
     const text = $('#quick').value.trim();
     if (!text) return qa.open ? $('#quick').focus() : openTask(null, composeDefaults());
     if (quickOther(text)) return;
@@ -2259,8 +2274,7 @@
     }
     const g = qa.open ? qaGiorno(r, d) : { due: r.due_date || d.due_date || null, ora: r.due_time };
     let due = g.due;
-    const remind = r.remind !== 'none' ? r.remind : d.remind || 'none';
-    const remind_offset = r.remind !== 'none' ? M.remindOffset(r, due, g.ora) ?? 0 : d.remind_offset || 0;
+    const avviso = qaAvviso(r, d, g), { remind, remind_offset } = avviso;
     if (remind !== 'none' && !due) due = M.today();
     // +nome vale solo per le persone del progetto del task.
     const ps = people(project_id).map((x) => x.id);
@@ -2273,8 +2287,8 @@
     const pos = !pl && 'after' in d ? M.positionAfter(par ? par.id : null, d.after, S.tasks(), { projectId: project_id }) : null;
     const fields = { title: r.title, notes, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: r.deadline || d.deadline || null, ...M.settleDuration(d.durationDalChip ? d : r.duration ? r : d), status: d.status || 'todo',
       ...M.settleRepeat(r), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, remind, remind_offset, assignees, labels: r.labels || [],
-      ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
-    const options = r.tokens.some((t) => t.kind === 'priority') ? { explicit: [...M.explicitFields(fields), 'priority'] } : undefined;
+      ...(avviso.scelto ? {} : M.defaultRemindFields({ due_date: due, due_time: g.ora, repeat: r.repeat })), ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
+    const options = scelti(fields, r.tokens.some((t) => t.kind === 'priority'), avviso.scelto);
     const saved = pl ? S.placeNew(pl.key, pl.ids, pl.index, fields, options) : S.saveTask(fields, options);
     // Dopo l'invio l'Aggiunta rapida resta aperta e vuota, con le scelte dell'apertura;
     // dalla linea, il task seguente va dopo quello appena aggiunto.
@@ -2282,10 +2296,12 @@
     if (qa.open && pl && qaInizio.place) qaInizio.place = { ...pl, ids: [...pl.ids.slice(0, pl.index), saved.id, ...pl.ids.slice(pl.index)], index: pl.index + 1 };
     if (qa.open) { qaScelte = { ...qaInizio }; $('#qaNotes').value = ''; qaStato('meta'); }
     $('#quick').value = ''; qKeep = []; paintQuick();
-    const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`;
+    const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}${conAvviso(saved, avviso.istante)}: ${saved.title}`;
     if (qa.open) { $('#quick').focus(); toast(msg, 'Mostra', () => qaMostra(saved.id)); }
     else toast(msg, 'Apri', () => openTask(S.task(saved.id)));
     // Con l'Aggiunta rapida ancora aperta, «Apri» la chiude prima, come «Mostra».
+    // Il chip ha già chiesto alla scelta: qui si insiste solo per un avviso scritto.
+    if (!poi) permessiAvviso(saved.remind, r.remind === 'none');
     if (senzaPosto) setTimeout(() => toast(`Al massimo ${M.SECTION_MAX} sezioni per progetto`), 2600);
     if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => (qa.open ? qaMostra(saved.id) : openTask(S.task(saved.id)))), 2600);
     return saved;
@@ -2328,7 +2344,8 @@
     ex.setAttribute('aria-hidden', String(!qaEsteso));
     if (!qaEsteso && qa.open && ex.contains(document.activeElement)) $('#quick').focus();
   }
-  const QA_PROMEMORIA = [['notify', 0, 'Notifica all\'ora'], ['notify', 15, 'Notifica 15 min prima'], ['notify', 60, 'Notifica 1 ora prima'], ['alarm', 0, 'Sveglia all\'ora'], ['none', 0, 'Nessuno']];
+  const QA_PROMEMORIA = [['notify', 0, 'All\'orario del task'], ['notify', 15, 'Notifica 15 min prima'], ['notify', 60, 'Notifica 1 ora prima'],
+    ['alarm', 0, 'Sveglia all\'orario del task'], ['alarm', 15, 'Sveglia 15 min prima'], ['alarm', 60, 'Sveglia 1 ora prima'], ['none', 0, 'Nessuno']];
   const qaPrima = (m) => (!m ? '' : m < 60 ? ` ${m} min prima` : ` ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''} prima`);
   function apriAggiunta(def) {
     qaInizio = { ...def };
@@ -2360,13 +2377,12 @@
   function paintQaChips(r) {
     const s = qaScelte;
     const par = s.parent_id ? S.task(s.parent_id) : null;
-    const rem = r && r.remind !== 'none' ? r : s.remind && s.remind !== 'none' ? s : null;
-    const g = qaGiorno(r, s);
+    const g = qaGiorno(r, s), avviso = qaAvviso(r, s, g), avvisa = avviso.remind !== 'none';
     let due = g.due;
-    if (rem && !due) due = M.today();
+    if (avvisa && !due) due = M.today();
     const dr = M.dataRiga({ status: 'todo', due_date: due, due_time: g.due ? g.ora : null, ...M.settleDuration(s.durationDalChip ? s : r?.duration ? r : s) });
     const deadline = r?.deadline || s.deadline;
-    const remL = rem ? (rem.remind === 'alarm' ? 'Sveglia' : 'Notifica') + qaPrima(rem.remind_offset) : '';
+    const remL = avvisa ? (avviso.remind === 'alarm' ? 'Sveglia' : 'Notifica') + oraAvviso({ ...avviso, due_date: due, due_time: g.due ? g.ora : null }, avviso.istante) : '';
     const prio = r?.priority || s.priority || 0;
     const mp = qaMenuProgetto(r);
     const p = mp ? (mp.id ? S.project(mp.id) : null) : r?.project_id ? S.project(r.project_id) : !r?.project_name && s.project_id ? S.project(s.project_id) : null;
@@ -2374,7 +2390,7 @@
     $('#qaChips').innerHTML = `<button type="button" class="qaChip" id="qaPiu" data-qa="altro" aria-label="Altre azioni">${ic('plus')}</button>`
       + (par ? `<span class="qaChip on">${ic('sub')}Sotto «${esc(par.title)}»</span>` : '')
       + `<button type="button" class="qaChip${dr ? ' on ' + dr.tono : ''}" id="qaData" data-qa="data">${ic('cal')}${dr ? esc(dr.testo) : 'Data'}</button>`
-      + `<button type="button" class="qaChip${remL ? ' on' : ''}" id="qaPromemoria" data-qa="promemoria">${ic('bell')}${remL || 'Promemoria'}</button>`
+      + `<button type="button" class="qaChip${remL ? ' on avviso' : ''}" id="qaPromemoria" data-qa="promemoria">${ic(avviso.remind === 'alarm' ? 'alarm' : 'bell')}${remL || 'Promemoria'}</button>`
       + `<button type="button" class="qaChip${prio ? ' on pr' + prio : ''}" id="qaPriorita" data-qa="priorita"${prio ? ` aria-label="Priorità ${M.PRIORITY_LABEL[prio].toLowerCase()}"` : ''}>${ic('flag')}${prio ? 'P' + prio : 'Priorità'}</button>`
       + (deadline ? `<button type="button" class="qaChip on" id="qaScadenza" data-qa="scadenza">${ic('clock')}Entro ${esc(relDate(deadline).toLowerCase())}</button>` : '')
       + (par ? '' : `<button type="button" class="qaChip${p || nuovo ? ' on' : ''}" id="qaProgetto" data-qa="progetto">${p ? `<i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}` : `# ${esc(nuovo || 'In arrivo')}`}</button>`);
@@ -2498,11 +2514,12 @@
         due_time: par ? null : s.due_time, ...M.settleDuration(s), priority: s.priority, remind: s.remind, remind_offset: s.remind_offset, deadline: s.deadline });
       if (notes) { $('#fNotes').value = notes; sheet.classList.add('show-notes'); }
     } else {
-      const saved = quickSave();
+      const saved = quickSave(true);
       if (!saved?.id) return;
       $('.toast', qa)?.remove();
       qa.close();
       openTask(S.task(saved.id));
+      if (!campo) permessiAvviso(saved.remind, true);
     }
     if (campo === '#fFileIn') $(campo).click();
     else if (campo) $(campo).focus();
@@ -2556,7 +2573,7 @@
       });
       if (!side.open) side.showModal();
     }
-    if (k === 'promemoria') pickSheet('Promemoria', QA_PROMEMORIA.map(([rm, off, label]) => ({ label, run: () => { qaTogli(['remind', 'offset']); s.remind = rm; s.remind_offset = off; torna(); } })));
+    if (k === 'promemoria') pickSheet('Promemoria', QA_PROMEMORIA.map(([rm, off, label]) => ({ label, run: () => { qaTogli(['remind', 'offset']); s.remind = rm; s.remind_offset = off; torna(); permessiAvviso(rm); } })));
     if (k === 'priorita') pickSheet('Priorità', prioOpts((v) => { qaTogli(['priority']); s.priority = v; torna(); }));
     if (k === 'progetto') pickSheet('Progetto', projOpts((p) => { qaTogli(['project']); delete s.progMenu; s.project_id = p.id; torna(); }));
     if (k === 'scadenza') qaScadenza();
@@ -3605,6 +3622,9 @@
   function setSeg(el, v) { for (const b of $$('button', el)) b.setAttribute('aria-pressed', String(b.dataset.v === v)); }
   function paintRemind() {
     setSeg($('#fRemind'), fRemind);
+    // Il pulsante del nuovo task dice se avviserà, anche con il campo chiuso.
+    $('#fQuick [data-more="remind"]').textContent = fRemind === 'none' ? 'Promemoria' : (fRemind === 'alarm' ? 'Sveglia' : 'Notifica')
+      + oraAvviso({ remind: fRemind, remind_offset: fOffset, due_date: $('#fDate').value || M.today(), due_time: $('#fTime').value || null }, !!parsed && !!parsed.remind_abs && !byHand.has('remind'));
     const offs = $('#fOffsets');
     offs.hidden = fRemind === 'none';
     const list = M.OFFSETS.some(([v]) => v === fOffset) || !P ? M.OFFSETS : [...M.OFFSETS, [fOffset, P.OFFSET_LABEL(fOffset).replace(/^./, (c) => c.toUpperCase())]].sort((x, y) => x[0] - y[0]);
@@ -3636,7 +3656,7 @@
     editing = t;
     newSection = t ? null : defaults.section || null;
     const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: defaults.due_time || null, ...M.settleDuration(defaults), project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none',
-      remind: defaults.remind || 'none', remind_offset: defaults.remind_offset || 0, priority: defaults.priority || 0, deadline: defaults.deadline || null, assignees: defaults.assignees || [] };
+      remind: defaults.remind || M.defaultRemind(defaults), remind_offset: defaults.remind_offset || 0, priority: defaults.priority || 0, deadline: defaults.deadline || null, assignees: defaults.assignees || [] };
     const par = t && S.parent(t);
     sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew') + (par ? ' isSub' : '');
     for (const b of $$('[data-more]', sheet)) b.setAttribute('aria-expanded', 'false');
@@ -3689,11 +3709,12 @@
     $('#fFilesBox').hidden = !t || !S.hasServer();
     paintFiles();
     fRemind = v.remind || 'none'; fOffset = v.remind_offset || 0;
+    parsed = null;
     paintRemind();
     $('#fDelete').hidden = !t;
     $('#fDelAsk').hidden = true;
-    parsed = null; keepText = []; byHand = new Set();
-    base = { duration: fDuration, deadline: $('#fDeadline').value, date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: fRepeat, remind: fRemind, offset: fOffset, priority: fPriority, place: fPlace };
+    keepText = []; byHand = new Set(!t && defaults.remind ? ['remind'] : []);
+    base = { duration: fDuration, deadline: $('#fDeadline').value, date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: fRepeat, priority: fPriority, place: fPlace };
     $('#fParsed').hidden = true;
     $('#fParsed').innerHTML = '';
     saveLabel();
@@ -3760,9 +3781,11 @@
     const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
     if (r && r.tokens.length) {
       Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), remind: r.remind, remind_offset: r.remind_offset, priority: r.priority, labels: r.labels });
+      if (f.remind === 'none') Object.assign(f, M.defaultRemindFields(f));
       if (f.remind !== 'none' && !f.due_date) f.due_date = M.today();
     }
     S.saveTask(f);
+    if (f.remind) permessiAvviso(f.remind, r.remind === 'none');
     inp.value = '';
     paintSubAdd();
     paintSubs();
@@ -3924,12 +3947,14 @@
     if (!byHand.has('priority')) { fPriority = r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
     if (!byHand.has('remind')) {
-      fRemind = r.remind !== 'none' ? r.remind : base.remind;
-      if (!byHand.has('offset')) fOffset = r.remind !== 'none' ? M.remindOffset(r, $('#fDate').value || null, $('#fTime').value || null) ?? 0 : base.offset;
+      fRemind = r.remind !== 'none' ? r.remind : avvisoDiSerie();
+      fOffset = r.remind !== 'none' ? M.remindOffset(r, $('#fDate').value || null, $('#fTime').value || null) ?? 0 : 0;
     }
     paintRemind();
     saveLabel();
   }
+  const avvisoDiSerie = () => M.defaultRemind({ due_date: $('#fDate').value, due_time: $('#fTime').value, repeat: fRepeat.repeat });
+  const avvisoScelto = () => byHand.has('remind') || !!parsed && parsed.remind !== 'none';
   $('#fTitle').addEventListener('input', liveParse);
   // Incollare più righe nel titolo di un task nuovo: si apre Scrivi in blocco.
   $('#fTitle').addEventListener('paste', (e) => {
@@ -4002,7 +4027,7 @@
   });
   for (const [id, k] of [['#fDate', 'date'], ['#fTime', 'time'], ['#fDeadline', 'deadline'], ['#fProject', 'project']]) $(id).addEventListener('change', () => byHand.add(k));
   $('#fRemind').addEventListener('click', (e) => { if (e.target.closest('button')) byHand.add('remind'); });
-  $('#fOffsets').addEventListener('click', (e) => { if (e.target.closest('[data-off]')) byHand.add('offset'); });
+  $('#fOffsets').addEventListener('click', (e) => { if (e.target.closest('[data-off]')) byHand.add('remind'); });
 
   $('#fPriority').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { byHand.add('priority'); fPriority = Number(b.dataset.v); setSeg($('#fPriority'), b.dataset.v); } });
   $('#fStatus').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { fStatus = b.dataset.v; setSeg($('#fStatus'), fStatus); } });
@@ -4011,10 +4036,13 @@
     if (!b) return;
     fRemind = b.dataset.v;
     paintRemind();
-    if (fRemind !== 'none' && S.isApp) ensureNativePermissions(fRemind === 'alarm');
+    permessiAvviso(fRemind);
   });
   $('#fOffsets').addEventListener('click', (e) => { const b = e.target.closest('[data-off]'); if (b) { fOffset = Number(b.dataset.off); paintRemind(); } });
-  const rifaiAvviso = () => { if ($('#fTitle').value.includes('!') && !byHand.has('remind') && !byHand.has('offset')) liveParse(); }; // «!30m» si conta dalla data definitiva
+  const rifaiAvviso = () => {
+    if ($('#fTitle').value.includes('!') && !byHand.has('remind')) liveParse(); // «!30m» si conta dalla data definitiva
+    else if (!editing && !avvisoScelto()) fRemind = avvisoDiSerie();
+  };
   $('#fDate').addEventListener('change', () => { rifaiAvviso(); paintRemind(); saveLabel(); });
   $('#fTime').addEventListener('change', () => { rifaiAvviso(); paintRemind(); paintTaskDate(); });
   $('#fDatePick').addEventListener('click', () => fgData('data'));
@@ -4400,10 +4428,13 @@
     if (!fields) return $('#fTitle').focus();
     if (editing && intoccabile(S.task(editing.id))) return sheet.close();
     const explicitPriority = parsed?.tokens.some((t) => t.kind === 'priority') || byHand.has('priority');
-    const saved = S.saveTask(fields, !editing && explicitPriority ? { explicit: [...M.explicitFields(fields), 'priority'] } : undefined);
+    const nuovo = !editing, scelto = avvisoScelto(), scritto = !byHand.has('remind') && !!parsed && parsed.remind !== 'none';
+    if (nuovo && !scelto) Object.assign(fields, M.defaultRemindFields(fields));
+    const saved = S.saveTask(fields, nuovo ? scelti(fields, explicitPriority, scelto) : undefined);
     sheet.close();
     if (fPlace && !Number.isFinite(fPlace.lat)) toast(`Luogo «${fPlace.name}» non impostato: apri il task e tocca Qui`);
     else if (saved.place && S.isApp) { const st = nativeStatus(); if (st && !st.backgroundLocation) toast('Per gli avvisi ad app chiusa consenti la posizione «sempre»', 'Consenti', () => S.native.requestLocation()); }
+    if (nuovo) permessiAvviso(saved.remind, !scritto);
     if (saved.remind !== 'none' && saved.remind_at && saved.remind_at < Date.now() && saved.status !== 'done') toast("L'orario del promemoria è già passato");
   });
 
@@ -5763,13 +5794,70 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function nativeStatus() {
     try { return JSON.parse(S.native?.status?.() || 'null'); } catch { return null; }
   }
-  function ensureNativePermissions(alarm) {
+  // Una schermata per permesso: a cosa serve e, se Android non ha una richiesta
+  // sua, che cosa toccare nella pagina delle impostazioni che si apre.
+  const PERMESSI = {
+    notifications: { dato: 'notifications', titolo: 'Attiva le notifiche', testo: "Raptor ti avvisa all'orario dei task, anche ad app chiusa. Senza questo permesso i promemoria restano muti.",
+      passi: 'Nella pagina che si apre attiva le notifiche di Raptor, poi torna qui.', ok: 'Notifiche attive' },
+    exact: { dato: 'exactAlarms', titolo: "Avvisi all'orario esatto", testo: 'Senza questo permesso Android può far partire promemoria e sveglie in ritardo.',
+      passi: "Nella pagina che si apre attiva l'interruttore di Raptor, poi torna qui.", ok: 'Avvisi esatti attivi' },
+    fullscreen: { dato: 'fullScreen', titolo: 'Sveglia a schermo intero', testo: 'Così la sveglia compare a tutto schermo anche a telefono bloccato. Senza, arriva solo come notifica.',
+      passi: "Nella pagina che si apre attiva l'interruttore di Raptor, poi torna qui.", ok: 'Sveglia a schermo intero attiva' },
+  };
+  const permDlg = document.createElement('dialog');
+  permDlg.className = 'tips perm';
+  permDlg.setAttribute('aria-labelledby', 'permTitolo');
+  document.body.appendChild(permDlg);
+  // k: il permesso mostrato; catena: quelli da chiedere dopo; provato: già chiesto da questa schermata.
+  // permDiretta: quando è partita una richiesta di sistema senza la schermata.
+  let perm = null, permVisti = false, permDiretta = 0;
+  const permManca = (st, chiavi) => chiavi.filter((k) => !st[PERMESSI[k].dato]);
+  const chiediNotifiche = () => { permDiretta = Date.now(); S.native.requestNotifications(); };
+  function permDisegna() {
+    const p = PERMESSI[perm.k], richiesta = perm.k === 'notifications' && nativeStatus()?.askNotifications;
+    permDlg.innerHTML = `<h2 id="permTitolo">${p.titolo}</h2><p>${p.testo}</p>${richiesta ? '' : `<p>${p.passi}</p>`}
+      ${perm.provato ? '<p class="hint warn" role="status">Il permesso non è ancora attivo.</p>' : ''}
+      <div class="tipBtns"><button type="button" class="btn" data-perm="no">Non ora</button><button type="button" class="btn primary" data-perm="si" autofocus>${richiesta ? 'Consenti' : 'Apri impostazioni'}</button></div>`;
+  }
+  function openPerm(chiavi) {
+    permVisti = true;
+    perm = { k: chiavi[0], catena: chiavi.slice(1), provato: false };
+    permDisegna();
+    if (!permDlg.open) permDlg.showModal(); else $('[data-perm="si"]', permDlg).focus();
+  }
+  permDlg.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-perm]');
+    if (!b) return;
+    if (b.dataset.perm === 'no') return permDlg.close();
+    perm.provato = true;
+    if (perm.k === 'notifications') S.native.requestNotifications(); else S.native.openSettings(perm.k);
+  });
+  // Di ritorno dalla richiesta o dalle impostazioni: il permesso dopo, la conferma, o che manca ancora.
+  function permTornato() {
     const st = nativeStatus();
     if (!st) return;
-    if (!st.notifications) S.native.requestNotifications();
-    else if (!st.exactAlarms) toast('Consenti le sveglie e i promemoria esatti', 'Apri', () => S.native.openSettings('exact'));
-    else if (alarm && !st.fullScreen) toast('Consenti la sveglia a schermo intero', 'Apri', () => S.native.openSettings('fullscreen'));
+    // Risposta immediata: Android non ha mostrato niente, e si passa dalle impostazioni.
+    const muta = permDiretta && Date.now() - permDiretta < 1000 && !st.notifications && !st.askNotifications;
+    permDiretta = 0;
+    if (muta && !permDlg.open) return openPerm(['notifications']);
+    if (!permDlg.open || !perm.provato) return;
+    if (!st[PERMESSI[perm.k].dato]) { permDisegna(); return $('[data-perm="si"]', permDlg).focus(); }
+    const ok = PERMESSI[perm.k].ok, altri = permManca(st, perm.catena);
+    if (altri.length) return openPerm(altri);
+    permDlg.close();
+    toast(ok);
   }
+  // diSerie: promemoria messo da Raptor, non scelto: si chiede una volta per avvio, non a ogni task.
+  function ensureNativePermissions(alarm, diSerie = false) {
+    const st = nativeStatus();
+    if (!st || (diSerie && permVisti)) return;
+    const mancano = permManca(st, ['notifications', 'exact', ...(alarm ? ['fullscreen'] : [])]);
+    if (!mancano.length) return;
+    // Una sola cosa da chiedere e Android ha la sua richiesta: basta quella.
+    if (mancano.length === 1 && mancano[0] === 'notifications' && st.askNotifications) { permVisti = true; chiediNotifiche(); } else openPerm(mancano);
+  }
+
+  const permessiAvviso = (remind, diSerie) => { if (remind !== 'none' && S.isApp) ensureNativePermissions(remind === 'alarm', diSerie); };
 
   // ── Impostazioni ────────────────────────────────────────────
   // Barra di navigazione dell'app (#94, T12 #80): pagina delle Impostazioni
@@ -6060,7 +6148,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'pushOn') { await enablePush(); openSettings(); toast('Notifiche attivate'); }
         if (s === 'pushOff') { await disablePush(); openSettings(); }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
-        if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? S.native.requestNotifications() : k === 'location' ? S.native.requestLocation() : S.native.openSettings(k); }
+        if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? chiediNotifiche() : k === 'location' ? S.native.requestLocation() : openPerm([k]); }
         if (s === 'checkUpdate') S.native.checkUpdate();
         if (s === 'openUpdateDetails') S.native.openUpdateDetails();
         if (s === 'testNotify' || s === 'testAlarm') { S.native.test(s === 'testAlarm'); toast('Arriva tra 10 secondi'); }
@@ -7215,7 +7303,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           // Posizione esplicita: i task scritti come testo vanno in fondo, nell'ordine del testo, come in Todoist.
           position: Date.now() + n, ...(!parent && f.section_id ? { section_id: f.section_id } : {}),
         };
-        const saved = S.saveTask(fields, i.explicitPriority ? { explicit: [...M.explicitFields(fields), 'priority'] } : undefined);
+        if (!i.explicitRemind) Object.assign(fields, M.defaultRemindFields(fields));
+        const saved = S.saveTask(fields, scelti(fields, i.explicitPriority, i.explicitRemind));
         idOf.set(i, saved.id); created.push(saved.id); n++;
       } else if (i.type === 'edit') {
         const patch = { id: i.id };
@@ -7245,6 +7334,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       for (const id of created) S.deleteTask(id);
       for (const t of snap) S.saveTask(t, { explicit: ['status', 'due_date', 'due_time', 'priority', 'remind', 'assignees', 'labels'] });
     });
+    const avvisi = created.map((id) => S.task(id).remind);
+    permessiAvviso(['alarm', 'notify'].find((x) => avvisi.includes(x)) || 'none', !plan.items.some((i) => i.explicitRemind));
   }
 
   // ── Statistiche della settimana ─────────────────────────────
@@ -7599,8 +7690,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     } else {
       $('#cmdCtx').hidden = true;
       cq.placeholder = 'Cerca un task o un comando, oppure scrivi un task nuovo';
-      const ok = q ? searchFilter(q) : null;
-      const pool = q ? S.tasks().filter((t) => ok(t)).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b))
+      const pool = q ? hitsFor(compiledFilter(q).predicate)
         : [...today().late, ...today().todayAll];
       const tasks = pool.slice(0, q ? 7 : 5).map((t) => {
         const p = S.project(t.project_id);
@@ -7802,7 +7892,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       setSeg($('#evRemind', body), evForm.remind);
       const offs = $('#evOffs', body);
       offs.hidden = evForm.remind === 'none';
-      offs.innerHTML = M.OFFSETS.map(([o, l]) => `<button type="button" class="chip" data-ev-off="${o}" aria-pressed="${o === evForm.offset}">${l}</button>`).join('');
+      offs.innerHTML = M.OFFSETS.map(([o, l]) => `<button type="button" class="chip" data-ev-off="${o}" aria-pressed="${o === evForm.offset}">${o ? l : "All'orario dell'evento"}</button>`).join('');
       $('#evColors', body).innerHTML = [null, ...SWATCHES.filter((c) => c !== EV_COLOR)].map((c) => `<button type="button" class="swatch" data-ev-color="${c || ''}" style="--c:${c || EV_COLOR}" aria-pressed="${(c || null) === evForm.color}" aria-label="${c ? 'Colore ' + c : 'Colore predefinito'}"></button>`).join('');
     };
     paint();
@@ -8112,7 +8202,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function localReminders() {
     if (S.isApp) return;
     const now = Date.now();
-    const due = S.tasks().filter((t) => t.remind !== 'none' && t.status !== 'done' && t.remind_at && t.remind_at > lastCheck && t.remind_at <= now);
+    const due = S.tasks().filter((t) => t.remind !== 'none' && t.status !== 'done' && t.remind_at && t.remind_at > lastCheck && t.remind_at <= now
+      && M.remindsMe(t, S.me(), S.project(t.project_id)));
     const evs = S.events().map((e) => ({ e, r: M.eventReminders(e, lastCheck, 2, 1)[0] })).filter((x) => x.r && x.r.at <= now);
     lastCheck = now;
     if (pushState.subscribed) return;
@@ -8301,10 +8392,21 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     render();
     if (S.native?.takeCompose?.()) setTimeout(() => window.raptorCompose(), 50);
     else if (introOn()) playIntro();
-    if (localStorage.getItem('raptor.tips') !== '2') setTimeout(function wait(n = 0) {
+    const quandoLibero = (fn, ms) => setTimeout(function wait(n = 0) {
       if (!$('#intro').hidden || document.querySelector('dialog[open]')) { if (n < 20) setTimeout(() => wait(n + 1), 600); return; }
-      openTips();
+      fn();
+    }, ms);
+    const consigli = (ms) => { if (localStorage.getItem('raptor.tips') !== '2') quandoLibero(openTips, ms); };
+    // Al primo avvio dell'app, prima dei consigli: a cosa servono le notifiche, poi la richiesta. Una volta sola.
+    if (S.isApp && localStorage.getItem('raptor.permessi') !== '1' && nativeStatus()?.notifications === false) quandoLibero(() => {
+      localStorage.setItem('raptor.permessi', '1');
+      const mancano = permManca(nativeStatus() || {}, ['notifications', 'exact']);
+      // Intanto un promemoria può averlo già chiesto.
+      if (!mancano.length || permVisti) return consigli(400);
+      permDlg.addEventListener('close', () => consigli(400), { once: true });
+      openPerm(mancano);
     }, introOn() ? 4000 : 1200);
+    else consigli(introOn() ? 4000 : 1200);
     if (window.raptorPendingCompose) { window.raptorPendingCompose = false; window.raptorCompose(); }
     setInterval(localReminders, 15000);
     setInterval(pomoTick, 1000);
@@ -8318,6 +8420,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     window.raptorShowAlarm = (id) => showAlarm(S.task(id));
     window.raptorRender = () => {
       render();
+      permTornato();
       if (side.open && sideTitle === 'Impostazioni') {
         const top = side.scrollTop;
         openSettings().then(() => { side.scrollTop = top; });

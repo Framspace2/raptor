@@ -77,7 +77,7 @@ test('G2: CRUD, validazione, sync privato e cancellazione incrementale', async (
   assert.equal((await api('/filters', { method: 'POST', body: { name: 'Rotto', query: 'oggi &' } })).status, 400);
   const created = await api('/filters', { method: 'POST', body: { name: 'Spesa', query: 'latte', color: '#008800', favorite: true, description: 'Prima', position: 9 } });
   assert.equal(created.status, 201);
-  const f = created.json.filter, endpoint = '/filters/' + f.id, cursor = db.currentRev();
+  const f = created.json.filter, endpoint = '/filters/' + f.id, cursor = db.changesSince(owner).rev;
   assert.equal(f.query, 'cerca: latte');
   assert.deepEqual((await api('/filters')).json.filters, [f]);
   assert.deepEqual((await api('/filters', { token: readerKey })).json.filters, []);
@@ -116,7 +116,7 @@ test('G2: cancellare l’unico assegnato pubblica una revisione senza assegnante
   db.applyChanges(owner, { projects: [{ id: project_id, name: 'Progetto assegnato', updated_at }] });
   db.shareProject(owner, project_id, recipient, 'write');
   db.applyChanges(owner, { tasks: [{ id, project_id, title: 'Task assegnato', assignees: [recipient], updated_at }] });
-  const since = db.currentRev();
+  const since = db.changesSince(owner).rev;
   assert.equal(db.getTask(owner, id).assigned_by, owner);
   db.deleteUser(recipient);
   const update = db.changesSince(owner, since).tasks.find((t) => t.id === id);
@@ -130,7 +130,7 @@ test('G2: recuperare un task da un progetto eliminato azzera l’assegnante', ()
   db.applyChanges(owner, { tasks: [{ id, project_id, title: 'Rimasto orfano', assignees: [reader], updated_at }] });
   assert.equal(db.getTask(owner, id).assigned_by, owner);
   db.raw.prepare('UPDATE projects SET deleted = 1 WHERE id = ?').run(project_id);
-  const since = db.currentRev();
+  const since = db.changesSince(owner).rev;
   db.repairOrphans();
   const recovered = db.changesSince(owner, since).tasks.find((t) => t.id === id);
   assert.notEqual(recovered.project_id, project_id);

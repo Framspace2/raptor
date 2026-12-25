@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.NotificationManager
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -151,7 +153,14 @@ class MainActivity : ComponentActivity() {
     // Aperta dal + del widget: si apre subito il pannello per scrivere
     @Volatile var pendingCompose = false
 
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshUi() }
+    private var askedAt = 0L
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // Negato senza che la richiesta sia comparsa (risposta immediata): vale come rifiuto definitivo.
+        // Succede se il permesso, negato due volte, è stato riattivato e poi tolto dalle impostazioni.
+        if (canAskNotifications() && !granted && SystemClock.elapsedRealtime() - askedAt < 500)
+            getSharedPreferences("permissions", MODE_PRIVATE).edit().putBoolean("notificationsDenied", true).apply()
+        refreshUi()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -166,6 +175,13 @@ class MainActivity : ComponentActivity() {
         val root = FrameLayout(this)
         root.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(root)
+        // Dopo setContentView: splash e sfondo all'avvio restano quelli del manifest.
+        applyDialogTheme()
+        // Lo sfondo d'avvio è chiaro anche col tema dell'app scuro: icone scure finché la pagina non applica il suo.
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             v.setPadding(b.left, b.top, b.right, b.bottom)
@@ -335,9 +351,26 @@ class MainActivity : ComponentActivity() {
     /** I permessi possono cambiare nelle impostazioni di sistema. */
     fun refreshUi() = js("window.RaptorStore && (RaptorStore.takeNativeActions(), RaptorStore.scheduleNative(), window.raptorRender && raptorRender())")
 
+    /**
+     * Android ha ancora una richiesta da mostrare per le notifiche? Dopo due rifiuti no, e
+     * chiederla non fa niente. Prima di ogni richiesta e dopo il secondo rifiuto «rationale» è
+     * falso allo stesso modo: li distingue l'averlo visto vero, cioè un rifiuto già avvenuto.
+     */
+    private fun canAskNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().remove("notificationsDenied").apply()
+            return false
+        }
+        val rationale = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        if (rationale) prefs.edit().putBoolean("notificationsDenied", true).apply()
+        return rationale || !prefs.getBoolean("notificationsDenied", false)
+    }
+
     fun requestNotifications() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        if (canAskNotifications()) {
+            askedAt = SystemClock.elapsedRealtime()
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else openSettings("notifications")
     }
@@ -361,7 +394,7 @@ class MainActivity : ComponentActivity() {
         val nm = getSystemService(NotificationManager::class.java)
         val notif = nm.areNotificationsEnabled()
         val full = Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
-        return JSONObject().put("notifications", notif).put("exactAlarms", Reminders.canExact(this)).put("fullScreen", full)
+        return JSONObject().put("notifications", notif).put("askNotifications", canAskNotifications()).put("exactAlarms", Reminders.canExact(this)).put("fullScreen", full)
     }
 
     /** Tema scuro del telefono: serve al tema «Automatico» della pagina. */
@@ -369,6 +402,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // Qui e non solo dalla pagina: in Automatico vale anche con la guida aperta o la pagina non ancora caricata.
+        applyDialogTheme()
         js("window.raptorNight && window.raptorNight(${isNight()})")
     }
 
@@ -390,8 +425,23 @@ class MainActivity : ComponentActivity() {
         else -> isNight()
     }
 
+    /** Le finestre di sistema prendono il tema dell'activity nel momento in cui si aprono: basta cambiarlo, senza ricrearla. */
+    private fun applyDialogTheme() {
+        // Da Android 12 il tema si dà anche alla configurazione dell'app: alcuni colori della WebView guardano quella.
+        // Dipende solo dalla scelta: per una sola app AUTO vuol dire «segui il telefono» (nei sorgenti di Android
+        // toglie la forzatura), non «secondo l'ora» come dice la documentazione. isNight() poi lo rilegge.
+        if (Build.VERSION.SDK_INT >= 31) getSystemService(UiModeManager::class.java).setApplicationNightMode(
+            when (appearance().getString("theme", null)) {
+                "dark" -> UiModeManager.MODE_NIGHT_YES
+                "light", "eink" -> UiModeManager.MODE_NIGHT_NO
+                else -> UiModeManager.MODE_NIGHT_AUTO
+            })
+        setTheme(if (updateDarkTheme()) R.style.Theme_Raptor_Scuro else R.style.Theme_Raptor)
+    }
+
     fun applyTheme(theme: String) {
         appearance().edit().putString("theme", theme).apply()
+        applyDialogTheme()
         val dark = updateDarkTheme()
         window.decorView.setBackgroundColor(Color.parseColor(if (dark) "#15191F" else "#F3F5F7"))
         WindowInsetsControllerCompat(window, window.decorView).apply {

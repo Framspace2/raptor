@@ -213,6 +213,8 @@ test('API v1: solo RRULE, con passo e dal completamento; il resto 400', async ()
   assert.equal((await v1(`/tasks/${t.id}/done`, { body: {} })).json.task.due_date, M.addDays(oggi, 28));
   const x = (await v1('/tasks', { body: { text: 'ogni lunedì palestra' } })).json.task;
   assert.deepEqual([x.title, x.repeat], ['Palestra', 'FREQ=WEEKLY;BYDAY=MO']);
+  const y = (await v1('/tasks', { body: { text: 'il 15 di ogni mese stipendio' } })).json.task;
+  assert.deepEqual([y.title, y.repeat, y.due_date.slice(8)], ['Stipendio', 'FREQ=MONTHLY;BYMONTHDAY=15', '15']);
 });
 
 // ── store.js: senza server, o con un server finto ───────────
