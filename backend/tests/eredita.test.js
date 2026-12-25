@@ -159,7 +159,7 @@ test('all’avvio: le righe di un progetto che non esiste più tornano visibili,
   const file = db.addAttachment(bea, padre, { name: 'a', mime: 'text/plain', data: Buffer.from('x') });
   db.raw.prepare('UPDATE projects SET deleted = 1 WHERE id = ?').run(eliminato);
   db.raw.prepare('DELETE FROM projects WHERE id = ?').run(sparito);
-  const intatte = () => [ok, morto].map((id) => riga('tasks', id)), prima = intatte(), rev = db.currentRev();
+  const intatte = () => [ok, morto].map((id) => riga('tasks', id)), prima = intatte(), rev = db.changesSince(bea).rev;
   const arrivo = (u) => db.raw.prepare('SELECT id FROM projects WHERE user_id = ? AND inbox_project = 1').get(u).id;
   assert.equal(db.repairMissing(), 6);
   assert.equal(riga('tasks', padre).assigned_by, null);
