@@ -1,0 +1,24 @@
+# Indice degli ADR
+
+Una riga per ADR: il titolo e quando leggerlo. Che cosa è stato deciso sta solo nell'ADR. (Perché: un riassunto qui andrebbe riscritto a ogni modifica dell'ADR.) Quando serve un ADR nuovo lo dice [CLAUDE.md](../../CLAUDE.md) › «Decisioni architetturali».
+
+| ADR | Leggilo prima di cambiare |
+|---|---|
+| [0001 · Sottotask fino a 4 livelli](0001-sottotask-a-quattro-livelli.md) | i livelli dei sottotask, o che cosa succede ai figli quando si chiude, si sposta o si elimina un task |
+| [0002 · In arrivo come progetto vero](0002-in-arrivo-come-progetto.md) | le regole di In arrivo, o i task senza progetto |
+| [0003 · Sezioni e colonne Kanban come un'unica entità](0003-sezioni-e-colonne-kanban.md) | sezioni, colonne Kanban, vista salvata del progetto o eliminazione di un progetto |
+| [0004 · Ordine manuale dei Task](0004-ordine-manuale.md) | l'ordine dei task o il punto in cui entra un task nuovo |
+| [0005 · Copia dei propri dati: formato del file e ripristino](0005-backup-utente.md) | un campo salvato che deve entrare nella copia, il ripristino, o come il sync tratta le righe nuove |
+| [0006 · Ricorrenze dei task e degli eventi](0006-ricorrenze.md) | come si salvano, si leggono o si calcolano le ripetizioni |
+| [0007 · Sintassi della creazione da testo](0007-sintassi-inserimento-rapido.md) | simboli e date riconosciuti nella barra, in Scrivi in blocco, nel `text` dell'API e nelle mail |
+| [0008 · Dati della durata dei task](0008-dati-della-durata.md) | la durata dei task |
+| [0009 · Filtri personali e attribuzione dei task](0009-filtri-personali.md) | ricerca, filtri salvati, creatore di un task o chi lo ha assegnato |
+| [0010 · Aggiornamento automatico del server](0010-aggiornamento-del-server.md) | `aggiorna.sh`, `installa.sh` o la pubblicazione dell'immagine |
+| [0011 · Copia del database prima delle migrazioni](0011-copia-prima-delle-migrazioni.md) | `migrate()` o una voce nuova di `MIGRATIONS` |
+| [0012 · Chi lascia un progetto lascia lì quello che ha creato](0012-chi-lascia-un-progetto.md) | permessi e condivisione dei progetti |
+| [0013 · CalDAV in rete privata solo col consenso di chi gestisce il server](0013-caldav-in-rete-privata.md) | gli indirizzi che il server può chiamare per CalDAV |
+| [0014 · Le copie nei calendari esterni portano l'id dell'evento di Raptor](0014-copie-marcate-nei-calendari.md) | come si creano o si riabbinano gli eventi nei calendari collegati |
+| [0015 · Come si riconosce un utente SSO](0015-identita-sso.md) | l'accesso con un provider esterno |
+| [0016 · Eliminare un utente non cancella i progetti che vedono altri](0016-eredita-dei-progetti.md) | l'eliminazione di un utente o chi eredita i suoi progetti |
+| [0017 · Se il server rifiuta di eliminare un progetto, ne riporta i contenuti](0017-eliminazioni-rifiutate.md) | chi può eliminare un progetto, o che cosa torna quando il server rifiuta |
+| [0018 · Modifiche senza esito nel sync](0018-modifiche-senza-esito-nel-sync.md) | `/api/sync`, la coda delle modifiche, più schede aperte, il cambio di utente o il ritorno del server a un Backup |
