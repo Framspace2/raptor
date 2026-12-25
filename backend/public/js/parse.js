@@ -266,6 +266,48 @@
   const GG = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
   const MM = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 
+  // «Il 31 di ogni mese» parte dal giorno, non da «ogni»: così il giorno resta nella regola.
+  // Prima si cerca «di ogni mese», poi il giorno nei 120 caratteri prima: così un testo
+  // ostile non blocca il parser (l'oggetto delle mail non ha un limite).
+  const DI_OGNI_MESE = rx(`di\\s+ogni\\s+(?:${NUM}\\s+)?mes[ei]`);
+  // I primi cinque anche al femminile, per i giorni della settimana («la prima domenica»).
+  const ORDINALE = '(?:prim|second|terz|quart|quint|ultim)[oa]';
+  // Ogni parola combacia in un modo solo: con due, un elenco lungo bloccherebbe il parser.
+  const NEL_MESE = `(?:(?:giorn[oi]\\s+)?\\d{1,2}[°ºª]?(?:\\s+${GIORNO})?|${ORDINALE}(?:\\s+(?:giorno|${GIORNO}))?|${ORDINALI.slice(5).join('|')})`;
+  const ARTICOLO = `(?:(?:il|la|(?:tutti\\s+)?i)\\s+|l${AP}\\s*)`;
+  // «Palazzina 3, il 15 di ogni mese»: dopo la virgola l'articolo continua solo un elenco che ne ha già uno.
+  const elenco = (dopoVirgola) => `${NEL_MESE}(?:(?:\\s*[,\\-]\\s*${dopoVirgola}|\\s+(?:e|o|al?)\\s+(?:${ARTICOLO}|del\\s+|dell${AP}\\s*)?)${NEL_MESE})*`;
+  const GIORNO_PRIMA = new RegExp(`(?<![${W}])(?:(?<articolo>${ARTICOLO})${elenco(`${ARTICOLO}?`)}|${elenco('')}|(?<fine>(?:(?:alla|a|la)\\s+)?fine))\\s+$`, 'giu');
+  // Un numero senza articolo può essere altro: «verso le 15», «alle 9 e 15», «venerdì 15», «i primi 15», «n. 15».
+  const ALTRO_NUMERO = new RegExp(`(?<![${W}])(?:(?:(?:d?al)?le|ore|h|d?all${AP})\\s*(?:[${W}]+\\s+e\\s+)?|(?:(?:prim|ultim)[ie]|nr?\\.?|num\\.?|numero|euro|oggi|domani|${GIORNI.join('|')}|${AB}\\.?)\\s*)$`, 'iu');
+  // Il giorno scritto prima di text[i], dove comincia «di ogni mese», o null. testo: una
+  // regola non c'è («dal 15», «prima del 15», «della fine») e la frase resta nel titolo.
+  function giornoPrima(text, i) {
+    const from = Math.max(0, i - 120), before = text.slice(from, i);
+    let scartato = false;
+    GIORNO_PRIMA.lastIndex = 0;
+    for (let m; (m = GIORNO_PRIMA.exec(before)); GIORNO_PRIMA.lastIndex = m.index + 1) {
+      const prima = before.slice(0, m.index), { articolo, fine } = m.groups;
+      const di = /(?<![\p{L}\p{N}])(?:(?:dal|al|del|dalla|della)\s+|dell['’]\s*)$/iu.exec(prima)?.[0] || '';
+      if (!articolo && !di) {
+        // «€ 15» e «50» non sono giorni. Dopo uno scarto, il resto dell'elenco vale solo con l'articolo.
+        const numero = !fine && /^\d+/.exec(m[0])?.[0];
+        const attaccato = !/(?:^|[\s(]|[^\d][,;:])$/.test(prima); // «1/15», «9:15»
+        const altro = numero && (numero < 1 || numero > 31 || /[^\p{L}\p{N}\s.,;:!?()]\s*$/u.test(prima) || ALTRO_NUMERO.test(prima));
+        if (scartato || attaccato || altro) {
+          scartato = true;
+          continue;
+        }
+      }
+      const limite = /(?<![\p{L}\p{N}])(?:prima(?:\s+di)?|dopo|(?<!non\s+)oltre|fino)\s+$/iu.test(prima.slice(0, prima.length - di.length));
+      const testo = /^(?:d?al|d[ae]lla)\s/i.test(di) || limite;
+      // «Entro», «per» e «del» escono dal titolo con la ripetizione, come «entro» e «per» con una data.
+      const lead = testo ? '' : di || /(?<![\p{L}\p{N}])(?:entro(?:\s+e\s+non\s+oltre)?|non\s+oltre|per)\s+$/iu.exec(prima)?.[0] || '';
+      return { index: from + m.index - (testo ? di.length : 0), length: m[0].length, giorno: true, testo, lead: lead.length };
+    }
+    return null;
+  }
+
   const REPEAT_START = rx(`per\\s+${NUM}\\s+(?:giorn[oi]|settiman[ae]|mes[ei]|ann[oi])|ogni!?|(?:nei\\s+)?giorni\\s+feriali|tutt[ie]\\s+(?:i|le|gli)|giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente|(?:il|la)\\s+${GIORNO}|(?:dal|da)\\s+${GIORNO}\\s+al?\\s+${GIORNO}|(?:lun\\.?|luned[iì])\\s*-\\s*(?:ven\\.?|venerd[iì])`);
   const REPEAT_PART = new RegExp('^' + PARTE, 'iu');
   const REPEAT_MORE = new RegExp(`^\\s*(?:per\\s+${QUANTO}|fino\\s|(?:a partire )?(?:dal|dalla|da)\\s|,\\s*\\d|e\\s+(?:\\d|${GIORNO}))`, 'iu');
@@ -291,22 +333,23 @@
 
   function repeatTokens(text, inShield, today) {
     const tokens = [], literals = [];
-    for (const match of text.matchAll(REPEAT_START)) {
-      const start = match.index;
-      if (inShield(start, start + match[0].length) || /^!/.test(text[start - 1] || '') || tokens.some((t) => start < t.end) || literals.some(([a, b]) => start >= a && start < b)) continue;
+    const starts = [...[...text.matchAll(DI_OGNI_MESE)].map((m) => giornoPrima(text, m.index)).filter(Boolean),
+      ...[...text.matchAll(REPEAT_START)].map((m) => ({ index: m.index, length: m[0].length, lead: 0 }))].sort((a, b) => a.index - b.index);
+    for (const { index: start, length, giorno, testo, lead } of starts) {
+      if (inShield(start, start + length) || /^!/.test(text[start - 1] || '') || tokens.some((t) => start < t.end) || literals.some(([a, b]) => start >= a && start < b)) continue;
       const source = text.slice(start, start + 200).split(/\s+(?=[#%+/!{])|\n/)[0];
       const ends = [...source.matchAll(/[^\s,;]+/g)].map((word) => word.index + word[0].length).reverse();
-      const read = ends.map((end) => source.slice(0, end).replace(/[,;]+$/, '')).find((phrase) => Ricorrenza.read(phrase, today));
+      const read = !testo && ends.map((end) => source.slice(0, end).replace(/[,;]+$/, '')).find((phrase) => Ricorrenza.read(phrase, today));
       if (!read || (/^ogni\s+\d+$/i.test(read) && !dayAlone(text, start + read.length)) || (REPEAT_MORE.test(source.slice(read.length)) &&
           !new RegExp('^\\s*' + DURATION + '(?![\\p{L}\\p{N}])', 'iu').test(source.slice(read.length)))) {
         // Anche una frase fuori grammatica resta insieme nel titolo. Non
         // interpretarvi date singole o una serie più corta (C3).
-        if (/^ogni(?:!|\s)/i.test(source) && !/^ogni\s+(mattina|sera)\b/i.test(source)) literals.push([start, start + source.length]);
+        if (giorno || /^ogni(?:!|\s)/i.test(source) && !/^ogni\s+(mattina|sera)\b/i.test(source)) literals.push([start, start + source.length]);
         continue;
       }
       const part = REPEAT_PART.exec(source.slice(read.length));
       const end = start + read.length + (part?.[1].length || 0);
-      if (!inShield(start, end)) tokens.push({ kind: 'repeat', start, end, order: -1, v: {
+      if (!inShield(start, end)) tokens.push({ kind: 'repeat', start: start - lead, end, order: -1, v: {
         phrase: read, part: partOf(part?.[1]), partLen: part?.[1].length,
       } });
     }
@@ -443,7 +486,7 @@
     if (found.some((f) => (f.kind === 'date' && !inSpan(f)) || (f.kind === 'repeat' && !f.v.of && !spanOnly(f)))) found = found.filter((f) => !spanOnly(f) && !inSpan(f) && !(f.v.of && spanOnly(f.v.of)));
     found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.order - b.order);
     const skipped = new Set();
-    const taken = [];
+    const taken = [], spare = [];
     const labels = [];
     const first = {};
     let bound = null;
@@ -472,7 +515,9 @@
         continue;
       }
       if (f.v.invalid || (k === 'duration' && !f.v.duration)) { taken.push(f); continue; }
-      if (first[k]) continue;
+      // La data dentro una seconda ripetizione («… e il 20 di ogni mese») resta con lei nel titolo.
+      if (first[k]) { if (k === 'repeat') spare.push(f); continue; }
+      if (k === 'date' && spare.some((x) => f.start >= x.start && f.end <= x.end)) continue;
       if (k === 'project' && !findProject(f.v.project, projects) && !opts.newProjects) continue;
       if (k === 'section') {
         const r = sectionOf(f.v.section, sectionProject);

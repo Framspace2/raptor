@@ -148,6 +148,8 @@ test('mail in arrivo: oggetto, testo e allegati diventano un task', async () => 
   const id = files.find((f) => f.name.endsWith('.pdf')).id;
   assert.ok(pdf.equals(fs.readFileSync(path.join(dir, 'attachments', id))));
   assert.match((await arriva({ from: 'altro@example.com', subject: 'x', text: 'x' })).skipped, /non registrato/);
+  const { task } = await arriva({ subject: 'il 15 di ogni mese stipendio', text: 'x' });
+  assert.deepEqual([task.title, task.repeat, task.due_date.slice(8)], ['Stipendio', 'FREQ=MONTHLY;BYMONTHDAY=15', '15']);
 });
 
 test('mail in arrivo: un mittente illeggibile finisce nel log com\'è scritto', async () => {

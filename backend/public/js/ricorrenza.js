@@ -65,8 +65,8 @@
   // I giorni dentro un mese: «15», «ultimo giorno», «terzo mercoledì».
   function inMonth(n, s) {
     let m;
-    if ((m = full(`${ART}(\\d{1,2}|primo)`, s))) { const d = m[1] === 'primo' ? 1 : Number(m[1]); return d >= 1 && d <= 31 ? monthly(n) + M.monthDay(d) : null; }
-    if (full("(?:(?:l'\\s?)?ultimo giorno|(?:a |alla )?fine)", s)) return monthly(n) + 'BYMONTHDAY=-1';
+    if ((m = full(`${ART}(?:giorno )?(\\d{1,2}|primo(?: giorno)?)`, s))) { const d = m[1].startsWith('primo') ? 1 : Number(m[1]); return d >= 1 && d <= 31 ? monthly(n) + M.monthDay(d) : null; }
+    if (full("(?:(?:l'\\s?)?ultimo giorno|(?:a |alla |la )?fine)", s)) return monthly(n) + 'BYMONTHDAY=-1';
     if ((m = full(`${ART}(${ORDINALE}) (${DOW})`, s))) return monthly(n) + nth(m[1], m[2]);
     return null;
   }
@@ -175,11 +175,15 @@
     if (full('giorni feriali', b.head)) return make(b, core(b.head));
     if ((m = full('(?:tutti (?:i|gli)|tutte le) (giorni|settimane|mesi|anni)', b.head))) return make(b, core(m[1]));
     if ((m = full('(giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente)', b.head))) return make(b, core({ g: 'giorno', q: 'giorno', s: 'settimana', m: 'mese', a: 'anno' }[m[1][0]]));
+    // «il 15 di ogni mese», «l'ultimo giorno di ogni mese», «il primo lunedì di ogni 2 mesi».
+    if ((m = full(`(?:(?:tutti i|tutte le) )?(.+) di ogni (?:(${NUM}) )?mes[ei]`, b.head))) {
+      const n = m[2] ? num(m[2]) : 1;
+      return make(b, n > 0 && { repeat: inMonth(n, m[1]) || '', step: null });
+    }
     // «il lunedì», «tutti i martedì e i giovedì».
     if ((m = full('(?:il|la|tutti i|tutte le) (.+)', b.head))) {
       const days = dayList(m[1].replace(/(^|, | e )(?:i|le) /g, '$1'));
       if (days) return make(b, { repeat: weekly(days), step: null });
-      if ((m = full('(.+) di ogni mese', m[1]))) return make(b, { repeat: inMonth(1, m[1]) || '', step: null });
     }
     return null;
   }

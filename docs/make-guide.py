@@ -71,7 +71,7 @@ SYNTAX = [
     ("+luca, +io", "Assegna il task a una persona del progetto (nome utente, nome o nome completo). <code>+io</code> sei tu. Un indirizzo email resta nel titolo."),
     ("%urgente", "Un'etichetta. Se ne possono mettere più di una."),
     ("p1, p2, p3, p4", "Priorità alta, media, bassa e nessuna."),
-    ("ogni lunedì, ogni 31, ogni 2 settimane, giorni feriali, ogni giorno per 2 settimane", "La ripetizione. «Ogni mese» segue la data del task, «ogni 31» torna sempre al 31. Anche «per 2 settimane» da solo ripete ogni giorno: se non lo vuoi, tocca il pezzo riconosciuto."),
+    ("ogni lunedì, ogni 31, il primo di ogni mese, ogni 2 settimane, giorni feriali, ogni giorno per 2 settimane", "La ripetizione. «Ogni mese» segue la data del task, «ogni 31» torna sempre al 31. Anche «per 2 settimane» da solo ripete ogni giorno: se non lo vuoi, tocca il pezzo riconosciuto."),
     ("\"tra virgolette\"", "Un titolo citato resta com'è. Una data da sola tra virgolette vale lo stesso."),
     ("!14:00, !30m prima, !30m, !14:00!", "Notifica all’ora, in anticipo (se il task ha un’ora) o fra 30 minuti da adesso. Il ! finale imposta una sveglia sul telefono."),
 ]

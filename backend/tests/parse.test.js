@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { parse } = require('../public/js/parse.js');
+const Ricorrenza = require('../public/js/ricorrenza.js');
 
 const now = new Date(2026, 11, 5, 22, 0);
 const projects = [{ id: 'L', name: 'Lavoro' }, { id: 'C', name: 'Casa' }, { id: 'P', name: 'Personale' }];
@@ -87,6 +88,91 @@ test('ripetizioni', () => {
   for (const n of [1, 2, 3]) check(`corso per ${n} mes${n > 1 ? 'i' : 'e'}`, { title: 'Corso', due_date: '2026-12-05', repeat: `FREQ=DAILY;UNTIL=2027${['0105', '0205', '0305'][n - 1]}` });
   for (const text of ['pillola ogni 2 ore', 'farmaco ogni 8 h', 'acqua ogni 30 min', 'pillola ogni 2, 15, 27', 'pillola ogni 2 e 15', 'pillola ogni 30 febbraio', 'pillola ogni 32']) check(text, { title: text, due_date: null, repeat: 'none' });
   check('pillola tutti i giorni alle 21', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '21:00' });
+});
+
+test('«il 31 di ogni mese»: il giorno resta nella regola', () => {
+  const il31 = 'FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1', il15 = 'FREQ=MONTHLY;BYMONTHDAY=15';
+  const r = check('il 31 di ogni mese affitto', { title: 'Affitto', repeat: il31, repeat_text: 'il 31 di ogni mese', due_date: '2026-12-31', due_time: null });
+  assert.deepStrictEqual(r.tokens.map((x) => [x.kind, x.text]), [['repeat', 'il 31 di ogni mese']]);
+  check('il 15 di ogni mese stipendio', { title: 'Stipendio', repeat: il15, due_date: '2026-12-15' });
+  check('pagare il 31 di ogni mese affitto', { title: 'Pagare affitto', repeat: il31, due_date: '2026-12-31' });
+  check('affitto il 31 di ogni mese alle 9 p1', { title: 'Affitto', repeat: il31, due_date: '2026-12-31', due_time: '09:00', priority: 1 });
+  for (const l of ["l'1", 'l’1']) check(`${l} di ogni mese affitto`, { title: 'Affitto', repeat: 'FREQ=MONTHLY;BYMONTHDAY=1', due_date: '2027-01-01' });
+  check('entro il 15 di ogni mese affitto', { title: 'Affitto', repeat: il15, due_date: '2026-12-15' });
+  check('il 15 di ogni mese alle 9 fino a marzo affitto', { title: 'Affitto', repeat: il15 + ';UNTIL=20270331', due_date: '2026-12-15', due_time: '09:00' });
+  check('il 15 di ogni mese dal 20 gennaio affitto', { title: 'Affitto', repeat: il15, due_date: '2027-02-15' });
+  // Alle 22 le 9 di oggi sono passate: si parte dal 5 del mese dopo.
+  check('il 5 di ogni mese alle 9 affitto', { repeat: 'FREQ=MONTHLY;BYMONTHDAY=5', due_date: '2027-01-05' });
+  // Tenuta nel titolo: niente serie, e senza la data torna tutta la frase.
+  check('il 31 di ogni mese affitto', { repeat: 'none' }, { ignore: ['il 31 di ogni mese'] });
+  check('il 31 di ogni mese affitto', { title: 'il 31 di ogni mese affitto', repeat: 'none', due_date: null }, { ignore: ['il 31 di ogni mese', 'il 31'] });
+  // Il resto non cambia.
+  for (const t of ['il 15 marzo dentista', 'il 15 di marzo dentista']) check(t, { title: 'Dentista', repeat: 'none', due_date: '2027-03-15' });
+  check('il 15 dentista', { title: 'Dentista', repeat: 'none', due_date: '2026-12-15' });
+  check('ogni 31 affitto', { title: 'ogni 31 affitto', repeat: 'none', due_date: null });
+  check('ogni mese il 31 affitto', { title: 'Affitto', repeat: il31, due_date: '2026-12-31' });
+});
+
+test('«il primo di ogni mese» e le altre forme col giorno davanti', () => {
+  const m = (x) => 'FREQ=MONTHLY;' + x;
+  for (const [frase, repeat, due_date] of [
+    ['il primo di ogni mese', m('BYMONTHDAY=1'), '2027-01-01'], ['il primo giorno di ogni mese', m('BYMONTHDAY=1'), '2027-01-01'],
+    ["l'ultimo giorno di ogni mese", m('BYMONTHDAY=-1'), '2026-12-31'], ['alla fine di ogni mese', m('BYMONTHDAY=-1'), '2026-12-31'],
+    ['il primo lunedì di ogni mese', m('BYDAY=1MO'), '2026-12-07'], ['il 2° martedì di ogni mese', m('BYDAY=2TU'), '2026-12-08'],
+    ['il terzo giovedì di ogni mese', m('BYDAY=3TH'), '2026-12-17'], ["l'ultima domenica di ogni mese", m('BYDAY=-1SU'), '2026-12-27'],
+    ['il giorno 15 di ogni mese', m('BYMONTHDAY=15'), '2026-12-15'], ['15 di ogni mese', m('BYMONTHDAY=15'), '2026-12-15'],
+    ['tutti i 15 di ogni mese', m('BYMONTHDAY=15'), '2026-12-15'],
+    ['il 15 di ogni 2 mesi', m('INTERVAL=2;BYMONTHDAY=15'), '2026-12-15'], ['il primo lunedì di ogni due mesi', m('INTERVAL=2;BYDAY=1MO'), '2026-12-07'],
+  ]) {
+    for (const t of [`${frase} affitto`, `affitto ${frase}`, `entro ${frase} affitto`, `per ${frase} affitto`]) if (!/^(?:entro|per) (?:alla|tutti)/.test(t)) check(t, { title: 'Affitto', repeat, due_date });
+    // Barra e campo «Ripeti» danno la stessa regola.
+    assert.equal(Ricorrenza.read(frase, '2026-12-05').repeat, repeat, frase);
+  }
+  // Fuori grammatica: resta tutto nel titolo, senza una serie o una data a metà.
+  for (const frase of ['dal 15 di ogni mese', 'dal 15 al 20 di ogni mese', 'al 15 di ogni mese', 'il 15 e il 30 di ogni mese', '15 e 30 di ogni mese', '15 e il 30 di ogni mese', 'tutti i 15 e i 30 di ogni mese', 'del 15 e del 30 di ogni mese',
+    'il 5, il 15 e il 25 di ogni mese', 'nei giorni 15 e 30 di ogni mese', 'il primo e il terzo lunedì di ogni mese', 'il quinto lunedì di ogni mese', 'il terzo di ogni mese', 'il 32 di ogni mese']) {
+    check(`${frase} affitto`, { title: `${frase} affitto`, repeat: 'none', due_date: null });
+    assert.equal(Ricorrenza.read(frase, '2026-12-05'), null, frase);
+  }
+  check('alle 9 del 15 di ogni mese riunione', { title: 'Riunione', due_time: '09:00', repeat: m('BYMONTHDAY=15'), due_date: '2026-12-15' });
+  check("riunione del primo lunedì di ogni mese", { title: 'Riunione', repeat: m('BYDAY=1MO') });
+  check("report dell'ultimo giorno di ogni mese", { title: 'Report', repeat: m('BYMONTHDAY=-1') });
+  for (const prima of ['prima del 15', 'dopo il 15', 'fino al 15', 'prima della fine', 'della fine', 'dalla fine', 'fino alla fine', 'fino a fine']) check(`${prima} di ogni mese report`, { title: `${prima} di ogni mese report`, repeat: 'none', due_date: null });
+  for (const t of ['non oltre il 15', 'entro e non oltre il 15']) check(`${t} di ogni mese affitto`, { title: 'Affitto', repeat: m('BYMONTHDAY=15'), due_date: '2026-12-15' });
+  for (const t of ['oltre il 15', 'prima di fine']) check(`${t} di ogni mese affitto`, { title: `${t} di ogni mese affitto`, repeat: 'none', due_date: null });
+  // Due ripetizioni: vale la prima, e la data resta la sua.
+  check('il 15 di ogni mese affitto e il 20 di ogni mese luce', { title: 'Affitto e il 20 di ogni mese luce', repeat: m('BYMONTHDAY=15'), due_date: '2026-12-15' });
+  check('il 15 di ogni mese spesa ogni lunedì', { title: 'Spesa ogni lunedì', repeat: m('BYMONTHDAY=15'), due_date: '2026-12-15' });
+  // La fine di «per 3 mesi» è la stessa di «ogni mese il 15 per 3 mesi».
+  assert.equal(p('il 15 di ogni mese per 3 mesi affitto').repeat, p('ogni mese il 15 per 3 mesi affitto').repeat);
+});
+
+test('un numero o un ordinale che non è un giorno del mese resta com\'era', () => {
+  for (const t of ['comprare 15 di ogni tipo', 'il primo capitolo', "l'ultimo giorno di marzo"]) check(t, { title: t, repeat: 'none', due_date: null });
+  check('il primo di marzo affitto', { title: 'Affitto', repeat: 'none', due_date: '2027-03-01' });
+  const mese = { repeat: 'FREQ=MONTHLY' };
+  check('15 mele ogni mese', { title: '15 mele', ...mese });
+  check('il primo capitolo di ogni mese', { title: 'Il primo capitolo', ...mese });
+  check('alle 15 di ogni mese riunione', { title: 'Riunione', due_time: '15:00', ...mese });
+  check('alle 9 e 15 di ogni mese riunione', { title: 'Riunione', due_time: '09:15', ...mese });
+  check('venerdì 15 di ogni mese riunione', { title: 'Venerdì di riunione', due_date: '2026-12-15', ...mese });
+  check('i primi 15 di ogni mese riunione', { title: 'I primi 15 di riunione', ...mese });
+  check('rata 1/15 di ogni mese', { title: 'Rata 1/15', ...mese });
+  check('verso le 15 di ogni mese riunione', { title: 'Verso le 15 di riunione', ...mese });
+  check('€ 15 di ogni mese', { title: '€ 15', ...mese });
+  for (const n of ['n. 15', 'n° 15']) check(`rata ${n} di ogni mese`, { title: `Rata ${n}`, ...mese });
+  check('mettere da parte 50 di ogni mese', { title: 'Mettere da parte 50', ...mese });
+  check('alle 9:15 di ogni mese riunione', { title: 'Riunione', due_time: '09:15', ...mese });
+  check('palazzina 3, il 15 di ogni mese pulizie', { title: 'Palazzina 3, pulizie', repeat: 'FREQ=MONTHLY;BYMONTHDAY=15' });
+});
+
+test('un testo ostile non blocca il parser', () => {
+  // L'oggetto delle mail arriva senza un limite di lunghezza.
+  for (const [pezzo, n] of [[' ', 2000], ['\t', 2000], [',', 2000], ['15 ', 700], ['e ', 1000], ['15 e ', 400], ['il 15, ', 250], ['primo e ', 250], ['di ogni mese ', 150]]) for (const coda of ['x', '15 di ogni mese x']) {
+    const da = performance.now();
+    p('a' + pezzo.repeat(n) + coda);
+    assert.ok(performance.now() - da < 1000, `«${pezzo}» × ${n}: ${Math.round(performance.now() - da)} ms`);
+  }
 });
 
 test('ripetizioni: inizio e fine scritti dopo l\'ora o la durata', () => {
