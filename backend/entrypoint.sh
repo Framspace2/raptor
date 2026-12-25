@@ -35,9 +35,11 @@ if [ "$(id -u)" = 0 ]; then
   # La chiave può essere quella dell'azienda, leggibile solo da root: sull'host
   # resta com'è, node ne usa una copia privata dentro il container.
   if [ -z "$CERT_PATH$KEY_PATH" ] && ! { su-exec node test -r /app/certs/server.crt && su-exec node test -r /app/certs/server.key; }; then
-    install -d -o node -g node -m 700 /run/raptor
-    install -o node -g node -m 600 /app/certs/server.crt /app/certs/server.key /run/raptor/
-    export CERT_PATH=/run/raptor/server.crt KEY_PATH=/run/raptor/server.key
+    # Senza il permesso di cambiare proprietario (cap_drop) la copia non riesce: si resta root.
+    if install -d -o node -g node -m 700 /run/raptor 2>/dev/null \
+      && install -o node -g node -m 600 /app/certs/server.crt /app/certs/server.key /run/raptor/ 2>/dev/null; then
+      export CERT_PATH=/run/raptor/server.crt KEY_PATH=/run/raptor/server.key
+    fi
   fi
   puo() { su-exec node test "$1" "$2"; }
   if puo -w /app/data && puo -w /app/backups && puo -r "${CERT_PATH:-/app/certs/server.crt}" && puo -r "${KEY_PATH:-/app/certs/server.key}" \
