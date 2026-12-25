@@ -7599,8 +7599,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     } else {
       $('#cmdCtx').hidden = true;
       cq.placeholder = 'Cerca un task o un comando, oppure scrivi un task nuovo';
-      const ok = q ? searchFilter(q) : null;
-      const pool = q ? S.tasks().filter((t) => ok(t)).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b))
+      const pool = q ? hitsFor(compiledFilter(q).predicate)
         : [...today().late, ...today().todayAll];
       const tasks = pool.slice(0, q ? 7 : 5).map((t) => {
         const p = S.project(t.project_id);
