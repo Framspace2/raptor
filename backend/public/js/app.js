@@ -4355,6 +4355,8 @@
         fgValori();
       },
       close: () => side.close(), quickDates: dateOpts(setDate), dateLabel: (date) => cap(longDate(date)),
+      // Col mouse resta il campo del browser.
+      pickTime: S.isApp || !finePointer.matches ? window.RaptorSelettoreOra.open : null,
     });
     if (!side.open) side.showModal();
   }

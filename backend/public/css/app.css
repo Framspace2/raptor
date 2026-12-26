@@ -322,6 +322,39 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .dateRepeatDays{ display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; border: 0; padding: 0; }
 .dateRepeatDays legend{ font-weight: 600; }
 .dateRepeatDays .chkRow{ min-height: 36px; gap: 2px; }
+/* Selettore dell'ora (#259): finestra al centro, sopra il foglio. Le misure del
+   quadrante sono in percentuale: --angolo e --braccio li scrive selettore-ora.js. */
+.ora{ width: 320px; max-width: calc(100% - 32px); max-height: calc(100% - 16px); padding: 0; overflow: auto; border: 1px solid var(--border); border-radius: 18px; background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow-lg); }
+.ora::backdrop{ background: var(--surface-overlay); }
+.ora form{ display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px 20px 20px; }
+.ora .tglRow{ border-top: 0; }
+.ora .btns .btn{ flex: 1; }
+.oraCorpo{ display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.oraCifre{ display: flex; justify-content: center; gap: 8px; font-size: 40px; line-height: 64px; font-variant-numeric: tabular-nums; }
+/* Selettori per esteso: la WebView di Android 11 non conosce :is(). */
+.oraCifre button, .oraCifre input{ width: 88px; height: 64px; padding: 0; border: 2px solid transparent; border-radius: var(--auror-r); background: var(--surface-sunken); font-size: 40px; text-align: center; }
+.oraCifre [aria-pressed="true"], .oraCifre input:focus{ border-color: var(--accent); background: var(--accent-soft); }
+.oraCifre label{ display: grid; gap: 4px; }
+.oraCifre small{ font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
+.oraFaccia{ position: relative; width: 264px; max-width: 100%; margin: 0 auto; border-radius: 50%; background: var(--surface-sunken); touch-action: none; user-select: none; }
+.oraFaccia::before{ content: ''; display: block; padding-top: 100%; }
+.oraFaccia button{ position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; padding: 0; border: 0; border-radius: 50%; background: transparent; font-size: 16px; font-variant-numeric: tabular-nums; }
+.oraFaccia button.dentro{ font-size: 14px; color: var(--text-secondary); }
+.oraFaccia button[aria-pressed="true"]{ background: var(--accent); color: var(--text-on-accent); font-weight: 700; }
+.oraLancetta{ position: absolute; left: 50%; bottom: 50%; width: 2px; height: var(--braccio); margin-left: -1px; background: var(--accent); transform: rotate(var(--angolo)); transform-origin: 50% 100%; }
+.oraLancetta::before{ content: ''; position: absolute; left: -3px; bottom: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+/* Un minuto fra due segni: il cerchio in punta alla lancetta, senza numero. */
+.oraFaccia.tra .oraLancetta::after{ content: ''; position: absolute; left: -8px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); }
+/* In alto, per lasciare posto alla tastiera del telefono. */
+.ora.tasti{ margin-top: 8vh; }
+/* Telefono in orizzontale: il quadrante accanto alle cifre, così Conferma resta in vista. */
+@media (max-height: 560px) and (min-width: 600px){
+  .ora.conQuadrante{ width: 580px; }
+  .ora.conQuadrante form{ grid-template-columns: minmax(0, 1fr) 264px; column-gap: 24px; }
+  .ora.conQuadrante .oraCorpo{ display: contents; }
+  .ora.conQuadrante .oraFaccia{ grid-area: 1 / 2 / span 5; }
+  .ora.conQuadrante .tglRow, .ora.conQuadrante .oraCifre, .ora.conQuadrante .iconBtn, .ora.conQuadrante .hint, .ora.conQuadrante .btns{ grid-column: 1; }
+}
 .sheet.isEdit .quick, .sheet.isEdit .help{ display: none; }
 .sheet.isEdit .btns .btn.grow{ flex: 1; }
 
