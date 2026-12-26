@@ -7698,7 +7698,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         return { label: t.title || 'Senza titolo', sub, icon: t.status === 'done' ? 'check' : 'notes', task: t.id, group: q ? 'Task' : 'Oggi' };
       });
       const cmds = cmdCommands().filter((c) => !f || fold(c.label).includes(f)).slice(0, q ? 6 : 8);
-      const create = q ? [{ label: `Crea «${q}»`, sub: 'Nuovo task: data, ora, #progetto e !priorità si leggono dal testo', icon: 'plus', group: 'Nuovo', run: () => { $('#quick').value = q; qKeep = []; quickSave(); } }] : [];
+      const create = q ? [{ label: `Crea «${q}»`, sub: 'Nuovo task: data, ora, #progetto e priorità (p1, p2, p3) si leggono dal testo', icon: 'plus', group: 'Nuovo', run: () => { $('#quick').value = q; qKeep = []; quickSave(); } }] : [];
       items = tasks.length || cmds.length ? [...tasks, ...cmds, ...create] : create;
     }
     cmdItems = items;
@@ -7740,7 +7740,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     { demo: 'r', title: 'Scorri a destra', text: 'Il task è fatto. Se ti sbagli, tocca Annulla nel messaggio in basso.' },
     { demo: 'l', title: 'Scorri a sinistra', text: 'Lo rimandi: tra un\'ora, in serata, domani o lunedì.' },
     { demo: 'hold', title: 'Tieni premuto', text: 'Selezioni più task e li chiudi o sposti insieme. Se invece trascini, lo metti nell\'ordine che vuoi, su un altro giorno o in un\'altra colonna del Kanban.' },
-    { demo: 'type', title: 'Scrivi come parli', text: 'Data, ora, #progetto e !priorità li capisce da solo.' },
+    { demo: 'type', title: 'Scrivi come parli', text: 'Data, ora, #progetto e priorità (p1, p2, p3) li capisce da solo.' },
     { demo: 'cmd', title: 'Barra comandi', text: 'Ctrl+K oppure il tasto in alto: cerchi, crei e sposti i task al volo.' },
   ];
   const tipsDlg = document.createElement('dialog');

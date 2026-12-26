@@ -243,7 +243,7 @@ test('calendario ICS: link segreto, solo task aperti con data', async () => {
   assert.equal(res.status, 200);
   const txt = await res.text();
   assert.match(txt, /BEGIN:VCALENDAR/);
-  assert.match(txt, /SUMMARY:!1 Riunione\\, con virgola/);
+  assert.match(txt, /SUMMARY:p1 Riunione\\, con virgola/);
   assert.match(txt, /RRULE:FREQ=WEEKLY;INTERVAL=2/);
   assert.doesNotMatch(txt, /Senza data|Già fatto/);
   await c('/api/calendar', { method: 'DELETE' });

@@ -72,7 +72,7 @@ function build(tasks, projects, { name = 'Raptor', now = Date.now(), events = []
       const from = t.start_date && t.start_date < t.due_date && !M.isRepeat(t.repeat) ? t.start_date : t.due_date;
       L.push(`DTSTART;VALUE=DATE:${day(from)}`, `DTEND;VALUE=DATE:${day(M.addDays(t.due_date, 1))}`, 'TRANSP:TRANSPARENT');
     }
-    const prio = { 1: '!1 ', 2: '!2 ', 3: '' }[t.priority] || '';
+    const prio = { 1: 'p1 ', 2: 'p2 ' }[t.priority] || '';
     L.push(`SUMMARY:${esc(prio + (t.title || 'Senza titolo'))}`);
     const desc = [p ? '#' + p.name : '', t.notes || ''].filter(Boolean).join('\n\n');
     if (desc) L.push(`DESCRIPTION:${esc(desc)}`);
