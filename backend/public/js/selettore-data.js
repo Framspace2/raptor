@@ -132,17 +132,12 @@
   }
 
   function mountDate(root, { getDate, setDate, getTime, setTime, getRepeat, onRepeat, getDuration, setDuration, close, quickDates, dateLabel, pickTime }) {
-    const currentDuration = getDuration?.() || {};
-    const bounded = currentDuration.duration_unit === 'minute' && currentDuration.duration <= M.MAX_QUICK_DURATION;
     let month = (getDate() || M.today()).slice(0, 7);
     const task = !!getRepeat;
     root.innerHTML = `${task ? '<div class="dateText"><label class="field"><span>Data o ricorrenza</span><input class="inp" data-date-text maxlength="200" placeholder="Es. venerdì, ogni 2 venerdì"></label><button type="button" class="btn" data-date-apply>Applica</button><p class="hint warn" data-date-error role="status" hidden></p></div>' : ''}
       <div class="pickList">${quickDates.map(({ label, sub }, i) => `<button type="button" class="btn" data-date-quick="${i}"><span>${esc(label)}</span><small>${esc(sub)}</small></button>`).join('')}</div>
       <div class="dateCalendar" data-date-calendar></div>
-      ${setDuration ? `<label class="field"><span>Durata (minuti)</span><input class="inp" type="number" min="1" max="${M.MAX_QUICK_DURATION}" step="1" data-date-duration value="${bounded ? currentDuration.duration : ''}" placeholder="${esc(M.durationLabel(currentDuration))}"></label>
-      <button type="button" class="btn" data-duration-clear${currentDuration.duration ? '' : ' hidden'}>Togli durata</button>` : ''}
-      ${task ? `${pickTime ? `<div class="dateRepeatBar"><button type="button" class="btn dateRepeatToggle" data-time-pick aria-haspopup="dialog"><span>Ora</span><small data-time-value></small></button><button type="button" class="iconBtn" data-time-clear aria-label="Togli l'ora">×</button></div>`
-        : `<label class="field"><span>Ora</span><input class="inp" type="time" data-date-time value="${esc(getTime())}"></label>`}<div class="dateRepeat" data-date-repeat></div>` : ''}`;
+      ${setTime ? `<div class="dateRepeatBar"><button type="button" class="btn dateRepeatToggle" data-time-pick aria-haspopup="dialog"><span>Ora</span><small data-time-value></small></button><button type="button" class="iconBtn" data-time-clear>×</button></div>` : ''}${task ? '<div class="dateRepeat" data-date-repeat></div>' : ''}`;
 
     const drawCalendar = () => {
       const [y, m] = month.split('-').map(Number);
@@ -159,10 +154,15 @@
       if (!getDate() && value) { setDate(M.today()); month = getDate().slice(0, 7); drawCalendar(); }
       setTime(value);
     };
-    // La riga che apre il selettore dell'ora: ripete l'ora scelta e la toglie con la ×.
+    // La riga che apre il selettore dell'ora: mostra l'ora o l'intervallo e lo toglie con la ×.
+    // Una durata lunga non se ne va con l'ora: resta scritta, e si toglie a parte.
+    const lengthOf = () => M.settleDuration(getDuration?.() || {});
+    const clearsLength = () => lengthOf().duration && !(getTime() && M.longDuration(lengthOf()));
     const drawTime = () => {
-      root.querySelector('[data-time-value]').textContent = getTime() || 'Nessuna';
-      root.querySelector('[data-time-clear]').hidden = !getTime();
+      const time = getTime(), length = lengthOf(), clear = root.querySelector('[data-time-clear]');
+      root.querySelector('[data-time-value]').textContent = M.taskTimeLabel({ due_time: time, ...length }) || M.durationLabel(length) || 'Nessuna';
+      clear.hidden = !time && !length.duration;
+      clear.setAttribute('aria-label', !clearsLength() ? 'Togli l\'ora' : time ? 'Togli ora e durata' : 'Togli la durata');
     };
 
     const applyText = () => {
@@ -196,30 +196,18 @@
         root.querySelector('[data-date-month="' + btn.dataset.dateMonth + '"]').focus();
       } else if (btn.hasAttribute('data-date-apply')) applyText();
       else if (btn.hasAttribute('data-time-pick')) {
-        pickTime({ time: getTime(), onConfirm: (value) => { if (value !== getTime()) { chooseTime(value); drawTime(); } } });
+        pickTime({ time: getTime(), duration: getDuration && lengthOf(), onConfirm: (value, length) => {
+          if (value !== (getTime() || '')) chooseTime(value);
+          if (setDuration && M.DURATION_FIELDS.some((k) => length[k] !== lengthOf()[k])) setDuration(length);
+          drawTime();
+        } });
       } else if (btn.hasAttribute('data-time-clear')) {
-        chooseTime('');
+        const both = clearsLength();
+        if (getTime()) chooseTime('');
+        if (both) setDuration(M.settleDuration({}));
         drawTime();
         root.querySelector('[data-time-pick]').focus();
-      } else if (btn.hasAttribute('data-duration-clear')) {
-        const input = root.querySelector('[data-date-duration]');
-        input.value = '';
-        input.placeholder = '';
-        btn.hidden = true;
-        setDuration(M.settleDuration({}));
       }
-    };
-    root.onchange = (e) => {
-      if (e.target.hasAttribute('data-date-duration')) {
-        const input = e.target;
-        if (input.validity.badInput || (input.value && !input.checkValidity())) { input.reportValidity(); return; }
-        input.placeholder = '';
-        const fields = M.settleDuration({ duration: input.valueAsNumber, duration_unit: 'minute' });
-        setDuration(fields);
-        root.querySelector('[data-duration-clear]').hidden = !fields.duration;
-        return;
-      }
-      if (e.target.hasAttribute('data-date-time')) chooseTime(e.target.value);
     };
     root.onkeydown = (e) => {
       if (e.key === 'Enter' && e.target.hasAttribute('data-date-text')) { e.preventDefault(); applyText(); }
@@ -229,7 +217,7 @@
       if (fields.date) { month = fields.date.slice(0, 7); drawCalendar(); }
     } });
     drawCalendar();
-    if (task && pickTime) drawTime();
+    if (setTime) drawTime();
   }
 
   return { mountDate, mountRepeat, readDate };

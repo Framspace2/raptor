@@ -88,7 +88,7 @@
   };
   const interval = (h, min, h2, min2) => {
     if (![h, h2].every((n) => n >= 0 && n <= 23) || ![min, min2].every((n) => n >= 0 && n <= 59)) return { invalid: true };
-    const duration = (1440 + (h2 - h) * 60 + min2 - min) % 1440;
+    const duration = M.minutesBetween(h * 60 + min, h2 * 60 + min2);
     return duration ? { h, min, duration } : { invalid: true };
   };
 
@@ -406,6 +406,7 @@
    *   nomi di sezioni da creare (scelte dal menu /), che non esistono ancora.
    * opts.due_date, opts.due_time, opts.repeat: quelli che il task ha già, per «!30m».
    *   opts.chip: data e ora vengono dal chip Data e valgono se il testo non scrive un giorno.
+   *   opts.chipTime: l'ora è stata scelta apposta, e vale anche con un giorno scritto.
    *   opts.decided: { due_date, due_time } che prevalgono su quelli scritti.
    * opts.ignore: testi riconosciuti che la persona vuole tenere nel titolo;
    *   ogni voce salta un'occorrenza, dalla prima («domani spesa domani»).
@@ -587,7 +588,9 @@
     if (R?.part && !part) part = R.part;
 
     let Q = first.remind?.v;
-    let T = first.time?.v || first.date?.v.hour || Q?.hour;
+    // Con un'ora scelta apposta, «!14:00» è solo l'avviso, come in «alle 15 !14:00».
+    const chosen = opts.chipTime && opts.due_time ? opts.due_time.split(':').map(Number) : null;
+    let T = first.time?.v || first.date?.v.hour || (chosen ? null : Q?.hour);
     // «alle 25»: resta testo
     if (T && (T.h > 23 || T.min > 59)) { delete first.time; T = null; }
     // Orologio a 24 ore: con un'ora scritta la parte del giorno non conta e resta nel titolo.
@@ -602,12 +605,13 @@
 
     // «alle 15 !14:00»: l'avviso è prima dell'ora del task, di quanto manca. Dopo non si può: resta testo.
     let early = 0;
-    if (Q?.hour && time) early = time[0] * 60 + time[1] - Q.hour.h * 60 - Q.hour.min;
+    const from = time || chosen;
+    if (Q?.hour && from) early = from[0] * 60 + from[1] - Q.hour.h * 60 - Q.hour.min;
     if (early < 0) { delete first.remind; Q = null; }
 
     // L'ora che il task ha già. Quella del chip cade se il testo scrive un giorno (come in qaGiorno, app.js).
     const own = opts.decided || {};
-    const known = 'due_time' in own ? own.due_time : opts.chip && (first.date || first.repeat) ? null : opts.due_time;
+    const known = 'due_time' in own ? own.due_time : opts.chip && !opts.chipTime && (first.date || first.repeat) ? null : opts.due_time;
     // «!30m prima» si conta dall'ora del task: senza un'ora resta testo.
     if (Q?.offset && !time && !known && !opts.dayRemind) { delete first.remind; Q = null; }
     // «!30m» da solo è l'orario del task; con una data o un'ora è un avviso fra 30 minuti.
@@ -708,6 +712,7 @@
       const f = first[k];
       if (!f) continue;
       const tok = { kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() };
+      if (f.v.partLen && !T) tok.partLen = f.v.partLen;
       if (past && (k === 'date' || k === 'time' || k === 'part')) tok.past = true;
       out.tokens.push(tok);
     }
@@ -735,5 +740,17 @@
     return out;
   }
 
-  return { parse, findPerson, OFFSET_LABEL, PARTE_ORA };
+  // Il testo senza le parole che dicono l'ora: il giorno e la serie restano («ogni lunedì
+  // sera» → «ogni lunedì», «ogni sera» → «ogni giorno»). opts come in parse.
+  function dropTime(text, opts = {}) {
+    for (let n = 0; n < 10; n++) {
+      const { tokens } = parse(text, opts);
+      const t = tokens.find((x) => x.kind === 'time' || x.kind === 'part') || tokens.find((x) => x.partLen || (x.kind === 'repeat' && /^ogni\s+(mattina|sera)$/i.test(x.text)));
+      if (!t) break;
+      text = text.slice(0, t.start) + (t.partLen ? t.text.slice(0, -t.partLen) : t.kind === 'repeat' ? 'ogni giorno' : '') + text.slice(t.end);
+    }
+    return text.replace(/\s{2,}/g, ' ').trimStart();
+  }
+
+  return { parse, dropTime, findPerson, OFFSET_LABEL, PARTE_ORA };
 });

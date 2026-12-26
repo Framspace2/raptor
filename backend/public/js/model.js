@@ -42,19 +42,24 @@
   }
 
   const MAX_QUICK_DURATION = 1440;
+  // In giorni o da 24 ore in su: si legge come testo e cambia solo scegliendone un'altra (#258).
+  const longDuration = (t) => validDuration(t) && (t.duration_unit === 'day' || t.duration >= 1440);
   function durationLabel(t) {
     if (!validDuration(t)) return '';
     return t.duration_unit === 'day' ? t.duration + (t.duration === 1 ? ' giorno' : ' giorni') : t.duration + ' min';
   }
+  // La fine di un'ora HH:MM dopo dei minuti, e quanti giorni dopo cade.
+  function endOf(time, minutes) {
+    const [h, m] = time.split(':').map(Number), total = h * 60 + m + minutes;
+    return { time: String(Math.floor(total / 60) % 24).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0'), days: Math.floor(total / 1440) };
+  }
+  // I minuti fra due ore, in minuti dalla mezzanotte: una fine prima dell'inizio è il giorno dopo.
+  const minutesBetween = (start, end) => (end - start + 1440) % 1440;
   function taskTimeLabel(t) {
     const time = t.due_time || '';
     if (!time || !validDuration(t)) return time;
-    const [h, m] = time.split(':').map(Number);
-    const minutes = t.duration_unit === 'minute' ? t.duration % 1440 : 0;
-    const total = h * 60 + m + minutes;
-    const days = t.duration_unit === 'day' ? t.duration : Math.floor(t.duration / 1440) + Math.floor(total / 1440);
-    const end = String(Math.floor(total / 60) % 24).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
-    return time + '–' + end + (days ? ' +' + days + ' g' : '');
+    const end = endOf(time, t.duration_unit === 'minute' ? t.duration : 0), days = end.days + (t.duration_unit === 'day' ? t.duration : 0);
+    return time + '–' + end.time + (days ? ' +' + days + ' g' : '');
   }
 
   // Anticipo di un avviso a un istante preciso («!30m»: remind_abs) sulla data e
@@ -1345,7 +1350,7 @@
   // da padre, come nel pannello del task. Restituisce l'id del padre o null.
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
-  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
+  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,

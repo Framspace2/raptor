@@ -2190,11 +2190,12 @@
   let qKeep = [];
   // «/sezione»: del progetto scritto con #, o di quello da cui si aggiunge (o l'In arrivo); non per i sottotask.
   const qContesto = () => (qa.open ? qaScelte : composeDefaults());
-  const qParse = (extra) => {
+  const qOpzioni = (extra) => {
     const d = qContesto(), sec = qa.open ? qaScelte.secMenu : null;
-    return P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
-      sections: d.parent_id ? [] : S.allSections(), project_id: d.project_id || S.inbox()?.id || null, ...(d.dataDalChip ? { due_date: d.due_date, due_time: d.due_time, chip: true } : {}), ...extra, createSections: sec?.nuovo ? [sec.nuovo] : [] });
+    return { projects: S.projects(), ignore: qKeep, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
+      sections: d.parent_id ? [] : S.allSections(), project_id: d.project_id || S.inbox()?.id || null, ...(d.dataDalChip ? { due_date: d.due_date, due_time: d.due_time, chip: true, chipTime: d.oraDalChip } : {}), ...extra, createSections: sec?.nuovo ? [sec.nuovo] : [] };
   };
+  const qParse = (extra) => P.parse($('#quick').value, qOpzioni(extra));
   function paintQuick() {
     const text = $('#quick').value;
     const box = $('#qParsed');
@@ -2291,7 +2292,7 @@
     // Con l'ordine manuale (F1) il task nasce nel punto della lista dove è stato lasciato il + (d.place): S.placeNew.
     const pl = placeValid(d, { due_date: due, parent_id: par ? par.id : null, project_id, section_id }) ? d.place : null;
     const pos = !pl && 'after' in d ? M.positionAfter(par ? par.id : null, d.after, S.tasks(), { projectId: project_id }) : null;
-    const fields = { title: r.title, notes, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: r.deadline || d.deadline || null, ...M.settleDuration(d.durationDalChip ? d : r.duration ? r : d), status: d.status || 'todo',
+    const fields = { title: r.title, notes, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: r.deadline || d.deadline || null, ...M.settleDuration(r.duration ? r : d), status: d.status || 'todo',
       ...M.settleRepeat(r), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, remind, remind_offset, assignees, labels: r.labels || [],
       ...(avviso.scelto ? {} : M.defaultRemindFields({ due_date: due, due_time: g.ora, repeat: r.repeat })), ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
     const options = scelti(fields, r.tokens.some((t) => t.kind === 'priority'), avviso.scelto);
@@ -2392,7 +2393,7 @@
     let due = g.due;
     // La data messa da un promemoria scelto; quella di una regola arriva col salvataggio.
     if (avviso.scelto && avvisa && !due) due = M.today();
-    const dr = M.dataRiga({ status: 'todo', due_date: due, due_time: g.due ? g.ora : null, ...M.settleDuration(s.durationDalChip ? s : r?.duration ? r : s) });
+    const dr = M.dataRiga({ status: 'todo', due_date: due, due_time: g.due ? g.ora : null, ...M.settleDuration(r?.duration ? r : s) });
     const deadline = r?.deadline || s.deadline;
     const remL = avvisa ? (avviso.remind === 'alarm' ? 'Sveglia' : 'Notifica') + oraAvviso({ ...avviso, due_date: due || M.today(), due_time: g.due ? g.ora : null }, avviso.istante) : '';
     const prio = r?.priority || s.priority || 0;
@@ -2407,11 +2408,14 @@
   }
   // Giorno e ora: vince il testo. Il giorno scelto dal chip Data vale anche con
   // un'ora scritta senza giorno («alle 9»), che il parser metterebbe a oggi o
-  // domani; s.due_time è l'ora di un giorno tolto dal chip («domani sera»).
+  // domani; s.due_time è l'ora di un giorno tolto dal chip («domani sera»), che
+  // cade se poi si scrive un altro giorno, o quella scelta nel selettore (oraDalChip).
   function qaGiorno(r, s) {
     const giorno = r?.tokens.some((t) => t.kind === 'date' || t.kind === 'repeat');
-    if (s.dataDalChip && !giorno) return { due: s.due_date || r?.due_date || null, ora: r?.due_time || s.due_time || null };
-    return { due: r?.due_date || s.due_date || null, ora: r?.due_date ? r.due_time : null };
+    const dalChip = s.dataDalChip && !giorno;
+    // Tolto dal testo il giorno a cui era legata, l'ora scelta vale per oggi.
+    const oggi = s.oraDalChip && s.due_time ? M.today() : null;
+    return { due: (dalChip ? s.due_date || r?.due_date : r?.due_date || s.due_date) || oggi, ora: r?.due_time || (dalChip || s.oraDalChip ? s.due_time : null) || null };
   }
   // Progetto scelto dal menu # (esistente o da creare): vale finché la sua
   // parola resta nel testo, così #Cas non finisce in «Casa (prova)» per prefisso
@@ -2519,7 +2523,7 @@
       // pannello crea solo task principali), ma il progetto è il suo.
       const s = qaScelte, par = s.parent_id ? S.task(s.parent_id) : null;
       qa.close();
-      openTask(null, { due_date: par ? null : s.due_date ?? (s.remind && s.remind !== 'none' ? M.today() : null), project_id: par ? par.project_id : s.project_id ?? null,
+      openTask(null, { due_date: par ? null : qaGiorno(null, s).due ?? (s.remind && s.remind !== 'none' ? M.today() : null), project_id: par ? par.project_id : s.project_id ?? null,
         due_time: par ? null : s.due_time, ...M.settleDuration(s), priority: s.priority, remind: s.remind, remind_offset: s.remind_offset, deadline: s.deadline });
       if (notes) { $('#fNotes').value = notes; sheet.classList.add('show-notes'); }
     } else {
@@ -2557,12 +2561,35 @@
     // «Senza data» toglie anche l'ora.
     const data = (v) => {
       const r = $('#quick').value.trim() ? qParse() : null;
-      if (!v && r?.duration && !s.durationDalChip) Object.assign(s, M.settleDuration(r));
+      if (!v && r?.duration) Object.assign(s, M.settleDuration(r));
       if (v) {
         if (r?.due_time && r.tokens.some((t) => t.kind === 'date') && !r.tokens.some((t) => t.kind === 'time' || t.kind === 'part')) s.due_time = r.due_time;
         qaTogli(['date']);
-      } else { qaTogli(['date', 'time', 'part']); delete s.due_time; }
+      } else { qaTogli(['date', 'time', 'part']); delete s.due_time; delete s.oraDalChip; }
       s.due_date = v; s.dataDalChip = true; torna();
+    };
+    // Ora o durata dal selettore: le parole che la dicono escono dal testo, così quello
+    // che si scrive dopo prevale. Se dicono anche altro, il resto passa nella scelta.
+    const scegli = (campi) => {
+      const ora = 'due_time' in campi, q = $('#quick');
+      const r = qParse(), g = qaGiorno(r, s), ha = (x, k) => x.tokens.some((t) => t.kind === k);
+      const intervallo = r.duration && !ha(r, 'duration');
+      if (intervallo) Object.assign(s, M.settleDuration(r));
+      if (ora || intervallo) {
+        const solo = { due_date: undefined, due_time: undefined };
+        q.value = P.dropTime(q.value, qOpzioni(solo));
+        // Un giorno che dice ancora l'ora («stasera») è una parola sola: passa nella scelta.
+        // L'ora di «!14:00» invece è dell'avviso: esce solo se si toglie l'ora.
+        const resto = qParse(solo), avvisi = resto.tokens.filter((t) => t.kind === 'remind').reverse();
+        const senza = avvisi.reduce((v, t) => v.slice(0, t.start) + v.slice(t.end), q.value), conOra = ha(resto, 'date') && P.parse(senza, qOpzioni(solo)).due_time;
+        if (ora && !campi.due_time && resto.due_time && avvisi.length) q.value = senza;
+        if (conOra) qaTogli(['date']);
+        if (!ha(resto, 'repeat') && (conOra || !ha(resto, 'date'))) s.due_date = g.due;
+        Object.assign(s, { due_time: g.ora, dataDalChip: true, oraDalChip: true });
+      }
+      if (!ora) qaTogli(['duration']);
+      Object.assign(s, campi);
+      paintQuick();
     };
     if (k === 'continua') { $('#qaChiedi').hidden = true; $('#quick').focus(); }
     if (k === 'chiudi') qa.close();
@@ -2572,13 +2599,9 @@
       body.innerHTML = head('Data') + '<div class="datePicker" data-date-picker></div>';
       SD.mountDate($('[data-date-picker]', body), {
         getDate: () => qaGiorno(qParse(), s).due, setDate: data,
-        getDuration: () => { const r = qParse(); return !s.durationDalChip && r.duration ? r : s; },
-        setDuration: (fields) => {
-          Object.assign(s, fields);
-          qaTogli(['duration']);
-          s.durationDalChip = true;
-          paintQuick();
-        },
+        getTime: () => qaGiorno(qParse(), s).ora || '', setTime: (v) => scegli({ due_time: v || null }),
+        getDuration: () => { const r = qParse(); return r.duration ? r : s; }, setDuration: scegli,
+        pickTime,
         close: () => { side.close(); torna(); },
         quickDates: dateOpts(data), dateLabel: (date) => cap(longDate(date)),
       });
@@ -2604,7 +2627,7 @@
         { label: 'Tutti i dettagli', run: () => qaDettagli() },
         ...(S.hasServer() ? [{ label: 'Allegato', run: () => qaDettagli('#fFileIn') }] : []),
         { label: 'Evento', run: () => { const x = r(), notes = $('#qaNotes').value.trim(); const g = qaGiorno(x.tokens ? x : null, s), giorno = g.due || M.today(); qa.close(); openEvent(null, { title: x.title || '', notes, start_date: giorno, start_time: g.ora, ...evFine(giorno, g.ora, x.duration || s.duration) }); } },
-        { label: 'Sveglia', run: () => { if (!senzaNote('La sveglia')) return; const x = r(); qa.close(); openAlarm(null, { label: x.title || '', time: x.due_time || undefined }); } },
+        { label: 'Sveglia', run: () => { if (!senzaNote('La sveglia')) return; const x = r(); qa.close(); openAlarm(null, { label: x.title || '', time: x.due_time || (s.oraDalChip && s.due_time) || undefined }); } },
         { label: 'Scrivi in blocco', run: () => { if (!senzaNote('Scrivi in blocco')) return; const t = $('#quick').value; qa.close(); openBulk(t.trim() ? { text: t } : {}); } },
       ]);
     }
@@ -4337,7 +4360,7 @@
     body.oninput = body.onchange = body.onclick = null;
     body.innerHTML = head(scad ? 'Scadenza' : 'Data') + '<div class="datePicker" data-date-picker></div>';
     SD.mountDate($('[data-date-picker]', body), {
-      getDate: () => inp.value, setDate, getTime: () => time.value, setTime,
+      getDate: () => inp.value, setDate, getTime: () => time.value, setTime: scad ? null : setTime,
       getDuration: scad ? null : () => fDuration,
       setDuration: scad ? null : (fields) => {
         fDuration = fields;
@@ -4355,8 +4378,7 @@
         fgValori();
       },
       close: () => side.close(), quickDates: dateOpts(setDate), dateLabel: (date) => cap(longDate(date)),
-      // Col mouse resta il campo del browser.
-      pickTime: S.isApp || !finePointer.matches ? window.RaptorSelettoreOra.open : null,
+      pickTime,
     });
     if (!side.open) side.showModal();
   }
@@ -5129,6 +5151,8 @@
   // sotto il puntatore o scelta con le frecce è piena, come in Auror.
   // Maiusc + tasto destro apre il menu del browser.
   const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
+  // L'ora si sceglie con l'orologio nell'app e con il dito, con i campi con il mouse, a ogni larghezza.
+  const pickTime = (options) => window.RaptorSelettoreOra[S.isApp || !finePointer.matches ? 'open' : 'openFields'](options);
   let ctxEl = null, ctxSub = null;
   function closeCtx() {
     ctxSub?.remove(); ctxSub = null;
@@ -7503,7 +7527,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (cmdk.open) cmdk.close(); else openCmd(); return; }
     if (e.key === 'Escape' && sel.size && !modalOpen()) { e.preventDefault(); clearSel(); return; }
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && sheet.open) { e.preventDefault(); form.requestSubmit(); return; }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && sheet.open) { e.preventDefault(); (document.querySelector('.ora form') || form).requestSubmit(); return; }
     const el = e.target;
     const typing = el.closest && (el.closest('input,textarea,select,[contenteditable]'));
     // Ctrl+] rientra sotto il task sopra, Ctrl+[ esce (A3): in progetto e In
@@ -7857,6 +7881,33 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const eventsSection = (label, list, cls = '') => list.length ? `<section><h2 class="secTitle ${cls}"><i class="ev"></i>${label}</h2>
     <div class="rows">${list.map(eventRowHtml).join('')}</div></section>` : '';
 
+  // L'ora di Eventi e Sveglie: un valore nascosto nel modulo e il pulsante che apre il selettore.
+  // Con clear c'è la ✕ che la toglie; senza, l'ora è obbligatoria.
+  const timeField = (name, value, label, clear) => `<div class="timeField"><input type="hidden" name="${name}" value="${esc(value || '')}"><button type="button" class="inp" data-time-of="${name}" data-label="${label}" aria-haspopup="dialog"></button>${clear ? `<button type="button" class="iconBtn" data-time-off="${name}" aria-label="Togli l'${label.toLowerCase()}">×</button>` : ''}</div>`;
+  function paintTimes(f) {
+    for (const b of $$('[data-time-of]', f)) {
+      const { value } = f[b.dataset.timeOf], off = b.nextElementSibling;
+      b.textContent = value || '--:--';
+      b.setAttribute('aria-label', b.dataset.label + ': ' + (value || 'nessuna'));
+      if (off) off.hidden = !value || b.disabled;
+    }
+  }
+  // Il clic sul pulsante o sulla ✕: il cambio arriva al modulo come da un campo normale.
+  function clickTime(e, f) {
+    const pick = e.target.closest('[data-time-of]'), off = e.target.closest('[data-time-off]');
+    if (!pick && !off) return false;
+    const inp = f[pick ? pick.dataset.timeOf : off.dataset.timeOff];
+    const set = (value) => {
+      if (value === inp.value) return;
+      inp.value = value;
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      paintTimes(f);
+    };
+    if (pick) pickTime({ time: inp.value, required: !pick.nextElementSibling, onConfirm: set });
+    else { set(''); off.previousElementSibling.focus(); }
+    return true;
+  }
+
   const evForm = { remind: 'none', offset: 0, color: null };
   // occ: la volta della serie da cui lo si è aperto (per «elimina solo questo»).
   function openEvent(ev, defaults = {}, occ = null) {
@@ -7875,9 +7926,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <label class="chkRow"><input type="checkbox" name="allDay" ${allDay ? 'checked' : ''}> Tutto il giorno</label>
       <div class="evGrid">
         <label class="field"><span>Inizio</span><input class="inp" type="date" name="start_date" value="${esc(v.start_date || M.today())}" required></label>
-        <label class="field evT"><span>Ora</span><input class="inp" type="time" name="start_time" value="${esc(v.start_time || '')}"></label>
+        <div class="field evT"><span aria-hidden="true">Ora</span>${timeField('start_time', v.start_time, 'Ora di inizio', true)}</div>
         <label class="field"><span>Fine</span><input class="inp" type="date" name="end_date" value="${esc(v.end_date || v.start_date || M.today())}"></label>
-        <label class="field evT"><span>Ora</span><input class="inp" type="time" name="end_time" value="${esc(v.end_time || '')}"></label>
+        <div class="field evT"><span aria-hidden="true">Ora</span>${timeField('end_time', v.end_time, 'Ora di fine', true)}</div>
       </div>
       ${evProjects.length ? `<label class="field"><span>Progetto</span><select class="inp" name="project_id"><option value="">Nessun progetto</option>${evProjects.map((p) => `<option value="${esc(p.id)}" ${p.id === v.project_id ? 'selected' : ''}>${esc(p.name)}${p.people?.length > 1 ? ' · ' + p.people.length + ' persone' : ''}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Luogo</span><input class="inp" name="location" maxlength="300" placeholder="Indirizzo, sala, link della call" value="${esc(v.location || '')}"></label>
@@ -7901,6 +7952,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       event: true, disabled: evRo,
     });
     if (evRo) for (const el of f.elements) el.disabled = true;
+    paintTimes(f);
     const paint = () => {
       setSeg($('#evRemind', body), evForm.remind);
       const offs = $('#evOffs', body);
@@ -7910,6 +7962,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     paint();
     body.onclick = (e) => {
+      if (clickTime(e, f)) return;
       const r = e.target.closest('#evRemind button');
       if (r) { evForm.remind = r.dataset.v; paint(); return; }
       const o = e.target.closest('[data-ev-off]');
@@ -7938,7 +7991,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onchange = (e) => {
       const n = e.target.name;
-      if (n === 'allDay') { f.classList.toggle('allDay', e.target.checked); if (!e.target.checked && !f.start_time.value) { f.start_time.value = nextHour(); f.end_time.value = addHour(f.start_time.value); } }
+      if (n === 'allDay') { f.classList.toggle('allDay', e.target.checked); if (!e.target.checked && !f.start_time.value) { f.start_time.value = nextHour(); f.end_time.value = addHour(f.start_time.value); paintTimes(f); } }
       if (n === 'start_date') {
         if (!f.end_date.value || f.end_date.value < f.start_date.value) f.end_date.value = f.start_date.value;
         if (f.start_date.value) {
@@ -8085,8 +8138,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let skip = M.skipList(v.skip);
     if (al && al.days && !occ) { const n = M.nextAlarm(al); occ = n ? M.ymd(new Date(n)) : null; }
     body.innerHTML = head(al ? 'Sveglia' : 'Nuova sveglia') + `<form class="setList alForm" id="alForm" novalidate>
-      <label class="sr" for="alTime">Ora</label>
-      <input class="inp alBig" type="time" id="alTime" name="time" value="${esc(v.time)}" required>
+      <div class="alBig">${timeField('time', v.time, 'Ora')}</div>
       <label class="field"><span>Nome</span><input class="inp" name="label" maxlength="200" placeholder="Sveglia" value="${esc(v.label || '')}"></label>
       <div class="field"><span class="lbl" id="lblAlDays">Ripeti</span>
         <div class="days" role="group" aria-labelledby="lblAlDays" id="alDays"></div>
@@ -8100,7 +8152,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <div class="btns" id="alBtns">${al ? '<button type="button" class="btn danger" data-al-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
     </form>`;
     const f = $('#alForm', body);
-    const draft = () => ({ ...v, time: f.time.value || '07:00', days, skip: skip.join(','), enabled: 1, date: days ? null : M.onceDate(f.time.value || '07:00') });
+    const draft = () => ({ ...v, time: f.time.value, days, skip: skip.join(','), enabled: 1, date: days ? null : M.onceDate(f.time.value) });
     const paint = () => {
       $('#alDays', body).innerHTML = [1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" data-al-day="${n}" aria-pressed="${days.includes(String(n))}" aria-label="${['', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'][n]}">${M.DOW_SHORT[n]}</button>`).join('');
       for (const b of $$('[data-al-days]', body)) b.setAttribute('aria-pressed', String(b.dataset.alDays === days));
@@ -8113,7 +8165,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       $('#alHint', body).textContent = at ? `Suona ${inLabel(at)}.` : '';
     };
     paint();
+    paintTimes(f);
     body.onclick = (e) => {
+      if (clickTime(e, f)) return;
       const d = e.target.closest('[data-al-day]');
       if (d) { const n = d.dataset.alDay; days = days.includes(n) ? days.replace(n, '') : [...days + n].sort().join(''); paint(); return; }
       const p = e.target.closest('[data-al-days]');
@@ -8142,10 +8196,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       toast(`Sveglia delle ${al.time} eliminata`, 'Annulla', () => S.saveAlarm({ id, deleted: 0 }));
       backToAlarms();
     };
-    body.oninput = (e) => { if (e.target.name === 'time') paint(); };
+    body.onchange = (e) => { if (e.target.name === 'time') paint(); };
     f.onsubmit = (e) => {
       e.preventDefault();
-      if (!f.time.value) return f.time.focus();
       const saved = S.saveAlarm({ ...(al ? { id: al.id } : {}), time: f.time.value, label: f.label.value.trim(), days, skip: skip.join(','), snooze: Number(f.snooze.value) || 10, enabled: 1, date: null });
       const at = M.nextAlarm(saved);
       if (S.isApp) ensureNativePermissions(true);
@@ -8181,21 +8234,22 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const r = /\b(?:dalle|dall['’])\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:alle|all['’]|a|-)\s*(\d{1,2})(?:[:.](\d{2}))?/i.exec(rest);
       if (r && +r[1] < 24 && +r[3] < 24) { range = [pad(+r[1]) + ':' + (r[2] || '00'), pad(+r[3]) + ':' + (r[4] || '00')]; rest = (rest.slice(0, r.index) + rest.slice(r.index + r[0].length)).replace(/\s{2,}/g, ' '); }
     }
-    const chip = kind === 'event' && qContesto().dataDalChip ? qContesto() : {};
-    const r = P.parse(rest, { projects: [], ignore: [], due_date: chip.due_date, due_time: chip.due_time, chip: true, ...(range && { decided: { due_time: range[0] } }) });
+    const scelte = qContesto(), chip = kind === 'event' ? scelte.dataDalChip && scelte : scelte.oraDalChip && scelte;
+    const r = P.parse(rest, { projects: [], ignore: [], due_date: chip?.due_date, due_time: chip?.due_time, chip: true, chipTime: chip?.oraDalChip, ...(range && { decided: { due_time: range[0] } }) });
     const title = (r.title || '').trim();
     if (kind === 'alarm') {
-      if (!r.due_time) { toast('Scrivi anche l\'ora: «sveglia alle 7»'); return true; }
-      const dow = r.due_date ? M.isoDow(M.parseYmd(r.due_date)) : null;
+      const { due, ora } = qaGiorno(r, chip || {});
+      if (!ora) { toast('Scrivi anche l\'ora: «sveglia alle 7»'); return true; }
+      const dow = due ? M.isoDow(M.parseYmd(due)) : null;
       const rule = M.readRule(r.repeat);
       const days = !rule || rule.n > 1 || !['DAILY', 'WEEKLY'].includes(rule.freq) ? '' : rule.freq === 'DAILY' ? '1234567' : rule.days.map((x) => M.DAYS.indexOf(x.d) + 1).join('') || String(dow || '');
-      const a = S.saveAlarm({ time: r.due_time, label: title, days, enabled: 1, date: !days && r.due_date && r.due_date !== M.onceDate(r.due_time) && r.due_date > M.today() ? r.due_date : null });
+      const a = S.saveAlarm({ time: ora, label: title, days, enabled: 1, date: !days && due && due !== M.onceDate(ora) && due > M.today() ? due : null });
       const at = M.nextAlarm(a);
       if (S.isApp) ensureNativePermissions(true);
       toast(`Sveglia ${at ? inLabel(at) : a.time}${days ? ' · ' + M.daysLabel(days).toLowerCase() : ''}`, 'Apri', () => openAlarm(S.alarm(a.id)));
     } else {
       const s = qContesto(), g = qaGiorno(r, s), day = g.due || M.today(), start = range ? range[0] : g.ora;
-      const length = range ? (RC.minutes(range[1]) - RC.minutes(range[0]) + 1440) % 1440 : r.duration || (s.duration_unit === 'minute' && s.duration);
+      const length = range ? M.minutesBetween(RC.minutes(range[0]), RC.minutes(range[1])) : r.duration || (s.duration_unit === 'minute' && s.duration);
       const e = S.saveEvent({ title: title || 'Evento', start_date: day, start_time: start || null, project_id: s.project_id || null,
         ...evFine(day, start, length), repeat: r.repeat, repeat_step: r.repeat_step, repeat_text: r.repeat_from ? null : r.repeat_text, remind: r.remind, remind_offset: M.remindOffset(r, day, start || null) ?? 0, notes });
       $('#qaNotes').value = '';
@@ -8203,7 +8257,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     }
     $('#quick').value = ''; qKeep = []; paintQuick();
     // La sveglia non ha una descrizione: quella scritta resta in vista, così non finisce di nascosto sul task dopo.
-    if (qa.open) qaStato(kind === 'alarm' && notes ? 'tutto' : 'meta');
+    if (qa.open) { qaScelte = { ...qaInizio }; paintQuick(); qaStato(kind === 'alarm' && notes ? 'tutto' : 'meta'); }
     return true;
   }
 

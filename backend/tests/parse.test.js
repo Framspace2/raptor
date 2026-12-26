@@ -2,7 +2,7 @@
 // ripetizione e promemoria. Riferimento: sabato 5 dicembre 2026, ore 22:00.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { parse } = require('../public/js/parse.js');
+const { parse, dropTime } = require('../public/js/parse.js');
 const Ricorrenza = require('../public/js/ricorrenza.js');
 
 const now = new Date(2026, 11, 5, 22, 0);
@@ -233,6 +233,11 @@ test('promemoria e sveglia con ! (D2)', () => {
   check('riunione domani !30m prima', { title: 'Riunione !30m prima', remind: 'none' }, { ...chip, due_time: '18:00' });
   check('riunione !30m', { remind_offset: 3 * 1440 - 4 * 60 - 30 }, { ...chip, due_time: '18:00' });
   check('riunione domani !30m', { remind_offset: 16 * 60 + 30 }, { chip: true, decided: { due_time: '15:00' } });
+  // Un'ora scelta apposta dal selettore resta anche con un giorno scritto; quella scritta prevale.
+  const scelta = { ...chip, due_time: '18:00', chipTime: true };
+  check('riunione domani !30m', { remind_offset: 19 * 60 + 30 }, scelta);
+  check('riunione domani !30m prima', { title: 'Riunione', remind_offset: 30 }, scelta);
+  check('riunione domani alle 15 !30m', { due_time: '15:00', remind_offset: 16 * 60 + 30 }, scelta);
   check('riunione domani alle 15 !30m', { remind_offset: 3 * 1440 - 7 * 60 - 30 }, { decided: { due_date: '2026-12-08' } });
   check('riunione alle 23 !30m', { title: 'Riunione !30m', remind: 'none' }, { due_date: '2027-03-15', chip: true });
   check('pillola ogni giorno !30m', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '22:30', remind: 'notify' });
@@ -574,4 +579,21 @@ test('dopo la ripetizione, «da» con qualunque altra cosa resta tutto nel titol
   }
   // Dopo un simbolo vale la stessa prudenza: nessuna serie, come nella 0.6.1.
   check('Lezione ogni lunedì da Mario #casa fino al 3 marzo', { repeat: 'none' });
+});
+
+test('«!14:00» con un’ora scelta apposta è solo l’avviso', () => {
+  const con = (due_time, x = {}) => p('Cose domani !14:00', { chip: true, due_time, ...x });
+  const r = con('16:00', { chipTime: true });
+  assert.deepEqual([r.title, r.due_time, r.remind, r.remind_offset], ['Cose', null, 'notify', 120]);
+  assert.equal(con(null, { chipTime: true }).due_time, '14:00');
+  assert.equal(con('13:00', { chipTime: true }).remind, 'none', 'dopo l’ora del task resta testo');
+});
+
+test('dropTime: escono solo le parole dell’ora, il giorno e la serie restano', () => {
+  const now = new Date(2026, 11, 14, 10, 0), casi = {
+    'Uno ogni lunedì sera': 'Uno ogni lunedì', 'Uno ogni sera': 'Uno ogni giorno', 'Uno ogni sera alle 9': 'Uno ogni giorno', 'Uno ogni giorno feriale mattina': 'Uno ogni giorno feriale',
+    'Uno ogni weekend sera': 'Uno ogni weekend', 'Uno ogni lunedì sera alle 9': 'Uno ogni lunedì', 'Uno domani sera': 'Uno domani', 'Uno domani alle 18:30 p1': 'Uno domani p1',
+    'Uno domani sera alle 9': 'Uno domani', 'Uno domani 9:30-10:00': 'Uno domani', 'Uno stasera': 'Uno stasera', 'Turno di notte domani': 'Turno di notte domani', 'Uno per 2 ore': 'Uno per 2 ore',
+  };
+  for (const [testo, atteso] of Object.entries(casi)) assert.equal(dropTime(testo, { now }).trim(), atteso, testo);
 });
