@@ -546,7 +546,7 @@
       return null;
     }
     const first = M.reminderId(r.task_id, me ?? 0);
-    r.id = !remindersReady() && r.user_id === me && !data.reminders[first] ? first : M.uuid();
+    r.id = !remindersReady() && r.user_id === me && r.offset_min != null && !data.reminders[first] ? first : M.uuid();
     return put('reminders', r, false, false, natoColTask);
   }
   // Un task si salva: tolta l'ora i suoi anticipi vanno via (quelli degli altri li toglie il
@@ -834,9 +834,15 @@
     // Lo split conserva la sezione esistente, anche se archiviata.
     if (!opts.sameSection && t.section_id && t.section_id !== (prev?.section_id ?? null) && data.sections[t.section_id].archived) t.section_id = M.settleSection({ ...t, section_id: prev?.section_id }, !!parent(t), (id) => data.sections[id]);
     // Ingresso in una sezione (creato lì o spostato; non un sottotask promosso): scattano le sue regole.
-    let entry = null;
+    let entry = null, ruleReminder = null;
+    const explicit = opts.explicit || (prev ? [] : explicitOf(fields));
     if (!opts.sameSection && !t.parent_id && t.section_id && t.section_id !== (prev?.section_id ?? null) && !prev?.parent_id) {
-      entry = M.enterSection(t, data.sections[t.section_id], M.today(), { descendants: prev ? descendants(t.id) : [], children: prev ? children(t.id) : [], explicit: opts.explicit || (prev ? [] : explicitOf(fields)) });
+      entry = M.enterSection(t, data.sections[t.section_id], M.today(), { descendants: prev ? descendants(t.id) : [], children: prev ? children(t.id) : [], explicit });
+      ruleReminder = M.sectionReminder(data.sections[t.section_id], explicit);
+      if (ruleReminder && (prev || opts.written)) {
+        delete entry.patch.remind;
+        delete entry.patch.remind_offset;
+      }
       Object.assign(t, entry.patch);
     }
     // Senza progetto scelto il task va nell'In arrivo (col server vecchio non c'è: resta vuoto).
@@ -866,6 +872,16 @@
     }
     if (toInbox) for (const d of descendants(t.id)) if (d.assignees?.length || d.assigned_by != null) touch('tasks', { ...data.tasks[d.id], project_id: t.project_id, assignees: [], assigned_by: null });
     if (prev && (prev.due_date !== t.due_date || (prev.start_date || null) !== (t.start_date || null))) shiftAfter(prev);
+    if (!prev && opts.written) {
+      const standard = opts.standard ?? ruleReminder ?? M.defaultRemind(saved);
+      for (const { id, ...r } of M.newReminders(saved, data.me ?? null, opts.written, Date.now(), standard)) {
+        saveReminder(r, { natoColTask: true });
+      }
+    } else if (prev && ruleReminder) {
+      const { remove, add } = M.sectionReminderChanges(myReminders(t.id), ruleReminder);
+      entry.remindersRemoved = remove.filter((r) => deleteReminder(r.id));
+      entry.remindersAdded = add.map((r) => saveReminder({ ...r, task_id: t.id })).filter(Boolean);
+    }
     let result = saved;
     if (entry) {
       if (entry.done) result = toggleDone(t.id);
@@ -873,7 +889,7 @@
       // Posizione esplicita: i sottotask delle regole vanno in fondo, nell'ordine delle regole, come in Todoist.
       entry.added = entry.subs.map((title, i) => saveTask({ parent_id: t.id, project_id: t.project_id, title, status: 'todo', position: Date.now() + i }).id);
     }
-    return { task: result, entry };
+    return { task: task(result.id), entry };
   }
   function moveTaskOccurrence(id, day, patch) {
     const source = task(id);

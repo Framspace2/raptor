@@ -624,6 +624,25 @@ test('ora tolta con la 0.6.1 dopo un posticipo, ancora in coda: l’anticipo se 
   assert.deepEqual([S.miei(t), sulServer(t)], [[], []]);
 });
 
+test('promemoria scritti con server 0.6.1: proiezione, coda e aggiornamento', async () => {
+  const uid = persona(), rete = { vecchio: true }, S = telefono({ uid, rete });
+  await S.tutto();
+  const { parse } = require('../public/js/parse.js');
+  const r = parse('Pillola ogni giorno alle 23:40 !30m !15m prima!');
+  const t = S.saveTask({ title: r.title, due_date: r.due_date, due_time: r.due_time, repeat: r.repeat }, { written: r.reminders });
+  const attesi = [['alarm', 15], ['notify', 0], ['notify', r.reminders[0].at]].sort();
+  for (let i = 0; i < 4; i++) await S.sync();
+  assert.deepEqual(S.miei(t.id), attesi);
+  assert.ok(S.inviati.every((b) => b.reminders.length === 0));
+  assert.deepEqual(valori(sulServer(t.id, uid)), [['alarm', 15]]);
+  assert.equal(S.task(t.id).remind, 'alarm');
+  assert.equal(S.task(t.id).remind_offset, 15);
+  aggiornaServer(rete, t.id);
+  await S.tutto();
+  assert.deepEqual(S.miei(t.id), attesi);
+  assert.deepEqual(valori(sulServer(t.id, uid)).sort(), attesi);
+});
+
 test('server che si aggiorna a risposta persa: vale quello fatto dopo, sul promemoria che il task portava', async () => {
   const uid = persona(), rete = { vecchio: true }, S = telefono({ uid, rete }), x = { due_date: domani, due_time: '15:00', remind: 'notify' };
   const [tolto, cambiato, tornato] = ['tolto', 'cambiato', 'tornato'].map((title) => S.saveTask({ title, ...x }).id);

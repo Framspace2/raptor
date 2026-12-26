@@ -89,9 +89,9 @@ test('POST /tasks: «!30m» avvisa fra 30 minuti, contati sulla data e l’ora d
     assert.deepEqual([t.title, t.due_date, t.remind], ['Riunione', giorno, 'notify'], JSON.stringify(body));
     assert.ok(fra30(t), JSON.stringify(t));
   }
-  // Oltre i 30 giorni non si può: resta testo, e l'avviso è quello di serie, all'orario del task.
+  // Il parser riconosce l'istante oltre il limite dell'anticipo. La v1 legge ancora solo l'avviso all'ora.
   const lontano = riga((await call('anna', '/api/v1/tasks', 'POST', { text: 'domani alle 9 riunione !30m', due_date: M.addDays(giorno, 60) })).json.task.id);
-  assert.deepEqual([lontano.title, lontano.remind, lontano.remind_offset], ['Riunione !30m', 'notify', 0]);
+  assert.deepEqual([lontano.title, lontano.remind, lontano.remind_offset], ['Riunione', 'notify', 0]);
 });
 
 test('POST /tasks: «da» e un nome dopo la ripetizione, nel campo text (#252)', async () => {

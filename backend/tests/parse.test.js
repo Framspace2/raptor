@@ -219,9 +219,9 @@ test('promemoria e sveglia con ! (D2)', () => {
   check('riunione domani !30m!', { title: 'Riunione', due_date: '2026-12-06', due_time: null, remind: 'alarm' });
   check('riunione !30m', { title: 'Riunione', due_date: null, remind: 'notify' }, { due_date: '2026-12-08', due_time: '15:00' });
   check('riunione !30m', { title: 'Riunione', due_date: '2026-12-05', due_time: '22:30', remind: 'notify' }, { due_date: '2026-12-05' });
-  // Dopo il task non c'è niente da avvisare; su una serie varrebbe solo la prima volta.
+  // Dopo un task singolo resta testo. Su una serie l'istante suona una sola volta.
   check('riunione oggi alle 22:10 !30m', { title: 'Riunione !30m', due_time: '22:10', remind: 'none' });
-  check('pillola ogni giorno alle 9 !30m', { title: 'Pillola !30m', repeat: 'FREQ=DAILY', due_time: '09:00', remind: 'none' });
+  check('pillola ogni giorno alle 9 !30m', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '09:00', remind: 'none', reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] });
   // Il giorno del chip Data, o quello deciso a parte, vale più di quello che l'ora sottintende.
   const chip = { due_date: '2026-12-08', chip: true };
   check('riunione alle 22:10 !30m', { title: 'Riunione', remind: 'notify', remind_offset: 3 * 1440 - 20 }, chip);
@@ -239,9 +239,9 @@ test('promemoria e sveglia con ! (D2)', () => {
   check('riunione domani !30m prima', { title: 'Riunione', remind_offset: 30 }, scelta);
   check('riunione domani alle 15 !30m', { due_time: '15:00', remind_offset: 16 * 60 + 30 }, scelta);
   check('riunione domani alle 15 !30m', { remind_offset: 3 * 1440 - 7 * 60 - 30 }, { decided: { due_date: '2026-12-08' } });
-  check('riunione alle 23 !30m', { title: 'Riunione !30m', remind: 'none' }, { due_date: '2027-03-15', chip: true });
+  check('riunione alle 23 !30m', { title: 'Riunione', remind: 'none', reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { due_date: '2027-03-15', chip: true });
   check('pillola ogni giorno !30m', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '22:30', remind: 'notify' });
-  check('pillola !30m', { title: 'pillola !30m', remind: 'none' }, { due_date: '2026-12-06', due_time: '09:00', repeat: 'FREQ=DAILY' });
+  check('pillola !30m', { title: 'Pillola', remind: 'none', reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { due_date: '2026-12-06', due_time: '09:00', repeat: 'FREQ=DAILY' });
   check('backup !ogni giorno alle 21!', { title: 'Backup', remind: 'alarm', repeat: 'FREQ=DAILY', due_date: '2026-12-06', due_time: '21:00' });
   check('metti la sveglia domani alle 6 treno', { title: 'Metti la sveglia treno', remind: 'none', due_time: '06:00' });
   check('domani alle 9 !il giorno prima', { remind: 'notify', remind_offset: 1440 });
@@ -596,4 +596,44 @@ test('dropTime: escono solo le parole dell’ora, il giorno e la serie restano',
     'Uno domani sera alle 9': 'Uno domani', 'Uno domani 9:30-10:00': 'Uno domani', 'Uno stasera': 'Uno stasera', 'Turno di notte domani': 'Turno di notte domani', 'Uno per 2 ore': 'Uno per 2 ore',
   };
   for (const [testo, atteso] of Object.entries(casi)) assert.equal(dropTime(testo, { now }).trim(), atteso, testo);
+});
+
+test('promemoria scritti e Avviso di serie (#251)', () => {
+  const M = require('../public/js/model.js');
+  const use = (text) => {
+    const r = p(text);
+    return M.newReminders({ ...r, id: 'task' }, 7, r.reminders, +now).map((w) => [w.type, M.reminderSlot(r, w)]);
+  };
+  assert.deepStrictEqual(use('Riunione domani alle 15 !30m prima'), [
+    ['notify', '2026-12-06T14:30'], ['notify', '2026-12-06T15:00'],
+  ]);
+  assert.deepStrictEqual(use('Riunione domani alle 15 !30m'), [
+    ['notify', '2026-12-05T22:30'], ['notify', '2026-12-06T15:00'],
+  ]);
+  assert.deepStrictEqual(use('Pillola ogni giorno alle 23:40 !30m'), [
+    ['notify', '2026-12-05T22:30'], ['notify', '2026-12-05T23:40'],
+  ]);
+  const r = check('Pillola ogni giorno alle 23:40 !30m !15m prima! !15m prima! !23:40', {
+    title: 'Pillola', repeat: 'FREQ=DAILY', reminders: [
+      { type: 'notify', at: '2026-12-05T22:30' }, { type: 'alarm', offset_min: 15 }, { type: 'notify', offset_min: 0 },
+    ],
+  });
+  assert.equal(M.newReminders(r, 7, r.reminders, +now).length, 3);
+  check('Bolletta !30m! !45m', { due_time: '22:30', reminders: [
+    { type: 'alarm', offset_min: 0 }, { type: 'notify', at: '2026-12-05T22:45' },
+  ] });
+  check('Cena !30m prima !20:00 !16:00', {
+    title: 'Cena', due_time: '20:00',
+    reminders: [{ type: 'notify', offset_min: 30 }, { type: 'notify', offset_min: 0 }, { type: 'notify', offset_min: 240 }],
+  });
+});
+
+test('scrivere un anticipo usa la data e l’ora già scelte', () => {
+  check('Cena !30m prima !14:00', {
+    due_date: null, due_time: null, reminders: [{ type: 'notify', offset_min: 30 }, { type: 'notify', offset_min: 60 }],
+  }, { due_date: '2026-12-10', decided: { due_time: '15:00' } });
+  check('Pillola ogni giorno alle 9 !30m', {
+    due_date: '2026-12-06', reminders: [{ type: 'notify', at: '2026-12-05T22:30' }],
+  });
+  check('Pillola ogni giorno alle 9 !30m', { title: 'Pillola !30m', reminders: [] }, { singleReminder: true });
 });

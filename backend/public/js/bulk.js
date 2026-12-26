@@ -29,7 +29,7 @@
   const UNIT_TEXT = { day: ['giorno', 'giorni'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], year: ['anno', 'anni'] };
   const STATUS_MARK = { todo: '[ ]', doing: '[~]', done: '[x]' };
   // I campi che la riga descrive; il resto (note, luogo, dipendenze…) non si tocca.
-  const FIELDS = ['title', 'status', 'due_date', 'due_time', 'deadline', ...M.DURATION_FIELDS, ...M.REPEAT_FIELDS, 'remind', 'remind_offset', 'priority', 'project_id', 'section_id', 'labels', 'assignees'];
+  const FIELDS = ['title', 'status', 'due_date', 'due_time', 'deadline', ...M.DURATION_FIELDS, ...M.REPEAT_FIELDS, 'priority', 'project_id', 'section_id', 'labels', 'assignees'];
 
   // Solo quello che il parser rilegge uguale, data compresa; il resto non si
   // scrive e la riga lo lascia com'è (keepsRepeat).
@@ -46,15 +46,19 @@
   const keepsRepeat = (t) => M.isRepeat(t.repeat) && !repeatText(t);
   const projectTag = (name) => '#' + String(name).trim().replace(/[^\p{L}\p{N}\-.]+/gu, '_').replace(/^_+|_+$/g, '');
 
+  const reminderText = (r) => r.at ? r.at.replace('T', ' ') : `!${r.offset_min}m prima${r.type === 'alarm' ? '!' : ''}`;
+  // Gli istanti precisi si modificano nel pannello del task.
+  const offsets = (opts, id) => (opts.reminders?.(id) || []).filter((r) => !r.at);
+
   // La parte a destra di «|»: si rilegge con il parser e torna uguale.
-  function attrs(t, projectName) {
+  function attrs(t, projectName, reminders = []) {
     const out = [];
     if (t.due_date) out.push(t.due_date + (t.due_time ? ' alle ' + t.due_time : ''));
     if (t.deadline) out.push('{' + t.deadline + '}');
     if (t.duration_unit === 'minute' && t.duration <= M.MAX_QUICK_DURATION) out.push('per ' + t.duration + ' min');
     const rep = repeatText(t);
     if (rep) out.push(rep);
-    if (t.remind === 'notify' || t.remind === 'alarm') out.push(`!${t.remind_offset || 0}m prima${t.remind === 'alarm' ? '!' : ''}`);
+    for (const r of reminders) out.push(reminderText(r));
     if (t.priority) out.push('p' + t.priority);
     if (projectName) out.push(projectTag(projectName));
     return out.join(' ');
@@ -89,7 +93,7 @@
     for (const t of tasks) if (!seen.has(t.id)) { seen.add(t.id); ordered.push([t, 0]); }
     const ids = shortIds(ordered.map(([t]) => t));
     return ordered.map(([t, lvl]) => {
-      const a = lvl ? attrs({ ...t, project_id: null }) : attrs(t, pname(t.project_id));
+      const a = attrs(t, lvl ? null : pname(t.project_id), offsets(opts, t.id));
       return `${'  '.repeat(lvl)}${STATUS_MARK[t.status] || '[ ]'} ${String(t.title || '').replace(/\s*\n\s*/g, ' ')} |${a ? ' ' + a : ''} {${ids.get(t.id)}}`;
     }).join('\n') + (ordered.length ? '\n' : '');
   }
@@ -146,21 +150,23 @@
         if (used.has(found[0].id)) { it.type = 'error'; it.error = 'Questo task compare due volte'; return; }
         used.add(found[0].id);
         it.type = 'edit'; it.id = found[0].id; it.task = found[0];
+        if (opts.original?.has(raw.trim())) { it.type = 'same'; return; }
       }
       const pipe = line.lastIndexOf('|');
       // «/sezione»: righe nuove, o con id senza «|»; mai sui sottotask.
       const secOk = lvl === 0 && !(it.task && it.task.parent_id) && (it.type === 'new' || pipe < 0);
-      const currentProject = it.task?.project_id || (lvl ? stack[lvl - 1]?.fields.project_id : null) || opts.project_id || null;
-      const popts = { ...base, dayRemind: pipe >= 0, ...(it.task && pipe < 0 ? { due_date: it.task.due_date, due_time: it.task.due_time, repeat: it.task.repeat } : {}), sections: secOk ? opts.sections || [] : [], project_id: currentProject };
+      const parent = lvl ? stack[lvl - 1] : null;
+      const currentProject = it.task?.project_id || parent?.fields.project_id || parent?.task?.project_id || opts.project_id || null;
+      const popts = { ...base, dayRemind: pipe >= 0, ...(it.task && pipe < 0 ? { due_date: it.task.due_date, due_time: it.task.due_time, chipTime: !!it.task.due_time, repeat: it.task.repeat } : {}), sections: secOk ? opts.sections || [] : [], project_id: currentProject };
       let r;
       if (pipe >= 0) {
         const title = line.slice(0, pipe).trim();
         const right = line.slice(pipe + 1).trim();
-        r = right ? parse(right, popts) : { tokens: [], due_date: null, due_time: null, repeat: 'none', remind: 'none', remind_offset: 0, priority: 0, project_id: null, project_name: null, place: null };
+        r = right ? parse(right, popts) : { tokens: [], due_date: null, due_time: null, repeat: 'none', priority: 0, project_id: null, project_name: null, place: null };
         const rest = leftover(right, r.tokens);
         if (rest) { it.type = 'error'; it.error = `Non capito dopo «|»: «${rest}»`; return; }
         if (!title) { it.type = 'error'; it.error = 'Manca il titolo'; return; }
-        Object.assign(it.fields, { title, due_date: r.due_date, due_time: r.due_date ? r.due_time : null, remind: r.remind, remind_offset: r.remind !== 'none' ? r.remind_offset : 0, priority: r.priority || 0 });
+        Object.assign(it.fields, { title, due_date: r.due_date, due_time: r.due_date ? r.due_time : null, priority: r.priority || 0 });
         setProject(it, r, projects);
         if (r.section_id) it.fields.section_id = r.section_id;
       } else {
@@ -171,7 +177,6 @@
         if (it.type === 'new' || tk.has('date') || tk.has('time') || tk.has('part') || tk.has('repeat') || (tk.has('remind') && r.due_time)) {
           if (r.due_date || it.type === 'new') { it.fields.due_date = r.due_date; it.fields.due_time = r.due_date ? r.due_time : null; }
         }
-        if (it.type === 'new' || tk.has('remind') || tk.has('offset')) { it.fields.remind = r.remind; it.fields.remind_offset = r.remind !== 'none' ? r.remind_offset : 0; }
         if (it.type === 'new' || tk.has('priority')) it.fields.priority = r.priority || 0;
         if (tk.has('project')) setProject(it, r, projects);
         if (r.section_id) it.fields.section_id = r.section_id;
@@ -192,19 +197,22 @@
       if (it.type === 'new') {
         if (lvl && stack[lvl - 1].type === 'error') { it.type = 'error'; it.error = 'Il task padre ha un errore'; return; }
         if (lvl) it.parent = stack[lvl - 1];
-        it.explicitRemind = r.remind !== 'none';
-        if (!it.explicitRemind) it.fields.remind = M.defaultRemind(it.fields, opts.now ? opts.now.getTime() : Date.now());
-        else if (!it.fields.due_date) it.fields.due_date = r.due_date;
+        it.written = r.reminders || [];
       } else {
+        const before = offsets(opts, it.id), wanted = r.reminders || [];
+        const remove = pipe >= 0 ? before.filter((x) => !wanted.some((w) => M.sameReminder(x, w))) : [];
+        const add = wanted.filter((w) => !before.some((x) => M.sameReminder(x, w)));
+        if (remove.length || add.length) it.reminderChanges = { remove, add };
+        if (pipe < 0 && !it.task.due_date && add.some((r) => !r.at) && r.due_date) it.fields.due_date = r.due_date;
         // Sottotask: il progetto è quello del padre.
         if (it.task.parent_id) { delete it.fields.project_id; delete it.fields.project_name; }
         for (const f of FIELDS) {
           if (!(f in it.fields) || (f === 'project_id' && it.fields.project_name)) continue;
           const a = it.task[f] ?? null, b = it.fields[f] ?? null;
-          if (JSON.stringify(a) !== JSON.stringify(b) && !(f === 'priority' && !a && !b) && !(f === 'remind_offset' && !a && !b)) it.changes.push({ f, from: a, to: b });
+          if (JSON.stringify(a) !== JSON.stringify(b) && !(f === 'priority' && !a && !b)) it.changes.push({ f, from: a, to: b });
         }
         if (it.fields.project_name && !it.fields.project_id) it.changes.push({ f: 'project_id', from: it.task.project_id, to: it.fields.project_name, isNew: true });
-        if (!it.changes.length) it.type = 'same';
+        if (!it.changes.length && !it.reminderChanges) it.type = 'same';
       }
     });
     const removed = editSet.filter((t) => !used.has(t.id) && !items.some((i) => i.type === 'error' && i.task?.id === t.id));
@@ -222,5 +230,5 @@
     else { it.fields.project_id = null; it.fields.project_name = r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1); }
   }
 
-  return { format, plan, attrs, repeatText, FIELDS };
+  return { format, plan, attrs, reminderText, repeatText, FIELDS };
 });

@@ -2229,18 +2229,18 @@
   // I campi scritti da chi crea il task, che prevalgono sulle regole della sezione:
   // la priorità anche se è «nessuna», l'avviso solo se scelto (anche «Nessuno»).
   const scelti = (fields, priorita, avviso) => ({ explicit: [...M.explicitFields(fields).filter((k) => k !== 'remind'), ...(priorita ? ['priority'] : []), ...(avviso ? ['remind', 'remind_offset'] : [])] });
-  // «15 min prima» se c'è un anticipo, se no l'ora a cui suona. istante: «!30m», un'ora precisa.
-  const oraAvviso = (t, istante) => (t.remind_offset && !istante ? qaPrima(t.remind_offset) : ' ' + M.stamp(M.computeRemindAt(t)).slice(11));
-  // Per il messaggio dopo l'invio, che ha già detto l'ora del task.
-  const conAvviso = (t, istante) => (t.remind === 'none' || !t.due_date ? '' : (t.remind === 'alarm' ? ' con sveglia' : ' con notifica')
-    + (t.remind_offset && !istante ? qaPrima(t.remind_offset) : t.due_time && !istante && !t.parent_id ? '' : ' alle' + oraAvviso(t, istante)));
-  // Il promemoria del task scritto: vince il testo, poi il chip (anche «Nessuno»), poi la
-  // regola della sezione (se chi chiama la passa), poi quello di serie.
-  function qaAvviso(r, s, g, sezione = null) {
-    if (r && r.remind !== 'none') return { remind: r.remind, remind_offset: M.remindOffset(r, g.due, g.ora) ?? 0, istante: !!r.remind_abs, scelto: true };
-    if (s.remind) return { remind: s.remind, remind_offset: s.remind_offset || 0, scelto: true };
-    return { remind: M.newRemind({ due_date: g.due, due_time: g.ora, repeat: r?.repeat }, sezione), remind_offset: 0, scelto: false };
-  }
+  const oraAvviso = (t) => t.remind_offset ? qaPrima(t.remind_offset) : ' ' + M.stamp(M.computeRemindAt(t)).slice(11);
+  const tipoAvviso = (rows) => rows.some((r) => r.type === 'alarm') ? 'alarm' : rows.length ? 'notify' : 'none';
+  const righeQa = (r, s) => M.uniqueReminders([
+    ...(r?.reminders || []),
+    ...(s.remind && s.remind !== 'none' ? [{ type: s.remind, offset_min: s.remind_offset || 0 }] : []),
+  ]);
+  const descriviAvvisi = (rows, t) => {
+    if (rows.length > 1) return rows.length + ' promemoria';
+    const [r] = rows;
+    if (!r) return '';
+    return remTipo(r) + (r.at ? ' ' + r.at.slice(11) : oraAvviso({ ...t, remind: r.type, remind_offset: r.offset_min }));
+  };
   // La sezione che c'è già in cui entra il task scritto: quella del menu / o di
   // «/», se no quella da cui si aggiunge; solo se è del progetto del task.
   function qaSezione(r, d, project_id) {
@@ -2282,8 +2282,8 @@
     }
     const g = qa.open ? qaGiorno(r, d) : { due: r.due_date || d.due_date || null, ora: r.due_time };
     let due = g.due;
-    const avviso = qaAvviso(r, d, g), { remind, remind_offset } = avviso;
-    if (remind !== 'none' && !due) due = M.today();
+    const written = righeQa(r, d);
+    if (written.some((w) => !w.at) && !due) due = M.today();
     // +nome vale solo per le persone del progetto del task.
     const ps = people(project_id).map((x) => x.id);
     const assignees = (r.assignees || []).filter((id) => ps.includes(id));
@@ -2294,9 +2294,10 @@
     const pl = placeValid(d, { due_date: due, parent_id: par ? par.id : null, project_id, section_id }) ? d.place : null;
     const pos = !pl && 'after' in d ? M.positionAfter(par ? par.id : null, d.after, S.tasks(), { projectId: project_id }) : null;
     const fields = { title: r.title, notes, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: r.deadline || d.deadline || null, ...M.settleDuration(r.duration ? r : d), status: d.status || 'todo',
-      ...M.settleRepeat(r), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, remind, remind_offset, assignees, labels: r.labels || [],
-      ...(avviso.scelto ? {} : M.defaultRemindFields({ due_date: due, due_time: g.ora, repeat: r.repeat })), ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
-    const options = scelti(fields, r.tokens.some((t) => t.kind === 'priority'), avviso.scelto);
+      ...M.settleRepeat(r), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, assignees, labels: r.labels || [],
+      ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
+    const options = { ...scelti(fields, r.tokens.some((t) => t.kind === 'priority'), !!d.remind), written,
+      ...(d.remind && { standard: 'none' }) };
     const saved = pl ? S.placeNew(pl.key, pl.ids, pl.index, fields, options) : S.saveTask(fields, options);
     // Dopo l'invio l'Aggiunta rapida resta aperta e vuota, con le scelte dell'apertura;
     // dalla linea, il task seguente va dopo quello appena aggiunto.
@@ -2304,12 +2305,13 @@
     if (qa.open && pl && qaInizio.place) qaInizio.place = { ...pl, ids: [...pl.ids.slice(0, pl.index), saved.id, ...pl.ids.slice(pl.index)], index: pl.index + 1 };
     if (qa.open) { qaScelte = { ...qaInizio }; $('#qaNotes').value = ''; qaStato('meta'); }
     $('#quick').value = ''; qKeep = []; paintQuick();
-    const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}${conAvviso(saved, avviso.istante)}: ${saved.title}`;
+    const mine = S.myReminders(saved.id), desc = descriviAvvisi(mine, saved);
+    const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}${desc ? ' · ' + desc : ''}: ${saved.title}`;
     if (qa.open) { $('#quick').focus(); toast(msg, 'Mostra', () => qaMostra(saved.id)); }
     else toast(msg, 'Apri', () => openTask(S.task(saved.id)));
     // Con l'Aggiunta rapida ancora aperta, «Apri» la chiude prima, come «Mostra».
     // Il chip ha già chiesto alla scelta: qui si insiste solo per un avviso scritto.
-    if (!poi) permessiAvviso(saved.remind, r.remind === 'none');
+    if (!poi) permessiAvviso(tipoAvviso(mine), !written.length);
     if (senzaPosto) setTimeout(() => toast(`Al massimo ${M.SECTION_MAX} sezioni per progetto`), 2600);
     if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => (qa.open ? qaMostra(saved.id) : openTask(S.task(saved.id)))), 2600);
     return saved;
@@ -2390,18 +2392,21 @@
     const nuovo = mp ? mp.nuovo || '' : !p && r?.project_name ? r.project_name : '';
     // La sezione in cui entrerà il task: la sua regola può decidere il promemoria.
     const sid = par || nuovo ? null : qaSezione(r, s, p?.id || S.inbox()?.id);
-    const g = qaGiorno(r, s), avviso = qaAvviso(r, s, g, sid ? S.section(sid) : null), avvisa = avviso.remind !== 'none';
+    const g = qaGiorno(r, s), written = righeQa(r, s);
+    const timed = { due_date: g.due, due_time: g.ora, repeat: r?.repeat };
+    const standard = s.remind ? 'none' : M.newRemind(timed, S.section(sid));
+    const reminders = M.newReminders(timed, S.me(), written, Date.now(), standard);
     let due = g.due;
     // La data messa da un promemoria scelto; quella di una regola arriva col salvataggio.
-    if (avviso.scelto && avvisa && !due) due = M.today();
+    if (written.some((w) => !w.at) && !due) due = M.today();
     const dr = M.dataRiga({ status: 'todo', due_date: due, due_time: g.due ? g.ora : null, ...M.settleDuration(r?.duration ? r : s) });
     const deadline = r?.deadline || s.deadline;
-    const remL = avvisa ? (avviso.remind === 'alarm' ? 'Sveglia' : 'Notifica') + oraAvviso({ ...avviso, due_date: due || M.today(), due_time: g.due ? g.ora : null }, avviso.istante) : '';
+    const remL = descriviAvvisi(reminders, { due_date: due || M.today(), due_time: g.ora });
     const prio = r?.priority || s.priority || 0;
     $('#qaChips').innerHTML = `<button type="button" class="qaChip" id="qaPiu" data-qa="altro" aria-label="Altre azioni">${ic('plus')}</button>`
       + (par ? `<span class="qaChip on">${ic('sub')}Sotto «${esc(par.title)}»</span>` : '')
       + `<button type="button" class="qaChip${dr ? ' on ' + dr.tono : ''}" id="qaData" data-qa="data">${ic('cal')}${dr ? esc(dr.testo) : 'Data'}</button>`
-      + `<button type="button" class="qaChip${remL ? ' on avviso' : ''}" id="qaPromemoria" data-qa="promemoria">${ic(avviso.remind === 'alarm' ? 'alarm' : 'bell')}${remL || 'Promemoria'}</button>`
+      + `<button type="button" class="qaChip${remL ? ' on avviso' : ''}" id="qaPromemoria" data-qa="promemoria">${ic(tipoAvviso(reminders) === 'alarm' ? 'alarm' : 'bell')}${remL || 'Promemoria'}</button>`
       + `<button type="button" class="qaChip${prio ? ' on pr' + prio : ''}" id="qaPriorita" data-qa="priorita"${prio ? ` aria-label="Priorità ${M.PRIORITY_LABEL[prio].toLowerCase()}"` : ''}>${ic('flag')}${prio ? 'P' + prio : 'Priorità'}</button>`
       + (deadline ? `<button type="button" class="qaChip on" id="qaScadenza" data-qa="scadenza">${ic('clock')}Entro ${esc(relDate(deadline).toLowerCase())}</button>` : '')
       + (par ? '' : `<button type="button" class="qaChip${p || nuovo ? ' on' : ''}" id="qaProgetto" data-qa="progetto">${p ? `<i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}` : `# ${esc(nuovo || 'In arrivo')}`}</button>`);
@@ -2533,9 +2538,9 @@
       $('.toast', qa)?.remove();
       qa.close();
       openTask(S.task(saved.id));
-      if (!campo) permessiAvviso(saved.remind, true);
+      if (!campo) permessiAvviso(tipoAvviso(S.myReminders(saved.id)), true);
       // Allegato: il permesso si chiede a scelta del file chiusa (la chiama MainActivity), così non si coprono.
-      else window.raptorFileChiuso = () => { window.raptorFileChiuso = null; permessiAvviso(saved.remind, true); };
+      else window.raptorFileChiuso = () => { window.raptorFileChiuso = null; permessiAvviso(tipoAvviso(S.myReminders(saved.id)), true); };
     }
     if (campo === '#fFileIn') $(campo).click();
     else if (campo) $(campo).focus();
@@ -3142,7 +3147,8 @@
     const added = S.descendants(id).map((k) => k.id).filter((k) => !kidsPrev.some((x) => x.id === k));
     const undo = () => {
       for (const k of added) S.deleteTask(k);
-      S.saveTask({ id, ...prev }, { explicit: Object.keys(prev) });
+      S.saveTask({ id, ...prev }, { sameSection: true });
+      annullaPromemoria(info.entry?.remindersAdded, info.entry?.remindersRemoved);
       for (const k of kidsPrev) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k);
       info.undo?.();
       for (const k in modes) S.setSort(k, modes[k]);
@@ -3286,7 +3292,7 @@
   // ── Kanban: spostare tra sezioni, regole d'ingresso ────────
   // Entrando in una sezione il task prende le sue regole (stato, scadenza,
   // priorità, avviso, sottotask: M.enterSection). Annulla rimette tutto.
-  const SNAP = ['section_id', 'position', 'status', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset', 'assignees', 'labels'];
+  const SNAP = ['section_id', 'position', 'status', 'due_date', 'due_time', 'priority', 'assignees', 'labels'];
   const sameProject = (a, b) => (a.project_id || null) === (b.project_id || null);
   // secId null: «Senza sezione», nessuna regola. opts: force (anche se è già lì), cross (il task di un sottoprogetto passa al progetto della sezione), quiet, explicit (campi già scritti dall'utente), bottom (in fondo alla sezione).
   function moveToSection(id, secId, opts = {}) {
@@ -3306,7 +3312,8 @@
     if (e.done && !opts.quiet) roar();
     if (opts.quiet) return saved;
     const undo = () => {
-      S.saveTask({ id, ...prev }, { explicit: Object.keys(prev) });
+      S.saveTask({ id, ...prev }, { explicit: [...Object.keys(prev), 'remind'], sameSection: true });
+      annullaPromemoria(e.remindersAdded, e.remindersRemoved);
       for (const k of kidsPrev) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k);
       for (const k of added) S.deleteTask(k);
     };
@@ -3322,7 +3329,7 @@
     const n = S.tasks().filter((x) => sameProject(x, t) && !isSub(x) && x.section_id === c.id && (c.config.rules.status === 'done' || x.status !== 'done')).length;
     const lim = c.config.limit;
     const over = lim && n > lim ? ` · ${n} su ${lim}, oltre il limite` : '';
-    const ruled = Object.keys(e.patch).length || e.done || e.close.length || (e.added || []).length;
+    const ruled = Object.keys(e.patch).length || e.remindersAdded?.length || e.remindersRemoved?.length || e.done || e.close.length || (e.added || []).length;
     if (saved.status === 'done') toast(`Fatto: ${t.title}${over}`, 'Annulla', undo, true);
     else if (e.done) toast(`Prossima volta: ${relDate(saved.due_date)}`, 'Annulla', undo, true);
     else toast(`In «${c.name}»${ruled ? ': ' + M.describeRules({ config: { rules: c.config.rules } }, peopleNames(t.project_id)).join(', ') : ''}${over}`, 'Annulla', undo);
@@ -3672,7 +3679,7 @@
     return !!(due_date && due_time);
   };
   const remMio = (r) => r.user_id == null || r.user_id === S.me();
-  const remUguali = (a, b) => (remMio(a) ? remMio(b) : a.user_id === b.user_id) && a.type === b.type && a.at === b.at && a.offset_min === b.offset_min;
+  const remUguali = (a, b) => (remMio(a) ? remMio(b) : a.user_id === b.user_id) && M.sameReminder(a, b);
   function remCampi(prima, dopo) {
     const cambi = {};
     if (prima.type !== dopo.type) cambi.type = dopo.type;
@@ -3691,10 +3698,16 @@
     return [...salvati, ...nuovi].filter((r) => !r.deleted && !persi.has(r))
       .sort((a, b) => remMio(b) - remMio(a) || !!a.at - !!b.at || (a.at ? a.at.localeCompare(b.at) : b.offset_min - a.offset_min));
   }
-  // Il promemoria di un task nuovo finché non lo si cambia a mano: scritto nel titolo o di serie.
+  function remBozza(rows) {
+    for (const r of rows) {
+      const id = 'nuovo-' + ++remN;
+      fRem.set(id, { at: null, offset_min: null, ...r, id, nuovo: true,
+        user_id: S.me(), created_by: S.me(), agenda: remAgendaEffettiva(editing && S.task(editing.id)) });
+    }
+  }
   function remAuto(type, offset_min = 0) {
-    const id = 'nuovo-' + ++remN;
-    fRem = new Map(!type || type === 'none' ? [] : [[id, { id, nuovo: true, user_id: S.me(), created_by: S.me(), type, offset_min, at: null, agenda: remAgenda() }]]);
+    fRem = new Map();
+    if (type && type !== 'none') remBozza([{ type, offset_min }]);
   }
   // Un anticipo senza data conta da oggi. In sola lettura la data non si tocca.
   const remVuoleData = () => !remAgendaEffettiva(editing && S.task(editing.id)).due_date && !(editing && readOnly(editing.project_id)) && remRows().some((r) => !r.at && (r.nuovo || remMio(r)));
@@ -3726,13 +3739,13 @@
     // Il pulsante del nuovo task dice se avviserà, anche con il campo chiuso.
     const [r] = rows;
     $('#fQuick [data-more="remind"]').textContent = rows.length > 1 ? `${rows.length} promemoria` : !r ? 'Promemoria' : remTipo(r)
-      + (r.at ? ' ' + r.at.slice(11) : oraAvviso({ remind: r.type, remind_offset: r.offset_min, due_date: $('#fDate').value || M.today(), due_time: $('#fTime').value || null }, !!parsed && !!parsed.remind_abs && !byHand.has('remind')));
+      + (r.at ? ' ' + r.at.slice(11) : oraAvviso({ remind: r.type, remind_offset: r.offset_min, due_date: $('#fDate').value || M.today(), due_time: $('#fTime').value || null }));
     const hint = $('#fHint'), sveglia = mine.some((x) => x.type === 'alarm');
     hint.classList.remove('warn');
     hint.hidden = !mine.length;
     if (!mine.length) return;
     let txt = '';
-    if (mine.some((x) => !x.at)) txt = remVuoleData() ? 'Senza data il promemoria usa la data di oggi.' : !$('#fTime').value ? `Senza orario il promemoria parte alle ${M.DEFAULT_TIME}.` : '';
+    if (mine.some((x) => !x.at)) txt = remVuoleData() ? 'Senza data il promemoria usa la data di oggi.' : !formTimed() ? `Senza orario il promemoria parte alle ${M.DEFAULT_TIME}.` : '';
     if (S.isApp) {
       txt += sveglia ? ' La sveglia suona a schermo intero, anche con il telefono in silenzioso.' : ' Notifica sul telefono, anche ad app chiusa e senza rete.';
     } else if (sveglia) {
@@ -3838,8 +3851,9 @@
     const prima = new Map(editing ? S.reminders(editing.id).map((r) => [r.id, r]) : []);
     return (task_id) => {
       const annulla = [];
-      const nuovo = ({ type, at, offset_min, ...r }) => {
-        const x = S.saveReminder({ task_id, type, at, offset_min, ...(remMio(r) ? {} : { user_id: r.user_id }) }, { natoColTask });
+      const nuovo = ({ type, at, offset_min, notified_at, ...r }) => {
+        if (S.reminders(task_id).some((y) => remUguali(y, { ...r, type, at, offset_min }))) return;
+        const x = S.saveReminder({ task_id, type, at, offset_min, ...(notified_at && { notified_at }), ...(remMio(r) ? {} : { user_id: r.user_id }) }, { natoColTask });
         if (x) annulla.push(() => { if (S.reminders(task_id).some((y) => y.id === x.id)) S.deleteReminder(x.id); });
       };
       for (const [id, x] of cambi) {
@@ -3871,6 +3885,13 @@
       return () => annulla.forEach((fn) => fn());
     };
   }
+  function annullaPromemoria(aggiunti = [], tolti = []) {
+    for (const r of aggiunti) {
+      const cur = S.snapshot().reminders[r.id];
+      if (cur && !cur.deleted && M.sameReminder(cur, r)) S.deleteReminder(r.id);
+    }
+    remRimetti(tolti);
+  }
   function remRimetti(rows) {
     for (const r of rows) {
       if (S.snapshot().reminders[r.id]?.deleted && S.canEditReminder(r)) S.saveReminder({ id: r.id, deleted: 0 });
@@ -3886,7 +3907,8 @@
       if (stato === prima || stato.error || dati.remindersKnown !== 2 || dati.dirty.tasks[r.task_id] || dati.again != null) continue;
       remInAttesa.delete(id);
       const t = S.task(r.task_id);
-      if (!t || t.deleted || readOnly(t.project_id) || !people(t.project_id).some((x) => x.id === r.user_id)
+      // Tolta di nuovo l'ora, l'anticipo non torna.
+      if (!t || t.deleted || !(t.due_date && t.due_time) || readOnly(t.project_id) || !people(t.project_id).some((x) => x.id === r.user_id)
         || S.reminders(t.id).some((x) => x.id === id || remUguali(x, r))) continue;
       S.saveReminder({ task_id: t.id, user_id: r.user_id, type: r.type, at: r.at, offset_min: r.offset_min });
     }
@@ -4041,12 +4063,10 @@
     // Posizione esplicita: il sottotask scritto qui va in fondo agli altri, come in Todoist.
     const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
     if (r && r.tokens.length) {
-      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), remind: r.remind, remind_offset: r.remind_offset, priority: r.priority, labels: r.labels });
-      if (f.remind === 'none') Object.assign(f, M.defaultRemindFields(f));
-      if (f.remind !== 'none' && !f.due_date) f.due_date = M.today();
+      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority, labels: r.labels });
     }
-    S.saveTask(f);
-    if (f.remind) permessiAvviso(f.remind, r.remind === 'none');
+    const saved = S.saveTask(f, { written: r?.reminders || [] });
+    permessiAvviso(tipoAvviso(S.myReminders(saved.id)), !r?.reminders.length);
     inp.value = '';
     paintSubAdd();
     paintSubs();
@@ -4183,7 +4203,7 @@
   // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
   function liveParse() {
     if (editing || !P) return;
-    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
+    const r = P.parse($('#fTitle').value, { singleReminder: !!otherKind($('#fTitle').value), projects: S.projects(), ignore: keepText, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
       sections: S.allSections(), project_id: $('#fProject').value || S.inbox()?.id,
       due_date: byHand.has('date') ? $('#fDate').value : base.time ? base.date : null, due_time: byHand.has('time') ? $('#fTime').value : base.time, repeat: byHand.has('repeat') ? fRepeat.repeat : 'none',
       decided: { ...(byHand.has('date') && { due_date: $('#fDate').value || null }), ...(byHand.has('time') && { due_time: $('#fTime').value || null }) } });
@@ -4208,14 +4228,15 @@
     if (!byHand.has('priority')) { fPriority = r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
     if (!byHand.has('remind')) {
-      if (r.remind !== 'none') remAuto(r.remind, M.remindOffset(r, $('#fDate').value || null, $('#fTime').value || null) ?? 0);
-      else remAuto(avvisoDiSerie());
+      fRem = new Map();
+      const agenda = { ...remAgenda(), repeat: fRepeat.repeat };
+      remBozza(M.newReminders(agenda, S.me(), r.reminders, Date.now(), avvisoDiSerie()));
     }
     paintRemind();
     saveLabel();
   }
-  const avvisoDiSerie = () => M.defaultRemind({ due_date: $('#fDate').value, due_time: $('#fTime').value, repeat: fRepeat.repeat });
-  const avvisoScelto = () => byHand.has('remind') || !!parsed && parsed.remind !== 'none';
+  const avvisoDiSerie = () => M.newRemind({ ...remAgenda(), repeat: fRepeat.repeat }, S.section(parsed?.section_id || newSection));
+  const avvisoScelto = () => byHand.has('remind');
   $('#fTitle').addEventListener('input', liveParse);
   // Incollare più righe nel titolo di un task nuovo: si apre Scrivi in blocco.
   $('#fTitle').addEventListener('paste', (e) => {
@@ -4702,11 +4723,11 @@
     const row = editing && S.task(editing.id), ro = !!row && !row.deleted && readOnly(row.project_id);
     if (editing && !ro && intoccabile(row)) return sheet.close();
     const explicitPriority = parsed?.tokens.some((t) => t.kind === 'priority') || byHand.has('priority');
-    const nuovo = !editing, scelto = avvisoScelto(), scritto = !byHand.has('remind') && !!parsed && parsed.remind !== 'none';
-    if (nuovo) Object.assign(fields, scelto ? { remind: 'none', remind_offset: 0 } : M.defaultRemindFields(fields));
+    const nuovo = !editing, scelto = avvisoScelto(), scritto = !!parsed?.reminders.length;
     const promemoria = remDaSalvare();
     const patch = nuovo ? fields : RF.modifiche(fg.ist, fields);
-    const saved = ro || !patch ? row : S.saveTask(patch, nuovo ? scelti(fields, explicitPriority, scelto) : undefined);
+    const options = nuovo ? { ...scelti(fields, explicitPriority, scelto), ...(!scelto && { written: parsed?.reminders || [] }) } : undefined;
+    const saved = ro || !patch ? row : S.saveTask(patch, options);
     if (!nuovo || scelto) promemoria(saved.id);
     sheet.close();
     if (fPlace && !Number.isFinite(fPlace.lat)) toast(`Luogo «${fPlace.name}» non impostato: apri il task e tocca Qui`);
@@ -7487,12 +7508,21 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null;
     let editSet = withChildren((opts.tasks || []).filter((t) => t && !t.deleted));
     let plan = null, timer = null;
-    const fmt = (list) => BK.format(list, { projects: S.projects(), children: (id) => S.children(id) });
+    const reminderBase = opts.reminderBase || new Map();
+    const capture = (list) => { for (const t of list) if (!reminderBase.has(t.id)) reminderBase.set(t.id, S.myReminders(t.id)); };
+    capture(editSet);
+    const reminders = (id) => reminderBase.get(id);
+    const original = opts.original || new Set();
+    const fmt = (list) => {
+      const text = BK.format(list, { projects: S.projects(), reminders });
+      for (const line of text.trimEnd().split('\n')) original.add(line.trim());
+      return text;
+    };
     // opts.raw: il testo com'era, tornando dal Registro attività.
     const start = opts.raw ?? (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
     body.innerHTML = head(editSet.length ? `Modifica ${editSet.length === 1 ? '1 task' : editSet.length + ' task'} come testo` : 'Scrivi in blocco') + `<div class="setList">
       <p class="hint">Un task per riga, come nella barra: «venerdì alle 10 chiama Mario #lavoro p1». Righe rientrate: sottotask. <b>[x]</b> fatto, <b>[~]</b> in corso.
-      Nelle righe con <b>{id}</b> il titolo è a sinistra di «|», a destra data, ripetizione, promemoria, priorità e progetto: quello che togli si toglie dal task.</p>
+      Nelle righe con <b>{id}</b> il titolo è a sinistra di «|». A destra puoi cambiare anche i tuoi anticipi. Per gli istanti precisi apri il task.</p>
       <label class="sr" for="bkText">Task, uno per riga</label>
       <textarea class="inp bkText" id="bkText" spellcheck="false" autocapitalize="sentences" placeholder="Comprare toner domani #ufficio&#10;Rinnovo licenze 2027-01-15 p1&#10;Riunione fornitori venerdì alle 10&#10;  Preparare listino">${esc(start)}</textarea>
       <div class="btns"><button type="button" class="btn sm" data-bk="view">+ Task di questa vista</button><button type="button" class="btn sm" data-bk="log">Registro attività</button></div>
@@ -7501,16 +7531,16 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <div class="btns"><button type="button" class="btn primary grow" id="bkApply" disabled>Applica</button></div></div>`;
     side.classList.add('wide');
     const ta = $('#bkText', body);
-    const summary = (f) => {
+    const summary = (f, written) => {
       const p = f.project_id ? S.project(f.project_id)?.name : f.project_name ? f.project_name + ' (nuovo)' : '';
       return [f.status && f.status !== 'todo' ? STATUS[f.status].toLowerCase() : '', f.due_date ? relDate(f.due_date).toLowerCase() + (f.due_time ? ' ' + f.due_time : '') : '',
         M.durationLabel(f), f.deadline ? 'entro ' + relDate(f.deadline).toLowerCase() : '',
-        f.repeat && f.repeat !== 'none' ? M.repeatLabel(f.repeat, f).toLowerCase() : '', f.remind && f.remind !== 'none' ? (f.remind === 'alarm' ? 'sveglia' : 'notifica') : '',
+        f.repeat && f.repeat !== 'none' ? M.repeatLabel(f.repeat, f).toLowerCase() : '', written.length ? descriviAvvisi(written, { ...f, due_date: f.due_date || M.today() }) : '',
         f.priority ? 'priorità ' + ['', 'alta', 'media', 'bassa'][f.priority] : '', p ? '#' + p : ''].filter(Boolean).join(' · ');
     };
     const change = (c) => (c.isNew ? `progetto: ${actCtx.project(c.from)} → ${c.to} (nuovo)` : A.changeText(c, actCtx));
     const paint = () => {
-      plan = BK.plan(ta.value, { tasks: editSet, projects: S.projects(), sections: S.allSections(), project_id: composeDefaults().project_id || S.inbox()?.id || null, parse: P.parse, labels: allLabels(), peopleForProject: people, me: S.me() });
+      plan = BK.plan(ta.value, { tasks: editSet, projects: S.projects(), sections: S.allSections(), project_id: composeDefaults().project_id || S.inbox()?.id || null, parse: P.parse, labels: allLabels(), peopleForProject: people, me: S.me(), reminders, original });
       const c = plan.counts;
       const del = $('#bkDel', body).checked;
       $('#bkDelBox', body).hidden = !plan.removed.length;
@@ -7520,7 +7550,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       btn.disabled = !n || c.error > 0;
       btn.textContent = c.error ? `${c.error === 1 ? '1 riga da correggere' : c.error + ' righe da correggere'}` : n ? 'Applica: ' + [c.new && `${c.new} ${c.new === 1 ? 'nuovo' : 'nuovi'}`, c.edit && `${c.edit} ${c.edit === 1 ? 'modificato' : 'modificati'}`, del && plan.removed.length && `${plan.removed.length} da eliminare`].filter(Boolean).join(', ') : 'Niente da cambiare';
       const rows = plan.items.filter((i) => i.type !== 'same').slice(0, 300).map((i) => {
-        const what = i.type === 'error' ? esc(i.error) : i.type === 'new' ? esc(summary(i.fields) || 'senza data') : i.changes.map((x) => esc(change(x))).join('<br>');
+        const what = i.type === 'error' ? esc(i.error) : i.type === 'new' ? esc(summary(i.fields, i.written) || 'senza data') : [
+          ...i.changes.map((x) => change(x)),
+          ...(i.reminderChanges?.remove.map((r) => 'Togli ' + BK.reminderText(r)) || []),
+          ...(i.reminderChanges?.add.map((r) => 'Aggiungi ' + BK.reminderText(r)) || []),
+        ].map(esc).join('<br>');
         const title = i.type === 'error' ? i.text.trim() : i.type === 'new' ? i.fields.title : i.task.title;
         return `<div class="bkRow bk-${i.type}"><span class="bkN">${i.n}</span><div class="txt"><span><i class="actTag">${{ new: i.parent ? 'Nuovo sottotask' : 'Nuovo', edit: 'Modifica', error: 'Da correggere' }[i.type]}</i> <b>${esc(title)}</b></span><small>${what}</small></div></div>`;
       });
@@ -7531,15 +7565,17 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = (e) => { if (e.target.id === 'bkDel') paint(); };
     body.onclick = (e) => {
       const b = e.target.closest('[data-bk]');
-      if (b?.dataset.bk === 'log') return openActivity('', () => openBulk({ tasks: editSet, raw: ta.value }));
+      if (b?.dataset.bk === 'log') return openActivity('', () => openBulk({ tasks: editSet, raw: ta.value, reminderBase, original }));
       if (b?.dataset.bk === 'view') {
-        const add = withChildren(visibleTasks()).filter((t) => !editSet.includes(t));
+        const known = new Set(editSet.map((t) => t.id));
+        const add = withChildren(visibleTasks()).filter((t) => !known.has(t.id));
         if (!add.length) return toast('Nessun altro task in questa vista');
         editSet = [...editSet, ...add];
+        capture(add);
         ta.value = ta.value.replace(/\n*$/, ta.value.trim() ? '\n' : '') + fmt(add);
         return paint();
       }
-      if (e.target.closest('#bkApply')) applyBulk(plan, $('#bkDel', body).checked);
+      if (e.target.closest('#bkApply')) { paint(); applyBulk(plan, $('#bkDel', body).checked); }
     };
     if (!side.open) side.showModal();
     paint();
@@ -7564,7 +7600,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const i of plan.items) if (i.type === 'edit') touched.add(i.id);
     if (del) for (const t of plan.removed) { touched.add(t.id); for (const c of S.descendants(t.id)) touched.add(c.id); }
     const snap = [...touched].map((id) => ({ ...S.task(id) }));
-    const created = [];
+    const created = [], removedReminders = [], addedReminders = [];
     const idOf = new Map();
     let n = 0, edited = 0, closed = 0;
     for (const i of plan.items) {
@@ -7573,19 +7609,18 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         const parent = i.parent ? (i.parent.type === 'new' ? idOf.get(i.parent) : i.parent.id) : null;
         const pt = parent ? S.task(parent) : null;
         let due = f.due_date || null;
-        if (f.remind && f.remind !== 'none' && !due) due = M.today();
+        if (i.written.some((r) => !r.at) && !due) due = M.today();
         const project_id = pt ? pt.project_id : f.project_id || (f.project_name ? projectFor(f.project_name) : d.project_id || S.inbox()?.id || null);
         const allowed = people(project_id).map((p) => p.id);
         const fields = {
           title: f.title, status: f.status || 'todo', parent_id: parent || null, project_id,
           due_date: due, due_time: due ? f.due_time || null : null, deadline: f.deadline || null, ...M.settleDuration(f), ...M.settleRepeat(f), priority: f.priority || 0,
           labels: f.labels || [], assignees: (f.assignees || []).filter((id) => allowed.includes(id)),
-          remind: f.remind || 'none', remind_offset: f.remind_offset || 0, place: f.place && Number.isFinite(f.place.lat) ? f.place : null,
+          place: f.place && Number.isFinite(f.place.lat) ? f.place : null,
           // Posizione esplicita: i task scritti come testo vanno in fondo, nell'ordine del testo, come in Todoist.
           position: Date.now() + n, ...(!parent && f.section_id ? { section_id: f.section_id } : {}),
         };
-        if (!i.explicitRemind) Object.assign(fields, M.defaultRemindFields(fields));
-        const saved = S.saveTask(fields, scelti(fields, i.explicitPriority, i.explicitRemind));
+        const saved = S.saveTask(fields, { ...scelti(fields, i.explicitPriority, false), written: i.written });
         idOf.set(i, saved.id); created.push(saved.id); n++;
       } else if (i.type === 'edit') {
         const patch = { id: i.id };
@@ -7599,7 +7634,22 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           const allowed = people(patch.project_id ?? i.task.project_id).map((p) => p.id);
           patch.assignees = patch.assignees.filter((id) => allowed.includes(id));
         }
-        if (Object.keys(patch).length > 1) S.saveTask(patch);
+        if (Object.keys(patch).length > 1) {
+          const { entry } = S.enterTask(patch);
+          if (entry?.remindersAdded) addedReminders.push(...entry.remindersAdded);
+          if (entry?.remindersRemoved) removedReminders.push(...entry.remindersRemoved);
+        }
+        if (i.reminderChanges) {
+          for (const old of i.reminderChanges.remove) {
+            const row = S.myReminders(i.id).find((r) => r.id === old.id);
+            if (row && M.sameReminder(row, old) && S.deleteReminder(row.id)) removedReminders.push(row);
+          }
+          for (const r of i.reminderChanges.add) {
+            if (S.myReminders(i.id).some((row) => M.sameReminder(row, r))) continue;
+            const saved = S.saveReminder({ ...r, task_id: i.id });
+            if (saved) addedReminders.push(saved);
+          }
+        }
         // Segnato fatto: come la spunta, così un ricorrente passa alla data dopo.
         if (finish) { S.toggleDone(i.id); closed++; }
         edited++;
@@ -7611,12 +7661,17 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (closed) roar();
     buzz(12);
     const msg = [n && `${n} ${n === 1 ? 'aggiunto' : 'aggiunti'}`, edited && `${edited} ${edited === 1 ? 'modificato' : 'modificati'}`, removed && `${removed} ${removed === 1 ? 'eliminato' : 'eliminati'}`].filter(Boolean).join(', ');
-    toast(msg ? cap(msg) : 'Niente da cambiare', msg ? 'Annulla' : null, () => {
+    const undo = () => {
       for (const id of created) S.deleteTask(id);
-      for (const t of snap) S.saveTask(t, { explicit: ['status', 'due_date', 'due_time', 'priority', 'remind', 'assignees', 'labels'] });
-    });
-    const avvisi = created.map((id) => S.task(id).remind);
-    permessiAvviso(['alarm', 'notify'].find((x) => avvisi.includes(x)) || 'none', !plan.items.some((i) => i.explicitRemind));
+      for (const t of snap) {
+        const { remind, remind_offset, remind_at, reminded_at, ...fields } = t;
+        S.saveTask(fields, { sameSection: true });
+      }
+      annullaPromemoria(addedReminders, removedReminders);
+    };
+    toast(msg ? cap(msg) : 'Niente da cambiare', msg ? 'Annulla' : null, undo);
+    const avvisi = [...created.flatMap((id) => S.myReminders(id)), ...addedReminders];
+    permessiAvviso(tipoAvviso(avvisi), !addedReminders.length && !plan.items.some((i) => i.written?.length));
   }
 
   // ── Statistiche della settimana ─────────────────────────────
@@ -8475,7 +8530,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let start;
     const rest = String(text || '').replace(/^\s*(sveglia|evento|appuntamento)\b[\s:,-]*/i, '')
       .replace(/\b(?:dalle|dall['’])\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:alle|all['’]|a|-)\s*\d{1,2}(?:[:.]\d{2})?/i, (_, h, m) => { start = pad(+h) + ':' + (m || '00'); return ' '; });
-    return (P.parse(rest, { projects: [], ignore: [], due_time: start }).title || '').trim();
+    return (P.parse(rest, { singleReminder: true, projects: [], ignore: [], due_time: start }).title || '').trim();
   }
   // Dalla barra veloce: «sveglia alle 7 giorni feriali», «evento venerdì
   // dalle 10 alle 12 riunione». Restituisce true se l'ha gestita.
@@ -8491,7 +8546,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (r && +r[1] < 24 && +r[3] < 24) { range = [pad(+r[1]) + ':' + (r[2] || '00'), pad(+r[3]) + ':' + (r[4] || '00')]; rest = (rest.slice(0, r.index) + rest.slice(r.index + r[0].length)).replace(/\s{2,}/g, ' '); }
     }
     const scelte = qContesto(), chip = kind === 'event' ? scelte.dataDalChip && scelte : scelte.oraDalChip && scelte;
-    const r = P.parse(rest, { projects: [], ignore: [], due_date: chip?.due_date, due_time: chip?.due_time, chip: true, chipTime: chip?.oraDalChip, ...(range && { decided: { due_time: range[0] } }) });
+    const r = P.parse(rest, { singleReminder: true, projects: [], ignore: [], due_date: chip?.due_date, due_time: chip?.due_time, chip: true, chipTime: chip?.oraDalChip, ...(range && { decided: { due_time: range[0] } }) });
     const title = (r.title || '').trim();
     if (kind === 'alarm') {
       const { due, ora } = qaGiorno(r, chip || {});

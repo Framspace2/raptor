@@ -518,12 +518,13 @@
     const labels = [];
     const first = {};
     let bound = null;
+    const written = [];
     for (const f of found) {
       if (taken.some((t) => f.start < t.end && f.end > t.start)) continue;
       const span = f.start + ':' + f.end;
       if (skipped.has(span)) continue;
       const key = fold(text.slice(f.start, f.end));
-      if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); if (f.v.of) taken.push(f); continue; }
+      if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); if (f.v.of || f.kind === 'remind') taken.push(f); continue; }
       if (f.v.of) { if (first.repeat === f.v.of) taken.push(bound = f); continue; }
       // Un'«ogni lunedì» conta come ripetizione e data: niente seconda data.
       const k = f.kind;
@@ -544,6 +545,15 @@
       }
       if (f.v.invalid || (k === 'duration' && !f.v.duration)) { taken.push(f); continue; }
       // La data dentro una seconda ripetizione («… e il 20 di ogni mese») resta con lei nel titolo.
+      if (k === 'remind') {
+        if ((opts.singleReminder && written.length) || (f.v.phrase && written.some((x) => x.v.phrase))) {
+          taken.push(f);
+          continue;
+        }
+        written.push(f);
+        taken.push(f);
+        continue;
+      }
       if (first[k]) { if (k === 'repeat') spare.push(f); continue; }
       if (k === 'date' && spare.some((x) => f.start >= x.start && f.end <= x.end)) continue;
       if (k === 'project' && !findProject(f.v.project, projects) && !opts.newProjects) continue;
@@ -557,7 +567,7 @@
     }
 
     const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_missing: [], repeat: 'none', repeat_from: null, repeat_step: null, repeat_text: null,
-      priority: 0, place: null, remind: 'none', remind_offset: 0, remind_abs: null, section_id: null, section_name: null, section_missing: null, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
+      priority: 0, place: null, remind: 'none', remind_offset: 0, remind_abs: null, reminders: [], section_id: null, section_name: null, section_missing: null, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
     let date = null; let time = null; let part = null; let passed = false;
     const D = first.date?.v;
     if (D) {
@@ -587,10 +597,12 @@
     const R = first.repeat?.v;
     if (R?.part && !part) part = R.part;
 
-    let Q = first.remind?.v;
+    const alarmRepeat = written.find((f) => f.v.phrase);
+    const clock = written.find((f) => f.v.hour);
     // Con un'ora scelta apposta, «!14:00» è solo l'avviso, come in «alle 15 !14:00».
-    const chosen = opts.chipTime && opts.due_time ? opts.due_time.split(':').map(Number) : null;
-    let T = first.time?.v || first.date?.v.hour || (chosen ? null : Q?.hour);
+    const own = opts.decided || {};
+    const chosen = 'due_time' in own ? own.due_time : opts.chipTime ? opts.due_time : null;
+    let T = first.time?.v || first.date?.v.hour || (chosen ? null : clock?.v.hour);
     // «alle 25»: resta testo
     if (T && (T.h > 23 || T.min > 59)) { delete first.time; T = null; }
     // Orologio a 24 ore: con un'ora scritta la parte del giorno non conta e resta nel titolo.
@@ -603,21 +615,12 @@
     } else if (first.part && !part) part = first.part.v.part;
     if (!time && part) time = PARTE_ORA[fold(part)];
 
-    // «alle 15 !14:00»: l'avviso è prima dell'ora del task, di quanto manca. Dopo non si può: resta testo.
-    let early = 0;
-    const from = time || chosen;
-    if (Q?.hour && from) early = from[0] * 60 + from[1] - Q.hour.h * 60 - Q.hour.min;
-    if (early < 0) { delete first.remind; Q = null; }
-
-    // L'ora che il task ha già. Quella del chip cade se il testo scrive un giorno (come in qaGiorno, app.js).
-    const own = opts.decided || {};
+    // L'ora già scelta cade se il testo scrive un giorno, salvo una scelta esplicita.
     const known = 'due_time' in own ? own.due_time : opts.chip && !opts.chipTime && (first.date || first.repeat) ? null : opts.due_time;
-    // «!30m prima» si conta dall'ora del task: senza un'ora resta testo.
-    if (Q?.offset && !time && !known && !opts.dayRemind) { delete first.remind; Q = null; }
-    // «!30m» da solo è l'orario del task; con una data o un'ora è un avviso fra 30 minuti.
-    const absolute = Q?.delay != null && !!(date || time || known || (opts.due_date && opts.due_date !== ymd(now)));
-    if (Q?.delay != null && !absolute) {
-      const target = new Date(now.getTime() + Q.delay * 60000);
+    const agenda = !!(date || time || known || (opts.due_date && opts.due_date !== ymd(now)));
+    const fromDelay = !agenda && written.find((f) => f.v.delay != null);
+    if (fromDelay) {
+      const target = new Date(now.getTime() + fromDelay.v.delay * 60000);
       date = at(target, 0);
       time = [target.getHours(), target.getMinutes()];
     }
@@ -627,19 +630,38 @@
       passed = cand.getTime() <= now.getTime();
       date = at(now, passed ? 1 : 0);
     }
-    if (absolute) {
-      const t = 'due_time' in own || !time ? known || null : hm(time[0], time[1]);
-      const later = t && t <= hm(now.getHours(), now.getMinutes()) ? 1 : 0;
-      const d = 'due_date' in own ? own.due_date : date && (D || !opts.chip || !opts.due_date) ? ymd(date) : opts.due_date || ymd(at(now, later));
-      const abs = Math.floor(now.getTime() / 60000 + Q.delay) * 60000;
-      const offset = R || M.isRepeat(opts.repeat) ? null : M.remindOffset({ remind: Q.remind, remind_abs: abs }, d, t);
-      // Dopo il task, o su una serie, non si può: resta testo.
-      if (offset === null) { delete first.remind; Q = null; } else {
-        early = offset; out.remind_abs = abs;
-        if (!date && !opts.due_date) date = M.parseYmd(d);
-      }
+    const explicitTime = 'due_time' in own ? known : time ? hm(...time) : known;
+    const from = explicitTime ? explicitTime.split(':').map(Number) : null;
+    const baseDay = 'due_date' in own ? own.due_date
+      : date && (D || !opts.chip || !opts.due_date) ? ymd(date) : opts.due_date
+        || ymd(at(now, explicitTime && explicitTime <= hm(now.getHours(), now.getMinutes()) ? 1 : 0));
+    const series = !!(R || alarmRepeat || M.isRepeat(opts.repeat));
+    const deadline = baseDay && new Date(baseDay + 'T' + (explicitTime || M.DEFAULT_TIME)).getTime();
+    const accepted = [];
+    for (const f of written) {
+      const q = f.v;
+      let offset = q.offset || (q.hour && from ? from[0] * 60 + from[1] - q.hour.h * 60 - q.hour.min : 0);
+      if (offset < 0 || q.offset && !time && !known && !opts.dayRemind) continue;
+      let abs = null;
+      if (q.delay != null && f !== fromDelay) {
+        abs = Math.floor(now.getTime() / 60000 + q.delay) * 60000;
+        if (deadline && abs > deadline && !fromDelay && !series) continue;
+        offset = series ? null : M.remindOffset({ remind: q.remind, remind_abs: abs }, baseDay, explicitTime);
+        if (opts.singleReminder && offset === null) continue;
+        if (!date && !opts.due_date) date = M.parseYmd(baseDay);
+      } else if (!date && !time && !opts.due_date) date = today;
+      const row = abs == null ? { type: q.remind, offset_min: offset } : { type: q.remind, at: M.stamp(abs) };
+      accepted.push({ f, row, offset, abs });
     }
-    const phrase = bound ? `${R.phrase || 'ogni giorno'} ${bound.v.phrase}` : R?.phrase || Q?.phrase;
+    out.reminders = M.uniqueReminders(accepted.map((x) => x.row));
+    // API v1, posta ed Eventi leggono ancora un solo promemoria.
+    const legacy = accepted.find((x) => x.offset !== null);
+    if (legacy) {
+      out.remind = legacy.row.type;
+      out.remind_offset = legacy.offset;
+      out.remind_abs = legacy.abs;
+    }
+    const phrase = bound ? `${R.phrase || 'ogni giorno'} ${bound.v.phrase}` : R?.phrase || accepted.find((x) => x.f.v.phrase)?.f.v.phrase;
     if (phrase) {
       const reference = ymd(passed ? today : date || today);
       const recurrence = Ricorrenza.read(phrase, reference);
@@ -656,12 +678,6 @@
     }
 
     if (first.priority) out.priority = first.priority.v.priority;
-    if (Q) {
-      out.remind = Q.remind;
-      out.remind_offset = Q.offset || early;
-      if (!date && !(absolute && opts.due_date)) date = today;
-    }
-
     if (first.project) {
       const name = first.project.v.project;
       const project = findProject(name, projects);
@@ -697,7 +713,6 @@
       time: () => (first.date ? '' : relDay(date) + ' ') + M.taskTimeLabel(out),
       repeat: () => M.repeatLabel(out.repeat, { ...out, repeat_text: null }),
       priority: () => out.priority ? 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority] : 'Nessuna priorità',
-      remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + (out.remind_abs ? relDay(new Date(out.remind_abs)).toLowerCase() + ' ' + hm(new Date(out.remind_abs).getHours(), new Date(out.remind_abs).getMinutes()) : OFFSET_LABEL(out.remind_offset)),
       part: () => label.time(),
       section: () => (out.section_id ? 'Sezione ' : 'Nuova sezione «') + out.section_name + (out.section_id ? '' : '»'),
       project: () => {
@@ -708,13 +723,17 @@
     // Già passata: la chip si colora come i task scaduti.
     const due = date && new Date(date.getFullYear(), date.getMonth(), date.getDate(), ...(time || [23, 59]));
     const past = due && due < now;
-    for (const k of ['date', 'time', 'part', 'repeat', 'priority', 'remind', 'project', 'section', 'duration', 'deadline']) {
+    for (const k of ['date', 'time', 'part', 'repeat', 'priority', 'project', 'section', 'duration', 'deadline']) {
       const f = first[k];
       if (!f) continue;
       const tok = { kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() };
       if (f.v.partLen && !T) tok.partLen = f.v.partLen;
       if (past && (k === 'date' || k === 'time' || k === 'part')) tok.past = true;
       out.tokens.push(tok);
+    }
+    for (const { f, row } of accepted) {
+      const when = row.at ? relDay(new Date(row.at)).toLowerCase() + ' ' + row.at.slice(11) : OFFSET_LABEL(row.offset_min);
+      out.tokens.push({ kind: 'remind', start: f.start, end: f.end, text: text.slice(f.start, f.end), label: (row.type === 'alarm' ? 'Sveglia ' : 'Notifica ') + when });
     }
     if (bound && first.repeat) out.tokens.push({ kind: 'repeat', start: bound.start, end: bound.end, text: text.slice(bound.start, bound.end), label: label.repeat() });
     for (const a of assigned) out.tokens.push({ kind: 'assign', start: a.f.start, end: a.f.end, text: text.slice(a.f.start, a.f.end), label: 'Assegnato a ' + (a.p.id === opts.me ? 'me' : a.p.name), id: a.p.id });

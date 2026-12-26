@@ -112,7 +112,7 @@ test('Scrivi in blocco: solo le righe nuove', () => {
   const now = new Date(2026, 11, 10, 8, 0);
   const vecchio = { id: 'aaaaaaaa-1', title: 'Vecchio', status: 'todo', due_date: '2026-12-12', due_time: '09:00', remind: 'none', remind_offset: 0, priority: 0, repeat: 'none', project_id: null, parent_id: null };
   const { items } = B.plan('domani alle 10 cose\ndomani cose\ndomani alle 10 cose !30m prima\n[ ] Vecchio | 2026-12-12 alle 09:00 {aaaaaaaa}', { parse, now, tasks: [vecchio] });
-  assert.deepEqual(items.slice(0, 3).map((i) => [i.fields.remind, i.fields.remind_offset, i.explicitRemind]), [['notify', 0, false], ['none', 0, false], ['notify', 30, true]]);
+  assert.deepEqual(items.slice(0, 3).map((i) => M.newReminders(i.fields, 7, i.written, +now).map((r) => [r.type, r.offset_min])), [[['notify', 0]], [], [['notify', 30], ['notify', 0]]]);
   assert.equal(items[3].type, 'same');
   const [mod] = B.plan('Vecchio alle 11 {aaaaaaaa}', { parse, now, tasks: [vecchio] }).items;
   assert.ok(mod.type === 'edit' && !mod.changes.some((c) => c.f === 'remind'));

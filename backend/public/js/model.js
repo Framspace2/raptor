@@ -988,11 +988,18 @@
     }
     return out;
   }
-  // Il promemoria che avrà un task nuovo per cui non se ne sceglie uno: quello
-  // della regola della sezione, se ne ha uno, se no l'avviso di serie.
+  const sectionReminder = (section, explicit) => explicit.includes('remind') ? null : section?.config?.rules?.remind || null;
+  // La regola della Sezione sostituisce l'Avviso di serie all'ingresso.
   function newRemind(t, section, now = Date.now()) {
-    const remind = defaultRemind(t, now);
-    return enterSection({ ...t, remind }, section, ymd(new Date(now)), { now }).patch.remind || remind;
+    return sectionReminder(section, []) || defaultRemind(t, now);
+  }
+  function sectionReminderChanges(rows, type) {
+    const current = rows.filter((r) => r.offset_min === 0 && !r.at);
+    const keep = current.find((r) => r.type === type);
+    return {
+      remove: current.filter((r) => r !== keep),
+      add: keep || type === 'none' ? [] : [{ type, offset_min: 0 }],
+    };
   }
   // Campi scritti davvero da chi crea il task (non vuoti): prevalgono sulle
   // regole della sezione. Lo stato «todo» è quello di partenza, non una scelta.
@@ -1245,23 +1252,24 @@
     const waiting = list.filter((r) => reminderAt({ ...t, status: 'todo', deleted: 0 }, r) != null);
     return firstReminder(waiting.length ? waiting : list);
   }
+  const sameReminder = (a, b) => a.type === b.type && (a.at || null) === (b.at || null) && (a.offset_min ?? null) === (b.offset_min ?? null);
+  const uniqueReminders = (list) => list.filter((r, i) => list.findIndex((x) => sameReminder(x, r)) === i);
+
   // I promemoria di un task nuovo, tutti di chi lo crea (me): quelli scritti
   // ([{ type, offset_min } o { type, at }]) più l'Avviso di serie. Chi viene assegnato non
-  // riceve niente da solo. Una copia di un task non ne ha di scritti. Chi rifiuta
-  // l'avviso («Nessuno», o la regola della sezione) non chiama qui.
+  // riceve niente da solo. Una copia di un task non ne ha di scritti. Il tipo
+  // dell'avviso all'ora si può cambiare o passare come «none».
   // Si tolgono solo i doppioni identici: due che cadono insieme suonano una volta sola
   // (reminderAlerts), ma restano due, perché poi possono separarsi.
-  function newReminders(t, me, written = [], now = Date.now()) {
+  function newReminders(t, me, written = [], now = Date.now(), standard = defaultRemind(t, now)) {
     const make = (w) => ({ id: uuid(), task_id: t.id, user_id: me, created_by: me, type: w.type, offset_min: w.at ? null : w.offset_min || 0, at: w.at || null, notified_at: null, snoozed_to: null, deleted: 0 });
-    const out = [];
-    const add = (r) => { if (!out.some((x) => x.type === r.type && x.offset_min === r.offset_min && x.at === r.at)) out.push(r); };
-    for (const w of written) add(make(w));
-    if (defaultRemind(t, now) !== 'none') {
-      const r = make({ type: 'notify', offset_min: 0 });
+    const out = written.map(make);
+    if (standard !== 'none') {
+      const r = make({ type: standard, offset_min: 0 });
       // Una prima volta già passata nasce come già avvisata (defaultRemindFields).
-      add(reminderAt(t, r) <= now ? { ...r, ...reminderFired(t, r) } : r);
+      out.push(reminderAt(t, r) <= now && defaultRemind(t, now) !== 'none' ? { ...r, ...reminderFired(t, r) } : r);
     }
-    return out;
+    return uniqueReminders(out);
   }
   // Gli avvisi da dare per un task fino a until (ms), dai promemoria di una persona: uno
   // per istante, in ordine. È una sveglia se lo è uno del gruppo. reminders sono le righe
@@ -1356,9 +1364,9 @@
 
   return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
-    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
+    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
-    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, firstReminder, heirReminder, newReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
+    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, firstReminder, heirReminder, sameReminder, uniqueReminders, newReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS };
 });

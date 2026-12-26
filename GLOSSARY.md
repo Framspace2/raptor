@@ -74,7 +74,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 
 ## Avviso di serie
 - Definizione: il Promemoria all'orario del Task che Raptor mette da solo a un Task nuovo con un'ora, se chi lo crea non sceglie «Nessuno». Lo riceve solo chi crea il Task. I promemoria scritti si aggiungono; si toglie solo un doppione identico.
-- Confine: vale solo alla creazione e solo per i Task, non per gli Eventi né per i Task già esistenti o importati; non per chi viene assegnato, nemmeno cambiando assegnatario; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione prevale. Una copia di un Task riceve solo questo. Una volta salvato è un Promemoria come gli altri.
+- Confine: vale solo alla creazione e solo per i Task, non per gli Eventi né per i Task già esistenti o importati; non per chi viene assegnato, nemmeno cambiando assegnatario; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione può cambiare o togliere l’avviso all’ora e, durante uno spostamento, vale per chi lo fa. Una copia di un Task riceve solo questo. Una volta salvato è un Promemoria come gli altri.
 - Evita: «promemoria automatico», «avviso predefinito». Nei testi dell'interfaccia si dice «notifica» o «promemoria».
 - Ambiguità risolta: decisa nella #223, corretta nella #251 e nella #258.
 
