@@ -2,6 +2,7 @@ package it.ranzaware.raptor
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.ZoneId
@@ -138,5 +139,106 @@ class RulesTest {
         assertEquals(listOf(once), p.missed)
         assertEquals(0, Rules.plan(listOf(once), emptyList(), once.at + 200, rome, off = setOf(once.id)).missed.size)
         assertEquals(0, Rules.plan(emptyList(), emptyList(), once.at + 200, rome, listOf(once)).missed.size)
+    }
+
+    // ── Più avvisi per task (#266) ───────────────────────────────
+    private fun of(task: String, id: String, at: String, vararg with: String) =
+        task(at, id).copy(task = task, reminders = listOf(id, *with))
+    /** Come lo salvava la 0.6.1: l'id è quello del task e non c'è altro. */
+    private fun saved061(at: String, id: String = "t", local: String = at) = Reminders.Item.from(JSONObject(
+        """{"id":"$id","at":${ms(at)},"title":"T","body":"","alarm":false,"kind":"task","time":"","days":"","skip":"","snooze":10,"local":"$local"}"""))
+
+    @Test
+    fun `due avvisi dello stesso task sono due, da programmare e persi`() {
+        val list = listOf(of("t", "a", "2026-12-10T09:00"), of("t", "b", "2026-12-10T09:20"), of("t", "c", "2026-12-10T10:00"), of("t", "d", "2026-12-10T11:00"))
+        val p = Rules.plan(list, list, now, rome)
+        assertEquals(listOf("a", "b"), ids(p.missed))
+        assertEquals(listOf("c", "d"), ids(p.later))
+        // Tolto uno, l'altro resta.
+        assertEquals(listOf("d"), ids(Rules.plan(list, listOf(list[3]), now, rome).later))
+    }
+
+    @Test
+    fun `l'avviso salva e rilegge task, promemoria e chi resta`() {
+        val i = of("t", "a", "2026-12-10T10:00", "b").copy(stays = true)
+        assertEquals(i, Reminders.Item.from(i.toJson()))
+        assertEquals("", Reminders.Item.from(clock("2026-12-10T10:00").toJson()).task)
+    }
+
+    @Test
+    fun `un avviso della 0_6_1 porta il task e resta programmato finché non si apre l'app`() {
+        val old = saved061("2026-12-10T10:00")
+        assertEquals("t", old.task)
+        val p = Rules.plan(listOf(old), listOf(old), now, rome)
+        assertEquals(listOf(old), p.later)
+        assertEquals(0, p.missed.size)
+    }
+
+    @Test
+    fun `un avviso della 0_6_1 perso o in arrivo suona una volta, con l'id del promemoria`() {
+        val old = saved061("2026-12-10T09:00")
+        val new = listOf(of("t", "a", "2026-12-10T09:00"), of("t", "b", "2026-12-10T10:00"))
+        val p = Rules.plan(listOf(old), new, now, rome)
+        assertEquals(listOf(old.copy(id = "a", reminders = listOf("a"))), p.missed)
+        assertEquals(listOf("b"), ids(p.later))
+        // Già suonato: non è più in archivio.
+        assertEquals(0, Rules.plan(emptyList(), new, now, rome).missed.size)
+        // Posticipato dalla 0.6.1: vale l'istante.
+        val z = saved061("2026-12-10T09:10", local = "")
+        assertEquals(listOf("a"), ids(Rules.plan(listOf(z), listOf(of("t", "a", "2026-12-10T09:10").copy(local = "")), now, rome).missed))
+        // Stessa ora, un altro task: non è lui.
+        assertEquals(0, Rules.plan(listOf(old), listOf(of("u", "x", "2026-12-10T09:00")), now, rome).missed.size)
+    }
+
+    @Test
+    fun `scaduto e non ancora consegnato mentre un sync cambia gli id, suona una volta sola`() {
+        val x = of("t", "f", "2026-12-10T09:30")
+        val y = of("t", "y", "2026-12-10T10:00")
+        // Id nuovo, e id scambiato: «f» passa all'altro promemoria del task.
+        assertEquals(listOf("u"), ids(Rules.plan(listOf(x), listOf(of("t", "u", "2026-12-10T09:30")), now + 200, rome).missed))
+        val swapped = listOf(of("t", "u", "2026-12-10T09:30"), of("t", "f", "2026-12-10T10:00"))
+        for (before in listOf(listOf(x, y), listOf(y, x))) {
+            val p = Rules.plan(before, swapped, now + 200, rome)
+            assertEquals(listOf("u" to x.at), p.missed.map { it.id to it.at })
+            assertEquals(listOf("f" to y.at), p.later.map { it.id to it.at })
+            // Persi tutti e due: ognuno alla sua ora.
+            assertEquals(listOf("u" to x.at, "f" to y.at), Rules.plan(before, swapped, y.at + 1, rome).missed.map { it.id to it.at })
+            // Il primo aveva già suonato: non torna.
+            assertEquals(0, Rules.plan(listOf(y), swapped, now + 200, rome, listOf(x)).missed.size)
+        }
+    }
+
+    @Test
+    fun `con l'orologio indietro non risuona nemmeno se l'avviso ha cambiato id`() {
+        val back = ms("2026-12-10T08:59")
+        for (rang in listOf(saved061("2026-12-10T09:00"), of("t", "a", "2026-12-10T09:00", "b"))) {
+            val p = Rules.plan(emptyList(), listOf(of("t", "b", "2026-12-10T09:00"), of("t", "c", "2026-12-10T09:30")), back, rome, listOf(rang))
+            assertEquals(listOf("c"), ids(p.later))
+        }
+    }
+
+    @Test
+    fun `Fatto spegne gli altri avvisi del task, non l'istante preciso di un ricorrente né gli altri task`() {
+        val a = of("t", "a", "2026-12-10T09:00")
+        val list = listOf(a, of("t", "b", "2026-12-10T10:00"), of("t", "c", "2026-12-10T11:00").copy(stays = true), of("u", "d", "2026-12-10T10:00"), clock("2026-12-11T07:00"))
+        assertEquals(listOf("c", "d", "al:a"), ids(list.filterNot { Rules.ends(a, it) }))
+        // Dalla notifica della 0.6.1, e da quella dell'istante preciso.
+        assertEquals(listOf("c", "d", "al:a"), ids(list.filterNot { Rules.ends(saved061("2026-12-10T08:00"), it) }))
+        assertEquals(listOf("d", "al:a"), ids(list.filterNot { Rules.ends(list[2], it) }))
+        assertEquals(4, list.filterNot { Rules.ends(list[4], it) }.size)
+    }
+
+    @Test
+    fun `posticipare da una notifica vecchia non toglie la volta nuova`() {
+        val old = of("t", "a", "2026-12-10T09:00")
+        val next = of("t", "a", "2026-12-10T12:00")
+        val s = Rules.snoozed(listOf(next), old, now + 600_000)
+        assertTrue(s.id != "a" && s.task == "t" && s.at == now + 600_000 && s.reminders.isEmpty())
+        // L'interfaccia, che ha preso il posticipo, gli dà un id suo: suona una volta sola.
+        val ui = s.copy(id = "b", reminders = listOf("b"))
+        assertEquals(listOf("b", "a"), Rules.plan(listOf(next, s), listOf(ui, next), now, rome).later.map { it.id })
+        // Senza una volta nuova, o già posticipato, prende il posto di prima.
+        assertEquals("a", Rules.snoozed(emptyList(), old, now + 600_000).id)
+        assertEquals("a", Rules.snoozed(listOf(old.copy(at = now, local = "")), old, now + 600_000).id)
     }
 }

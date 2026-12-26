@@ -63,6 +63,20 @@ object Rules {
 
     fun alarmBody(time: String, days: String) = "Sveglia delle $time · ${daysLabel(days).lowercase()}"
 
+    /** «Fatto» su done spegne anche other: lo stesso avviso, o un altro dello stesso task che non resta. */
+    fun ends(done: Reminders.Item, other: Reminders.Item) =
+        other.id == done.id || (done.task.isNotEmpty() && other.task == done.task && !other.stays)
+
+    /**
+     * Il posticipo di un avviso. Da una notifica rimasta a schermo il suo promemoria può
+     * avere già un'altra volta in archivio: allora prende un id a parte, senza promemoria
+     * (quale sia lo decide l'interfaccia dall'ora), e quella volta suona lo stesso.
+     */
+    fun snoozed(waiting: List<Reminders.Item>, item: Reminders.Item, at: Long): Reminders.Item {
+        val next = waiting.any { it.id == item.id && it.at != item.at && it.local.isNotEmpty() }
+        return if (next) item.copy(id = "${item.id}@$at", at = at, local = "", reminders = emptyList()) else item.copy(at = at, local = "")
+    }
+
     /** later: da programmare. missed: dovevano già suonare e non l'hanno fatto. */
     class Plan(val later: List<Reminders.Item>, val missed: List<Reminders.Item>)
 
@@ -73,17 +87,22 @@ object Rules {
      * c'è, ha già suonato oppure è nato con l'ora passata.
      * rung: quelli suonati da poco. Se l'orologio torna indietro, o si viaggia
      * verso ovest, la stessa ora non suona due volte.
+     * Un task ha un solo avviso per istante, quindi in archivio si riconosce da lì e
+     * solo dopo dall'id: fino alla 0.6.1 era quello del task, e un sync può cambiarlo
+     * o darlo a un altro promemoria dello stesso task.
      * off: sveglie («al:…») ed eventi («ev:…») spenti o eliminati, che non
      * tornano nemmeno se erano posticipati.
      */
     fun plan(before: List<Reminders.Item>, items: List<Reminders.Item>, now: Long, zone: ZoneId,
              rung: List<Reminders.Item> = emptyList(), off: Set<String> = emptySet()): Plan {
         val here = { i: Reminders.Item -> instant(i.local, zone)?.let { i.copy(at = it) } ?: i }
-        val waiting = before.map(here).associateBy { it.id }
-        val last = rung.associateBy { it.id }
         // Sveglie ed eventi posticipati: l'interfaccia non li conosce, restano.
         val snoozed = before.filter { b -> b.isSnoozed && off.none { b.id == it + Reminders.SNOOZED || b.id.startsWith("$it:") } }
         val all = (items + snoozed).map(here).distinctBy { it.id }
+        val byTask = all.filter { it.isTask }.associateBy { it.task to it.at }
+        val (found, others) = before.map(here).partition { it.isTask && it.task to it.at in byTask }
+        val waiting = (others + found.map { o -> byTask.getValue(o.task to o.at).let { o.copy(id = it.id, reminders = it.reminders, stays = it.stays) } }).associateBy { it.id }
+        val last = rung.associateBy { it.id }
         val later = mutableListOf<Reminders.Item>()
         val missed = mutableListOf<Reminders.Item>()
         for (i in all) {
@@ -98,7 +117,7 @@ object Rules {
                 if (at != null && done != null && done.time == i.time && kotlin.math.abs(at - done.at) < SAME_MS) at = following(at)
                 at?.let { later += i.copy(at = it, local = stamp(it, zone)) }
             } else {
-                if (done != null && i.local.isNotEmpty() && i.local == done.local) continue
+                if (i.local.isNotEmpty() && (i.local == done?.local || i.isTask && rung.any { it.isTask && it.task == i.task && it.local == i.local })) continue
                 if (i.at > now) later += i
                 else if (old != null && old.at <= now && old.at > now - MISSED_MS && !i.isTransient) missed += old
             }

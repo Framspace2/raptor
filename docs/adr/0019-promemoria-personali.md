@@ -53,6 +53,8 @@ Un task aveva un solo promemoria, nei suoi campi `remind`, `remind_offset`, `rem
 - **Un'ora tolta con la 0.6.1 e non ancora inviata** segue la regola di qui: all'invio l'anticipo si elimina, anche se la 0.6.1 avrebbe avvisato alle 9:00.
 - **Collegando un altro server o account** i propri promemoria restano, senza persona finché non si sa chi si è; quelli degli altri si tolgono.
 - **`notified_at` non fa tacere il dispositivo:** può averlo scritto il server, che ha avvisato altrove. Lì serve solo a riconoscere un posticipo.
+- **Sul telefono ogni avviso ha l'id di un suo promemoria e porta quello del task** (`task`, `reminders`), quindi due avvisi dello stesso task non si sostituiscono. Fino alla 0.6.1 l'id era quello del task. Un avviso in attesa si riconosce dal task e dall'istante, e solo dopo dall'id, che un sync può cambiare: così suona una volta sola, anche dopo l'aggiornamento.
+- **«Fatto» e «Posticipa» valgono subito anche ad app chiusa:** il telefono spegne gli altri avvisi del task, tranne quelli segnati `stays` (istante preciso di un ricorrente, e tutti in un progetto in sola lettura, dove «Fatto» non chiude il task), e tiene l'azione per quando si apre l'app. Un posticipo da una notifica vecchia non prende il posto della volta nuova già programmata.
 
 ### Invio e azioni
 - **Il server avvisa ogni persona dei suoi promemoria**, per notifica e per mail, e li segna come già avvisati senza cambiarne la revisione: un telefono rimasto spento deve ancora suonare. Un avviso in ritardo di più di un giorno non parte.

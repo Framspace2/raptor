@@ -2353,13 +2353,13 @@
     const now = Date.now();
     // Anche quelli passati da meno di un giorno: se il telefono era spento
     // l'app li ha ancora in archivio e avvisa adesso, se no li ignora.
-    // Ogni avviso ha un id suo. Quello del promemoria che l'app mostrava da sola tiene l'id del
-    // task: così uno già programmato, o appena suonato, prima dell'aggiornamento è lo stesso.
-    // task e reminders: di chi è e quali promemoria suonano insieme.
+    // Ogni avviso ha l'id di un suo promemoria; reminders sono tutti quelli che suonano insieme.
+    // stays: «Fatto» su un altro avviso del task non lo spegne: l'istante preciso di un ricorrente,
+    // e tutti se il task è in sola lettura, perché «Fatto» lì non lo chiude.
     const list = alerts(now - DAY).map(({ task: t, at, type, reminders: rows }) => {
-      const first = M.firstReminder(myReminders(t.id).filter((r) => !r.at)), ids = rows.map((r) => r.id);
+      const ids = rows.map((r) => r.id);
       // local vale per un'ora prevista (rows ha quella in notified_at), non per un posticipo.
-      return { id: ids.includes(first?.id) ? t.id : ids[0], task: t.id, reminders: ids, at, title: t.title || 'Task', body: describe(t), alarm: type === 'alarm',
+      return { id: ids[0], task: t.id, reminders: ids, at, title: t.title || 'Task', body: describe(t), alarm: type === 'alarm', stays: !canEdit(t.project_id) || (M.isRepeat(t.repeat) && rows.some((r) => r.at)),
         local: rows.some((r) => r.notified_at === M.stamp(at)) ? M.stamp(at) : '' };
     });
     // Eventi: le prossime volte (30 giorni), ognuna con il suo id.
@@ -2410,20 +2410,25 @@
     let actions = [];
     try { actions = JSON.parse(native.takeActions() || '[]'); } catch {}
     for (const a of actions) {
-      const moved = recentMoves()[a.id], now = data.tasks[a.id];
-      let id = moved ? moved.to : a.id;
+      const moves = recentMoves(), to = (x) => (moves[x] ? moves[x].to : x);
+      // L'avviso ha l'id di un promemoria; quello del task se il promemoria non c'è più,
+      // se è per luogo o se viene dalla 0.6.1.
+      const from = data.reminders[to(a.id)] ? a.id : a.task || a.id, moved = moves[from], now = data.tasks[from];
+      let id = to(from);
       // L'id di prima è ormai il task di un altro, con le sue notifiche: decide
       // l'ora a cui è suonata (rang). Se non basta a distinguerli, non si tocca nulla.
       if (moved && now && !now.deleted) {
         const mine = a.rang < moved.at, other = a.rang === now.remind_at;
         if (mine === other) continue;
-        if (other) id = a.id;
+        if (other) id = from;
       }
-      // L'id è quello del task o di uno dei suoi promemoria (vedi scheduleNative).
       const r = data.reminders[id], t = data.tasks[r ? r.task_id : id];
       if (!t || t.deleted) continue;
       if (a.type === 'done' && t.status !== 'done') toggleDone(t.id);
-      if (a.type === 'snooze' && a.at) snoozeUntil(t.id, a.at, alerts(0, Infinity, [t]).find((x) => x.at === a.rang)?.reminders.map((x) => x.id) || (r ? [r.id] : undefined));
+      if (a.type !== 'snooze' || !a.at) continue;
+      // Un id cambiato può essere passato a un altro promemoria del task: decide l'ora a cui è suonato.
+      const rang = alerts(0, Infinity, [t]).find((x) => x.at === a.rang)?.reminders.map((x) => x.id);
+      snoozeUntil(t.id, a.at, a.reminders?.length && !(rang && a.reminders.some((x) => moves[x])) ? a.reminders.map(to) : rang);
     }
   }
 

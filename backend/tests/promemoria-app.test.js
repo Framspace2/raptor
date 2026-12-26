@@ -95,7 +95,8 @@ test('app senza server: la migrazione porta ogni avviso, si ripete senza doppion
   const S = riapri(V);
   const attesi = { semplice: [['notify', 0]], anticipo: [['alarm', 30]], posticipato: [['notify', 0]], fatto: [['notify', 0]], eliminato: [['notify', 0]], niente: [], senzaOra: [['notify', 0]] };
   for (const k in attesi) assert.deepEqual(S.miei(t[k]), attesi[k], k);
-  const campi = (l) => l.map(({ id, at, alarm, local, title, body }) => ({ id, at, alarm, local, title, body }));
+  // Per la 0.6.1 l'id è quello del task: ora sta a parte.
+  const campi = (l) => l.map(({ id, task, at, alarm, local, title, body }) => ({ task: task || id, at, alarm, local, title, body }));
   assert.deepEqual(campi(S.suona()), campi(prima));
   assert.equal(prima.length, 4);
   // Chiuso ed eliminato ritrovano il loro.
@@ -234,7 +235,7 @@ test('il telefono: ogni avviso col suo id, quelli insieme una volta; già avvisa
   const uid = persona(), S = telefono({ uid }); await S.tutto();
   const t = S.saveTask({ title: 'T', due_date: domani, due_time: '15:00', remind: 'notify' }).id;
   const insieme = S.saveReminder({ task_id: t, type: 'alarm', at: `${domani}T15:00` }).id, prima = S.saveReminder({ task_id: t, at: `${domani}T09:00` }).id, zero = S.myReminders(t).find((r) => r.offset_min === 0).id;
-  const attesi = [[prima, t, [prima], ms(domani, '09:00'), false], [t, t, [zero, insieme], ms(domani, '15:00'), true]];
+  const attesi = [[prima, t, [prima], ms(domani, '09:00'), false], [zero, t, [zero, insieme], ms(domani, '15:00'), true]];
   const visti = () => S.suona().map((r) => [r.id, r.task, r.reminders.slice().sort(), r.at, r.alarm]);
   for (const a of attesi) a[2].sort();
   assert.deepEqual(visti(), attesi);
@@ -296,19 +297,71 @@ test('«Posticipa» sposta solo quello che ha suonato; se il task si è spostato
   assert.equal(S.alerts(Date.now() + 4 * ORA).length, 1, 'la volta nuova suona lo stesso');
 });
 
-test('azioni dal telefono: con l’id del task o del promemoria', async () => {
+test('azioni dal telefono: con l’id del promemoria, o del task se vengono dalla 0.6.1', async () => {
   const S = telefono(), un = S.saveTask({ title: 'T', ...quando(Date.now() - 2 * MIN), remind: 'notify' }).id, altro = S.saveReminder({ task_id: un, type: 'alarm', at: M.stamp(Date.now() - MIN) }).id;
   const [a, b] = S.suona(), fra = Date.now() + 10 * MIN;
-  assert.deepEqual([a.id, b.id], [un, altro]);
-  S.azioni.push({ type: 'snooze', id: b.id, at: fra, rang: b.at });
+  assert.deepEqual([a.id, a.task, b.id, b.task], [S.myReminders(un).find((r) => r.offset_min === 0).id, un, altro, un]);
+  S.azioni.push({ type: 'snooze', id: b.id, task: un, reminders: b.reminders, at: fra, rang: b.at });
   S.takeNativeActions();
   assert.deepEqual(S.myReminders(un).map((r) => r.snoozed_to), [null, fra]);
-  S.azioni.push({ type: 'snooze', id: a.id, at: fra + 1, rang: a.at });
+  S.azioni.push({ type: 'snooze', id: un, at: fra + 1, rang: a.at });
   S.takeNativeActions();
   assert.deepEqual(S.myReminders(un).map((r) => r.snoozed_to), [fra + 1, fra]);
   S.azioni.push({ type: 'done', id: b.id, rang: fra });
   S.takeNativeActions();
   assert.equal(S.task(un).status, 'done');
+  // Il promemoria intanto non c'è più: vale il task.
+  S.toggleDone(un);
+  S.azioni.push({ type: 'done', id: 'sparito', task: un, reminders: ['sparito'], rang: a.at });
+  S.takeNativeActions();
+  assert.equal(S.task(un).status, 'done');
+});
+
+test('«Posticipa» dal telefono dopo che un sync ha scambiato gli id: decide l’ora a cui è suonato', () => {
+  for (const suonato of [0, 1]) {
+    const S = telefono(), t = S.saveTask({ title: 'T', ...quando(Date.now() - 2 * MIN), remind: 'notify' }).id;
+    S.saveReminder({ task_id: t, offset_min: 5 });
+    const avvisi = S.suona(), a = avvisi[suonato], fra = Date.now() + 10 * MIN;
+    // L'id del secondo era del primo: chi è suonato prima dello scambio lo porta ancora.
+    S.snapshot().moved = { [avvisi[1].id]: { to: avvisi[0].id, at: Date.now() } };
+    S.azioni.push({ type: 'snooze', id: avvisi[1].id, task: t, reminders: [avvisi[1].id], at: fra, rang: a.at });
+    S.takeNativeActions();
+    assert.deepEqual(S.myReminders(t).filter((r) => r.snoozed_to).map((r) => [r.id, r.snoozed_to]), [[a.id, fra]]);
+  }
+});
+
+test('il telefono sa quale avviso resta dopo «Fatto»: solo l’istante preciso di un ricorrente', () => {
+  const S = telefono();
+  for (const repeat of ['none', 'FREQ=DAILY']) {
+    const t = S.saveTask({ title: 'T', due_date: domani, due_time: '15:00', remind: 'notify', repeat }).id;
+    S.saveReminder({ task_id: t, at: `${domani}T09:00` });
+    assert.deepEqual(S.suona().filter((r) => r.task === t).map((r) => r.stays), [repeat !== 'none', false], repeat);
+  }
+});
+
+test('in sola lettura «Fatto» non chiude il task: sul telefono gli altri avvisi restano', async () => {
+  const a = persona(), b = persona('bea'), A = telefono({ uid: a }), p = A.saveProject({ name: 'Casa' }).id;
+  const t = A.saveTask({ title: 'T', project_id: p, due_date: domani, due_time: '15:00' }).id;
+  await A.tutto();
+  db.shareProject(a, p, b, 'read');
+  const B = telefono({ uid: b }); await B.tutto();
+  for (const at of ['09:00', '10:00']) B.saveReminder({ task_id: t, at: `${domani}T${at}` });
+  const [primo] = B.suona();
+  assert.deepEqual(B.suona().map((r) => r.stays), [true, true]);
+  B.azioni.push({ type: 'done', id: primo.id, task: t, reminders: primo.reminders, rang: primo.at });
+  B.takeNativeActions();
+  assert.equal(B.task(t).status, 'todo');
+  assert.equal(B.suona().length, 2);
+});
+
+test('al telefono i 450 avvisi più vicini, anche con più promemoria per task', () => {
+  const S = telefono(), attesi = [];
+  for (let i = 0; i < 240; i++) {
+    const at = Date.now() + (i + 2) * ORA, t = S.saveTask({ title: `T${i}`, ...quando(at), remind: 'notify' }).id;
+    S.saveReminder({ task_id: t, offset_min: 30 });
+    attesi.push(...S.alerts(0, Infinity, [S.task(t)]).map((a) => a.at));
+  }
+  assert.deepEqual(S.suona().map((r) => r.at), attesi.sort((x, y) => x - y).slice(0, 450));
 });
 
 // ── Modifiche al task ────────────────────────────────────────
