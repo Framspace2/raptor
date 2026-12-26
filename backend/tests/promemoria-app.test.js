@@ -458,6 +458,56 @@ test('oltre 700: il task si salva senza l’avviso e lo si dice, dal server e se
   assert.deepEqual([P.miei(u.id), u.remind, { ...P.takeLost() }], [[], 'none', { limit: 1 }]);
 });
 
+// ── Registro e ora tolta (#267) ──────────────────────────────
+test('Registro: ogni persona legge solo i promemoria che riceve, chiunque li abbia messi', async () => {
+  const ada = persona('ada'), lea = persona('lea'), A = telefono({ uid: ada }), L = telefono({ uid: lea });
+  await A.tutto();
+  const p = A.saveProject({ name: 'Casa' }); await A.tutto();
+  db.shareProject(ada, p.id, lea, 'write');
+  const t = A.saveTask({ title: 'Annaffiare', project_id: p.id, due_date: domani, due_time: '15:00', remind: 'notify' });
+  await A.tutto(); await L.tutto();
+  A.saveReminder({ task_id: t.id, type: 'alarm', offset_min: 30 });
+  A.saveReminder({ task_id: t.id, type: 'notify', offset_min: 60, user_id: lea });
+  await A.tutto(); await L.tutto();
+  const voci = async (S) => (await S.activity({ kind: 'tasks' })).filter((e) => e.changes.some((c) => c.f === 'remind')).map((e) => [e.item_id, e.changes[0].from, e.changes[0].to, !!e.who]);
+  assert.deepEqual(await voci(A), [[t.id, null, 'sveglia 30 min prima', false]]);
+  assert.deepEqual(await voci(L), [[t.id, null, 'notifica 1 h prima', true]]);
+});
+
+test('Registro senza server: un cambio di promemoria è una voce sola', async () => {
+  const S = telefono(), t = S.saveTask({ title: 'Latte', due_date: domani, due_time: '15:00', remind: 'notify', created_at: Date.now() - 60000 });
+  const prima = (await S.activity()).length;
+  S.saveReminder({ id: S.myReminders(t.id)[0].id, offset_min: 10 });
+  const [e, ...resto] = await S.activity();
+  assert.equal(resto.length, prima);
+  assert.deepEqual(e.changes.map((c) => [c.f, c.from, c.to]).join(), 'remind,notifica all\'orario,notifica 10 min prima');
+});
+
+test('tolta l’ora, cutReminders dà gli anticipi persi di tutti, per «Annulla»', async () => {
+  const ada = persona('ada'), lea = persona('lea'), A = telefono({ uid: ada }), L = telefono({ uid: lea });
+  await A.tutto();
+  const p = A.saveProject({ name: 'Casa' }); await A.tutto();
+  db.shareProject(ada, p.id, lea, 'read');
+  const t = A.saveTask({ title: 'Annaffiare', project_id: p.id, due_date: domani, due_time: '15:00', remind: 'notify' });
+  await A.tutto(); await L.tutto();
+  L.saveReminder({ task_id: t.id, offset_min: 60 }); await L.tutto(); await A.tutto();
+  A.saveReminder({ task_id: t.id, at: domani + 'T10:00' });
+  assert.equal(A.cutReminders().length, 0);
+  A.saveTask({ id: t.id, due_time: null });
+  assert.deepEqual(valori(A.cutReminders()).sort(), [['notify', 0], ['notify', 60]]);
+  assert.deepEqual(A.miei(t.id), [['notify', domani + 'T10:00']]);
+});
+
+test('Registro senza server: solo il promemoria aggiunto dopo la creazione compare, anche subito', async () => {
+  const S = telefono(), t = S.saveTask({ title: 'Tè', due_date: domani, due_time: '15:00', remind: 'notify' });
+  S.saveReminder({ task_id: t.id, offset_min: 30 }, { natoColTask: true });
+  assert.equal((await S.activity()).filter((e) => e.changes.some((c) => c.f === 'remind')).length, 0);
+  S.saveReminder({ task_id: t.id, offset_min: 5 });
+  await pausa();
+  const voci = (await riapri(S).activity()).flatMap((e) => e.changes.filter((c) => c.f === 'remind'));
+  assert.deepEqual(voci.map((c) => [c.f, c.from, c.to]), [['remind', null, 'notifica 5 min prima']]);
+});
+
 // ── Casi della revisione di #265 ─────────────────────────────
 test('server 0.6.1 che si aggiorna: l’avviso convertito e mai toccato resta accanto a quelli aggiunti dopo', async () => {
   const uid = persona(), rete = { vecchio: true }, V = telefono({ uid, codice: VECCHIA, rete });

@@ -510,6 +510,18 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .file .fname{ flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 0; display: flex; flex-direction: column; }
 .file .fname b{ font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file .fname small{ color: var(--text-muted); font-size: 12px; }
+/* Promemoria del task: una riga come gli allegati, con l'icona del tipo. */
+.file.rem{ min-height: 48px; padding: 2px 6px 2px 12px; gap: 0; }
+.file.rem > * + *{ margin-left: 10px; }
+.file.rem > svg.i{ width: 20px; height: 20px; flex: none; color: var(--text-muted); }
+.file.rem .fname{ min-height: 44px; justify-content: center; color: var(--text); }
+#fRems, .field.more-remind, #remForm, #remAt, #remForm .field, #remType button, #remOffs{ gap: 0; }
+#fRems > * + *{ margin-top: 6px; }
+.field.more-remind > :not([hidden]) ~ :not([hidden]), #remForm .field > * + *{ margin-top: 6px; }
+#remForm > :not([hidden]) ~ :not([hidden]), #remAt > * + *{ margin-top: 10px; }
+#remType button > svg{ margin-right: 6px; }
+#remOffs{ margin: 0 -8px -8px 0; }
+#remOffs > .chip{ margin: 0 8px 8px 0; }
 .fileBtn:focus-within{ box-shadow: var(--focus-ring); }
 .fileBtn{ cursor: pointer; display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; }
 .viewer{ position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; }

@@ -132,3 +132,14 @@ test('bulk: «da» e un nome dopo la ripetizione (#252)', () => {
   assert.deepStrictEqual(p.items.map(({ fields: f }) => [f.title, f.repeat]), [['Lezione da Mario', 'FREQ=WEEKLY;BYDAY=MO'],
     ['Affitto da Mario', 'FREQ=MONTHLY;BYMONTHDAY=15'], ['Lezione', 'FREQ=WEEKLY;BYDAY=MO']]);
 });
+
+test('registro: i promemoria sono voci del task, anche a pari timestamp', () => {
+  const t = { id: 'x1234567', title: 'A', created_at: 1000 }, r = { task_id: t.id, type: 'notify', offset_min: 30, at: null, deleted: 0, updated_at: 1000 };
+  const preciso = { ...r, type: 'alarm', offset_min: null, at: '2026-12-10T09:05' };
+  const cambio = (a, b) => { const d = A.reminderDiff(a, b, t); return d && [d.kind, d.item_id, d.action, A.changeText(d.changes[0])]; };
+  assert.deepEqual(cambio(null, r), ['tasks', t.id, 'updated', 'promemoria: — → notifica 30 min prima']);
+  assert.deepEqual(cambio(r, preciso), ['tasks', t.id, 'updated', 'promemoria: notifica 30 min prima → sveglia il 10 dic 2026 alle 09:05']);
+  assert.deepEqual(cambio(r, { ...r, deleted: 1 }), ['tasks', t.id, 'updated', 'promemoria: notifica 30 min prima → —']);
+  assert.equal(cambio(r, { ...r, notified_at: '2026-12-10T09:00', snoozed_to: 5 }), null);
+  assert.equal(A.reminderDiff(null, r, undefined), null);
+});

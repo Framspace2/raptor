@@ -11,7 +11,7 @@
   // I campi che contano per chi legge il registro. Ordine, orario del
   // promemoria calcolato e simili cambiano spesso e non dicono niente.
   const FIELDS = {
-    tasks: ['title', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'project_id', 'parent_id', 'priority', 'repeat', 'repeat_from', 'repeat_step', 'remind', 'remind_offset', 'notes', 'place', 'section_id', 'deps', 'time_spent'],
+    tasks: ['title', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'project_id', 'parent_id', 'priority', 'repeat', 'repeat_from', 'repeat_step', 'notes', 'place', 'section_id', 'deps', 'time_spent'],
     projects: ['name', 'color'],
     events: ['title', 'start_date', 'start_time', 'end_date', 'end_time', 'location', 'repeat', 'repeat_step', 'remind', 'remind_offset', 'color', 'notes', 'skip'],
     alarms: ['label', 'time', 'days', 'date', 'enabled', 'snooze', 'skip'],
@@ -72,6 +72,16 @@
     return { kind, item_id: row.id, title: titleOf(kind, row) || titleOf(kind, prev), action, changes };
   }
 
+  // Un promemoria di un task, come voce del task: la vede solo chi lo riceve. prev e row come
+  // in diff. «Già avvisato» e «Posticipa» non contano. Chi salva esclude gli avvisi nati col task.
+  // Il valore è già testo: così lo leggono anche le app di prima.
+  function reminderDiff(prev, row, task) {
+    if (!task) return null;
+    const text = (r) => (!r || r.deleted ? null : value('remind', r.type) + ' ' + (r.at ? `il ${value('due_date', r.at.slice(0, 10))} alle ${r.at.slice(11)}` : value('remind_offset', r.offset_min)));
+    const from = text(prev), to = text(row);
+    return from === to ? null : { kind: 'tasks', item_id: task.id, title: titleOf('tasks', task), action: 'updated', changes: [{ f: 'remind', from, to }] };
+  }
+
   // ── Testo leggibile (per il pannello e per l'esportazione) ──
   const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
   const STATUS = { todo: 'da fare', doing: 'in corso', done: 'fatto' };
@@ -121,5 +131,5 @@
       ((e.changes || []).length ? ' — ' + e.changes.map((c) => changeText(c, ctx)).join(' · ') : '') + (e.source ? ` [${e.source}${e.who ? ', ' + e.who : ''}]` : '')).join('\n') + '\n';
   }
 
-  return { FIELDS, KINDS, LABEL, ACTION_LABEL, KIND_LABEL, diff, value, changeText, stamp, toCsv, toText };
+  return { FIELDS, KINDS, LABEL, ACTION_LABEL, KIND_LABEL, diff, reminderDiff, value, changeText, stamp, toCsv, toText };
 });

@@ -2078,7 +2078,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     .run(row.id, table === 'reminders' ? row.user_id : userId, nextRev(), ...cols.map((c) => row[c]));
   if (added && !row.deleted && !added.deleted && added.status !== 'done' && batch?.reminders.has(row.user_id)) batch.reminders.set(row.user_id, batch.reminders.get(row.user_id) + 1);
   for (const r of renumber || []) setTaskPosition.run(r.position, Date.now(), nextRev(), r.id);
-  logAll(userId, cur ? cur.user_id : userId, table, cur, row);
+  logAll(userId, table === 'reminders' ? row.user_id : cur ? cur.user_id : userId, table, cur, row);
   if (table === 'tasks' && batch) { batchParentWritten(row.id, cur ? cur.parent_id : null, row.parent_id); batch.written.add(row.id); }
   if (table === 'tasks' || table === 'events') markMoved(table, cur, row);
   if (table === 'projects' && batch && row.deleted && cur && !cur.deleted) batch.deletedProjects.add(row.id);
@@ -2192,17 +2192,20 @@ function repairOrphans() {
 let source = null;
 const insActivity = db.prepare('INSERT INTO activity_log (user_id, owner_id, at, kind, item_id, title, action, changes, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
 function logAll(userId, ownerId, table, cur, row) {
-  const d = Activity.diff(table, cur, row);
+  // I promemoria nati con il task, nello stesso invio, non sono una modifica.
+  const isNew = table === 'reminders' && batch?.prev.has(row.task_id) && batch.prev.get(row.task_id) === undefined;
+  const d = table !== 'reminders' ? Activity.diff(table, cur, row) : isNew ? null : Activity.reminderDiff(cur, row, taskRow.get(row.task_id));
   if (!d) return;
   insActivity.run(userId, ownerId, Date.now(), table, d.item_id, d.title, d.action, d.changes.length ? JSON.stringify(d.changes) : null, source ? str(source, 60) : null);
 }
-// Le voci più recenti prima; before: per caricare le precedenti.
+// Le voci più recenti prima; before: per caricare le precedenti. Un promemoria è una voce
+// del suo task, ma solo per chi lo riceve (owner_id), non per chi l'ha messo.
 function activityFor(userId, { before = null, limit = 200, kind = null, item = null, from = null } = {}) {
   const q = { u: userId, b: Number(before) || Number.MAX_SAFE_INTEGER, n: Math.max(1, Math.min(5000, Number(limit) || 200)), k: kind, i: item, f: Number(from) || 0 };
   return db.prepare(`SELECT a.*, u.display_name AS who_name, u.username AS who_user FROM activity_log a JOIN users u ON u.id = a.user_id
-    WHERE (a.user_id = @u OR a.owner_id = @u) AND a.id < @b AND a.at >= @f AND (@k IS NULL OR a.kind = @k) AND (@i IS NULL OR a.item_id = @i)
+    WHERE (a.owner_id = @u OR (a.user_id = @u AND a.kind != 'reminders')) AND a.id < @b AND a.at >= @f AND (@k IS NULL OR a.kind = @k OR (@k = 'tasks' AND a.kind = 'reminders')) AND (@i IS NULL OR a.item_id = @i)
     ORDER BY a.id DESC LIMIT @n`).all(q).map((a) => ({
-    id: a.id, at: a.at, kind: a.kind, item_id: a.item_id, title: a.title, action: a.action, source: a.source,
+    id: a.id, at: a.at, kind: a.kind === 'reminders' ? 'tasks' : a.kind, item_id: a.item_id, title: a.title, action: a.action, source: a.source,
     changes: a.changes ? (() => { try { return JSON.parse(a.changes); } catch { return []; } })() : [],
     who: a.user_id === userId ? null : a.who_name || a.who_user,
   }));

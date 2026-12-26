@@ -77,7 +77,7 @@
       'mostra tutto': () => true,
       fatti: (t) => t.status === 'done',
       'in corso': (t) => t.status === 'doing',
-      promemoria: (t) => !!t.remind && t.remind !== 'none',
+      promemoria: (t) => !!context.reminders?.(t.id).length,
     };
     function atom(source) {
       const q = fold(source.trim()).replace(/(?<!\\)\s+/g, ' ');

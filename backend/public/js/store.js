@@ -477,7 +477,7 @@
     if (kind === 'tasks') followTask(row, !flush || copy);
     return put(kind, row, flush, copy);
   }
-  function put(kind, row, flush = true, copy = false) {
+  function put(kind, row, flush = true, copy = false, natoColTask = false) {
     const prev = data[kind][row.id];
     const tries = data.tries[kind][row.id];
     if (prev && tries?.includes(1)) data.tries[kind][row.id] = tries.map((x) => (x === 1 ? changes(prev, baseOf(kind, row.id)) : x));
@@ -488,7 +488,7 @@
     // _off: quella base vale solo per il server di home (vedi relink).
     else if (data.base[kind][row.id] === 2) data.base[kind][row.id] = { ...prev, _off: 1 };
     row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
-    if (!hasServer()) logLocal(kind, prev, row, flush);
+    if (!hasServer() && !natoColTask) logLocal(kind, prev, row, flush);
     if (kind === 'tasks' && data.sec && (!prev || (prev.section_id || null) !== (row.section_id || null)) && unsentColumns(row.project_id)) data.placed = { ...data.placed, [row.id]: 1 };
     data[kind][row.id] = row;
     data.dirty[kind][row.id] = copy ? 2 : 1;
@@ -500,7 +500,7 @@
   // ── Promemoria personali (#265; ADR 0019) ───────────────────
   // data.reminders è l'unica fonte. Nei campi remind, remind_offset, remind_at e reminded_at
   // dei task c'è solo una vista (M.legacyFields) del primo promemoria di questa persona: la
-  // legge l'interfaccia e la porta il task a un server che non conosce la tabella. Chi
+  // leggono Scrivi in blocco e le sezioni, e la porta il task a un server che non conosce la tabella. Chi
   // scrive remind o remind_offset in un task cambia quel promemoria (followTask).
   // user_id null: messo prima di sapere chi si è su un server (claimReminders).
   // remindersKnown: 0 il server non li conosce o non si sa, 1 li conosce e si deve ancora
@@ -538,7 +538,7 @@
   // Nasce un promemoria; null, e lo si dice (takeLost), se chi lo riceve ne ha già il massimo.
   // Finché il server non li conosce, il primo di questa persona ha l'id che darebbe la
   // migrazione: aggiornandosi il server ritrova la stessa riga invece di farne un'altra.
-  function addReminder(fields, unlimited = false) {
+  function addReminder(fields, unlimited = false, natoColTask = false) {
     const me = data.me ?? null, r = { user_id: me, created_by: me, type: 'notify', offset_min: null, at: null, notified_at: null, snoozed_to: null, deleted: 0, ...fields };
     const open = (t) => t && !t.deleted && t.status !== 'done';
     if (!unlimited && Object.values(data.reminders).filter((x) => !x.deleted && (x.user_id ?? null) === r.user_id && open(data.tasks[x.task_id])).length >= M.MAX_REMINDERS) {
@@ -547,17 +547,21 @@
     }
     const first = M.reminderId(r.task_id, me ?? 0);
     r.id = !remindersReady() && r.user_id === me && !data.reminders[first] ? first : M.uuid();
-    return put('reminders', r, false);
+    return put('reminders', r, false, false, natoColTask);
   }
   // Un task si salva: tolta l'ora i suoi anticipi vanno via (quelli degli altri li toglie il
   // server), e il promemoria scritto nei campi vecchi diventa la sua riga. restored: riga di una copia.
+  // cut: gli anticipi, di chiunque, che la modifica in corso fa perdere. Li rimette «Annulla».
+  let cut = [];
   function followTask(row, restored) {
     const old = data.tasks[row.id], prev = old && isRow('tasks', old) ? old : null;
-    if (prev) for (const r of M.lostReminders(prev, row, reminders(row.id).filter(canEditReminder))) put('reminders', { ...r, deleted: 1 }, false);
+    const lost = prev ? M.lostReminders(prev, row, reminders(row.id)) : [];
+    if (lost.length) { if (!cut.length) setTimeout(() => { cut = []; }); cut = [...cut, ...lost]; }
+    for (const r of lost.filter(canEditReminder)) put('reminders', { ...r, deleted: 1 }, false);
     const r = M.legacyChange(row, prev ? [prev] : [], myReminders(row.id), restored);
     if (r?.id) put('reminders', r, false);
     else if (r) {
-      const added = addReminder({ ...r, task_id: row.id }, restored);
+      const added = addReminder({ ...r, task_id: row.id }, restored, !prev);
       if (!added) Object.assign(row, M.legacyFields(row, []));
       // Senza server non si sa se altrove è già cambiato: come le altre righe di una copia.
       else if (restored && !hasServer()) added.updated_at = 1;
@@ -573,7 +577,7 @@
   }
   // Aggiunge ({ task_id, type, offset_min o at, user_id per avvisare un altro }) o cambia ({ id, … })
   // un promemoria. null se non si può. deleted: 0 rimette quello appena tolto.
-  function saveReminder(fields) {
+  function saveReminder(fields, { natoColTask = false } = {}) {
     const prev = fields.id ? data.reminders[fields.id] : null;
     if (fields.id && (!prev || !isRow('reminders', prev))) return null;
     const t = data.tasks[prev ? prev.task_id : fields.task_id];
@@ -581,7 +585,7 @@
     if (prev ? !canEditReminder(prev) : fields.user_id != null && fields.user_id !== data.me && !(remindersReady() && canEdit(t.project_id))) return deny(prev);
     const when = fields.at ? { at: fields.at, offset_min: null } : fields.offset_min != null ? { at: null, offset_min: fields.offset_min } : prev ? {} : { at: null, offset_min: 0 };
     const { id, task_id, user_id, created_by, ...rest } = fields;
-    const row = prev ? put('reminders', { ...prev, ...rest, ...when }, false) : addReminder({ ...rest, ...when, task_id, ...(user_id != null && { user_id }) });
+    const row = prev ? put('reminders', { ...prev, ...rest, ...when }, false) : addReminder({ ...rest, ...when, task_id, ...(user_id != null && { user_id }) }, false, natoColTask);
     if (row) carryReminders(t.id);
     changed();
     return row;
@@ -768,14 +772,14 @@
   let logQueued = false;
   function logLocal(kind, prev, row, flush) {
     const A = window.RaptorActivity;
-    const d = A && A.diff(kind, prev, row);
+    const d = A && (kind === 'reminders' ? A.reminderDiff(prev, row, data.tasks[row.task_id]) : A.diff(kind, prev, row));
     if (!d) return;
     const log = readLog();
     // Un ripristino (flush false) scrive migliaia di voci: non prende il posto di quelle già qui.
     if (!flush && log.length >= 3000) return;
     log.push({ id: (log.length ? log[log.length - 1].id : 0) + 1, at: Date.now(), ...d, source: isApp ? 'telefono' : 'browser' });
     if (log.length > 3000) log.splice(0, log.length - 3000);
-    if (!flush || logQueued) return;
+    if ((!flush && kind !== 'reminders') || logQueued) return;
     logQueued = true;
     queueMicrotask(() => { logQueued = false; try { localStorage.setItem(LOG_KEY, JSON.stringify(localLog)); } catch (e) { console.warn('activity', e); } });
   }
@@ -901,7 +905,7 @@
           time_spent: 0,
         }, { sameSection: true });
         const lost = new Set(M.lostReminders(row, saved, ahead.get(oldId)));
-        for (const { id: rid, created_by, updated_at: at, ...r } of ahead.get(oldId)) if (![...lost].some((x) => x.id === rid)) addReminder({ ...r, task_id: saved.id });
+        for (const { id: rid, created_by, updated_at: at, ...r } of ahead.get(oldId)) if (![...lost].some((x) => x.id === rid)) addReminder({ ...r, task_id: saved.id }, false, true);
         carryReminders(saved.id);
         if (isRoot) root = data.tasks[saved.id];
       }
@@ -2510,7 +2514,7 @@
     // Ricorrenti che aspettano un server aggiornato (0 se il server le conosce o non si sa ancora).
     heldByServer: () => (hasServer() && data.rrule === 0 ? heldRows().size : 0),
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
-    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, reminders, myReminders, canEditReminder, saveReminder, deleteReminder, alerts, snooze, deleteTask, saveProject, projectView, setProjectView, deleteProject, describe,
+    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, reminders, myReminders, canEditReminder, saveReminder, deleteReminder, cutReminders: () => cut, alerts, snooze, deleteTask, saveProject, projectView, setProjectView, deleteProject, describe,
     manualSupported, sortMode, setSort, sorted, reorder, placeNew, importTodoist,
     sections, section, allSections, archivedSections, sectionTasks, saveSection, moveSection, deleteSection, archiveSection, unarchiveSection, moveSectionToProject, enterTask,
     allTasks, allProjects, archivedProjects, trashedProjects, family, doomed, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
