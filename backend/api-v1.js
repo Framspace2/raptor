@@ -33,7 +33,7 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     if (!cur && row.remind && row.remind !== 'none' && !row.due_date) row.due_date = today();
     if (!cur || REMIND_KEYS.some((k) => (row[k] ?? null) !== (cur[k] ?? null))) { row.remind_at = computeRemindAt(row); row.reminded_at = (!cur && row.reminded_at) || null; }
     const notices = [];
-    const ok = db.applyChanges(req.user.id, { tasks: [row], place }, [], notices) > 0;
+    const ok = db.applyChanges(req.user.id, { tasks: [row], place, current: true }, [], notices) > 0;
     const by = req.user.display_name || req.user.username;
     for (const n of notices.slice(0, 20)) notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id });
     return ok;

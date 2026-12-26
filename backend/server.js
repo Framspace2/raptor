@@ -346,7 +346,8 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   }
   // Preferenze dei progetti (preferiti, viste, sottoprogetti): arrivano solo se cambiate.
   const prefs = req.body.prefs && typeof req.body.prefs === 'object' ? db.setProjectPrefs(req.user.id, req.body.prefs) : db.projectPrefs(req.user.id);
-  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since, Array.isArray(req.body.reminders)), prefs, ...(rejected && { rejected }), ...(denied.length && { denied }) });
+  const sentTasks = (req.body.tasks || []).map((t) => t?.id).filter((id) => typeof id === 'string');
+  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since, Array.isArray(req.body.reminders), sentTasks), prefs, ...(rejected && { rejected }), ...(denied.length && { denied }) });
 });
 
 // Registro delle attività: le voci più recenti prima (before per le precedenti).
@@ -829,13 +830,14 @@ app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
   });
   res.json({ task });
 });
+// Posticipare tocca solo il proprio promemoria: basta vedere il task.
 app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
-  const t = editableTask(req, res);
-  if (!t) return;
+  if (!db.visibleTask(req.user.id, req.params.id)) return res.status(404).json({ error: 'Task non trovato' });
   const min = Math.max(1, Math.min(24 * 60, Number(req.body?.minutes) || 10));
-  // Senza promemoria (arrivava la notifica di un commento) se ne accende uno.
-  const remind = t.remind === 'none' ? 'notify' : t.remind;
-  res.json({ task: db.patchTask(req.user.id, t.id, { remind, remind_at: Date.now() + min * 60000, reminded_at: null }, 'notifica') });
+  const ids = Array.isArray(req.body?.reminders) ? req.body.reminders : null;
+  const denied = db.snoozeReminders(req.user.id, req.params.id, ids, Date.now() + min * 60000);
+  if (denied) return res.status(409).json({ error: denied.limit ? `Al massimo ${denied.limit} promemoria a persona` : 'Promemoria non salvato' });
+  res.json({ task: db.visibleTask(req.user.id, req.params.id) });
 });
 
 // Stessa regola del client (public/js/model.js): un task ricorrente fatto

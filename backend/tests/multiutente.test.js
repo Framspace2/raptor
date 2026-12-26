@@ -463,7 +463,7 @@ test('chiavi API: solo /api/v1, lettura o scrittura, revoca; stessi permessi del
   // promemoria: l'ora la calcola il server (sennò non avvisa nessuno), e segue la data
   r = await call(rw, '/api/v1/tasks', { body: { text: 'domani alle 9 chiama il geometra !30m prima' } });
   const rid = r.json.task.id;
-  const remindAt = () => db.raw.prepare('SELECT remind_at FROM tasks WHERE id = ?').get(rid).remind_at;
+  const remindAt = () => db.visibleTask(dario, rid).remind_at;
   const at = (ymd, hm) => { const d = M.parseYmd(ymd); const [h, m] = hm.split(':').map(Number); d.setHours(h, m, 0, 0); return d.getTime(); };
   assert.equal(remindAt(), at(r.json.task.due_date, '09:00') - 30 * 60000);
   await call(rw, `/api/v1/tasks/${rid}`, { method: 'PATCH', body: { due_date: '2031-03-04', due_time: '15:00' } });

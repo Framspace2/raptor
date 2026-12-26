@@ -194,9 +194,11 @@ test('dalla copia v1 alla copia nuova: riesportata nel formato 5 e riletta, stes
   assert.deepEqual([out.counts.projects, out.counts.sections, out.counts.tasks], [4, 4, 10]);
   const raw = JSON.parse(await (await (await B.unpack(out.blob)).get('raptor.json')()).text());
   assert.ok(raw.projects.every((p) => !('board' in p)) && raw.tasks.every((t) => !('col' in t)));
+  // Il server dice che l'avviso è già dato, non quando.
+  const skip = { projects: ['created_at'], tasks: ['assignees', 'reminded_at'] };
   for (const S of [device(), device(account('carla'))]) {
     assert.deepEqual((await B.restore(S, doc)).failed, []);
-    assert.deepEqual(shape(S, { projects: ['created_at'], tasks: ['assignees'] }), shape(T, { projects: ['created_at'], tasks: ['assignees'] }));
+    assert.deepEqual(shape(S, skip), shape(T, skip));
     nothing((await B.check(S, doc)).preview(true));
   }
 });

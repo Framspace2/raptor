@@ -135,9 +135,9 @@ test('promemoria: lo scheduler segna inviato e non ripete; spostarlo lo riarma',
   const id = uid();
   const now = Date.now();
   await c('/api/sync', { body: { since: 0, tasks: [{ id, title: 'Sveglia test', remind: 'alarm', remind_at: now - 1000, updated_at: now }] } });
-  assert.ok(db.dueReminders(Date.now()).some((t) => t.id === id));
+  assert.ok(db.dueReminders(Date.now()).some((a) => a.task.id === id));
   await push.tick();
-  assert.ok(!db.dueReminders(Date.now()).some((t) => t.id === id));
+  assert.ok(!db.dueReminders(Date.now()).some((a) => a.task.id === id));
   // snooze dall'azione della notifica
   const r = await c(`/api/tasks/${id}/snooze`, { body: { minutes: 10 } });
   assert.equal(r.status, 200);

@@ -47,11 +47,11 @@ function dueDispositivi(a, b, { bPrima = false } = {}) {
   const conta = (t) => ({ ...t, remind_at: M.computeRemindAt(t) });
   const start = { id, title: 'Tornio', due_date: '2027-03-10', due_time: '09:00', remind: 'notify', remind_offset: 0, status: 'todo', updated_at: t0 };
   db.applyChanges(anna, { tasks: [conta(start)] });
-  const base = riga(id);
+  const base = db.visibleTask(anna, id);
   const manda = (x, at) => db.applyChanges(anna, { tasks: [{ ...('remind_at' in x ? { ...base, ...x } : conta({ ...base, ...x })), updated_at: at, _base: base }] });
   manda(a, t0 + (bPrima ? 2000 : 1000));
   manda(b, t0 + (bPrima ? 1000 : 2000));
-  return riga(id);
+  return db.visibleTask(anna, id);
 }
 const quando = (d, t) => new Date(`${d}T${t}:00+01:00`).getTime();
 

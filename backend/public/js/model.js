@@ -1203,10 +1203,12 @@
   // L'id di un promemoria nato dai campi vecchi del task si ricava da task e persona,
   // non dal valore: chi converte lo stesso task ottiene la stessa riga.
   const reminderId = (taskId, person) => colPrefix(taskId) + 'r' + person;
+  // L'istante (ms) di un anticipo, dalla data e dall'ora del task.
+  const offsetAt = (t, r) => computeRemindAt({ due_date: t.due_date, due_time: t.due_time, remind: r.type, remind_offset: r.offset_min });
   // L'ora locale prevista, senza posticipo; null se il task non ha una data.
   function reminderSlot(t, r) {
     if (r.at) return r.at;
-    const at = computeRemindAt({ due_date: t.due_date, due_time: t.due_time, remind: r.type, remind_offset: r.offset_min });
+    const at = offsetAt(t, r);
     return at == null ? null : stamp(at);
   }
   // Quando deve ancora suonare (ms), o null. Un'ora già passata resta: decide chi avvisa.
@@ -1214,7 +1216,8 @@
     if (t.deleted || r.deleted || t.status === 'done') return null;
     const slot = reminderSlot(t, r);
     if (slot === (r.notified_at ?? null)) return r.snoozed_to ?? null;
-    return slot && new Date(slot).getTime();
+    // Un anticipo non si rilegge dall'ora locale: nell'ora ripetuta di ottobre ce ne sono due.
+    return r.at ? new Date(r.at).getTime() : offsetAt(t, r);
   }
   const reminderFired = (t, r) => ({ notified_at: reminderSlot(t, r), snoozed_to: null });
   const reminderSnoozed = (t, r, until) => ({ notified_at: reminderSlot(t, r), snoozed_to: until });
@@ -1267,6 +1270,57 @@
     return [...groups.values()].sort((a, b) => a.at - b.at);
   }
 
+  // ── Chi non conosce i promemoria personali (ADR 0019) ───────
+  // Un'app di prima vede e cambia un solo promemoria, nei campi remind, remind_offset,
+  // remind_at e reminded_at del task: di chi guarda, il primo in anticipo o all'ora. Un
+  // istante preciso in quei campi non ci sta: non lo vede e non lo tocca.
+  const LEGACY_REMIND = ['remind', 'remind_offset', 'remind_at', 'reminded_at'];
+  const legacyReminder = (list) => firstReminder(list.filter((r) => !r.at));
+  // I quattro campi da mostrarle. t: il task; list: i promemoria di chi guarda.
+  function legacyFields(t, list) {
+    const r = legacyReminder(list);
+    if (!r) return { remind: 'none', remind_offset: 0, remind_at: null, reminded_at: null };
+    const f = { remind: r.type, remind_offset: r.offset_min }, due = computeRemindAt({ due_date: t.due_date, due_time: t.due_time, ...f });
+    const rang = reminderSlot(t, r) === (r.notified_at ?? null), snoozed = rang ? r.snoozed_to ?? null : null;
+    return { ...f, remind_at: snoozed ?? due, reminded_at: rang && snoozed == null ? due : null };
+  }
+  // Il promemoria che dicono quei campi, con lo stato: la stessa regola della migrazione
+  // del server (voce 14 in db.js). null se non ce n'è uno.
+  function fromLegacy(t, now = Date.now()) {
+    if (!t.remind || t.remind === 'none') return null;
+    const r = { type: t.remind, offset_min: Math.max(0, t.remind_offset || 0), at: null };
+    const due = computeRemindAt(t), at = t.remind_at ?? null, waiting = at != null && t.reminded_at == null;
+    // Diverso dall'ora prevista è un posticipo, o la stessa ora vista da un altro fuso.
+    const plain = waiting && !!remindHere(t).local && !(due <= now && at > now);
+    return { ...r, notified_at: plain ? null : reminderSlot(t, r), snoozed_to: waiting && !plain ? at : null };
+  }
+  // Che cosa ha cambiato un'app di prima: il promemoria da scrivere, o null. row: il task
+  // come lo manda. bases: le versioni da cui può essere partita; vuoto per un task nuovo.
+  // list: i promemoria che la persona ha adesso su quel task. Si cambia solo quello che
+  // l'app vedeva, riconosciuto da tipo e anticipo: se intanto non è più quello, un valore
+  // nuovo si aggiunge e un «nessuno» non toglie niente. restored: riga di una copia.
+  function legacyChange(row, bases, list, restored = false, now = Date.now()) {
+    if (!bases.length) return fromLegacy(row, now);
+    const key = (r) => `${r.type} ${r.offset_min}`, pair = (t) => (t.remind && t.remind !== 'none' ? `${t.remind} ${t.remind_offset || 0}` : '');
+    const want = pair(row), changed = bases.some((b) => pair(b) !== want), other = (c) => bases.some((b) => (b[c] ?? null) !== (row[c] ?? null));
+    const cur = bases.map((b) => legacyReminder(list.filter((r) => key(r) === pair(b)))).find(Boolean);
+    if (!want) return changed && cur ? { ...cur, deleted: 1 } : null;
+    if (!cur) return changed && !list.some((r) => key(r) === want) ? fromLegacy(row, now) : null;
+    const next = changed ? { ...cur, type: row.remind, offset_min: row.remind_offset || 0 } : { ...cur }, at = row.remind_at;
+    // Un'ora ricalcolata (nell'app basta salvare il task) non è una modifica: conta solo il
+    // posticipo, se non è di prima dell'avviso già dato. Una copia riporta anche gli avvisi dati.
+    const snoozed = at != null && other('remind_at') && !remindHere(row).local && !(restored && row.reminded_at >= at);
+    // Un posticipo rimasto in coda non prende il posto di un avviso più avanti che l'app non
+    // conosceva; uno già passato non prende il posto di nessun avviso futuro.
+    // Si guarda anche snoozed_to da solo: nel task che l'app manda l'ora può essere quella di prima.
+    const wait = reminderAt(row, cur), after = Math.max(at, now), later = (at <= now && wait > after) || (cur.snoozed_to > after && !bases.some((b) => b.remind_at === cur.snoozed_to));
+    // Il valore nuovo c'è già in un altro promemoria: due uguali non servono.
+    if (changed && !snoozed && list.some((r) => r.id !== cur.id && key(r) === want)) return { ...cur, deleted: 1 };
+    if (snoozed) { if (!later && (at > now || wait != null)) Object.assign(next, reminderSnoozed(row, next, at)); }
+    else if (row.reminded_at != null && other('reminded_at')) Object.assign(next, reminderFired(row, next));
+    return ['type', 'offset_min', ...REMINDER_STATE].some((c) => next[c] !== cur[c]) ? next : null;
+  }
+
   // ── In arrivo (E1, #81; spec #120) ──────────────────────────
   // Il progetto dei task senza un progetto scelto: uno per utente, segnato da
   // inbox_project. Come un progetto ha sezioni, viste, ordine, .ics e webhook;
@@ -1296,6 +1350,6 @@
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
-    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, firstReminder, heirReminder, newReminders, reminderAlerts,
+    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, firstReminder, heirReminder, newReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS };
 });

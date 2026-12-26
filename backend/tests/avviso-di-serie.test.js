@@ -28,7 +28,7 @@ async function crea(body, url = '/api/v1/tasks') {
   const r = await fetch(`http://127.0.0.1:${server.address().port}${url}`, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json();
   assert.equal(r.status, 201, JSON.stringify(j));
-  return url.endsWith('tasks') ? db.raw.prepare('SELECT * FROM tasks WHERE id = ?').get(j.task.id) : j;
+  return url.endsWith('tasks') ? db.visibleTask(user.id, j.task.id) : j;
 }
 
 test('vale solo con data e ora, e se l’ora non è passata', () => {
@@ -88,7 +88,7 @@ test('ricorrente con la prima ora già passata: non avvisa subito, dalla volta d
   const t = await crea({ title: 'Pillola', due_date: ieri, due_time: '08:00', repeat: 'FREQ=DAILY' });
   assert.equal(t.remind, 'notify');
   assert.ok(t.reminded_at);
-  assert.ok(!db.dueReminders(Date.now()).some((x) => x.id === t.id));
+  assert.ok(!db.dueReminders(Date.now()).some((x) => x.task.id === t.id));
   const dopo = M.nextAfterDone(t);
   assert.equal(dopo.reminded_at, null);
   assert.equal(dopo.remind_at, M.computeRemindAt({ ...t, ...dopo }));

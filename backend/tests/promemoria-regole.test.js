@@ -156,3 +156,24 @@ test('id ricavato da task e persona: valido, diverso per ognuno, anche con un id
 test('istante locale valido', () => {
   assert.deepEqual(['2026-12-10T09:00', '2026-13-10T09:00', '2026-12-10T24:00', '2026-12-10 09:00', '2026-12-10T09:00Z', '2027-02-31T09:00', '2027-02-29T09:00', '2028-02-29T09:00', null].map(M.isLocalTime), [true, false, false, false, false, false, false, true, false]);
 });
+
+test('campi vecchi: come si leggono e come si mostrano, andata e ritorno', () => {
+  const t = { due_date: '2027-01-10', due_time: '15:00', status: 'todo' }, now = new Date('2027-01-10T14:00').getTime(), alle = (hm) => new Date('2027-01-10T' + hm).getTime();
+  const di = (x) => M.fromLegacy({ ...t, remind: 'notify', remind_offset: 30, reminded_at: null, ...x }, now);
+  assert.equal(M.fromLegacy({ ...t, remind: 'none' }), null);
+  // [remind_at, reminded_at] → [già avvisato, posticipo]
+  const casi = [
+    [alle('14:30'), null, null, null],
+    [alle('14:30'), 5000, '2027-01-10T14:30', null],
+    [alle('14:52') + 123, null, '2027-01-10T14:30', alle('14:52') + 123],
+    [alle('14:30') + 6 * 3600000, null, null, null], // la stessa ora vista da un altro fuso
+    [null, null, '2027-01-10T14:30', null],
+  ];
+  for (const [remind_at, reminded_at, notified_at, snoozed_to] of casi) {
+    const r = di({ remind_at, reminded_at });
+    assert.deepEqual(r, { type: 'notify', offset_min: 30, at: null, notified_at, snoozed_to });
+    const f = M.legacyFields(t, [{ id: 'a', ...r }]);
+    assert.deepEqual(f, { remind: 'notify', remind_offset: 30, remind_at: snoozed_to ?? alle('14:30'), reminded_at: notified_at && !snoozed_to ? alle('14:30') : null });
+    assert.equal(M.legacyChange({ ...t, ...f }, [{ ...t, ...f }], [{ id: 'a', ...r }]), null, 'rimandato com’è non cambia niente');
+  }
+});

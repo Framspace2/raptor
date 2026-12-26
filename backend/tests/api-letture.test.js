@@ -82,7 +82,7 @@ test('POST /tasks: un repeat esplicito sostituisce tutta la ripetizione scritta 
 
 test('POST /tasks: «!30m» avvisa fra 30 minuti, contati sulla data e l’ora definitive', async () => {
   const M = require('../public/js/model.js'), giorno = M.addDays(M.today(), 2);
-  const riga = (id) => db.raw.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+  const riga = (id) => db.visibleTask(anna, id);
   const fra30 = (t) => Math.abs(M.computeRemindAt(t) - Date.now() - 30 * 60000) < 2 * 60000;
   for (const body of [{ text: 'dopodomani alle 15 riunione !30m' }, { text: 'riunione !30m', due_date: giorno, due_time: '15:00' }, { text: 'domani riunione !30m', due_date: giorno, due_time: '08:00' }]) {
     const t = riga((await call('anna', '/api/v1/tasks', 'POST', body)).json.task.id);

@@ -42,12 +42,12 @@ test('dopo il ritorno a un Backup un ritocco non riporta indietro gli altri camp
   db.createUser({ username: 'anna', password: 'password-lunga' });
   const uid = db.getUserByUsername('anna').id;
   const [S, O] = ['uno', 'due'].map((n) => device(db.createDevice(uid, n)));
-  const [t, u, v] = ['Primo', 'Secondo', 'Terzo'].map((title) => S.saveTask({ title, notes: 'vecchie' }));
+  const [t, u, v] = ['Primo', 'Secondo', 'Terzo'].map((title) => S.saveTask({ title, notes: 'vecchie', due_date: '2099-01-10', due_time: '09:00', remind: 'notify' }));
   await S.syncAll(); await O.syncAll();
   fs.mkdirSync(path.join(dir, 'b'));
   db.raw.prepare('VACUUM INTO ?').run(path.join(dir, 'b/raptor.db'));
   await pause();
-  for (const x of [t, u]) S.saveTask({ id: x.id, notes: 'nuove', priority: 2 });
+  for (const x of [t, u]) S.saveTask({ id: x.id, notes: 'nuove', priority: 2, remind_offset: 30 });
   await S.syncAll(); await O.syncAll(); await pause(20);
 
   await boot('b/raptor.db');
@@ -61,6 +61,7 @@ test('dopo il ritorno a un Backup un ritocco non riporta indietro gli altri camp
 
   S.saveTask({ id: t.id, title: 'Ritoccato' }); await S.syncAll();
   assert.deepEqual([row(t.id).title, row(t.id).notes, row(t.id).priority, S.task(t.id).notes], ['Ritoccato', 'nuove', 2, 'nuove']);
+  assert.deepEqual(db.raw.prepare('SELECT offset_min FROM reminders WHERE task_id = ?').all(t.id), [{ offset_min: 30 }], 'torna anche il promemoria di un’app che non conosce la tabella');
   // Quello che è stato scritto dopo il ritorno non si copre.
   S.saveTask({ id: u.id, title: 'Anche questo' }); await S.syncAll();
   assert.deepEqual([row(u.id).title, row(u.id).notes], ['Anche questo', 'scritte dopo il ritorno']);
