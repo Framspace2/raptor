@@ -91,9 +91,11 @@
     return { remind, ...(at && at <= now ? { reminded_at: now } : {}) };
   }
   // In un progetto condiviso avvisa chi ha creato il task e chi ci è assegnato, come il server (push.js).
-  // Se l'autore non è più nel progetto, il suo task è passato al proprietario. me vuoto: app senza server.
+  // Se l'autore non è più nel progetto, il suo task è passato al proprietario; se il suo account non c'è
+  // più, a chi ha il progetto (#256). me vuoto: app senza server. Serve solo a convertire i campi vecchi (ADR 0019).
   function remindsMe(t, me, project) {
-    if (!me || !t.created_by || t.created_by === me || (t.assignees || []).includes(me)) return true;
+    if (!me || t.created_by === me || (t.assignees || []).includes(me)) return true;
+    if (!t.created_by) return !project || !project.role || (project.role === 'owner' && !project.owner);
     return !!project && project.role === 'owner' && !(project.people || []).some((p) => p.id === t.created_by);
   }
 
@@ -1233,8 +1235,10 @@
     return timed(prev) && !timed(next) ? list.filter((r) => !r.at) : [];
   }
   // Quello che conta quando se ne può tenere uno solo: il primo in anticipo o all'ora.
-  // Un istante preciso solo se non c'è altro.
-  const firstReminder = (list) => [...list].sort((a, b) => !!a.at - !!b.at || (a.at ? cmpStr(a.at, b.at) : b.offset_min - a.offset_min) || cmpStr(a.id, b.id))[0] || null;
+  // Un istante preciso solo se non c'è altro. A parità quello con l'id ricavato: è quello che i
+  // campi vecchi mostrano già.
+  const derivedId = (r) => r.id === reminderId(r.task_id, r.user_id ?? 0);
+  const firstReminder = (list) => [...list].sort((a, b) => !!a.at - !!b.at || (a.at ? cmpStr(a.at, b.at) : b.offset_min - a.offset_min) || derivedId(b) - derivedId(a) || cmpStr(a.id, b.id))[0] || null;
   // Quello che passa al proprietario quando una persona esce: prima fra quelli che devono
   // ancora suonare, anche se adesso il task è chiuso.
   function heirReminder(t, list) {

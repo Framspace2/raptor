@@ -4392,8 +4392,9 @@
     fgSalva(true);
     const t = S.task(editing.id);
     if (!t) return;
-    const CAMPI = ['title', 'notes', 'status', 'project_id', 'due_date', 'due_time', 'start_date', 'deadline', ...M.DURATION_FIELDS, 'priority', 'labels', 'assignees', 'repeat', 'remind', 'remind_offset', 'place', 'col'];
-    const copia = (x, extra) => { const f = {}; for (const k of CAMPI) if (x[k] !== undefined) f[k] = x[k]; return S.saveTask({ ...f, ...extra }); };
+    const CAMPI = ['title', 'notes', 'status', 'project_id', 'due_date', 'due_time', 'start_date', 'deadline', ...M.DURATION_FIELDS, 'priority', 'labels', 'assignees', 'repeat', 'place', 'col'];
+    // Dei promemoria la copia riceve solo l'avviso di serie (#251).
+    const copia = (x, extra) => { const f = {}; for (const k of CAMPI) if (x[k] !== undefined) f[k] = x[k]; return S.saveTask({ ...f, ...M.defaultRemindFields(f), ...extra }); };
     const nuovo = copia(t, { parent_id: t.parent_id || null, position: t.position + 1e-3 });
     const figli = S.children(t.id).map((k) => copia(k, { parent_id: nuovo.id, position: k.position }));
     fg.salta = true;
@@ -6977,6 +6978,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       lost.hidden && many(lost.hidden, 'elemento di un progetto condiviso non è più accessibile con questo account: l\'ho tolto dal telefono.', 'elementi di progetti condivisi non sono più accessibili con questo account: li ho tolti dal telefono.'),
       lost.copies && many(lost.copies, 'elemento è stato salvato come copia nuova: sul server l\'originale è di un\'altra persona o sta in un altro posto.', 'elementi sono stati salvati come copie nuove: sul server gli originali sono di un\'altra persona o stanno in un altro posto.'),
       lost.denied && many(lost.denied, 'modifica non è stata salvata: non hai il permesso di scrivere in quel progetto. L\'elemento è tornato com\'è sul server.', 'modifiche non sono state salvate: non hai il permesso di scrivere in quei progetti. Gli elementi sono tornati come sono sul server.'),
+      lost.limit && many(lost.limit, `promemoria non è stato salvato: una persona può averne al massimo ${M.MAX_REMINDERS}. Il task c'è lo stesso.`, `promemoria non sono stati salvati: una persona può averne al massimo ${M.MAX_REMINDERS}. I task ci sono lo stesso.`),
     ].filter(Boolean).join('\n');
     setTimeout(() => alert(text), 0);
   }
@@ -7466,7 +7468,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Stesso campo cambiato su due dispositivi: il server tiene il più recente,
   // qui si vede cosa è rimasto e si può scegliere l'altro valore.
   const FIELD = { title: 'Titolo', notes: 'Note', status: 'Stato', due_date: 'Data', due_time: 'Ora', deadline: 'Scadenza', duration: 'Durata', start_date: 'Inizio', project_id: 'Progetto', parent_id: 'Task padre',
-    priority: 'Priorità', repeat: 'Ripeti', place: 'Luogo', deps: 'Dipende da', remind: 'Promemoria', remind_offset: 'Anticipo promemoria', col: 'Colonna', time_spent: 'Tempo',
+    priority: 'Priorità', repeat: 'Ripeti', place: 'Luogo', deps: 'Dipende da', remind: 'Promemoria', remind_offset: 'Anticipo promemoria', offset_min: 'Quando avvisa', type: 'Tipo di avviso', col: 'Colonna', time_spent: 'Tempo',
     deleted: 'Cancellato', name: 'Nome', color: 'Colore', board: 'Colonne' };
   function conflictBarHtml() {
     const n = S.conflicts().length;
@@ -7482,6 +7484,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (c.field === 'deps') { try { const l = typeof v === 'string' ? JSON.parse(v) : v; return l.map((id) => S.task(id)?.title || '?').join(', ') || '—'; } catch { return '—'; } }
     if (c.field === 'color') return `<i class="pdot" style="background:${esc(v)}"></i>${esc(v)}`;
     if (c.field === 'duration') return M.durationLabel(M.settleDuration(v)) || '—';
+    if (c.field === 'type') return v === 'alarm' ? 'Sveglia' : 'Notifica';
+    if (c.field === 'offset_min') return v.at ? cap(longDate(v.at.slice(0, 10))) + ' alle ' + v.at.slice(11) : v.offset_min ? cap(qaPrima(v.offset_min).trim()) : 'All\'orario del task';
     if (typeof v === 'object') return 'modificate';
     return esc(String(v));
   }
@@ -7492,7 +7496,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null;
     body.innerHTML = head('Modifiche in conflitto') + `<p class="hint">Lo stesso campo è stato cambiato qui e su un altro dispositivo prima che si sincronizzassero. È rimasta la modifica più recente: puoi tenerla o mettere l'altra.</p>
       <div class="cfList">${list.map((c, i) => {
-        const row = c.kind === 'tasks' ? S.task(c.id) : S.project(c.id);
+        const row = c.kind === 'tasks' ? S.task(c.id) : c.kind === 'reminders' ? S.task(S.snapshot().reminders[c.id].task_id) : S.project(c.id);
         const kept = c.kept === 'mine' ? c.mine : c.theirs, other = c.kept === 'mine' ? c.theirs : c.mine;
         const where = (k) => (k === 'mine' ? 'questo dispositivo' : 'altro dispositivo');
         return `<div class="cfItem"><div class="cfHead"><b>${esc(row?.title || row?.name || 'Senza titolo')}</b><span>${FIELD[c.field] || esc(c.field)}</span></div>
@@ -8269,8 +8273,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function localReminders() {
     if (S.isApp) return;
     const now = Date.now();
-    const due = S.tasks().filter((t) => t.remind !== 'none' && t.status !== 'done' && t.remind_at && t.remind_at > lastCheck && t.remind_at <= now
-      && M.remindsMe(t, S.me(), S.project(t.project_id)));
+    const due = S.alerts(lastCheck, now);
     const evs = S.events().map((e) => ({ e, r: M.eventReminders(e, lastCheck, 2, 1)[0] })).filter((x) => x.r && x.r.at <= now);
     lastCheck = now;
     if (pushState.subscribed) return;
@@ -8280,9 +8283,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((reg) => reg.showNotification(x.title, { body: x.body, tag: 'event-' + e.id })).catch(() => toast(`${x.title}: ${x.body}`));
       else toast(`${x.title}: ${x.body}`);
     }
-    for (const t of due) {
-      if (t.remind === 'alarm') showAlarm(t);
-      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: 'task-' + t.id, data: { taskId: t.id } })).catch(() => toast(`Promemoria: ${t.title}`));
+    for (const { task: t, type, reminders: rows } of due) {
+      const reminders = rows.map((r) => r.id);
+      if (type === 'alarm') showAlarm({ ...t, reminders });
+      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: `task-${t.id}-${reminders[0]}`, data: { taskId: t.id, reminders, keep: M.isRepeat(t.repeat) && rows.some((x) => x.at) } })).catch(() => toast(`Promemoria: ${t.title}`));
       else toast(`Promemoria: ${t.title}`);
     }
   }
@@ -8303,12 +8307,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     } catch {}
   }
   const eventAlarm = (e, start) => ({ kind: 'event', id: e.id, title: e.title || 'Evento', body: S.describeEvent(e, start), snooze: 10 });
-  // Schermata della sveglia nel browser. Task: fatto, posticipa, spegni.
+  // Schermata della sveglia nel browser. Task: fatto, posticipa, spegni; reminders sono gli
+  // id dei promemoria che suonano, gli unici che «Posticipa» sposta.
   // Evento (kind 'event'): niente «fatto», posticipa qui nella pagina o Ok.
   // Un'altra sveglia mentre la prima è a schermo: aspetta il suo turno.
   const alarmQueue = [];
   let alarmNow = null;
-  const alarmKey = (t) => `${t.kind || 'task'}:${t.id}`;
+  const alarmKey = (t) => `${t.kind || 'task'}:${t.id}:${t.reminders?.[0] || ''}`;
   function showAlarm(t) {
     if (!t) return;
     const shown = document.querySelector('.alarmOverlay');
@@ -8337,8 +8342,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (ev) { if (a === 'snooze') setTimeout(() => showAlarm(t), snooze * 60000); }
       else {
         const cur = S.task(t.id);
-        if (a === 'done' && cur) S.toggleDone(t.id);
-        if (a === 'snooze' && cur) S.snooze(t.id, 10);
+        if (a === 'done' && cur) {
+          // «Fatto» spegne anche le altre in attesa dello stesso task, tranne l'istante preciso di un ricorrente.
+          const keep = M.isRepeat(cur.repeat) ? S.myReminders(t.id).filter((r) => r.at).map((r) => r.id) : [];
+          for (let i = alarmQueue.length; i--;) if (!alarmQueue[i].kind && alarmQueue[i].id === t.id && !alarmQueue[i].reminders?.some((id) => keep.includes(id))) alarmQueue.splice(i, 1);
+          S.toggleDone(t.id);
+        }
+        if (a === 'snooze' && cur) S.snooze(t.id, 10, t.reminders);
       }
       close();
     });
@@ -8347,7 +8357,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   navigator.serviceWorker?.addEventListener('message', (e) => {
     const m = e.data || {};
     if (m.type === 'alarm' && m.eventId) { const e = S.event(m.eventId); showAlarm(e ? eventAlarm(e) : { kind: 'event', id: m.eventId, title: m.title, body: m.body, snooze: 10 }); }
-    else if (m.type === 'alarm') { S.sync().then(() => showAlarm(S.task(m.taskId) || { id: m.taskId, title: m.title })); }
+    else if (m.type === 'alarm') { S.sync().then(() => showAlarm({ ...(S.task(m.taskId) || { id: m.taskId, title: m.title }), reminders: m.reminders })); }
     if (m.type === 'sync') S.sync();
   });
 
@@ -8358,6 +8368,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function followIds(moved) {
     const at = (id) => (Object.prototype.hasOwnProperty.call(moved, id) ? moved[id] : id);
     const follow = (o) => { if (o) for (const k of ['id', 'project_id', 'section_id', 'parent_id', 'project_parent_id', 'project']) if (o[k]) o[k] = at(o[k]); };
+    for (const o of [alarmNow, ...alarmQueue]) if (o?.reminders) o.reminders = o.reminders.map(at);
     // Task aperto e Foglio; base e parsed: il progetto di un task nuovo.
     for (const o of [editing, fg.ist, fg.prima, base, parsed]) follow(o);
     // Commenti e allegati mostrati possono essere della riga che ha quell'id.

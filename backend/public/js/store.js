@@ -31,7 +31,7 @@
   if (!isApp) window.addEventListener('storage', () => { if (stale()) reload(); });
 
   try { localStorage.removeItem('raptor.saved'); } catch {}
-  const KINDS = ['tasks', 'projects', 'events', 'alarms', 'sections', 'filters'];
+  const KINDS = ['tasks', 'projects', 'events', 'alarms', 'sections', 'filters', 'reminders'];
   const emptyKinds = () => Object.fromEntries(KINDS.map((k) => [k, {}]));
   // La data da cui parte una ricorrenza (serve già a load).
   const DUE_KEY = { tasks: 'due_date', events: 'start_date' };
@@ -61,12 +61,13 @@
         if (!d.mu) { d.since = 0; d.mu = 1; }
         d.myViews = d.myViews || {};
         upgradeRules(d);
+        migrateReminders(d);
         d.prefs = cleanPrefs(d.prefs);
         return d;
       }
     } catch {}
     return { ...emptyKinds(), since: 0, dirty: emptyKinds(), base: emptyKinds(), tries: emptyKinds(), conflicts: [], lastSync: 0, collapsed: {}, dirtyCollapsed: {}, sectionCollapsed: {}, dirtySectionCollapsed: {},
-      taskOrder: {}, dirtyTaskOrder: {}, viewSort: {}, dirtyViewSort: {}, myViews: {}, prefs: cleanPrefs(null) };
+      taskOrder: {}, dirtyTaskOrder: {}, viewSort: {}, dirtyViewSort: {}, myViews: {}, prefs: cleanPrefs(null), rem: 1 };
   }
   // Le ricorrenze scritte prima delle RRULE, nei dati salvati e in quelli di un
   // server vecchio: stessa conversione del server (M.upgradeRepeat). Non sono
@@ -83,6 +84,41 @@
         const base = d.base[kind][id];
         d[kind][id] = upgradeRow(kind, d[kind][id], base && base.repeat === d[kind][id].repeat ? base : d[kind][id]);
         if (base) d.base[kind][id] = upgradeRow(kind, base);
+      }
+    }
+  }
+  // Promemoria (ADR 0019): una volta, dai campi vecchi dei task quelli che avvisano questa
+  // persona, chiusi ed eliminati compresi. Con un server già collegato non sono modifiche: le
+  // stesse righe le fa lui. È una modifica solo quella che il task aveva in coda, e parte da
+  // com'era la sua base. updated_at 1: non vince su niente che sia stato cambiato davvero.
+  function migrateReminders(d) {
+    if (d.rem) return;
+    d.rem = 1;
+    const me = d.me ?? null, linked = !!server(), now = Date.now();
+    for (const t of Object.values(d.tasks)) {
+      if ((t.deleted && !('project_id' in t)) || !M.remindsMe(t, me, d.projects[t.project_id])) continue;
+      const id = M.reminderId(t.id, me ?? 0), queued = d.dirty.tasks[t.id], b = d.base.tasks[t.id], base = typeof b === 'object' ? b : null;
+      const make = (x) => { const r = M.fromLegacy(x, now); return r && { id, task_id: t.id, user_id: me, created_by: me, ...r, updated_at: 1, deleted: 0 }; };
+      const row = make(t), was = queued && base ? make(base) : row, same = (r) => JSON.stringify(r) === JSON.stringify(row);
+      // Partito senza sapere l'esito: il server può avere il promemoria di una di quelle versioni.
+      const sent = (queued && (base || b === null) && d.tries.tasks[t.id] || []).filter((x) => x !== 1).map((x) => make({ ...base, ...x })), changed = !same(was) || !sent.every(same);
+      if (!row && !was && !changed) continue;
+      // Un task nato qui e mai arrivato: anche il suo promemoria.
+      d.reminders[id] = changed || (queued && b === null) ? { ...(row || { ...(was || sent.find(Boolean)), deleted: 1 }), updated_at: t.updated_at } : row;
+      if (!changed && linked && (!queued || base)) continue;
+      d.dirty.reminders[id] = 1;
+      d.base.reminders[id] = changed && b !== null ? was : typeof b === 'number' ? b : null;
+      const tries = sent.map((x) => x || (was && { ...was, deleted: 1 })).filter(Boolean).map((x) => changes(x, d.base.reminders[id] && was));
+      if (tries.length) d.tries.reminders[id] = tries;
+      // Tolta l'ora, il server elimina l'anticipo che c'era: un valore messo dopo è un altro promemoria.
+      if (changed && base && row && was && M.lostReminders(base, t, [was]).length) {
+        if (row.type !== was.type || row.offset_min !== was.offset_min) {
+          const next = M.uuid();
+          d.reminders[next] = { ...d.reminders[id], id: next };
+          d.dirty.reminders[next] = 1;
+          d.base.reminders[next] = null;
+        }
+        d.reminders[id] = { ...was, updated_at: t.updated_at, deleted: 1 };
       }
     }
   }
@@ -158,6 +194,8 @@
       data[dirty][k] = 1;
     }
     if (disk.prefsDirty && (disk.prefs?.updated_at || 0) > (data.prefs.updated_at || 0)) { data.prefs = cleanPrefs(disk.prefs); data.prefsDirty = 1; }
+    byTask = null;
+    showReminders();
     // Solo i conflitti nuovi: uno già risolto qui non torna.
     for (const c of disk.conflicts || []) if (c.at > savedAt && !data.conflicts.some((x) => x.kind === c.kind && x.id === c.id && x.field === c.field)) data.conflicts.push(c);
   }
@@ -230,7 +268,9 @@
     delete data.noSections;
     delete data.skipped;
     delete data.rrule; // il server nuovo deve ancora dire se conosce le RRULE
+    delete data.remindersKnown; delete data.carried; // …e i promemoria
     for (const k of KINDS) if (k !== 'filters') for (const id in data[k]) {
+      if (k === 'reminders' && !canEditReminder(data[k][id])) continue;
       if (known && !data.dirty[k][id] && isRow(k, data[k][id])) data.base[k][id] = 2;
       data.dirty[k][id] = 1;
     }
@@ -417,7 +457,7 @@
   // tries: { tipo: { id: [versione, …] } }; di ogni versione solo i campi diversi dalla
   // base, o tutti se la riga è nuova. 1: la riga com'è adesso, non più toccata.
   const MAX_TRIES = 5;
-  const changes = (row, base) => Object.fromEntries(Object.entries(row).filter(([k, v]) => k !== 'updated_at' && (!base || JSON.stringify(v ?? null) !== JSON.stringify(base[k] ?? null))));
+  function changes(row, base) { return Object.fromEntries(Object.entries(row).filter(([k, v]) => k !== 'updated_at' && (!base || JSON.stringify(v ?? null) !== JSON.stringify(base[k] ?? null)))); }
   function rememberTry(kind, id) {
     const tries = data.tries[kind][id] || [];
     if (tries.includes(1)) return;
@@ -434,6 +474,10 @@
   // Nella coda (dirty) 1 è una modifica normale, 2 una riga della copia (copy)
   // che nessuno ha più toccato: il server le tratta con regole diverse.
   function touch(kind, row, flush = true, copy = false) {
+    if (kind === 'tasks') followTask(row, !flush || copy);
+    return put(kind, row, flush, copy);
+  }
+  function put(kind, row, flush = true, copy = false) {
     const prev = data[kind][row.id];
     const tries = data.tries[kind][row.id];
     if (prev && tries?.includes(1)) data.tries[kind][row.id] = tries.map((x) => (x === 1 ? changes(prev, baseOf(kind, row.id)) : x));
@@ -448,8 +492,269 @@
     if (kind === 'tasks' && data.sec && (!prev || (prev.section_id || null) !== (row.section_id || null)) && unsentColumns(row.project_id)) data.placed = { ...data.placed, [row.id]: 1 };
     data[kind][row.id] = row;
     data.dirty[kind][row.id] = copy ? 2 : 1;
+    if (kind === 'reminders') noteReminder(row);
     if (flush) changed();
     return row;
+  }
+
+  // ── Promemoria personali (#265; ADR 0019) ───────────────────
+  // data.reminders è l'unica fonte. Nei campi remind, remind_offset, remind_at e reminded_at
+  // dei task c'è solo una vista (M.legacyFields) del primo promemoria di questa persona: la
+  // legge l'interfaccia e la porta il task a un server che non conosce la tabella. Chi
+  // scrive remind o remind_offset in un task cambia quel promemoria (followTask).
+  // user_id null: messo prima di sapere chi si è su un server (claimReminders).
+  // remindersKnown: 0 il server non li conosce o non si sa, 1 li conosce e si deve ancora
+  // rileggere tutto (le righe della sua migrazione hanno una revisione già superata), 2 a posto.
+  const remindersReady = () => hasServer() && data.remindersKnown === 2;
+  const isMine = (r) => r.user_id == null || r.user_id === data.me;
+  // Lo cambia chi lo riceve e chi l'ha messo, anche in sola lettura.
+  const canEditReminder = (r) => isMine(r) || (r.created_by != null && r.created_by === data.me);
+  // task → id dei suoi promemoria. Un id di troppo non conta; null: da rifare.
+  let byTask = null;
+  function noteReminder(r) {
+    if (!byTask || !r.task_id) return;
+    if (!byTask.has(r.task_id)) byTask.set(r.task_id, new Set());
+    byTask.get(r.task_id).add(r.id);
+  }
+  // Tutti quelli del task, anche eliminati, di chiunque.
+  function reminderRows(taskId) {
+    if (!byTask) { byTask = new Map(); Object.values(data.reminders).forEach(noteReminder); }
+    return [...(byTask.get(taskId) || [])].map((id) => data.reminders[id]).filter((r) => r && r.task_id === taskId);
+  }
+  const reminders = (taskId) => reminderRows(taskId).filter((r) => !r.deleted);
+  const myReminders = (taskId) => reminders(taskId).filter(isMine);
+  // La vista nei campi vecchi. Finché il server non li conosce quei campi sono di tutto il
+  // progetto: dove questa persona non ha mai avuto un promemoria restano com'erano.
+  const legacyView = (t) => (remindersReady() || reminderRows(t.id).some(isMine) ? M.legacyFields(t, myReminders(t.id)) : {});
+  const sameView = (t, view) => { const none = M.legacyFields(t, []); return Object.keys(view).every((k) => (t[k] ?? none[k]) === view[k]); };
+  // Vista rifatta dopo che i promemoria sono arrivati da altrove: non è una modifica.
+  function showReminders() {
+    for (const t of Object.values(data.tasks)) {
+      if (!isRow('tasks', t)) continue;
+      const view = legacyView(t);
+      if (!sameView(t, view)) data.tasks[t.id] = { ...t, ...view };
+    }
+  }
+  // Nasce un promemoria; null, e lo si dice (takeLost), se chi lo riceve ne ha già il massimo.
+  // Finché il server non li conosce, il primo di questa persona ha l'id che darebbe la
+  // migrazione: aggiornandosi il server ritrova la stessa riga invece di farne un'altra.
+  function addReminder(fields, unlimited = false) {
+    const me = data.me ?? null, r = { user_id: me, created_by: me, type: 'notify', offset_min: null, at: null, notified_at: null, snoozed_to: null, deleted: 0, ...fields };
+    const open = (t) => t && !t.deleted && t.status !== 'done';
+    if (!unlimited && Object.values(data.reminders).filter((x) => !x.deleted && (x.user_id ?? null) === r.user_id && open(data.tasks[x.task_id])).length >= M.MAX_REMINDERS) {
+      data.lost = { ...data.lost, limit: (data.lost?.limit || 0) + 1 };
+      return null;
+    }
+    const first = M.reminderId(r.task_id, me ?? 0);
+    r.id = !remindersReady() && r.user_id === me && !data.reminders[first] ? first : M.uuid();
+    return put('reminders', r, false);
+  }
+  // Un task si salva: tolta l'ora i suoi anticipi vanno via (quelli degli altri li toglie il
+  // server), e il promemoria scritto nei campi vecchi diventa la sua riga. restored: riga di una copia.
+  function followTask(row, restored) {
+    const old = data.tasks[row.id], prev = old && isRow('tasks', old) ? old : null;
+    if (prev) for (const r of M.lostReminders(prev, row, reminders(row.id).filter(canEditReminder))) put('reminders', { ...r, deleted: 1 }, false);
+    const r = M.legacyChange(row, prev ? [prev] : [], myReminders(row.id), restored);
+    if (r?.id) put('reminders', r, false);
+    else if (r) {
+      const added = addReminder({ ...r, task_id: row.id }, restored);
+      if (!added) Object.assign(row, M.legacyFields(row, []));
+      // Senza server non si sa se altrove è già cambiato: come le altre righe di una copia.
+      else if (restored && !hasServer()) added.updated_at = 1;
+    }
+    Object.assign(row, legacyView(row));
+  }
+  // Cambiato un promemoria da solo: un server che non li conosce lo riceve con il task.
+  function carryReminders(taskId) {
+    const t = data.tasks[taskId], view = t ? legacyView(t) : {};
+    if (sameView(t, view)) return;
+    if (!remindersReady() && canEdit(t.project_id)) put('tasks', { ...t, ...view }, false);
+    else data.tasks[taskId] = { ...t, ...view };
+  }
+  // Aggiunge ({ task_id, type, offset_min o at, user_id per avvisare un altro }) o cambia ({ id, … })
+  // un promemoria. null se non si può. deleted: 0 rimette quello appena tolto.
+  function saveReminder(fields) {
+    const prev = fields.id ? data.reminders[fields.id] : null;
+    if (fields.id && (!prev || !isRow('reminders', prev))) return null;
+    const t = data.tasks[prev ? prev.task_id : fields.task_id];
+    if (!t || t.deleted) return null;
+    if (prev ? !canEditReminder(prev) : fields.user_id != null && fields.user_id !== data.me && !(remindersReady() && canEdit(t.project_id))) return deny(prev);
+    const when = fields.at ? { at: fields.at, offset_min: null } : fields.offset_min != null ? { at: null, offset_min: fields.offset_min } : prev ? {} : { at: null, offset_min: 0 };
+    const { id, task_id, user_id, created_by, ...rest } = fields;
+    const row = prev ? put('reminders', { ...prev, ...rest, ...when }, false) : addReminder({ ...rest, ...when, task_id, ...(user_id != null && { user_id }) });
+    if (row) carryReminders(t.id);
+    changed();
+    return row;
+  }
+  const deleteReminder = (id) => saveReminder({ id, deleted: 1 });
+  // Gli avvisi di questa persona fra after e until (ms): [{ task, at, type, reminders }].
+  // notified_at può averlo scritto il server, che ha avvisato altrove: qui non fa tacere.
+  // Conta solo per sapere se c'è un posticipo.
+  function alerts(after, until = Infinity, list = tasks()) {
+    return list.flatMap((task) => M.reminderAlerts(task, myReminders(task.id).map((r) => (r.snoozed_to == null ? { ...r, notified_at: null } : r)), until)
+      .filter((a) => a.at > after).map((a) => ({ task, ...a })));
+  }
+  // «Posticipa»: solo i promemoria che hanno suonato (ids; senza, gli ultimi), come sul
+  // server. Se il task intanto si è spostato ne nasce uno a quell'istante: posticipare
+  // l'anticipo gli farebbe saltare la volta nuova.
+  function snoozeUntil(id, until, ids) {
+    const t = data.tasks[id], now = Date.now();
+    if (!t || t.deleted) return;
+    const slot = (r) => M.reminderSlot(t, r) || '', past = (r) => !r.deleted && slot(r) && new Date(slot(r)).getTime() <= now;
+    const mine = reminderRows(id).filter(isMine), asked = ids ? mine.filter((r) => ids.includes(r.id)) : mine;
+    const rang = asked.filter(past), last = rang.map(slot).sort().pop();
+    for (const r of rang) if (ids || slot(r) === last) put('reminders', { ...r, ...M.reminderSnoozed(t, r, until) }, false);
+    if (!rang.length && until > now) {
+      // Al minuto, arrotondato in su per non avvisare prima.
+      const type = ids && asked.some((r) => r.type === 'alarm') ? 'alarm' : 'notify', at = M.stamp(until + 59999);
+      if (!mine.some((r) => !r.deleted && r.type === type && r.at === at)) addReminder({ task_id: id, type, at });
+    }
+    carryReminders(id);
+    changed();
+  }
+  const snooze = (id, minutes, ids) => snoozeUntil(id, Date.now() + minutes * 60000, ids);
+  // Cambia l'id a dei promemoria: { vecchio: nuovo }. Le notifiche degli ultimi giorni
+  // possono avere ancora quello di prima (data.moved, come in moveIds).
+  function renameReminders(next) {
+    if (!Object.keys(next).length) return;
+    const now = Date.now(), shown = new Set(alerts(now - 3 * DAY, now).flatMap((a) => a.reminders.map((r) => r.id)));
+    data.moved = Object.fromEntries(Object.entries(recentMoves()).map(([id, m]) => [id, { ...m, to: next[m.to] || m.to }]));
+    for (const id in next) {
+      if (shown.has(id)) data.moved[id] = { to: next[id], at: now };
+      for (const rows of [data.reminders, data.base.reminders, data.dirty.reminders, data.tries.reminders]) if (id in rows) {
+        const x = rows[id];
+        delete rows[id];
+        rows[next[id]] = x;
+        if (x && x.id) x.id = next[id];
+      }
+    }
+    for (const list of Object.values(data.carried || {})) for (const c of list) c.id = next[c.id] || c.id;
+    byTask = null;
+    for (const fn of movers) try { fn(next); } catch (e) { console.error(e); }
+  }
+  // Un altro server o un altro account: le persone di prima lì non sono nessuno. I propri
+  // restano, senza persona, come quelli messi senza server; quelli degli altri no.
+  function disownReminders() {
+    const next = {};
+    for (const r of Object.values(data.reminders)) {
+      if (!isMine(r) || r.deleted) { delete data.reminders[r.id]; settle('reminders', r.id); continue; }
+      const { id, task_id, user_id } = r;
+      settle('reminders', id);
+      // Non è più una riga convertita che cede a quella del server (meetReminders).
+      Object.assign(r, { user_id: null, created_by: null, updated_at: Date.now() });
+      data.base.reminders[id] = null;
+      data.dirty.reminders[id] = 1;
+      if (user_id != null && id === M.reminderId(task_id, user_id)) next[id] = M.reminderId(task_id, 0);
+    }
+    renameReminders(next);
+    data.me = null;
+    byTask = null;
+  }
+  // Ora si sa chi si è: i promemoria senza persona sono i suoi, con l'id che avrebbero sul server.
+  function claimReminders(me) {
+    data.me = me;
+    const next = {};
+    for (const r of Object.values(data.reminders)) {
+      if (r.user_id != null || !isRow('reminders', r)) continue;
+      const { id, task_id } = r;
+      for (const x of [r, data.base.reminders[id]]) if (x && typeof x === 'object') { x.user_id = me; x.created_by = me; }
+      if (id !== M.reminderId(task_id, 0)) continue;
+      const mine = M.reminderId(task_id, me);
+      next[id] = data.reminders[mine] ? M.uuid() : mine;
+    }
+    renameReminders(next);
+  }
+  // Un server che non li conosce, aggiornandosi, farà per questa persona una riga sola per
+  // task: id ricavato e valore dei campi vecchi. row: il task come lo ha lui. Qui quella riga è
+  // il promemoria con lo stesso valore, che prende quell'id e non è più una modifica; gli
+  // altri vivi restano in coda da nuovi, perché là non ci sono. Così le modifiche di dopo,
+  // da qualunque dispositivo, toccano lo stesso promemoria.
+  const legacyKey = (r) => (r && !r.at ? `${r.type} ${r.offset_min}` : null);
+  function matchLegacy(row) {
+    const t = data.tasks[row.id];
+    if (!t || data.dirty.tasks[row.id] || !canEdit(t.project_id)) return;
+    const mine = reminderRows(row.id).filter(isMine), first = M.reminderId(row.id, data.me ?? 0);
+    const key = M.remindsMe(t, data.me ?? null, data.projects[t.project_id]) && row.remind && row.remind !== 'none' ? `${row.remind} ${row.remind_offset || 0}` : null;
+    const same = key ? mine.filter((r) => !r.deleted && legacyKey(r) === key) : [], there = same.find((r) => r.id === first) || same[0];
+    for (const r of mine) {
+      settle('reminders', r.id);
+      if (r === there) r.updated_at = 1;
+      else if (!r.deleted) queueNew(r);
+    }
+    if (there) giveFirstId(there, first);
+    if (data.carried) delete data.carried[row.id];
+  }
+  // Parte un task verso un server che non li conosce, o non si sa: quale promemoria porta nei
+  // campi vecchi. Vale finché non si sa com'è finita: { task: [{ id, key }] }.
+  function noteCarried(t) {
+    const r = M.firstReminder(myReminders(t.id).filter((x) => !x.at));
+    if (!r) return;
+    const list = ((data.carried = data.carried || {})[t.id] || []).filter((c) => c.id !== r.id || c.key !== legacyKey(r));
+    data.carried[t.id] = [...list, { id: r.id, key: legacyKey(r) }].slice(-MAX_TRIES);
+  }
+  // In coda senza base. updated_at 1 è delle righe convertite, che cedono a quelle del server.
+  function queueNew(r) {
+    data.dirty.reminders[r.id] = 1;
+    data.base.reminders[r.id] = null;
+    if (r.updated_at === 1) r.updated_at = 2;
+  }
+  function giveFirstId(r, first) {
+    if (r.id === first) return;
+    if (data.reminders[first]) renameReminders({ [first]: M.uuid() });
+    renameReminders({ [r.id]: first });
+  }
+  // Il primo elenco intero di un server che li conosce. theirs: i task che aveva già. Quelli
+  // convertiti qui e mai toccati cedono ai suoi, e se non ce ne sono lì sono stati tolti.
+  function meetReminders(rows, theirs) {
+    // Il task era arrivato prima che il server si aggiornasse, ma la risposta si è persa: la riga
+    // della migrazione è il promemoria che il task portava allora (carried), com'era allora.
+    for (const x of rows) {
+      const sent = x.updated_at === 1 && !x.deleted && x.user_id === data.me && x.id === M.reminderId(x.task_id, data.me) && data.carried?.[x.task_id];
+      const id = sent && [...sent].reverse().find((c) => c.key === legacyKey(x))?.id;
+      if (!id || !data.tasks[x.task_id]) continue;
+      // Tolto senza che fosse mai partito da solo: qui può non esserci più.
+      const r = (data.reminders[id] = data.reminders[id] || { ...x, id, deleted: 1, updated_at: Date.now() }), old = data.reminders[x.id];
+      if (old && old !== r) { settle('reminders', x.id); if (!old.deleted) queueNew(old); }
+      giveFirstId(r, x.id);
+      settle('reminders', x.id);
+      if (!r.deleted && legacyKey(r) === legacyKey(x)) continue;
+      data.dirty.reminders[x.id] = 1;
+      data.base.reminders[x.id] = { ...x };
+    }
+    delete data.carried;
+    // Eliminata là e cambiata qui: può valere per un'altra riga, rimessa con un id nuovo.
+    const known = new Set(rows.filter((r) => !r.deleted || !data.dirty.reminders[r.id]).map((r) => r.id)), next = {}, live = new Map();
+    for (const r of rows) if (r.user_id === data.me && !r.deleted && !data.reminders[r.id]) live.set(`${r.task_id} ${r.type} ${r.offset_min}`, r.id);
+    for (const r of Object.values(data.reminders)) {
+      if (known.has(r.id)) continue;
+      if (!data.dirty.reminders[r.id] || (r.updated_at === 1 && theirs.has(r.task_id))) { delete data.reminders[r.id]; settle('reminders', r.id); continue; }
+      // Cambiato qui da un'app che non li conosceva: è quello che lì vale come la base.
+      const b = baseOf('reminders', r.id);
+      const key = b && b.offset_min != null && isMine(r) ? `${r.task_id} ${b.type} ${b.offset_min}` : null;
+      if (live.has(key)) { next[r.id] = live.get(key); live.delete(key); }
+    }
+    renameReminders(next);
+    byTask = null;
+  }
+  // Un task da un server che non conosce i promemoria: quello che è cambiato nei suoi campi,
+  // da un altro dispositivo o da un altro, cambia il promemoria di qui. Non è una modifica.
+  function hearLegacy(prev, row) {
+    const me = data.me ?? null, first = M.reminderId(row.id, me ?? 0);
+    const r = reminderRows(row.id).some(isMine) ? prev && M.legacyChange(row, [prev], myReminders(row.id))
+      : M.remindsMe(row, me, data.projects[row.project_id]) && M.fromLegacy(row);
+    if (!r) return;
+    const cur = data.reminders[r.id || first];
+    if (!r.id && cur && !cur.deleted) { addReminder({ ...r, task_id: row.id }, true); return; }
+    const next = { id: first, task_id: row.id, user_id: me, created_by: me, updated_at: 1, ...cur, deleted: 0, ...r };
+    data.reminders[next.id] = next;
+    noteReminder(next);
+  }
+  // Senza il suo task un promemoria non serve; se il task torna, il server li rimanda.
+  function dropLooseReminders() {
+    for (const r of Object.values(data.reminders)) {
+      const t = data.tasks[r.task_id];
+      if (!t || !isRow('tasks', t)) { delete data.reminders[r.id]; settle('reminders', r.id); }
+    }
   }
   // ── Registro delle attività senza server ────────────────────
   // Con il server il registro lo tiene lui (tutti i dispositivi, email,
@@ -579,11 +884,14 @@
     const kids = descendants(id);
     const plan = window.RaptorPlan;
     const reopen = new Map(M.childrenAfterDone(source, kids, Date.now(), true).map((child) => [child.id, child]));
+    // Gli anticipi valgono per tutte e due, di chiunque siano; l'istante preciso resta alla serie.
+    const ahead = new Map([source, ...kids].map((row) => [row.id, reminders(row.id).filter((r) => !r.at && (isMine(r) || remindersReady()))]));
     function cloneBranch(fields, freshChecklist) {
       const ids = new Map([source, ...kids].map((row) => [row.id, M.uuid()]));
       let root;
       for (const row of [source, ...kids]) {
         const { id: oldId, user_id, owner, rev, _base, created_at, updated_at, remind_at, reminded_at, last_done_at, ...copy } = row;
+        if (reminderRows(oldId).some(isMine)) { delete copy.remind; delete copy.remind_offset; }
         const isRoot = oldId === id;
         const checklist = freshChecklist ? reopen.get(oldId) : null;
         const saved = saveTask({
@@ -592,7 +900,10 @@
           deps: (plan?.deps(row) || []).map((dep) => ids.get(dep) || dep),
           time_spent: 0,
         }, { sameSection: true });
-        if (isRoot) root = saved;
+        const lost = new Set(M.lostReminders(row, saved, ahead.get(oldId)));
+        for (const { id: rid, created_by, updated_at: at, ...r } of ahead.get(oldId)) if (![...lost].some((x) => x.id === rid)) addReminder({ ...r, task_id: saved.id });
+        carryReminders(saved.id);
+        if (isRoot) root = data.tasks[saved.id];
       }
       return root;
     }
@@ -618,8 +929,6 @@
     const before = moved.map((m) => ({ id: m.id, start_date: data.tasks[m.id].start_date || null, due_date: data.tasks[m.id].due_date || null }));
     for (const m of moved) {
       const x = { ...data.tasks[m.id], start_date: m.start_date, due_date: m.due_date };
-      const at = M.computeRemindAt(x);
-      if (at !== x.remind_at) { x.remind_at = at; x.reminded_at = null; }
       touch('tasks', x);
     }
     if (onShift) onShift(moved, before, { id: prev.id, start_date: prev.start_date || null, due_date: prev.due_date || null, due_time: prev.due_time || null });
@@ -641,12 +950,6 @@
     const saved = touch('tasks', next);
     for (const c of M.childrenAfterDone(t, kids)) touch('tasks', { ...data.tasks[c.id], ...c });
     return saved;
-  }
-  // Posticipa solo il promemoria: la scadenza del task non cambia.
-  function snooze(id, minutes) {
-    const t = data.tasks[id];
-    if (t && !canEdit(t.project_id)) return deny(t);
-    if (t) touch('tasks', { ...t, remind_at: Date.now() + minutes * 60000, reminded_at: null });
   }
   function deleteTask(id) {
     const t = data.tasks[id];
@@ -1238,6 +1541,7 @@
   // crescerebbe sempre. Quelle di una copia hanno una base: il loro server le ha.
   function dropOldTombstones() {
     if (data.moved) data.moved = recentMoves();
+    dropLooseReminders();
     const old = Date.now() - 30 * 86400000, alone = !hasServer() && !data.me && !data.home;
     for (const k of KINDS) for (const id in data[k]) {
       const r = data[k][id];
@@ -1276,7 +1580,7 @@
   // che lì non c'era parte come nuova, anche se nel frattempo è arrivata qui ed
   // è stata toccata.
   // Un avviso di «non più visibile» ha solo l'id: non è una riga.
-  const isRow = (kind, r) => kind === 'alarms' || !r.deleted || 'project_id' in r || 'color' in r;
+  const isRow = (kind, r) => kind === 'alarms' || !r.deleted || 'project_id' in r || 'color' in r || 'task_id' in r;
   // personal: { collapsed, sectionCollapsed, taskOrder, viewSort }, solo le voci da scrivere.
   async function putRows(rows, { prefs, prefsAt, personal, local, link: from = link, bases } = {}) {
     if (from !== link) throw unlinked();
@@ -1287,6 +1591,7 @@
       data = { ...before, ...copyKinds(before), dirty: copyKinds(before.dirty), base: copyKinds(before.base), tries: copyKinds(before.tries),
         ...Object.fromEntries(PERSONAL.flat().map((k) => [k, { ...before[k] }])) };
       localLog = [...log];
+      byTask = null;
     }
 
     try {
@@ -1329,6 +1634,7 @@
       if (connected) throw error;
       data = before;
       localLog = log;
+      byTask = null;
       throw Object.assign(new Error('Su questo dispositivo non c\'è abbastanza spazio per tutta la copia: non è stato cambiato nulla. Collega un server e riprova', { cause: error }), { unchanged: true });
     }
     emit();
@@ -1350,28 +1656,32 @@
         const late = new Set((rows[kind] || []).map((r) => r.id));
         for (const id in data[kind]) {
           const row = data[kind][id];
-          if (row.deleted || (bases[kind][id] && !late.has(to(kind, id)))) continue;
+          if (row.deleted || (bases[kind]?.[id] && !late.has(to(kind, id)))) continue;
           if (row.project_id) row.project_id = to('projects', row.project_id);
           if (row.parent_id) row.parent_id = to(kind, row.parent_id);
           if (row.section_id) row.section_id = to('sections', row.section_id);
           if (Array.isArray(row.deps)) row.deps = row.deps.map((x) => to('tasks', x));
+          if (row.task_id) row.task_id = to('tasks', row.task_id);
         }
       }
+      byTask = null;
       if (moved) moveIds(moves);
     }
     for (const kind of KINDS) for (const { id } of rows[kind] || []) {
       if (!data[kind][id]) continue;
       if (!data.dirty[kind][id] || !bases[kind][id]) { settle(kind, id); data.base[kind][id] = bases[kind][id] ? { ...bases[kind][id] } : null; }
       data.dirty[kind][id] = data.dirty[kind][id] || 1;
+      // Con il task tornano i suoi promemoria.
+      if (kind === 'tasks') for (const r of myReminders(id)) if (!data.dirty.reminders[r.id]) { settle('reminders', r.id); data.base.reminders[r.id] = null; data.dirty.reminders[r.id] = 1; }
     }
     persist();
     return moved;
   }
   // Qualcosa in coda può partire: non le righe trattenute per un server vecchio,
-  // né i filtri prima che il server dica di chi sono, né le sezioni se non le conosce.
-  const queued = (held = heldForSync()) => KINDS.some((k) => (k !== 'filters' || filtersReady()) && !(k === 'sections' && data.noSections) && Object.keys(data.dirty[k]).some((id) => !held.has(id)));
+  // né i filtri prima che il server dica di chi sono, né sezioni e promemoria se non li conosce.
+  const queued = (held = heldForSync()) => KINDS.some((k) => (k !== 'filters' || filtersReady()) && !(k === 'sections' && data.noSections) && (k !== 'reminders' || remindersReady()) && Object.keys(data.dirty[k]).some((id) => !held.has(id)));
   // C'è ancora qualcosa da mandare o da rileggere.
-  const pending = () => !!data.prefsDirty || data.again != null || queued();
+  const pending = () => hasServer() && (!!data.prefsDirty || data.again != null || queued());
   // Modifiche fatte qui, o in un'altra scheda, che il server non ha: uscendo si perdono.
   function unsent() {
     absorb();
@@ -1408,8 +1718,14 @@
     // I tocchi già fatti sulle notifiche valgono per l'id di prima; quelli su una
     // notifica ancora a schermo si traducono (data.moved), per qualche giorno.
     takeNativeActions();
-    const recent = Object.entries(recentMoves()).map(([id, m]) => [id, { ...m, to: moves.tasks?.[m.to] || m.to }]);
-    data.moved = Object.fromEntries([...recent, ...Object.entries(moves.tasks || {}).map(([id, to]) => [id, { to, at: Date.now() }])]);
+    // L'id ricavato dal task e dalla persona segue quello del task.
+    for (const r of Object.values(data.reminders)) {
+      const task = data.dirty.reminders[r.id] && moves.tasks?.[r.task_id], person = r.user_id ?? 0;
+      if (task && r.id === M.reminderId(r.task_id, person)) (moves.reminders = moves.reminders || Object.create(null))[r.id] = M.reminderId(task, person);
+    }
+    const rung = { ...moves.tasks, ...moves.reminders };
+    const recent = Object.entries(recentMoves()).map(([id, m]) => [id, { ...m, to: rung[m.to] || m.to }]);
+    data.moved = Object.fromEntries([...recent, ...Object.entries(rung).map(([id, to]) => [id, { to, at: Date.now() }])]);
     const all = Object.assign({}, ...Object.values(moves));
     const to = (kind, id) => (moves[kind] && moves[kind][id]) || id;
     for (const kind in moves) for (const id in moves[kind]) {
@@ -1429,8 +1745,10 @@
       if (row.project_id) row.project_id = to('projects', row.project_id);
       if (row.parent_id) row.parent_id = to(kind, row.parent_id);
       if (row.section_id) row.section_id = to('sections', row.section_id);
+      if (row.task_id) row.task_id = to('tasks', row.task_id);
       if (row.deps) row.deps = deps(row.deps);
     }
+    byTask = null;
     // Le dipendenze sono l'unico riferimento che può partire prima di ciò che
     // cita: un mio task già arrivato si corregge, come modifica normale.
     for (const t of allTasks()) {
@@ -1498,7 +1816,7 @@
     } catch (e) {
       if (link !== from) return null;
       if (e.status === 404) { // server di prima: gli id restano questi
-        if (!there) forgetHome();
+        if (!there) { forgetHome(); if (!data.since) disownReminders(); }
         seenBefore = 0;
         if (!inbox()?.role) dropInbox(); // role: è arrivato da un server
         return {};
@@ -1512,6 +1830,7 @@
     const { ids, vacant = {}, seen = {} } = here, same = there && data.home.me === here.me;
     if (!same) {
       forgetHome();
+      if (!data.since) disownReminders();
       // Lo stesso indirizzo può ora usare un altro account.
       if (there && !data.since) data.viewWait = localProjectViews();
     }
@@ -1620,7 +1939,7 @@
   // Più righe di così non partono in una richiesta sola: il server ha un
   // limite di dimensione e di numero. Le altre partono subito dopo.
   const MAX_SEND = 4e6;
-  const MAX_ROWS = { projects: 5000, sections: 5000, tasks: 10000, events: 10000, alarms: 500, filters: 5000 };
+  const MAX_ROWS = { projects: 5000, sections: 5000, tasks: 10000, events: 10000, alarms: 500, filters: 5000, reminders: 20000 };
   function projectDepth(id) {
     let depth = 0;
     for (let p = project(id); p?.parent_id && depth < 5; p = project(p.parent_id)) depth++;
@@ -1650,6 +1969,8 @@
       const pid = (data.base.tasks[id] || data.base.events[id])?.project_id;
       if (data.projects[pid]?.deleted) held.add(pid);
     }
+    // Un promemoria aspetta il suo task, se il server non ce l'ha ancora.
+    for (const id in data.dirty.reminders) { const t = data.reminders[id]?.task_id; if (held.has(t) && notThere(t)) held.add(id); }
     return held;
   }
   async function sync() {
@@ -1668,6 +1989,7 @@
         if (data[k][id] && !isRow(k, data[k][id])) settle(k, id);
       }
       absorb();
+      dropLooseReminders();
       news = server().linking && !linked ? fresh : null;
       const sent = emptyKinds(), copied = emptyKinds();
       // Una riga ricevuta e saltata perché era in coda: a coda vuota si rilegge da lì.
@@ -1690,7 +2012,7 @@
       // A parità di livello prima le righe della copia: le regole del ripristino
       // valgono per una richiesta intera, che finisce dove cambia il tipo di riga.
       queue: for (const [kind, gone] of [...['projects', 'sections', 'tasks', ...KINDS.filter((k) => !['projects', 'sections', 'tasks'].includes(k))].map((k) => [k, false]), ['projects', true]]) {
-        if ((kind === 'filters' && !filtersReady()) || (kind === 'sections' && data.noSections)) continue;
+        if ((kind === 'filters' && !filtersReady()) || (kind === 'sections' && data.noSections) || (kind === 'reminders' && !remindersReady())) continue;
         const ids = Object.keys(data.dirty[kind]).filter((id) => !held.has(id) && (kind !== 'projects' || !!data.projects[id]?.deleted === gone));
         if (gone && (more || size)) { more = more || ids.length > 0; break; }
         if (kind !== 'projects' && body.projects.length) { more = more || ids.length > 0; continue; }
@@ -1699,6 +2021,8 @@
         for (const id of ids) {
           const row = data[kind][id];
           if (!row) { settle(kind, id); continue; }
+          // Il suo task parte con un lotto dopo: di qui lo rifiuterebbe.
+          if (kind === 'reminders' && data.dirty.tasks[row.task_id] && !held.has(row.task_id) && !(row.task_id in sent.tasks)) { more = true; continue; }
           const copy = data.dirty[kind][id] === 2;
           if (restore !== null && copy !== restore) { more = true; break queue; }
           const isNew = fresh[kind]?.has(id);
@@ -1729,6 +2053,9 @@
           if (base && (data.base[kind][id] === 1 || base._copy) && !row.deleted && !base.deleted) copied[kind][id] = 1;
         }
       }
+      // Con un task modificato vanno anche i suoi promemoria già allineati, eliminati compresi, senza base: contano solo
+      // se il server è tornato a un Backup e li ha più vecchi, come gli altri campi del task.
+      if (!restore && remindersReady()) for (const t of body.tasks) if (t._base) body.reminders.push(...reminderRows(t.id).filter((r) => canEditReminder(r) && !data.dirty.reminders[r.id]));
       if (restore) body.restore = 1;
       // I progetti da eliminare partono dopo: per il limite dei livelli è come se non
       // ci fossero già più, o lo spostamento del ramo che li conteneva verrebbe annullato.
@@ -1762,6 +2089,7 @@
       // Si segna prima di partire, e sul disco: l'app può chiudersi mentre aspetta.
       let noted = false;
       for (const k of KINDS) for (const id in sent[k]) if (id in data.base[k]) { rememberTry(k, id); noted = true; }
+      if (!remindersReady()) for (const t of body.tasks) { noteCarried(t); noted = true; }
       if (noted) persist();
       try {
         // Una rete lenta (10 KB al secondo) deve fare in tempo, o lo stesso lotto riparte per
@@ -1806,12 +2134,27 @@
           filtersChecked = true;
           if (firstAccount) sent.filters = {};
         }
+        // I promemoria: chi si è si sa adesso. La prima volta che il server li manda si rilegge
+        // da zero, e quelli di qui partono solo dopo (vedi remindersKnown).
+        if (res.me) claimReminders(res.me);
+        const noReminders = !Array.isArray(res.reminders), before = data.remindersKnown;
+        data.remindersKnown = noReminders ? 0 : before === 2 || !body.since ? 2 : 1;
+        if (data.remindersKnown === 2 && before !== 2) {
+          // Nati qui, o di una copia e forse già arrivati con un invio di cui non si sa l'esito.
+          const isNew = new Set(body.tasks.filter((t) => t._base === null || (t._sent && (t._base._copy || data.base.tasks[t.id] === 1))).map((t) => t.id));
+          meetReminders(res.reminders, new Set((res.tasks || []).map((t) => t.id).filter((id) => !isNew.has(id))));
+          if (Object.keys(data.dirty.reminders).length) more = true;
+        }
+        const heard = [];
         // denied: non ho (più) il permesso. Senza una base non si sa se qui era cambiata.
         const denied = (res.denied || []).filter(({ kind, id }) => sent[kind] && id in sent[kind] && id in data.base[kind]);
         for (const x of [...(res.rejected || []), ...denied]) {
           const { kind, id } = x;
           if (!sent[kind] || !(id in sent[kind]) || data[kind][id]?.updated_at !== sent[kind][id]) continue;
-          if (denied.includes(x) && Object.keys(changes(data[kind][id], baseOf(kind, id))).length) data.lost = { ...data.lost, denied: (data.lost?.denied || 0) + 1 };
+          if (denied.includes(x) && Object.keys(changes(data[kind][id], baseOf(kind, id))).length) {
+            const why = x.limit ? 'limit' : 'denied';
+            data.lost = { ...data.lost, [why]: (data.lost?.[why] || 0) + 1 };
+          }
           const before = baseOf(kind, id);
           if (before) data[kind][id] = before;
           else delete data[kind][id];
@@ -1827,6 +2170,7 @@
         for (const kind of KINDS) {
           if (kind === 'sections' && noSections) continue;
           if (kind === 'filters' && (!scope || !Array.isArray(res.filters))) continue;
+          if (kind === 'reminders' && !remindersReady()) continue;
           // Inviato e non più modificato nel frattempo: non è più "sporco"
           for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) settle(kind, id);
           // Inviato e poi modificato ancora: il server ha già la prima versione, quindi
@@ -1870,9 +2214,14 @@
               if (!('view' in row)) row.view = local.view;
               else if (viewsLearned && row.role !== 'read' && data.viewWait?.[row.id] && !(row.id in sent.projects)) { serverView[row.id] = row.view; row.view = local.view; }
             }
+            if (kind === 'tasks' && noReminders && isRow(kind, row)) heard.push([local && isRow(kind, local) ? local : null, row]);
             data[kind][row.id] = row;
           }
         }
+        byTask = null;
+        for (const [prev, row] of heard) hearLegacy(prev, row);
+        if (noReminders) for (const row of [...body.tasks.filter((t) => !(res.tasks || []).some((x) => x.id === t.id)), ...heard.map(([, row]) => row)]) matchLegacy(row);
+        showReminders();
         if (viewsLearned) {
           for (const id in data.viewWait) {
             const p = project(id), was = serverView[id] ?? null;
@@ -1955,8 +2304,8 @@
         const firstFilters = !!scope && Array.isArray(res.filters) && (!data.filtersSupported || firstAccount);
         data.filtersSupported = Number(!!scope && Array.isArray(res.filters));
         if (firstFilters && (data.since || Object.keys(data.dirty.filters).length)) more = true;
-        data.since = firstFilters && data.since ? 0 : res.rev || data.since;
-        if (res.me) data.me = res.me;
+        if (data.remindersKnown === 1) more = true;
+        data.since = (firstFilters && data.since) || data.remindersKnown === 1 ? 0 : res.rev || data.since;
         if (prefsSent && data.prefs.updated_at === prefsSent) data.prefsDirty = 0;
         if (res.prefs && !data.prefsDirty && (res.prefs.updated_at || 0) >= (data.prefs.updated_at || 0)) data.prefs = cleanPrefs(res.prefs);
         // Chi ora può scrivere vede e cambia quella comune.
@@ -2004,10 +2353,15 @@
     const now = Date.now();
     // Anche quelli passati da meno di un giorno: se il telefono era spento
     // l'app li ha ancora in archivio e avvisa adesso, se no li ignora.
-    const list = tasks()
-      .filter((t) => t.remind_at && t.remind !== 'none' && t.status !== 'done' && M.remindsMe(t, data.me, project(t.project_id)))
-      .map((t) => ({ id: t.id, ...M.remindHere(t), title: t.title || 'Task', body: describe(t), alarm: t.remind === 'alarm' }))
-      .filter((r) => r.at > now - DAY);
+    // Ogni avviso ha un id suo. Quello del promemoria che l'app mostrava da sola tiene l'id del
+    // task: così uno già programmato, o appena suonato, prima dell'aggiornamento è lo stesso.
+    // task e reminders: di chi è e quali promemoria suonano insieme.
+    const list = alerts(now - DAY).map(({ task: t, at, type, reminders: rows }) => {
+      const first = M.firstReminder(myReminders(t.id).filter((r) => !r.at)), ids = rows.map((r) => r.id);
+      // local vale per un'ora prevista (rows ha quella in notified_at), non per un posticipo.
+      return { id: ids.includes(first?.id) ? t.id : ids[0], task: t.id, reminders: ids, at, title: t.title || 'Task', body: describe(t), alarm: type === 'alarm',
+        local: rows.some((r) => r.notified_at === M.stamp(at)) ? M.stamp(at) : '' };
+    });
     // Eventi: le prossime volte (30 giorni), ognuna con il suo id.
     for (const e of events()) {
       for (const r of M.eventReminders(e, now - DAY, 31, 11)) {
@@ -2065,10 +2419,11 @@
         if (mine === other) continue;
         if (other) id = a.id;
       }
-      const t = data.tasks[id];
+      // L'id è quello del task o di uno dei suoi promemoria (vedi scheduleNative).
+      const r = data.reminders[id], t = data.tasks[r ? r.task_id : id];
       if (!t || t.deleted) continue;
-      if (a.type === 'done' && t.status !== 'done') toggleDone(id);
-      if (a.type === 'snooze' && a.at) touch('tasks', { ...t, remind_at: a.at, reminded_at: null });
+      if (a.type === 'done' && t.status !== 'done') toggleDone(t.id);
+      if (a.type === 'snooze' && a.at) snoozeUntil(t.id, a.at, alerts(0, Infinity, [t]).find((x) => x.at === a.rang)?.reminders.map((x) => x.id) || (r ? [r.id] : undefined));
     }
   }
 
@@ -2134,6 +2489,9 @@
             touch(c.kind, settleRule(c.kind, null, { ...row, ...fields }));
           } else if (c.field === 'duration' && c.kind === 'tasks') {
             touch(c.kind, { ...row, ...M.settleDuration(v || {}) });
+          } else if (c.kind === 'reminders') {
+            put(c.kind, { ...row, ...(v && typeof v === 'object' ? v : { [c.field]: v }) });
+            carryReminders(row.task_id);
           } else {
             let val = v;
             if (c.field === 'deps' && typeof v === 'string') { try { val = JSON.parse(v); } catch { val = []; } }
@@ -2147,19 +2505,20 @@
     // Ricorrenti che aspettano un server aggiornato (0 se il server le conosce o non si sa ancora).
     heldByServer: () => (hasServer() && data.rrule === 0 ? heldRows().size : 0),
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
-    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, projectView, setProjectView, deleteProject, describe,
+    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, reminders, myReminders, canEditReminder, saveReminder, deleteReminder, alerts, snooze, deleteTask, saveProject, projectView, setProjectView, deleteProject, describe,
     manualSupported, sortMode, setSort, sorted, reorder, placeNew, importTodoist,
     sections, section, allSections, archivedSections, sectionTasks, saveSection, moveSection, deleteSection, archiveSection, unarchiveSection, moveSectionToProject, enterTask,
     allTasks, allProjects, archivedProjects, trashedProjects, family, doomed, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
     prefs, setPrefs, snapshot: () => data, putRows, resend, putBackupLocal, syncAll, pending, unsent, takeLost, link: () => link,
     takeNativeActions, scheduleNative, activity, READ_TIMEOUT,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }, onMove,
-    resetLocal() { localStorage.removeItem(KEY); data = load(); ensureLocalInbox(); emit(); },
+    resetLocal() { localStorage.removeItem(KEY); data = load(); byTask = null; ensureLocalInbox(); emit(); },
     // Chi è entrato in questo browser. Se in memoria c'erano i dati di un altro, si rileggono.
     setOwner(id) {
       if (owner === id) return;
       owner = id;
       data = load();
+      byTask = null;
       borrow();
       emit();
     },

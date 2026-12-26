@@ -45,6 +45,15 @@ Un task aveva un solo promemoria, nei suoi campi `remind`, `remind_offset`, `rem
 - **Non è una modifica del task:** non ne cambia la revisione, non dà conflitti e non entra nel Registro. A quell'app il server rimanda il task quando cambia un suo promemoria, e dopo ogni invio.
 - Un promemoria nato così ha l'id ricavato da task e persona, come nella migrazione: quando l'app si aggiorna ritrova la stessa riga.
 
+### Nell'app
+- **I promemoria del dispositivo sono l'unica fonte anche lì.** I quattro campi vecchi del task sono una vista del primo promemoria della persona: la porta il task a un server che non conosce la tabella, e chi la cambia cambia quel promemoria.
+- **I dati già salvati si convertono all'apertura,** con lo stesso id del server. Senza account la persona nell'id è 0; al primo collegamento l'id si ricalcola con quella vera, quindi non nascono doppioni.
+- **Con un server fino alla 0.6.1** i promemoria avvisano e restano in coda. Aggiornato il server, l'app rilegge tutto da zero e solo dopo li manda. La sua migrazione fa una riga sola per persona e task, con l'id ricavato e il valore che il task porta nei campi vecchi. L'app dà lo stesso id al promemoria con quel valore, ogni volta che il server riceve o manda il task, e tiene gli altri in coda come nuovi: così due telefoni e il server parlano della stessa riga. Un promemoria può quindi cambiare id finché il server non si aggiorna.
+- **Un server che li conosceva già** ha la precedenza sui convertiti mai toccati: se ha il task e non quel promemoria, era stato tolto. Non vale per i dati di una copia o di un altro account, che lì non sono mai arrivati.
+- **Un'ora tolta con la 0.6.1 e non ancora inviata** segue la regola di qui: all'invio l'anticipo si elimina, anche se la 0.6.1 avrebbe avvisato alle 9:00.
+- **Collegando un altro server o account** i propri promemoria restano, senza persona finché non si sa chi si è; quelli degli altri si tolgono.
+- **`notified_at` non fa tacere il dispositivo:** può averlo scritto il server, che ha avvisato altrove. Lì serve solo a riconoscere un posticipo.
+
 ### Invio e azioni
 - **Il server avvisa ogni persona dei suoi promemoria**, per notifica e per mail, e li segna come già avvisati senza cambiarne la revisione: un telefono rimasto spento deve ancora suonare. Un avviso in ritardo di più di un giorno non parte.
 - **Ogni notifica porta gli id dei promemoria che suonano** (`reminders`) e un tag suo: due avvisi dello stesso task non si sostituiscono.
