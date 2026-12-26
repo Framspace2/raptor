@@ -321,7 +321,7 @@ function fullSyncSlot(req, res, next) {
 const fullSyncWaiting = () => ({ running: fullRunning, waiting: fullQueue.length });
 
 app.get('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
-  res.json(db.changesSince(req.user.id, Number(req.query.since) || 0));
+  res.json(db.changesSince(req.user.id, Number(req.query.since) || 0, req.query.reminders === '1'));
 });
 app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const since = Number(req.body.since) || 0;
@@ -331,8 +331,9 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const rejected = req.body.restore ? [] : null;
   // Un'app che non annuncia order: 1 (APK vecchio) non gestisce le posizioni: le sue non cancellano quelle salvate (F1).
   // Senza rrule: 1 le ricorrenze sono per lei valori sconosciuti: la regola salvata non si tocca (C2).
+  // reminders, anche vuoto, annuncia che l'app conosce i promemoria personali: averlo nella risposta dice che li conosce il server (ADR 0019).
   const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], sections: req.body.sections || [], events: req.body.events || [], alarms: req.body.alarms || [], collapsed: req.body.collapsed || [], section_collapsed: req.body.section_collapsed || [],
-    filters: req.body.filter_owner == null || req.body.filter_owner === req.user.id ? req.body.filters || [] : [], deleting: req.body.deleting, task_order: req.body.task_order || [], view_sort: req.body.view_sort || [], place: req.body.order !== 1, rules: req.body.rrule === 1, legacy: req.body.order !== 1 }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
+    filters: req.body.filter_owner == null || req.body.filter_owner === req.user.id ? req.body.filters || [] : [], reminders: req.body.reminders, deleting: req.body.deleting, task_order: req.body.task_order || [], view_sort: req.body.view_sort || [], place: req.body.order !== 1, rules: req.body.rrule === 1, legacy: req.body.order !== 1 }, conflicts, notices, req.device ? req.device.name : 'browser', rejected, taken, denied);
   // Righe nuove con un id già di un altro: non è stato scritto nulla. Il
   // dispositivo dà loro un altro id e rimanda tutto.
   if (taken.length) return res.json({ taken: userBackup.substitute(req.user.id, taken) });
@@ -345,7 +346,7 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   }
   // Preferenze dei progetti (preferiti, viste, sottoprogetti): arrivano solo se cambiate.
   const prefs = req.body.prefs && typeof req.body.prefs === 'object' ? db.setProjectPrefs(req.user.id, req.body.prefs) : db.projectPrefs(req.user.id);
-  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since), prefs, ...(rejected && { rejected }), ...(denied.length && { denied }) });
+  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since, Array.isArray(req.body.reminders)), prefs, ...(rejected && { rejected }), ...(denied.length && { denied }) });
 });
 
 // Registro delle attività: le voci più recenti prima (before per le precedenti).

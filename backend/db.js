@@ -695,6 +695,86 @@ const MIGRATIONS = [
       if (view) set.run(view, ++rev, p.id);
     }
   },
+  // 14: promemoria personali (#251, #263; ADR 0019). Il promemoria di ogni task
+  // diventa una riga per ogni persona che oggi avvisa e che vede ancora il task:
+  // quelle del server (user_id e assegnati) più quelle dell'app (l'autore; se non è
+  // più nel progetto, chi ne ha la proprietà). Senza autore, il proprietario del
+  // progetto. Vale anche per i task chiusi o eliminati, che possono tornare, per gli
+  // avvisi già partiti e per i posticipi. remind e remind_offset restano nei task.
+  // L'id si ricava da task e persona (reminderId in model.js) e updated_at è 1: non
+  // è una modifica di nessuno. La logica è copiata qui, come per la voce 3.
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS reminders (
+      id          TEXT PRIMARY KEY,
+      task_id     TEXT NOT NULL,
+      user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_by  INTEGER,
+      type        TEXT NOT NULL,
+      offset_min  INTEGER,
+      at          TEXT,
+      notified_at TEXT,
+      snoozed_to  INTEGER,
+      updated_at  INTEGER NOT NULL,
+      deleted     INTEGER NOT NULL DEFAULT 0,
+      rev         INTEGER NOT NULL,
+      CHECK ((offset_min IS NULL) <> (at IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS reminders_rev ON reminders(rev);
+    CREATE INDEX IF NOT EXISTS reminders_user ON reminders(user_id);
+    CREATE INDEX IF NOT EXISTS reminders_task ON reminders(task_id);`);
+    const users = new Set(db.prepare('SELECT id FROM users').all().map((u) => u.id));
+    const projects = new Map(db.prepare('SELECT id, user_id, parent_id FROM projects WHERE deleted = 0').all().map((p) => [p.id, p]));
+    const members = new Map();
+    for (const m of db.prepare(`SELECT project_id, user_id FROM project_members
+      UNION SELECT pt.project_id, tm.user_id FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id`).all()) {
+      if (!members.has(m.project_id)) members.set(m.project_id, []);
+      members.get(m.project_id).push(m.user_id);
+    }
+    // Chi vede un progetto, anche dalle sue madri: owners parte dal suo proprietario.
+    const circles = new Map();
+    const circleOf = (pid) => {
+      if (!projects.has(pid)) return null;
+      if (!circles.has(pid)) {
+        const chain = [];
+        for (let p = projects.get(pid); p && chain.length <= 5 && !chain.includes(p); p = projects.get(p.parent_id)) chain.push(p);
+        const owners = chain.map((p) => p.user_id);
+        circles.set(pid, { owners, all: new Set([...owners, ...chain.flatMap((p) => members.get(p.id) || [])]) });
+      }
+      return circles.get(pid);
+    };
+    const ids = (v) => { try { const a = JSON.parse(v); return Array.isArray(a) ? a.map(Number) : []; } catch { return []; } };
+    const peopleOf = (t) => {
+      const c = circleOf(t.project_id);
+      if (!c) return [t.user_id];
+      const [owner] = c.owners;
+      const author = t.created_by == null ? [owner] : c.all.has(t.created_by) ? [t.created_by] : c.owners;
+      return [...new Set([c.all.has(t.user_id) ? t.user_id : owner, ...ids(t.assignees), ...author])].filter((u) => c.all.has(u) && users.has(u));
+    };
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const pre = (id) => (id.length <= 47 ? id : id.slice(0, 38) + '-' + zlib.crc32(id).toString(16).padStart(8, '0')) + '_';
+    const now = Date.now();
+    let rev = Math.max(now, ...['tasks', 'projects', 'events', 'alarms', 'sections', 'filters', 'task_collapsed', 'section_collapsed', 'task_order', 'view_sort', 'gone']
+      .map((t) => db.prepare(`SELECT COALESCE(MAX(rev), 0) AS r FROM ${t}`).get().r));
+    const mk = db.prepare(`INSERT OR IGNORE INTO reminders (id, task_id, user_id, created_by, type, offset_min, notified_at, snoozed_to, updated_at, rev)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`);
+    let n = 0;
+    for (const t of db.prepare("SELECT * FROM tasks WHERE remind IN ('notify', 'alarm')").all()) {
+      const offset = Math.max(0, t.remind_offset || 0), at = t.remind_at;
+      let due = null;
+      if (t.due_date) {
+        const [y, m, d] = t.due_date.split('-').map(Number), [hh, mm] = (t.due_time || '09:00').split(':').map(Number);
+        due = new Date(y, m - 1, d, hh, mm).getTime() - offset * 60000;
+      }
+      const slot = due == null ? null : stamp(due), waiting = at != null && t.reminded_at == null;
+      // remind_at diverso dall'ora prevista è un posticipo, o la stessa ora vista da un
+      // altro fuso (a quarti d'ora interi, al più 26 ore: remindHere). Un'ora prevista
+      // già passata non fa avvisare prima di remind_at.
+      const plain = waiting && due != null && Math.abs(due - at) % 900000 === 0 && Math.abs(due - at) <= 26 * 3600000 && !(due <= now && at > now);
+      for (const u of peopleOf(t)) n += mk.run(pre(t.id) + 'r' + u, t.id, u, u, t.remind, offset, plain ? null : slot, waiting && !plain ? at : null, ++rev).changes;
+    }
+    if (n) console.log(`[db] promemoria personali creati: ${n}`);
+  },
 ];
 // Le migrazioni non tornano indietro: prima si mette da parte il DB com'è, in
 // <file>.schema-<versione di partenza>. Se la copia non riesce non si migra.
@@ -1135,6 +1215,24 @@ function cleanAlarm(a) {
     deleted: a.deleted ? 1 : 0,
   };
 }
+// Un promemoria: l'anticipo o l'istante preciso, mai tutti e due (ADR 0019). null se non è valido.
+function cleanReminder(r) {
+  const at = Model.isLocalTime(r.at) ? r.at : null, offset = intOrNull(r.offset_min);
+  if (!isId(r.task_id) || r.type === 'none' || !REMIND.has(r.type) || (at === null) === (offset === null)) return null;
+  return {
+    id: r.id,
+    task_id: r.task_id,
+    user_id: intOrNull(r.user_id),
+    created_by: null, // lo decide upsert
+    type: r.type,
+    offset_min: offset === null ? null : Math.max(0, Math.min(60 * 24 * 30, offset)),
+    at,
+    notified_at: Model.isLocalTime(r.notified_at) ? r.notified_at : null,
+    snoozed_to: intOrNull(r.snoozed_to),
+    updated_at: intOrNull(r.updated_at) || Date.now(),
+    deleted: r.deleted ? 1 : 0,
+  };
+}
 
 // rev: numero crescente assegnato dal server a ogni scrittura. I client
 // chiedono "cosa è cambiato dopo rev N": così una modifica fatta offline ore
@@ -1150,6 +1248,7 @@ let lastRev = Math.max(
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM task_order').get().r,
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM view_sort').get().r,
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM filters').get().r,
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM reminders').get().r,
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM gone').get().r,
   Number(getSetting('told_rev')) || 0);
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
@@ -1200,6 +1299,7 @@ const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'description', '
 const SECTION_COLS = ['project_id', 'name', 'position', 'archived', 'archived_at', 'config', 'created_at', 'updated_at', 'deleted'];
 const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'repeat_step', 'repeat_text', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
 const FILTER_COLS = ['name', 'query', 'color', 'description', 'favorite', 'position', 'updated_at', 'deleted'];
+const REMINDER_COLS = ['task_id', 'created_by', 'type', ...Model.REMINDER_WHEN, 'notified_at', 'snoozed_to', 'updated_at', 'deleted'];
 const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
 
 // Upsert "vince il più recente": una riga arrivata con updated_at più vecchio
@@ -1295,6 +1395,7 @@ function fixTask(userId, id, patch) {
   logAll(userId, before.user_id, 'tasks', before, row);
   markMoved('tasks', before, row);
   if (row.user_id !== before.user_id) markGone(before.user_id, 'tasks', id, nextRev());
+  if (row.user_id !== before.user_id || row.project_id !== before.project_id) audienceChanged(id, row.user_id !== before.user_id);
   const pid = row.project_id || before.project_id;
   if (pid) emitChange({ event: 'task.updated', project_id: pid, task_id: id, by: actor || personOf(userId)?.name || null });
   return before;
@@ -1549,6 +1650,44 @@ const markGone = (userId, kind, id, rev) => db.prepare(`INSERT INTO gone (user_i
 // una modifica (sola lettura), così il dispositivo riprende quella giusta.
 const bump = (table, id) => db.prepare(`UPDATE ${table} SET rev = ? WHERE id = ?`).run(nextRev(), id);
 
+// ── Promemoria personali (#251, #256; ADR 0019) ──
+const remindersOf = db.prepare('SELECT * FROM reminders WHERE task_id = ? AND deleted = 0');
+const dropReminder = db.prepare('UPDATE reminders SET deleted = 1, updated_at = MAX(updated_at + 1, ?), rev = ? WHERE id = ?');
+// I task chiusi o eliminati non contano: non avvisano, e i loro promemoria restano. In un
+// invio si conta una volta per persona, poi si aggiungono le righe scritte (upsert).
+const reminderCount = db.prepare(`SELECT COUNT(*) AS n FROM reminders r JOIN tasks t ON t.id = r.task_id
+  WHERE r.user_id = ? AND r.deleted = 0 AND t.deleted = 0 AND t.status != 'done'`);
+function remindersFor(userId) {
+  if (!batch) return reminderCount.get(userId).n;
+  if (!batch.reminders.has(userId)) batch.reminders.set(userId, reminderCount.get(userId).n);
+  return batch.reminders.get(userId);
+}
+// Chi vede un task, anche eliminato: in un progetto chi vede il progetto, fuori chi l'ha creato.
+const taskViewers = (t) => new Set(projectOwner(t.project_id) ? projectAudience(t.project_id) : [t.user_id]);
+// Una persona non vede più il task: i suoi promemoria si eliminano. heir: chi riceve al
+// suo posto, con un promemoria solo e se non ne ha già.
+function leaveReminders(taskId, userId, heir) {
+  const rows = remindersOf.all(taskId), mine = rows.filter((r) => r.user_id === userId);
+  for (const r of mine) dropReminder.run(Date.now(), nextRev(), r.id);
+  if (!mine.length || !heir || heir === userId || rows.some((r) => r.user_id === heir)) return;
+  const r = { ...Model.heirReminder(taskRow.get(taskId), mine), id: crypto.randomUUID(), user_id: heir, created_by: heir, updated_at: Date.now() };
+  const cols = ['id', 'user_id', 'rev', ...REMINDER_COLS];
+  db.prepare(`INSERT INTO reminders (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => (c === 'rev' ? nextRev() : r[c])));
+}
+// È cambiato chi vede il task. inherit: qualcuno è uscito o il task è passato a un
+// altro, e chi ora ne risponde eredita l'avviso; con un semplice spostamento no.
+function settleReminders(taskId, inherit) {
+  const rows = remindersOf.all(taskId);
+  if (!rows.length) return;
+  const t = taskRow.get(taskId), who = taskViewers(t), heir = inherit ? projectOwner(t.project_id) ?? t.user_id : null;
+  for (const u of new Set(rows.map((r) => r.user_id))) if (!who.has(u)) leaveReminders(taskId, u, heir);
+}
+// In un invio si guarda alla fine: il server può ancora riportare il task dov'era.
+function audienceChanged(taskId, inherit) {
+  if (batch) batch.moved.set(taskId, inherit || !!batch.moved.get(taskId));
+  else settleReminders(taskId, inherit);
+}
+
 // Quello che una persona ha creato in un progetto passa al proprietario: chi
 // esce dal progetto non se lo porta via (docs/adr/0012-chi-lascia-un-progetto.md).
 function handOver(pid, from, owner) {
@@ -1575,6 +1714,7 @@ function takeBack(pid, userId, audience) {
     for (const id of tasks) markGone(u, 'tasks', id, nextRev());
     for (const id of events) markGone(u, 'events', id, nextRev());
   }
+  for (const id of tasks) audienceChanged(id, false);
 }
 // All'avvio, dopo repairOrphans: righe rimaste in un progetto che nel database
 // non c'è proprio più. Le lasciava deleteUser, che cancellava anche il progetto
@@ -1674,6 +1814,7 @@ function applyReshare(before) {
         OR id IN (SELECT id FROM sections WHERE project_id = ?))`).run(u, pid, pid, pid, pid);
     }
     for (const t of ['projects', 'tasks', 'events', 'sections']) db.prepare(`UPDATE ${t} SET rev = ? WHERE ${t === 'projects' ? 'id' : 'project_id'} = ?`).run(r, pid);
+    for (const t of db.prepare('SELECT DISTINCT t.id FROM tasks t JOIN reminders r ON r.task_id = t.id AND r.deleted = 0 WHERE t.project_id = ?').all(pid)) audienceChanged(t.id, true);
   }
 }
 
@@ -1687,7 +1828,7 @@ function applyReshare(before) {
 // (ADR 0018). bases le comprende tutte: un campo che qui vale come in una di
 // quelle non l'ha cambiato un altro.
 const REMIND_KEYS = ['due_date', 'due_time', 'remind', 'remind_offset'];
-const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'position', 'view']);
+const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'position', 'view', ...Model.REMINDER_STATE]);
 const same = (a, b) => (a ?? null) === (b ?? null) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // Un orologio avanti di ore non deve bloccare la riga per tutti gli altri.
 const MAX_SKEW = 5 * 60 * 1000;
@@ -1698,8 +1839,8 @@ function merge3(table, cols, cur, row, bases, out) {
   const mineNewer = row.updated_at >= cur.updated_at;
   const merged = { id: row.id };
   let mineTouched = false;
-  // Ricorrenza e durata si uniscono per gruppi: i campi dipendono tra loro.
-  const groups = [Model.REPEAT_FIELDS, Model.DURATION_FIELDS].map((fields) => fields.filter((c) => cols.includes(c))).filter((fields) => fields.length);
+  // Ricorrenza, durata, quando e stato di un promemoria si uniscono per gruppi: i campi dipendono tra loro.
+  const groups = [Model.REPEAT_FIELDS, Model.DURATION_FIELDS, Model.REMINDER_WHEN, Model.REMINDER_STATE].map((fields) => fields.filter((c) => cols.includes(c))).filter((fields) => fields.length);
   for (const fields of groups) {
     const all = (a, b) => fields.every((c) => same(a[c], b[c]));
     const mineChanged = !bases.every((b) => all(row, b)), theirsChanged = !bases.some((b) => all(cur, b));
@@ -1707,7 +1848,7 @@ function merge3(table, cols, cur, row, bases, out) {
     for (const c of fields) merged[c] = from[c];
     if (mineChanged) {
       mineTouched = true;
-      if (theirsChanged && !all(cur, row)) {
+      if (theirsChanged && !all(cur, row) && !DERIVED.has(fields[0])) {
         const values = (r) => Object.fromEntries(fields.map((c) => [c, r[c]]));
         out.push({ kind: table, id: row.id, field: fields[0], mine: values(row), theirs: values(cur), kept: mineNewer ? 'mine' : 'theirs' });
       }
@@ -1757,15 +1898,36 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   // modifica i task e gli eventi del progetto, admin anche nome, colore,
   // posto, descrizione, stato e archivio. Eliminare un progetto (e metterlo
   // nel cestino) resta del proprietario. Le sveglie sono personali.
-  const denied = (refresh = true) => {
+  const denied = (refresh = true, why = {}) => {
     if (cur && refresh) bump(table, cur.id);
     // In un sync normale (batch.denied) il dispositivo lo dice a chi aveva scritto.
-    (rejected || batch?.denied)?.push({ kind: table, id: row.id });
+    (rejected || batch?.denied)?.push({ kind: table, id: row.id, ...why });
     return false;
   };
-  let reparent = null, resend = false;
+  let reparent = null, resend = false, added = null;
   if (table === 'alarms' || table === 'filters') {
     if (cur && cur.user_id !== userId) return denied(false);
+  } else if (table === 'reminders') {
+    // Lo vede chi vede il task; lo scrive chi lo riceve o chi l'ha messo. Basta la
+    // lettura per i propri; per avvisare un altro serve poter scrivere nel progetto.
+    // Persona, autore e task non cambiano più.
+    const t = taskRow.get(cur ? cur.task_id : row.task_id), who = t && taskViewers(t);
+    if (!who || !who.has(userId)) return denied(false);
+    if (cur && cur.user_id !== userId && cur.created_by !== userId) return denied();
+    row.user_id = cur ? cur.user_id : row.user_id ?? userId;
+    row.created_by = cur ? cur.created_by : userId;
+    if (cur) row.task_id = cur.task_id;
+    for (const b of bases) { b.created_by = row.created_by; b.task_id = row.task_id; }
+    if (!who.has(row.user_id)) return denied(false);
+    if (row.user_id !== userId && !row.deleted && projectRight(userId, t.project_id) < 2) return denied();
+    // Quello che un telefono ha convertito dai campi vecchi passa sempre, come nella migrazione:
+    // l'id è uno per task e persona, e vale solo la prima volta.
+    const converted = !cur && userId === row.user_id && row.id === Model.reminderId(t.id, userId);
+    // Uno eliminato altrove resta eliminato (merge3): non è una riga in più.
+    if (!row.deleted && (!cur || (cur.deleted && !(bases.length && bases.every((b) => !b.deleted))))) {
+      if (!converted && remindersFor(row.user_id) >= Model.MAX_REMINDERS) return denied(false, { limit: Model.MAX_REMINDERS });
+      added = t;
+    }
   } else if (table === 'projects') {
     if (cur && cur.user_id !== userId) {
       const r = projectRight(userId, cur.id);
@@ -1926,7 +2088,8 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   const all = ['id', 'user_id', 'rev', ...cols];
   db.prepare(`INSERT INTO ${table} (${all.join(',')}) VALUES (${all.map(() => '?').join(',')})
     ON CONFLICT(id) DO UPDATE SET rev = excluded.rev, ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}`)
-    .run(row.id, userId, nextRev(), ...cols.map((c) => row[c]));
+    .run(row.id, table === 'reminders' ? row.user_id : userId, nextRev(), ...cols.map((c) => row[c]));
+  if (added && !row.deleted && !added.deleted && added.status !== 'done' && batch?.reminders.has(row.user_id)) batch.reminders.set(row.user_id, batch.reminders.get(row.user_id) + 1);
   for (const r of renumber || []) setTaskPosition.run(r.position, Date.now(), nextRev(), r.id);
   logAll(userId, cur ? cur.user_id : userId, table, cur, row);
   if (table === 'tasks' && batch) { batchParentWritten(row.id, cur ? cur.parent_id : null, row.parent_id); batch.written.add(row.id); }
@@ -1940,6 +2103,10 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   if (table === 'tasks' && cur && cur.user_id !== userId && inboxOwner(row.project_id) === userId) {
     db.prepare('UPDATE tasks SET user_id = ? WHERE id = ?').run(userId, row.id);
     markGone(cur.user_id, 'tasks', row.id, nextRev());
+  }
+  if (table === 'tasks' && cur) {
+    for (const r of Model.lostReminders(cur, row, remindersOf.all(row.id))) dropReminder.run(Date.now(), nextRev(), r.id);
+    if (cur.project_id !== row.project_id) audienceChanged(row.id, cur.user_id !== userId && inboxOwner(row.project_id) === userId);
   }
   if (reparent) applyReshare(reparent);
   // Ripristinato: i calendari esterni devono riavere i suoi eventi.
@@ -2205,20 +2372,21 @@ function keeper(userId, row) {
   }
   return userId;
 }
-const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sections = [], events = [], alarms = [], collapsed = [], section_collapsed = [], task_order = [], view_sort = [], filters = [], deleting = [], place = false, rules = true, legacy = false }, conflicts = [], notices = [], rejected = null, taken = null) => {
+const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sections = [], events = [], alarms = [], collapsed = [], section_collapsed = [], task_order = [], view_sort = [], filters = [], reminders = [], deleting = [], place = false, rules = true, legacy = false }, conflicts = [], notices = [], rejected = null, taken = null) => {
   let applied = 0;
   // _base null: per chi la manda la riga è nuova. Se quell'id è già di un altro
   // non si scrive nulla di tutto l'invio: le altre righe possono citarla (il
   // progetto, la madre) e finirebbero dalla parte sbagliata.
   if (taken) {
-    for (const [kind, rows, max] of [['projects', projects, 5000], ['sections', sections, 5000], ['tasks', tasks, 20000], ['events', events, 20000], ['alarms', alarms, 500], ['filters', filters, 5000]]) {
+    for (const [kind, rows, max] of [['projects', projects, 5000], ['sections', sections, 5000], ['tasks', tasks, 20000], ['events', events, 20000], ['alarms', alarms, 500], ['filters', filters, 5000], ['reminders', reminders, 20000]]) {
       const other = db.prepare(`SELECT * FROM ${kind} WHERE id = ? AND user_id != ?`);
       // La sezione di una colonna ha lo stesso id per tutti quelli che vedono il
       // progetto: se è ancora lì è la stessa, convertita anche da questo telefono.
       const shared = (r, cur) => kind === 'sections' && cur.project_id === r.project_id && r.id.startsWith(Model.colPrefix(cur.project_id)) && projectRight(userId, cur.project_id) > 0;
       for (const r of (Array.isArray(rows) ? rows : []).slice(0, max)) {
         const cur = r?._base === null && isId(r.id) && other.get(r.id, userId);
-        if (cur && !shared(r, cur)) taken.push({ kind, id: r.id });
+        // Un promemoria messo a un altro ha la persona che lo riceve, non chi lo manda.
+        if (cur && !shared(r, cur) && !(kind === 'reminders' && cur.created_by === userId)) taken.push({ kind, id: r.id });
       }
     }
     if (taken.length) return 0;
@@ -2309,8 +2477,19 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   breakTaskLoops(userId, conflicts);
   fixTrees(userId);
   fixSections(userId);
+  // I promemoria per ultimi: chi vede ogni task è deciso, e quelli nuovi citano task già scritti.
+  for (const [id, inherit] of batch.moved) settleReminders(id, inherit);
+  // Le righe nuove dopo le altre: un'eliminazione nello stesso invio fa posto.
+  const fresh = (r) => !r.deleted && (reminderRow.get(r.id)?.deleted ?? 1);
+  const valid = (Array.isArray(reminders) ? reminders : []).slice(0, 20000).filter((r) => isId(r?.id)).map((r) => [r, fresh(r)]);
+  for (const [r] of [...valid.filter((x) => !x[1]), ...valid.filter((x) => x[1])]) {
+    const row = cleanReminder(r);
+    if (!row) { (rejected || batch.denied).push({ kind: 'reminders', id: r.id }); continue; }
+    if (upsert('reminders', REMINDER_COLS, userId, row, baseOf(r, cleanReminder), conflicts, null, false, rejected, sentOf(r, cleanReminder))) applied++;
+  }
   return applied;
 });
+const reminderRow = db.prepare('SELECT deleted FROM reminders WHERE id = ?');
 const projectViewOf = db.prepare('SELECT view FROM projects WHERE id = ?');
 const anySection = db.prepare('SELECT 1 FROM sections WHERE project_id = ?');
 function columnsOf(p) {
@@ -2331,7 +2510,7 @@ function columnFor(t, col) {
 }
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
-  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map() };
+  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), reminders: new Map() };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
@@ -2590,7 +2769,8 @@ function projectsSince(userId, since) {
       return r;
     });
 }
-function changesSince(userId, since = 0) {
+// reminders: chi legge conosce i promemoria personali (ADR 0019). Agli altri non si mandano.
+function changesSince(userId, since = 0, reminders = false) {
   since = knownSince(since);
   const q = { u: userId, s: since };
   const names = new Map();
@@ -2607,12 +2787,11 @@ function changesSince(userId, since = 0) {
   const projects = projectsSince(userId, since);
   // Non più visibili: si mandano come cancellati (solo se davvero non li vede).
   const events = db.prepare(`SELECT * FROM events WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map(stripUser);
-  const stillSees = {
-    tasks: db.prepare(`SELECT 1 FROM tasks WHERE id = @id AND (user_id = @u OR project_id IN ${MINE_OR_SHARED})`),
-    events: db.prepare(`SELECT 1 FROM events WHERE id = @id AND (user_id = @u OR project_id IN ${MINE_OR_SHARED})`),
-  };
+  // I progetti visibili si calcolano una volta: chi esce da un progetto grande ha una riga per ogni task.
+  const visible = new Set(db.prepare(`SELECT id FROM ${MINE_OR_SHARED}`).all(q).map((p) => p.id));
+  const stillSees = (kind, id) => { const x = db.prepare(`SELECT user_id, project_id FROM ${kind} WHERE id = ?`).get(id); return !!x && (x.user_id === userId || visible.has(x.project_id)); };
   for (const g of db.prepare('SELECT * FROM gone WHERE user_id = @u AND rev > @s').all(q)) {
-    if ((g.kind === 'tasks' || g.kind === 'events') && !stillSees[g.kind].get({ ...q, id: g.id })) {
+    if ((g.kind === 'tasks' || g.kind === 'events') && !stillSees(g.kind, g.id)) {
       (g.kind === 'tasks' ? tasks : events).push({ id: g.id, deleted: 1, updated_at: g.rev });
     }
     // Il proprio progetto eliminato arriva già intero, qui sopra.
@@ -2633,7 +2812,26 @@ function changesSince(userId, since = 0) {
   // order: 1 annuncia che il server conosce l'ordine manuale (F1): finché non
   // lo legge, l'app nuova con un server vecchio non offre Manuale.
   const filters = db.prepare('SELECT * FROM filters WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
-  return { tasks, projects, sections, events, alarms, filters, collapsed, section_collapsed, task_order, view_sort, order: 1, rrule: 1, views: 1, rev: tellRev(), me: userId };
+  return { tasks, projects, sections, events, alarms, filters, ...(reminders && { reminders: remindersSince(q, stillSees) }), collapsed, section_collapsed, task_order, view_sort, order: 1, rrule: 1, views: 1, rev: tellRev(), me: userId };
+}
+// Quelli dei task che vede, di chiunque siano. Un task cambiato rimanda anche i suoi:
+// così li riceve chi lo vede da adesso, e chi li aveva tolti con un task che torna.
+// Un task eliminato li porta via anche sul dispositivo, senza una riga per ognuno. Di
+// quelli dei task che non vede più arriva solo che non ci sono, mai i valori.
+function remindersSince(q, stillSees) {
+  const sees = `(user_id = @u OR project_id IN ${MINE_OR_SHARED})`;
+  const rows = db.prepare(`SELECT * FROM reminders WHERE id IN (SELECT id FROM reminders WHERE rev > @s
+      UNION SELECT r.id FROM reminders r JOIN (SELECT id FROM tasks WHERE rev > @s AND ${sees}) t ON t.id = r.task_id WHERE r.deleted = 0)
+    AND task_id IN (SELECT id FROM tasks WHERE deleted = 0 AND ${sees}) ORDER BY rev`).all(q).map((r) => ({ ...stripUser(r), user_id: r.user_id }));
+  const lost = new Map();
+  for (const g of db.prepare(`SELECT r.id, r.task_id, g.rev FROM gone g JOIN reminders r ON r.task_id = g.id
+    WHERE g.user_id = @u AND g.kind = 'tasks' AND g.rev > @s`).all(q)) {
+    if (!lost.has(g.task_id)) lost.set(g.task_id, !stillSees('tasks', g.task_id));
+    if (lost.get(g.task_id)) rows.push({ id: g.id, deleted: 1, updated_at: g.rev });
+  }
+  // Le righe cancellate dal database insieme a un account.
+  return rows.concat(db.prepare(`SELECT id, 1 AS deleted, rev AS updated_at FROM gone g WHERE user_id = @u AND kind = 'reminders' AND rev > @s
+    AND NOT EXISTS (SELECT 1 FROM reminders WHERE id = g.id)`).all(q));
 }
 
 // Le sezioni vive che l'utente vede (mail, link): senza passare da changesSince.
@@ -2795,6 +2993,16 @@ const deleteUser = db.transaction((id) => {
         setAssignees.run(next.length ? JSON.stringify(next) : null, assigner, Date.now(), nextRev(), t.id);
       }
     }
+    // I suoi promemoria spariscono con lui: dove il task resta avvisano il proprietario del
+    // progetto (#256). Le righe non restano, quindi lo si dice a chi le vedeva.
+    for (const r of db.prepare('SELECT r.id, r.task_id, t.project_id FROM reminders r JOIN tasks t ON t.id = r.task_id WHERE r.user_id = ?').all(id)) {
+      const owner = projectOwner(r.project_id);
+      if (!owner || owner === id) continue;
+      leaveReminders(r.task_id, id, owner);
+      const rev = nextRev();
+      for (const u of projectAudience(r.project_id)) if (u !== id) markGone(u, 'reminders', r.id, rev);
+    }
+    db.prepare('UPDATE reminders SET created_by = NULL, rev = ? WHERE created_by = ?').run(nextRev(), id);
     // SQLite può dare lo stesso id al prossimo utente: non deve risultare autore di questi task.
     db.prepare('UPDATE tasks SET created_by = NULL, rev = ? WHERE created_by = ?').run(nextRev(), id);
     // L'utente non è più fra gli assegnati delle regole di nessuna sezione.
@@ -3171,9 +3379,11 @@ function purgeTrash(now = Date.now()) {
 function purgeTombstones(now = Date.now()) {
   const old = now - 180 * 86400000;
   let n = 0;
-  for (const t of ['tasks', 'projects', 'sections', 'events', 'alarms', 'filters']) n += db.prepare(`DELETE FROM ${t} WHERE deleted = 1 AND updated_at < ?`).run(old).changes;
+  for (const t of ['tasks', 'projects', 'sections', 'events', 'alarms', 'filters', 'reminders']) n += db.prepare(`DELETE FROM ${t} WHERE deleted = 1 AND updated_at < ?`).run(old).changes;
   // La compressione resta dopo l'eliminazione (Annulla la ritrova): sparisce con la sezione.
   db.prepare('DELETE FROM section_collapsed WHERE section_id NOT IN (SELECT id FROM sections)').run();
+  // I promemoria restano finché il task può tornare: spariscono con lui.
+  db.prepare('DELETE FROM reminders WHERE task_id NOT IN (SELECT id FROM tasks)').run();
   // Come la compressione: l'ordine personale sparisce con il task.
   db.prepare('DELETE FROM task_order WHERE task_id NOT IN (SELECT id FROM tasks)').run();
   // E la scelta Automatico/Manuale dei sottotask di un task o di un progetto che non c'è più.

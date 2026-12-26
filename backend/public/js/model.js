@@ -1187,6 +1187,86 @@
     return out;
   }
 
+  // ── Promemoria personali (#251; ADR 0019) ───────────────────
+  // Una riga per avviso, della persona che lo riceve (user_id); created_by è chi l'ha
+  // messo. Ha l'anticipo in minuti (offset_min) oppure un istante preciso come ora
+  // locale (at), mai tutti e due. L'anticipo segue data e ora del task, l'istante no.
+  //   notified_at  l'ora prevista per cui ha già avvisato. Se il task si sposta o il
+  //                ricorrente avanza, l'ora prevista cambia e l'avviso torna da dare.
+  //   snoozed_to   «Posticipa» (ms: è un istante, come in remindHere). Vale finché
+  //                l'ora prevista è quella già avvisata.
+  const MAX_REMINDERS = 700; // per persona, sui task da fare
+  // Campi che valgono solo insieme: quando avvisa, e che cosa ha già fatto (merge3 in db.js).
+  const REMINDER_WHEN = ['offset_min', 'at'], REMINDER_STATE = ['notified_at', 'snoozed_to'];
+  const LOCAL_TIME = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d$/;
+  const isLocalTime = (v) => typeof v === 'string' && LOCAL_TIME.test(v) && ymd(parseYmd(v.slice(0, 10))) === v.slice(0, 10);
+  // L'id di un promemoria nato dai campi vecchi del task si ricava da task e persona,
+  // non dal valore: chi converte lo stesso task ottiene la stessa riga.
+  const reminderId = (taskId, person) => colPrefix(taskId) + 'r' + person;
+  // L'ora locale prevista, senza posticipo; null se il task non ha una data.
+  function reminderSlot(t, r) {
+    if (r.at) return r.at;
+    const at = computeRemindAt({ due_date: t.due_date, due_time: t.due_time, remind: r.type, remind_offset: r.offset_min });
+    return at == null ? null : stamp(at);
+  }
+  // Quando deve ancora suonare (ms), o null. Un'ora già passata resta: decide chi avvisa.
+  function reminderAt(t, r) {
+    if (t.deleted || r.deleted || t.status === 'done') return null;
+    const slot = reminderSlot(t, r);
+    if (slot === (r.notified_at ?? null)) return r.snoozed_to ?? null;
+    return slot && new Date(slot).getTime();
+  }
+  const reminderFired = (t, r) => ({ notified_at: reminderSlot(t, r), snoozed_to: null });
+  const reminderSnoozed = (t, r, until) => ({ notified_at: reminderSlot(t, r), snoozed_to: until });
+  // Tolta l'ora (o la data) a un task che l'aveva, i suoi anticipi si eliminano e non
+  // tornano rimettendola. Senza ora fin dall'inizio avvisano alle 9:00.
+  function lostReminders(prev, next, list) {
+    const timed = (t) => !!(t.due_date && t.due_time);
+    return timed(prev) && !timed(next) ? list.filter((r) => !r.at) : [];
+  }
+  // Quello che conta quando se ne può tenere uno solo: il primo in anticipo o all'ora.
+  // Un istante preciso solo se non c'è altro.
+  const firstReminder = (list) => [...list].sort((a, b) => !!a.at - !!b.at || (a.at ? cmpStr(a.at, b.at) : b.offset_min - a.offset_min) || cmpStr(a.id, b.id))[0] || null;
+  // Quello che passa al proprietario quando una persona esce: prima fra quelli che devono
+  // ancora suonare, anche se adesso il task è chiuso.
+  function heirReminder(t, list) {
+    const waiting = list.filter((r) => reminderAt({ ...t, status: 'todo', deleted: 0 }, r) != null);
+    return firstReminder(waiting.length ? waiting : list);
+  }
+  // I promemoria di un task nuovo, tutti di chi lo crea (me): quelli scritti
+  // ([{ type, offset_min } o { type, at }]) più l'Avviso di serie. Chi viene assegnato non
+  // riceve niente da solo. Una copia di un task non ne ha di scritti. Chi rifiuta
+  // l'avviso («Nessuno», o la regola della sezione) non chiama qui.
+  // Si tolgono solo i doppioni identici: due che cadono insieme suonano una volta sola
+  // (reminderAlerts), ma restano due, perché poi possono separarsi.
+  function newReminders(t, me, written = [], now = Date.now()) {
+    const make = (w) => ({ id: uuid(), task_id: t.id, user_id: me, created_by: me, type: w.type, offset_min: w.at ? null : w.offset_min || 0, at: w.at || null, notified_at: null, snoozed_to: null, deleted: 0 });
+    const out = [];
+    const add = (r) => { if (!out.some((x) => x.type === r.type && x.offset_min === r.offset_min && x.at === r.at)) out.push(r); };
+    for (const w of written) add(make(w));
+    if (defaultRemind(t, now) !== 'none') {
+      const r = make({ type: 'notify', offset_min: 0 });
+      // Una prima volta già passata nasce come già avvisata (defaultRemindFields).
+      add(reminderAt(t, r) <= now ? { ...r, ...reminderFired(t, r) } : r);
+    }
+    return out;
+  }
+  // Gli avvisi da dare per un task fino a until (ms), dai promemoria di una persona: uno
+  // per istante, in ordine. È una sveglia se lo è uno del gruppo. reminders sono le righe
+  // da salvare quando l'avviso è dato: tutte quelle del gruppo risultano avvisate.
+  function reminderAlerts(t, list, until = Infinity) {
+    const groups = new Map();
+    for (const r of list) {
+      const at = reminderAt(t, r);
+      if (at == null || at > until) continue;
+      if (!groups.has(at)) groups.set(at, { at, type: 'notify', reminders: [] });
+      const g = groups.get(at);
+      if (r.type === 'alarm') g.type = 'alarm';
+      g.reminders.push({ ...r, ...reminderFired(t, r) });
+    }
+    return [...groups.values()].sort((a, b) => a.at - b.at);
+  }
+
   // ── In arrivo (E1, #81; spec #120) ──────────────────────────
   // Il progetto dei task senza un progetto scelto: uno per utente, segnato da
   // inbox_project. Come un progetto ha sezioni, viste, ordine, .ics e webhook;
@@ -1216,5 +1296,6 @@
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
+    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, firstReminder, heirReminder, newReminders, reminderAlerts,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS };
 });

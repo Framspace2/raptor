@@ -7,7 +7,7 @@ documentLanguage: it
 Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui nel momento in cui un termine si fissa. Il vocabolario di questo file vale per spec, issue, testi dell'interfaccia e nomi nel codice. Una voce solo se Raptor fissa un confine o un nome diverso dall'uso comune.
 
 ## Task
-- Definizione: cosa da fare, che si segna fatta; può avere data, ora, progetto, priorità, sottotask, dipendenze e un promemoria.
+- Definizione: cosa da fare, che si segna fatta; può avere data, ora, progetto, priorità, sottotask, dipendenze e promemoria.
 - Confine: è da spuntare, non è un Evento (non si spunta) né una Sveglia (non ha titolo da completare).
 - Evita: «attività», «todo», «compito» come nome dell'entità. Restano come sono il valore di stato `status: 'todo'` e il «Registro attività» (il log delle modifiche, non un Task).
 - Ambiguità risolta: un sottotask è un Task con `parent_id`, fino a 4 livelli sotto la radice (A2, #68); cicli e quinto livello non sono ammessi.
@@ -66,11 +66,17 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «tab bar», «menu in basso» nei testi dell'interfaccia.
 - Ambiguità risolta: decisa in T12 (#80), come la «Barra di navigazione» di Todoist; di serie Oggi · Prossimi · Sveglie · Naviga (T6, #44) con il + a destra.
 
+## Promemoria
+- Definizione: un avviso di un Task per una persona, come notifica o come sveglia. Ha un anticipo sull'ora del Task (anche zero, «all'ora») oppure un istante preciso. Un Task può averne quanti si vuole.
+- Confine: è personale: avvisa una persona sola. In un progetto condiviso lo vedono tutti i membri, con chi lo riceve; lo cambiano e lo tolgono solo chi lo riceve e chi l'ha messo. L'anticipo segue il Task quando si sposta o si ripete e si elimina togliendo l'ora; l'istante preciso resta dov'è. Senza ora l'avviso è alle 9:00. Più Promemoria di una persona che cadono allo stesso istante suonano una volta sola, come sveglia se uno lo è. Quello di un Evento è un campo dell'Evento, uno solo.
+- Evita: «reminder», «allarme» nei testi dell'interfaccia.
+- Ambiguità risolta: decisa nella #251 e nella #258 (ADR 0019).
+
 ## Avviso di serie
-- Definizione: la notifica all'orario del Task che Raptor mette da solo a un Task nuovo con un'ora, se chi lo crea non sceglie un altro promemoria né «Nessuno».
-- Confine: vale solo alla creazione e solo per i Task, non per gli Eventi né per i Task già esistenti o importati; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione prevale. Una volta salvato è un promemoria come gli altri.
+- Definizione: il Promemoria all'orario del Task che Raptor mette da solo a un Task nuovo con un'ora, se chi lo crea non sceglie «Nessuno». Lo riceve solo chi crea il Task. I promemoria scritti si aggiungono; si toglie solo un doppione identico.
+- Confine: vale solo alla creazione e solo per i Task, non per gli Eventi né per i Task già esistenti o importati; non per chi viene assegnato, nemmeno cambiando assegnatario; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione prevale. Una copia di un Task riceve solo questo. Una volta salvato è un Promemoria come gli altri.
 - Evita: «promemoria automatico», «avviso predefinito». Nei testi dell'interfaccia si dice «notifica» o «promemoria».
-- Ambiguità risolta: decisa nella #223.
+- Ambiguità risolta: decisa nella #223, corretta nella #251 e nella #258.
 
 ## Aggiunta rapida
 - Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; tirato su mostra la Descrizione; resta aperto dopo l'invio.
