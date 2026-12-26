@@ -981,6 +981,12 @@
     }
     return out;
   }
+  // Il promemoria che avrà un task nuovo per cui non se ne sceglie uno: quello
+  // della regola della sezione, se ne ha uno, se no l'avviso di serie.
+  function newRemind(t, section, now = Date.now()) {
+    const remind = defaultRemind(t, now);
+    return enterSection({ ...t, remind }, section, ymd(new Date(now)), { now }).patch.remind || remind;
+  }
   // Campi scritti davvero da chi crea il task (non vuoti): prevalgono sulle
   // regole della sezione. Lo stato «todo» è quello di partenza, non una scelta.
   const EXPLICIT_FIELDS = ['status', 'due_date', 'due_time', 'priority', 'remind', 'assignees', 'labels'];
@@ -1207,7 +1213,7 @@
 
   return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
-    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
+    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS };

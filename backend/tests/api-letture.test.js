@@ -93,3 +93,12 @@ test('POST /tasks: «!30m» avvisa fra 30 minuti, contati sulla data e l’ora d
   const lontano = riga((await call('anna', '/api/v1/tasks', 'POST', { text: 'domani alle 9 riunione !30m', due_date: M.addDays(giorno, 60) })).json.task.id);
   assert.deepEqual([lontano.title, lontano.remind, lontano.remind_offset], ['Riunione !30m', 'notify', 0]);
 });
+
+test('POST /tasks: «da» e un nome dopo la ripetizione, nel campo text (#252)', async () => {
+  for (const [text, title, repeat] of [['Lezione ogni lunedì da Mario', 'Lezione da Mario', 'FREQ=WEEKLY;BYDAY=MO'],
+    ['Affitto il 15 di ogni mese da Mario', 'Affitto da Mario', 'FREQ=MONTHLY;BYMONTHDAY=15'], ['Lezione ogni lunedì da domani', 'Lezione', 'FREQ=WEEKLY;BYDAY=MO']]) {
+    const r = await call('anna', '/api/v1/tasks', 'POST', { text });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.deepEqual([r.json.task.title, r.json.task.repeat], [title, repeat], text);
+  }
+});

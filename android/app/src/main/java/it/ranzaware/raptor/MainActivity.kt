@@ -82,6 +82,8 @@ class MainActivity : ComponentActivity() {
         val callback = fileCallback
         fileCallback = null
         if (!pageClosing) callback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        // Scelta o annullata: la pagina può chiedere quello che aveva rimandato.
+        js("window.raptorFileChiuso && raptorFileChiuso()")
     }
 
     // Salvataggio di un file creato dalla pagina (copia dei dati): si sceglie
@@ -254,6 +256,7 @@ class MainActivity : ComponentActivity() {
                     true
                 } catch (e: ActivityNotFoundException) {
                     fileCallback = null
+                    js("window.raptorFileChiuso && raptorFileChiuso()")
                     false
                 }
             }
@@ -404,6 +407,7 @@ class MainActivity : ComponentActivity() {
         super.onConfigurationChanged(newConfig)
         // Qui e non solo dalla pagina: in Automatico vale anche con la guida aperta o la pagina non ancora caricata.
         applyDialogTheme()
+        paintBars()
         js("window.raptorNight && window.raptorNight(${isNight()})")
     }
 
@@ -442,6 +446,11 @@ class MainActivity : ComponentActivity() {
     fun applyTheme(theme: String) {
         appearance().edit().putString("theme", theme).apply()
         applyDialogTheme()
+        paintBars()
+    }
+
+    /** Sfondo e icone delle barre di sistema col tema dell'app: in Automatico seguono il telefono. */
+    private fun paintBars() {
         val dark = updateDarkTheme()
         window.decorView.setBackgroundColor(Color.parseColor(if (dark) "#15191F" else "#F3F5F7"))
         WindowInsetsControllerCompat(window, window.decorView).apply {

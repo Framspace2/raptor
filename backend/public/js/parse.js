@@ -311,11 +311,38 @@
   const REPEAT_START = rx(`per\\s+${NUM}\\s+(?:giorn[oi]|settiman[ae]|mes[ei]|ann[oi])|ogni!?|(?:nei\\s+)?giorni\\s+feriali|tutt[ie]\\s+(?:i|le|gli)|giornalmente|quotidianamente|settimanalmente|mensilmente|annualmente|(?:il|la)\\s+${GIORNO}|(?:dal|da)\\s+${GIORNO}\\s+al?\\s+${GIORNO}|(?:lun\\.?|luned[iì])\\s*-\\s*(?:ven\\.?|venerd[iì])`);
   const REPEAT_PART = new RegExp('^' + PARTE, 'iu');
   const REPEAT_MORE = new RegExp(`^\\s*(?:per\\s+${QUANTO}|fino\\s|(?:a partire )?(?:dal|dalla|da)\\s|,\\s*\\d|e\\s+(?:\\d|${GIORNO}))`, 'iu');
+  // «ogni lunedì da Mario»: «da» con un nome di una, due o tre parole non è l'inizio della
+  // serie, se poi ci sono solo simboli e ore. Con qualunque altra cosa la frase resta nel
+  // titolo: un limite scritto in un modo non previsto non va perso.
+  const PAROLA = `\\p{L}+(?:['’\\-]\\p{L}+)*`;
+  const DA_NOME = new RegExp(`[^\\S\\n]*da[^\\S\\n]+(${PAROLA}(?:[^\\S\\n]+(?!alle(?!\\p{L}))${PAROLA}){0,2})(?![${W}'’\\-])`, 'iuy');
+  // Parole che non fanno un nome: mesi, giorni, stagioni, feste con una data, preposizioni e parole di tempo.
+  const NON_NOME = new Set([...MESI, ...GIORNI.map((g) => fold(g.replace('[iì]', 'i'))),
+    ...('gen feb mar apr mag giu lug ago set sett ott nov dic lun mart mer gio giov ven sab dom ' +
+      'di a da in con su per tra fra del dello della dell dei degli delle al allo alla all ai agli alle dal dallo dalla dall dai dagli dalle nel nello nella nell nei negli nelle sul sulla ' +
+      'oggi domani dopodomani ieri stasera stamattina stamani stanotte domattina ora adesso subito sempre mai poi dopo prima fino sino finche sinche fintantoche entro oltre non quando ogni questo questa quest salvo tranne eccetto escluso esclusi feriali ' +
+      'massimo minimo circa volta volte lezione lezioni po giorno giorni gg settimana settimane sett mese mesi anno anni ore minuto minuti mattina mattino pomeriggio sera serata notte mezzogiorno mezzanotte weekend capodanno epifania carnevale pasqua ferragosto natale ' +
+      'primavera estate autunno inverno prossimo prossima prossimi prossime altro altra altri altre ultimo ultima fine meta inizio').split(' ')]);
+  const SIMBOLI = ['remind', 'priority', 'label', 'assign', 'section', 'project'];
+  const ALLE = /alle[^\S\n]+(?:[01]?\d|2[0-3])(?::[0-5]\d)?(?![\p{L}\p{N}:.])/iuy;
+  function daNome(text, i) {
+    DA_NOME.lastIndex = i;
+    const m = DA_NOME.exec(text);
+    if (!m || m[1].split(/[\s'’\-]+/).some((w) => NON_NOME.has(fold(w)))) return false;
+    for (i = DA_NOME.lastIndex; ;) {
+      i = spaces(text, i);
+      if (i === text.length || text[i] === '\n') return true;
+      ALLE.lastIndex = i;
+      i = ALLE.test(text) ? ALLE.lastIndex : pieceEnd(text, i, SIMBOLI);
+      if (i < 0) return false;
+    }
+  }
+
   // Fine del pezzo che una regola riconosce proprio in text[i], o -1.
   const BETWEEN = ['time', 'part', 'duration', 'remind', 'priority', 'label', 'assign', 'section', 'project'];
-  function pieceEnd(text, i) {
+  function pieceEnd(text, i, kinds = BETWEEN) {
     for (const r of RULES) {
-      if (!BETWEEN.includes(r.kind)) continue;
+      if (!kinds.includes(r.kind)) continue;
       r.re.lastIndex = i;
       const m = r.re.exec(text);
       if (m?.index === i && r.get(m)) return i + m[0].length;
@@ -340,7 +367,7 @@
       const source = text.slice(start, start + 200).split(/\s+(?=[#%+/!{])|\n/)[0];
       const ends = [...source.matchAll(/[^\s,;]+/g)].map((word) => word.index + word[0].length).reverse();
       const read = !testo && ends.map((end) => source.slice(0, end).replace(/[,;]+$/, '')).find((phrase) => Ricorrenza.read(phrase, today));
-      if (!read || (/^ogni\s+\d+$/i.test(read) && !dayAlone(text, start + read.length)) || (REPEAT_MORE.test(source.slice(read.length)) &&
+      if (!read || (/^ogni\s+\d+$/i.test(read) && !dayAlone(text, start + read.length)) || (REPEAT_MORE.test(source.slice(read.length)) && !daNome(text, start + read.length) &&
           !new RegExp('^\\s*' + DURATION + '(?![\\p{L}\\p{N}])', 'iu').test(source.slice(read.length)))) {
         // Anche una frase fuori grammatica resta insieme nel titolo. Non
         // interpretarvi date singole o una serie più corta (C3).

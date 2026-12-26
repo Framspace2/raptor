@@ -126,3 +126,9 @@ test('«!30m» su un task che ha già data e ora è un avviso, e non sposta il t
   const f = items[0].fields;
   assert.deepStrictEqual([items[0].type, f.title, f.remind, f.remind_offset, 'due_date' in f], ['edit', 'Dentista', 'notify', 2 * 1440 + 270, false], JSON.stringify(items[0]));
 });
+
+test('bulk: «da» e un nome dopo la ripetizione (#252)', () => {
+  const p = plan('Lezione ogni lunedì da Mario\nAffitto il 15 di ogni mese da Mario\nLezione ogni lunedì da domani\n');
+  assert.deepStrictEqual(p.items.map(({ fields: f }) => [f.title, f.repeat]), [['Lezione da Mario', 'FREQ=WEEKLY;BYDAY=MO'],
+    ['Affitto da Mario', 'FREQ=MONTHLY;BYMONTHDAY=15'], ['Lezione', 'FREQ=WEEKLY;BYDAY=MO']]);
+});

@@ -2232,11 +2232,19 @@
   // Per il messaggio dopo l'invio, che ha già detto l'ora del task.
   const conAvviso = (t, istante) => (t.remind === 'none' || !t.due_date ? '' : (t.remind === 'alarm' ? ' con sveglia' : ' con notifica')
     + (t.remind_offset && !istante ? qaPrima(t.remind_offset) : t.due_time && !istante && !t.parent_id ? '' : ' alle' + oraAvviso(t, istante)));
-  // Il promemoria del task scritto: vince il testo, poi il chip (anche «Nessuno»), poi quello di serie.
-  function qaAvviso(r, s, g) {
+  // Il promemoria del task scritto: vince il testo, poi il chip (anche «Nessuno»), poi la
+  // regola della sezione (se chi chiama la passa), poi quello di serie.
+  function qaAvviso(r, s, g, sezione = null) {
     if (r && r.remind !== 'none') return { remind: r.remind, remind_offset: M.remindOffset(r, g.due, g.ora) ?? 0, istante: !!r.remind_abs, scelto: true };
     if (s.remind) return { remind: s.remind, remind_offset: s.remind_offset || 0, scelto: true };
-    return { remind: M.defaultRemind({ due_date: g.due, due_time: g.ora, repeat: r?.repeat }), remind_offset: 0, scelto: false };
+    return { remind: M.newRemind({ due_date: g.due, due_time: g.ora, repeat: r?.repeat }, sezione), remind_offset: 0, scelto: false };
+  }
+  // La sezione che c'è già in cui entra il task scritto: quella del menu / o di
+  // «/», se no quella da cui si aggiunge; solo se è del progetto del task.
+  function qaSezione(r, d, project_id) {
+    const ms = qa.open ? qaMenuSezione(r) : null;
+    const id = ms?.id && S.section(ms.id) ? ms.id : r?.section_id || (r?.tokens.some((t) => t.kind === 'section') ? null : d.section_id) || null;
+    return id && S.section(id)?.project_id === project_id ? id : null;
   }
   // poi: chi chiama chiede il permesso delle notifiche per conto suo.
   function quickSave(poi = false) {
@@ -2268,9 +2276,7 @@
         const x = S.saveSection({ project_id, name: ms.nuovo, config: {} });
         // Sezione che non si può creare (20 già attive): «/nome» resta nel titolo.
         if (x) section_id = x.id; else { senzaPosto = true; qaScelte.secMenu = null; r = qParse(); }
-      } else if (ms?.id && S.section(ms.id)) section_id = ms.id;
-      else section_id = r.section_id || (r.tokens.some((t) => t.kind === 'section') ? null : d.section_id) || null;
-      if (section_id && S.section(section_id)?.project_id !== project_id) section_id = null;
+      } else section_id = qaSezione(r, d, project_id);
     }
     const g = qa.open ? qaGiorno(r, d) : { due: r.due_date || d.due_date || null, ora: r.due_time };
     let due = g.due;
@@ -2377,16 +2383,19 @@
   function paintQaChips(r) {
     const s = qaScelte;
     const par = s.parent_id ? S.task(s.parent_id) : null;
-    const g = qaGiorno(r, s), avviso = qaAvviso(r, s, g), avvisa = avviso.remind !== 'none';
-    let due = g.due;
-    if (avvisa && !due) due = M.today();
-    const dr = M.dataRiga({ status: 'todo', due_date: due, due_time: g.due ? g.ora : null, ...M.settleDuration(s.durationDalChip ? s : r?.duration ? r : s) });
-    const deadline = r?.deadline || s.deadline;
-    const remL = avvisa ? (avviso.remind === 'alarm' ? 'Sveglia' : 'Notifica') + oraAvviso({ ...avviso, due_date: due, due_time: g.due ? g.ora : null }, avviso.istante) : '';
-    const prio = r?.priority || s.priority || 0;
     const mp = qaMenuProgetto(r);
     const p = mp ? (mp.id ? S.project(mp.id) : null) : r?.project_id ? S.project(r.project_id) : !r?.project_name && s.project_id ? S.project(s.project_id) : null;
     const nuovo = mp ? mp.nuovo || '' : !p && r?.project_name ? r.project_name : '';
+    // La sezione in cui entrerà il task: la sua regola può decidere il promemoria.
+    const sid = par || nuovo ? null : qaSezione(r, s, p?.id || S.inbox()?.id);
+    const g = qaGiorno(r, s), avviso = qaAvviso(r, s, g, sid ? S.section(sid) : null), avvisa = avviso.remind !== 'none';
+    let due = g.due;
+    // La data messa da un promemoria scelto; quella di una regola arriva col salvataggio.
+    if (avviso.scelto && avvisa && !due) due = M.today();
+    const dr = M.dataRiga({ status: 'todo', due_date: due, due_time: g.due ? g.ora : null, ...M.settleDuration(s.durationDalChip ? s : r?.duration ? r : s) });
+    const deadline = r?.deadline || s.deadline;
+    const remL = avvisa ? (avviso.remind === 'alarm' ? 'Sveglia' : 'Notifica') + oraAvviso({ ...avviso, due_date: due || M.today(), due_time: g.due ? g.ora : null }, avviso.istante) : '';
+    const prio = r?.priority || s.priority || 0;
     $('#qaChips').innerHTML = `<button type="button" class="qaChip" id="qaPiu" data-qa="altro" aria-label="Altre azioni">${ic('plus')}</button>`
       + (par ? `<span class="qaChip on">${ic('sub')}Sotto «${esc(par.title)}»</span>` : '')
       + `<button type="button" class="qaChip${dr ? ' on ' + dr.tono : ''}" id="qaData" data-qa="data">${ic('cal')}${dr ? esc(dr.testo) : 'Data'}</button>`
@@ -2520,6 +2529,8 @@
       qa.close();
       openTask(S.task(saved.id));
       if (!campo) permessiAvviso(saved.remind, true);
+      // Allegato: il permesso si chiede a scelta del file chiusa (la chiama MainActivity), così non si coprono.
+      else window.raptorFileChiuso = () => { window.raptorFileChiuso = null; permessiAvviso(saved.remind, true); };
     }
     if (campo === '#fFileIn') $(campo).click();
     else if (campo) $(campo).focus();

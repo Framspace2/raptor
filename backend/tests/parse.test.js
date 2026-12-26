@@ -549,3 +549,29 @@ test('D2, D5 e C3: nuovi simboli, date ambigue e una serie estesa condivisa', ()
     ['Annaffia', '2026-12-21', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261231', 'completion', 3, 'ogni! 3 giorni feriali dal 20 al 31 dicembre']);
   for (const text of ['Test ogni! lunedì', 'Test ogni 14 gen, 14 apr']) assert.equal(d(text).title, text);
 });
+
+test('dopo la ripetizione «da» e un nome restano nel titolo (#252)', () => {
+  const lun = { title: 'Lezione da Mario', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_date: '2026-12-07' };
+  check('Lezione ogni lunedì da Mario', lun);
+  check('Affitto il 15 di ogni mese da Mario', { title: 'Affitto da Mario', repeat: 'FREQ=MONTHLY;BYMONTHDAY=15', due_date: '2026-12-15' });
+  check('Lezione ogni lunedì da domani', { title: 'Lezione', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_date: '2026-12-07' });
+  // Con un nome valgono i simboli e un'ora dopo.
+  check('Lezione ogni lunedì da Mario #casa', { ...lun, project_id: 'C' });
+  check('Lezione ogni lunedì da Mario Rossi alle 18:30 p2', { title: 'Lezione da Mario Rossi', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_time: '18:30', priority: 2 });
+  check('Lezione ogni lunedì da Mario !30m prima alle 18 %scuola', { ...lun, due_time: '18:00', remind_offset: 30, labels: ['scuola'] });
+  check('Lezione ogni lunedì da Domenico', { title: 'Lezione da Domenico', repeat: 'FREQ=WEEKLY;BYDAY=MO' });
+  check('Lezione ogni lunedì fino al 3 marzo da Mario', { ...lun, repeat: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270303' });
+});
+
+test('dopo la ripetizione, «da» con qualunque altra cosa resta tutto nel titolo, senza serie (#252)', () => {
+  for (const c of ['il 5', 'un mese', 'Mario sino al 3 marzo', 'Mario sino a marzo', 'Mario fino al 3 marzo', 'Mario fino a marzo', 'Mario dal 3 marzo', 'Mario a partire dall’1 maggio',
+    'Mario entro il 3 marzo', 'Mario non oltre il 3 marzo', 'Mario finché non torno', 'Mario al massimo 3 volte', 'Mario per altre 3', 'Mario per altri 3', 'Mario per i prossimi 3',
+    'Mario per 3 settimane', 'Mario per 3 sett.', 'Mario per 2 gg', 'Mario per tre volte', 'Mario 3 volte', 'Mario x3', 'Mario per 10 lezioni', 'Mario per un po\'', 'Mario a marzo',
+    'Mario nel 2027', 'Mario prima del 3 marzo', 'Mario dopo il 3 marzo', 'Mario solo d’estate', 'Mario, porta il libro', 'Mario Rossi Bianchi Verdi', 'Mario domani', 'Mario martedì', 'stasera', 'Natale', 'Pasqua', 'Epifania', 'Carnevale', 'Mario sinché torno', 'Mario fintantoché torno',
+    'Mario alle 18 fino al 3 marzo', 'Mario alle 18 per 10 lezioni']) {
+    const t = `Lezione ogni lunedì da ${c}`;
+    check(t, { title: t, repeat: 'none' });
+  }
+  // Dopo un simbolo vale la stessa prudenza: nessuna serie, come nella 0.6.1.
+  check('Lezione ogni lunedì da Mario #casa fino al 3 marzo', { repeat: 'none' });
+});

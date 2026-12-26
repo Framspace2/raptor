@@ -42,6 +42,18 @@ test('vale solo con data e ora, e se l’ora non è passata', () => {
   for (const x of ['25:00', 'boh', 900]) assert.equal(d('2026-12-11', x), 'none');
 });
 
+test('senza una scelta, il promemoria di un task nuovo è quello della sezione, se ne ha uno (#255)', () => {
+  const now = new Date(2026, 11, 10, 8, 0).getTime();
+  const t = { due_date: '2026-12-10', due_time: '10:00' };
+  const sezione = (rules) => ({ config: { rules } });
+  assert.equal(M.newRemind(t, sezione({ remind: 'none' }), now), 'none');
+  assert.equal(M.newRemind(t, sezione({ remind: 'alarm' }), now), 'alarm');
+  assert.equal(M.newRemind({}, sezione({ remind: 'notify' }), now), 'notify');
+  assert.equal(M.newRemind(t, sezione({ priority: 3 }), now), 'notify');
+  assert.equal(M.newRemind(t, null, now), 'notify');
+  assert.equal(M.newRemind({}, null, now), 'none');
+});
+
 test('API: dal testo e dai campi; un avviso scritto vince', async () => {
   let t = await crea({ text: 'domani alle 10 cose' });
   assert.deepEqual([t.title, t.remind, t.remind_offset, t.remind_at], ['Cose', 'notify', 0, M.computeRemindAt({ due_date: domani(), due_time: '10:00', remind: 'notify' })]);
