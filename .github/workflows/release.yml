@@ -16,27 +16,43 @@ on:
         default: ''
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: release-server
   cancel-in-progress: false
 
 jobs:
-  release:
-    # Lanciato a mano da un ramo di lavoro ne pubblicherebbe il codice a tutti.
+  # A parte: il codice delle dipendenze gira senza i permessi per pubblicare.
+  test:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: backend/package-lock.json
+      - run: npm ci && npm test
+        env:
+          TZ: Europe/Rome
+
+  release:
+    # Lanciato a mano da un ramo di lavoro ne pubblicherebbe il codice a tutti.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Versione e note
         env:
           VERSIONE: ${{ inputs.versione || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}
@@ -44,12 +60,6 @@ jobs:
         run: |
           .github/scripts/prossima-versione.sh v "$(node -p "require('./backend/package.json').version")" \
             backend ':(exclude)backend/tests' ':(exclude)*.md' docker-compose.yml installa.sh aggiorna.sh .env.example
-      - name: Test
-        if: env.PUBBLICA == 'si'
-        working-directory: backend
-        run: npm ci && npm test
-        env:
-          TZ: Europe/Rome
       # Un'immagine che non parte non deve arrivare ai server: si prova qui,
       # anche sopra i dati dell'ultima release.
       - name: Avvio di prova dell'immagine

@@ -5,14 +5,13 @@ barra comandi, pagina di accesso) e la copia nell'APK, quindi si apre anche
 senza rete. Le schermate stanno in docs/img (rigenerabili con
 docs/screenshots/make.sh).
 Uso: python3 docs/make-guide.py"""
-import base64, html, json, os
+import base64, html, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 IMG = os.path.join(HERE, "img")
 PUB = os.path.join(ROOT, "backend", "public")
 OUT = os.path.join(PUB, "guida.html")
-VERSION = json.load(open(os.path.join(ROOT, "backend", "package.json")))["version"]
 
 E = html.escape
 

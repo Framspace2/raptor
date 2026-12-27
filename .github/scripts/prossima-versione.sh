@@ -19,7 +19,8 @@ cd "$(git rev-parse --show-toplevel)"
 pre="$1"; base="$2"; shift 2
 git fetch -q --tags --force origin
 
-ultimo() { git tag -l "$pre[0-9]*" --sort=-v:refname | grep -vxF "${1:-}" | head -1 || true; }
+# Solo x.y.z: un tag scritto in un altro modo non deve decidere la versione dopo.
+ultimo() { git tag -l "$pre[0-9]*" --sort=-v:refname | grep -xE "$pre[0-9]+\.[0-9]+\.[0-9]+" | grep -vxF "${1:-}" | head -1 || true; }
 
 # Divide per tipo le modifiche ai percorsi uscite dopo $prec. Di un merge conta
 # il titolo della PR, cioè la prima riga del corpo.
@@ -45,6 +46,9 @@ leggi_modifiche() {
 pubblica=si
 if [ -n "${VERSIONE:-}" ]; then
   V="${VERSIONE#"$pre"}"; tag="$pre$V"
+  if [[ ! $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "::error::Versione «$V» non valida: servono tre numeri, per esempio 1.2.0"; exit 1
+  fi
   if git rev-parse -q --verify "refs/tags/$tag" >/dev/null &&
      [ "$(git rev-list -n1 "$tag")" != "$(git rev-parse HEAD)" ]; then
     echo "::error::Il tag $tag esiste già su un altro commit"; exit 1
