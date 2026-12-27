@@ -17,14 +17,19 @@ svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; 
 /* Il contenitore si scrive sempre div.app e l'app Android html.app, mai .app
    da solo (#90, regole in T5 #43). */
 div.app{ height: 100%; display: flex; flex-direction: column; }
-.top{ flex: none; position: relative; padding: calc(12px + env(safe-area-inset-top)) 20px 16px; background-color: var(--surface-raised);
-  background-image: radial-gradient(120% 100% at 100% 0%, var(--accent-soft), transparent 60%); border-bottom: 1px solid var(--border-soft); }
+/* Le barre in alto e in basso sono flottanti, come l'header di AUROR sul PC
+   (.dsHeader): riquadri staccati dai bordi e allineati alle righe. La seconda
+   ombra ha il colore del fondo: il contenuto ci sfuma dentro mentre scorre. */
+.top{ flex: none; position: relative; margin: calc(var(--auror-s-3) + env(safe-area-inset-top)) 16px 0; padding: 8px 12px; background-color: var(--surface-raised);
+  background-image: radial-gradient(120% 100% at 100% 0%, var(--accent-soft), transparent 60%); border: 1px solid var(--border); border-radius: var(--auror-r); box-shadow: var(--shadow-sm), 0 0 8px 10px var(--surface); }
+@media (max-width: 1279px){
+  .top{ z-index: 6; }   /* sopra le righe della lista e le intestazioni fisse di Gantt e calendario */
+  /* Sull'e-ink le ombre sono spente (--shadow-sm: none): lo stacco dal contenuto è netto. */
+  [data-theme="eink"] .top{ box-shadow: 0 0 0 10px var(--surface); }
+}
 .top > *{ max-width: 760px; margin-left: auto; margin-right: auto; }
-.topRow{ display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
 .kick{ display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); min-width: 0; }
 .kick i.amber, .kicker i, .secTitle i{ width: 8px; height: 8px; border-radius: 2px; background: var(--accent); flex: none; display: inline-block; }
-.back{ min-height: 44px; margin-left: -10px; padding: 0 10px 0 2px; border: 0; background: transparent; display: flex; align-items: center; gap: 2px; font-size: 15px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-muted); }
-.top .actions{ display: flex; gap: 8px; }
 .iconBtn{ width: 44px; height: 44px; border: 1px solid var(--border-soft); border-radius: var(--auror-r); background: var(--surface-raised); display: inline-flex; align-items: center; justify-content: center; color: var(--text); position: relative; }
 @media (hover: hover){ .iconBtn:not(:disabled):hover{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); } }
 .iconBtn:disabled{ background: var(--surface-raised); }
@@ -35,8 +40,7 @@ div.app{ height: 100%; display: flex; flex-direction: column; }
 .search input{ width: 100%; min-height: 44px; border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); padding: 0 14px; }
 
 .hRow{ display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
-.top h1{ margin: 8px 0 0; font-size: 38px; font-weight: 300; letter-spacing: -.03em; line-height: 1.05; display: flex; align-items: center; gap: 12px; min-width: 0; }
-.top h1 .sq{ width: 14px; height: 14px; border-radius: 3px; flex: none; }
+.hActs{ display: flex; align-items: center; gap: 8px; flex: none; margin-left: 8px; }
 .seg{ display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 4px; padding: 4px; border-radius: 12px; background: var(--surface-sunken); border: 1px solid var(--border-soft); }
 .seg button{ min-height: 38px; border: 0; border-radius: 9px; background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; }
 .seg button[aria-pressed="true"]{ background: var(--state-bg); color: var(--state-text); font-weight: 700; }
@@ -205,7 +209,10 @@ body.selecting .fab{ display: none; }
 .composer .plus{ width: 42px; height: 42px; flex: none; border-radius: 9px; background: var(--accent); color: var(--text-on-accent); display: flex; align-items: center; justify-content: center; }
 .composer .plus svg.i{ width: 22px; height: 22px; stroke-width: 2.4; }
 .composer .plus:disabled, .btn:disabled, .iconBtn:disabled{ opacity: .4; cursor: default; }
-.tabs{ position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; height: calc(68px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--surface-raised); border-top: 1px solid var(--border-soft); display: grid; grid-template-columns: repeat(4, minmax(0, 100px)); justify-content: space-around; }
+/* 10px di stacco e 58 di altezza: il bordo alto resta a 68px dal fondo, la
+   misura da cui partono .dock, .fab, .toast e lo spazio in fondo a .main. */
+.tabs{ position: fixed; left: 16px; right: 16px; bottom: calc(var(--auror-s-3) + env(safe-area-inset-bottom)); z-index: 6; min-height: 58px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--auror-r); box-shadow: var(--shadow-sm), 0 16px 8px 22px var(--surface); display: grid; grid-template-columns: repeat(4, minmax(0, 100px)); justify-content: space-around; }
+[data-theme="eink"] .tabs{ box-shadow: 0 16px 0 22px var(--surface); }
 .tabs button{ border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; padding: 0; color: var(--text-muted); }
 .tabs .bar{ width: 28px; height: 3px; border-radius: 2px; margin-bottom: 6px; background: transparent; }
 .tabs .lbl{ font-size: 14px; font-weight: 500; }
@@ -616,7 +623,7 @@ button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
   .subtree > .row{ margin-inline-start: calc(var(--lvl, 1) * 12px); }
 }
 /* Sezioni nell'Elenco del progetto (B4, #129): intestazione con chevron, nome,
-   numero di task aperti e ⋯; «Aggiungi task» in fondo a ognuna. Mentre se ne
+   numero di task aperti e ☰; «Aggiungi task» in fondo a ognuna. Mentre se ne
    trascina una (classe secDrag) tutte si mostrano compresse. */
 .psec{ display: flex; flex-direction: column; border-radius: 10px; }
 .psec.over{ outline: 2px dashed var(--accent); outline-offset: 2px; }
@@ -843,9 +850,8 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
      che serve (cerca, la settimana di Prossimi). Elenco e calendario sono
      card di AUROR sul fondo. */
   div.app{ column-gap: 10px; padding: 0 10px 0 0; }
-  .top{ grid-area: top; background: none; border: 0; padding: 0; }
+  .top{ grid-area: top; background: none; border: 0; border-radius: 0; box-shadow: none; margin: 0; padding: 0; }
   /* Vista nella barra in alto, persone e «Corsie» nella barra della board. */
-  .top .topRow, .top h1, .top .peopleBtn, #headMain .hRow2{ display: none; }
   .main > .boardBar{ display: flex; align-items: center; gap: 10px; padding: 0 0 12px; margin: 0 0 14px; border-bottom: 1px solid var(--border); }
   .barBtn{ display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--auror-r); background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
   .barBtn .i{ width: 16px; height: 16px; }
@@ -1066,8 +1072,6 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .mentList .chip{ display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); font-size: 13px; }
 .cmt .ment{ color: var(--accent-text, var(--accent)); font-weight: 600; }
 /* Carico di lavoro */
-.peopleBtn{ background: none; border: 0; cursor: pointer; display: inline-flex; margin-left: auto; padding: 2px; border-radius: 999px; }
-.peopleBtn{ gap: 3px; }
 .wlLegend{ display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--text-muted); }
 .wlLegend i{ display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .wlRow{ display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); }
@@ -1088,9 +1092,6 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .top .hRow2 .seg{ margin-top: 0; }
 .hRow2 .seg{ flex: 1; }
 .boardBar{ display: none; }
-.swimBtn{ flex: none; display: inline-flex; align-items: center; gap: 6px; }
-.swimBtn{ background: transparent; color: var(--text-secondary); border-color: var(--border); font-weight: 500; }
-.swimBtn[aria-pressed="true"]{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); font-weight: 600; }
 .lanes{ display: grid; gap: 18px; }
 .laneHead{ display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .laneHead small{ font-weight: 400; color: var(--text-muted); }
@@ -1194,12 +1195,11 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 @media (max-width: 1279px){
   html.app .tabs [data-tab="progetti"]{ display: none; }
   html.app .tabs [data-tab="naviga"]{ display: flex; }
-  /* Nell'app la prima riga .topRow sparisce (compresi ingranaggio e Barra comandi): ricerca e azioni stanno in .hRow, come in Todoist. */
-  html.app .topRow{ display: none; }
-  html.app .search.on{ margin-top: 0; margin-bottom: 8px; }
-  html.app .searchRow{ display: flex; align-items: center; gap: 8px; }
-  html.app .searchRow input{ flex: 1; min-width: 0; }
-  html.app .searchClose{ display: inline-flex; flex: none; }
+  /* Una riga sola: titolo, ricerca e menu; il campo della ricerca prende il posto della riga. */
+  .search.on{ margin-top: 0; margin-bottom: 8px; }
+  .searchRow{ display: flex; align-items: center; gap: 8px; }
+  .searchRow input{ flex: 1; min-width: 0; }
+  .searchClose{ display: inline-flex; flex: none; }
   html.app .tabs [data-tab="naviga"]{ position: relative; }
   html.app .tabs .dot{ position: absolute; top: 10px; left: calc(50% + 24px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
   html.app .navPage{ gap: 14px; }
@@ -1226,7 +1226,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .nbOpt{ display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 8px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-raised); }
   html.app .nbOpt:has(input:checked){ border-color: var(--accent); }
   html.app .nbMini{ position: relative; width: 100%; max-width: 96px; height: 60px; border-radius: 8px; background: var(--surface-sunken); overflow: hidden; }
-  html.app .nbMini::after{ content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 12px; background: var(--border-strong); }
+  html.app .nbMini::after{ content: ''; position: absolute; left: 8px; right: 8px; bottom: 4px; height: 10px; border-radius: 3px; background: var(--border-strong); }
   html.app .nbMini b{ position: absolute; bottom: 17px; width: 16px; height: 16px; border-radius: 5px; background: var(--accent); color: var(--text-on-accent); font-size: 13px; line-height: 16px; text-align: center; }
   html.app .nbMini[data-piu="sinistra"] b{ left: 8px; }
   html.app .nbMini[data-piu="centro"] b{ left: calc(50% - 8px); }
@@ -1293,22 +1293,20 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .projAdd{ margin-top: 8px; }
   html.app .hero .open{ padding: 10px 6px 10px 16px; }
   html.app .clear{ padding: 16px; }
-  html.app .top{ padding: calc(10px + env(safe-area-inset-top)) 16px 8px; }
-  html.app .top .iconBtn{ width: 40px; height: 40px; }
-  html.app .hRow{ align-items: center; min-height: 40px; }
-  html.app .hLeft{ display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
-  html.app .hBack{ border: 0; background: transparent; margin-left: -10px; flex: none; }
-  html.app .hTitle{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  html.app .hSub{ font-size: 12px; color: var(--text-muted); line-height: 1.2; }
-  html.app .top h1{ margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; gap: 8px; }
-  html.app .top h1 .sq{ width: 10px; height: 10px; }
+  .top .iconBtn{ width: 40px; height: 40px; }
+  .hRow{ align-items: center; min-height: 40px; }
+  .hLeft{ display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  .hBack{ border: 0; background: transparent; margin-left: -10px; flex: none; }
+  .hTitle{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .hSub{ font-size: 12px; color: var(--text-muted); line-height: 1.2; }
+  .top h1{ margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .top h1 .sq{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
 }
 
 /* Intestazione delle liste e tira giù nell'app (#93, T6 #44): a destra del
-   titolo Vista, Cerca e ⋯; l'indicatore della sincronizzazione scende dall'alto
+   titolo Cerca e ☰; l'indicatore della sincronizzazione scende dall'alto
    della lista mentre la si tira e gira finché la sincronizzazione finisce. */
 @media (max-width: 1279px){
-  html.app .hActs{ display: flex; align-items: center; gap: 8px; flex: none; }
   html.app .pull{ position: fixed; left: calc(50% - 20px); z-index: 30; width: 40px; height: 40px; margin-top: -44px; border-radius: 50%; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
   html.app .pull[hidden]{ display: none; }
   html.app .pull.pronto, html.app .pull.gira{ color: var(--accent); }
@@ -1371,7 +1369,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 
 @media (max-width: 1279px) and (prefers-reduced-motion: reduce){ html.app .qaExtra{ transition: none; } }
 /* Foglio del task nell'app (#97, variante B di T9 #47): a metà schermo con
-   la maniglia, a tutto schermo tirato su; in alto percorso e ⋯ (restano in
+   la maniglia, a tutto schermo tirato su; in alto percorso e ☰ (restano in
    vista scorrendo), spunta quadrata e titolo, righe degli attributi impostati
    e chip scorrevoli per quelli vuoti, poi sottotask e commenti con la barra
    fissa in basso. Il campo aperto sotto una riga non ripete il suo nome. */
@@ -1426,8 +1424,8 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
    di 3 px più 1 di fuga trasparente e, ridotte a 63×38 a dpr 2 o 3, in alcuni
    fotogrammi il pixel più vicino cade sulle fughe e il Raptor esce a righe. */
 @media (max-width: 1279px){
-  html.app .progRiga{ display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-  html.app .progRiga button.progress{ flex: 1; min-width: 0; margin-top: 0; }
+  .progRiga{ display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .progRiga button.progress{ flex: 1; min-width: 0; margin-top: 0; }
   html.app .progRiga .resident, html.app .progRiga .resident img, html.app .toast .tRap{ width: 63px; height: 38px; }
   html.app .progRiga .resident{ margin: 0 -4px 0 0; }
   html.app .toast .tRap{ flex: none; margin: -3px -2px -3px -6px; }
@@ -1475,8 +1473,16 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
    Sopra i 400px niente cambia. */
 @media (max-width: 399px){
   .hRow{ flex-wrap: wrap; row-gap: 8px; }
-  .top .hRow > h1, html.app .top .hRow > .hLeft{ min-width: min-content; }
-  .hRow > h1 + *, html.app .hRow > .hLeft + *, .top .hRow .seg.mini{ margin-left: auto; }
+  .top .hRow > h1, .top .hRow > .hLeft{ min-width: min-content; }
+  .hRow > :first-child + .hActs{ margin-left: auto; }
+  .hRow2 .seg.mini button{ padding: 0 4px; }   /* le quattro viste di un progetto */
+}
+/* Sotto i 360px (caratteri grandi) la barra flottante stringe i suoi spazi: così
+   titolo, data e tre pulsanti stanno ancora su una riga. */
+@media (max-width: 359px){
+  .top{ padding-inline: 8px; }
+  .hRow2 .seg.mini button{ font-size: 12px; }
+  .hActs{ gap: 4px; }
 }
 :is(#settingsDot, #navDot).updateDot { width: 10px; height: 10px; background: #f5a000; box-shadow: 0 0 0 2px var(--surface); }
 .updateBanner { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; text-align: left; color: inherit; background: color-mix(in srgb, #f5a000 14%, var(--surface)); border: 1px solid color-mix(in srgb, #f5a000 50%, var(--border-soft)); border-radius: 14px; }
@@ -1487,7 +1493,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 
 /* ── Gestione progetti ─────────────────────────────────────
    Righe compatte (niente striscia colorata: il quadratino basta), freccia
-   per i sottoprogetti, ⋯ per il menu. Hover e selezione pieni (Auror). */
+   per i sottoprogetti, ☰ per il menu. Hover e selezione pieni (Auror). */
 .projList{ gap: 18px; }
 .pcardList{ display: flex; flex-direction: column; background: var(--surface-raised); border: 1px solid var(--border-soft); border-radius: 12px; overflow: hidden; }
 .prow{ display: flex; align-items: center; gap: 2px; min-height: 60px; padding: 4px 4px 4px calc(2px + var(--d, 0) * 22px); border-top: 1px solid var(--border-soft); position: relative; }
@@ -1555,10 +1561,6 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .dropIn :is(small, svg.i, .n){ color: inherit !important; }
 
 /* Intestazione del progetto */
-.hActs{ display: flex; gap: 6px; flex: none; margin-left: 8px; }
-.hActs .iconBtn{ width: 40px; height: 40px; }
-.hRow .peopleBtn + .hActs{ margin-left: 4px; }
-.hRow h1 + .hActs{ margin-left: auto; }
 .iconBtn.on, .hIco.on{ color: var(--kick); }
 .iconBtn.on svg.i, .hIco.on svg.i{ fill: currentColor; }
 .pDesc{ margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: var(--text-secondary); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -1575,9 +1577,6 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .hIco{ width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-secondary); display: inline-grid; place-items: center; }
 .hIco svg.i{ width: 18px; height: 18px; }
 @media (hover: hover){ .hIco:hover{ background: var(--state-bg); color: var(--state-text); } }
-@media (min-width: 1280px){
-  .hActs{ display: none; }
-}
 
 /* Barra dei progetti (PC) */
 .railItem.proj{ padding-left: calc(4px + var(--d, 0) * 16px); gap: 6px; }

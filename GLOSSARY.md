@@ -60,6 +60,11 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «Menu», «Altro», «Sfoglia» come nome della scheda.
 - Ambiguità risolta: decisa in T6 (#44), come «Naviga» di Todoist.
 
+## Menu
+- Definizione: l'elenco di azioni che si apre da ☰: di una vista, di un progetto, di una sezione o di un Task. ☰ è il simbolo dei menu su PC, browser e app; fa eccezione il menu [+] dell'Aggiunta rapida, che aggiunge dettagli al Task che si sta scrivendo.
+- Confine: quello accanto al titolo, sotto i 1280px, ha le azioni della vista aperta; nel browser anche la Barra comandi e le Impostazioni, che nell'app stanno in Naviga. Restano sempre visibili, fuori dal Menu, la ricerca e i selettori di vista. Un pulsante che fa una cosa sola non è un Menu e ha la sua icona (la matita modifica).
+- Evita: ⋯ come simbolo; «Altro», «Altre azioni», «Opzioni» come nome.
+
 ## Barra di navigazione
 - Definizione: la barra in basso dell'app Android con i pulsanti delle schede: da 3 a 5, scelti tra Oggi, Prossimi, Sveglie, In arrivo, Cerca e Filtri ed etichette, più Naviga sempre presente. Sopra la barra galleggia il + dell'Aggiunta rapida, a sinistra, al centro o a destra.
 - Confine: esiste solo nell'app sotto i 1280px (T5, #43); la scelta resta sul dispositivo (`raptor.navbar`) e non segue l'account. Non è la Barra comandi, né la barra di scrittura veloce (`#composer`), né la barra di avanzamento di Oggi.
@@ -85,10 +90,10 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: decisa in T8 (#46), come l'Aggiunta rapida di Todoist; Evento, Sveglia e Scrivi in blocco stanno nel suo menu [+].
 
 ## Foglio del task
-- Definizione: il foglio che si apre toccando un Task nell'app Android per vederlo e modificarlo: parte a metà schermo, si tira su a tutto schermo e giù per chiudere; in alto il progetto e ⋯, poi la spunta col titolo, una riga per ogni attributo impostato, chip per quelli vuoti, sottotask e commenti. Si salva chiudendo.
+- Definizione: il foglio che si apre toccando un Task nell'app Android per vederlo e modificarlo: parte a metà schermo, si tira su a tutto schermo e giù per chiudere; in alto il progetto e ☰, poi la spunta col titolo, una riga per ogni attributo impostato, chip per quelli vuoti, sottotask e commenti. Si salva chiudendo.
 - Confine: esiste solo nell'app sotto i 1280px (deciso in T9, #47, sulle superfici di T5, #43); non è l'Aggiunta rapida (per creare) né il pannello con tutti i campi e Salva, che resta sul PC e fuori dall'app.
 - Evita: «dettaglio» e «pannello» come nome di questo foglio nei testi dell'interfaccia.
-- Ambiguità risolta: chiuderlo in qualsiasi modo (swipe, Indietro, tocco fuori) salva le modifiche, come in Todoist; Rimanda ed Elimina stanno nel menu ⋯.
+- Ambiguità risolta: chiuderlo in qualsiasi modo (swipe, Indietro, tocco fuori) salva le modifiche, come in Todoist; Rimanda ed Elimina stanno nel menu ☰.
 
 ## Spiegazione
 - Definizione: testo che dice come funziona una cosa (es. i ruoli in Condividi, la firma dei webhook); nell'app Android sotto i 1280px sta dietro un'icona «?» che apre un foglio dal basso.

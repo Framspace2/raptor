@@ -39,7 +39,8 @@ const IDS = { casa: ID(1), lavoro: ID(2), assicurazione: ID(11) };
 // pagina) e, per fogli e liste lunghe, il contenitore da scorrere fino in
 // fondo per una seconda schermata «-fondo».
 const tab = (t) => `document.querySelector('.tabs [data-tab="${t}"]').click()`;
-const titolo = (t) => `document.querySelector('#headMain h1')?.textContent.trim() === ${JSON.stringify(t)}`;
+// Sul PC largo il titolo sta nella barra in alto (#deskPage), sotto i 1280px nella testata.
+const titolo = (t) => `(document.querySelector('#headMain h1') || document.querySelector('#deskPage'))?.textContent.trim() === ${JSON.stringify(t)}`;
 const foglio = (cls) => `document.querySelector('#taskSheet').open && document.querySelector('#taskSheet').classList.contains('${cls}')`;
 const laterale = (t) => `document.querySelector('#sideSheet').open && document.querySelector('#sideSheetTitle')?.textContent.trim() === ${JSON.stringify(t)}`;
 const progetti = (s) => (s.app && !s.desk ? 'naviga' : 'progetti');
@@ -57,7 +58,7 @@ const SCHERMATE = [
   { nome: '06-aggiunta', azione: `${tab('oggi')}; document.querySelector('[data-act="newTask"]').click()`,
     segnale: (s) => (s.app && !s.desk ? `document.querySelector('#qaSheet').open && !!document.querySelector('#qaSheet #quick')` : foglio('isNew')) },
   { nome: '07-dettaglio', azione: `${tab('oggi')}; document.querySelector('#main [data-open="${IDS.assicurazione}"]').click()`, segnale: () => foglio('isEdit'), scorri: '#taskSheet' },
-  { nome: '08-ricerca', azione: `${tab('oggi')}; document.querySelector('#btnSearch').click(); const q = document.querySelector('#q'); q.value = 'bolletta'; q.dispatchEvent(new Event('input', { bubbles: true }))`,
+  { nome: '08-ricerca', azione: `${tab('oggi')}; document.querySelector('#deskHead [data-act="search"]').click(); const q = document.querySelector('#q'); q.value = 'bolletta'; q.dispatchEvent(new Event('input', { bubbles: true }))`,
     segnale: () => `!!document.querySelector('#main [data-open="${ID(12)}"]') && !document.querySelector('#main [data-open="${ID(13)}"]')` },
   { nome: '09-impostazioni', azione: `document.querySelector('[data-act="settings"]').click()`, segnale: () => laterale('Impostazioni'), scorri: '#sideSheet' },
 ];

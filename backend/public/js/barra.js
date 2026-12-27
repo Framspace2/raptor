@@ -30,7 +30,7 @@
     return { pulsanti: [...pulsanti.slice(0, MAX - 1), 'naviga'], piu: POSIZIONI.includes(v.piu) ? v.piu : 'destra' };
   }
 
-  // Il menu ⋯ toglie un pulsante solo se non è naviga e la barra ne ha più di MIN.
+  // Il menu ☰ toglie un pulsante solo se non è naviga e la barra ne ha più di MIN.
   const puoTogliere = (b, p) => p !== 'naviga' && b.pulsanti.length > MIN;
   // «Aggiungi» c'è sotto MAX pulsanti e propone quelli che mancano.
   const puoAggiungere = (b) => b.pulsanti.length < MAX;

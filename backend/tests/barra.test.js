@@ -1,5 +1,5 @@
 // Barra di navigazione dell'app (punto B della spec #89, tabella di T12 #80):
-// valore grezzo di «raptor.navbar» → barra valida, e i limiti di ⋯ e «Aggiungi».
+// valore grezzo di «raptor.navbar» → barra valida, e i limiti di ☰ e «Aggiungi».
 // L'ultima riga della tabella (PC, browser del telefono, PWA: nessuna
 // impostazione, barra di oggi) è dell'interfaccia: la provano le superfici.
 const { test } = require('node:test');
@@ -26,7 +26,7 @@ test('T12: con 5 pulsanti nessuna voce «Aggiungi»; sotto i 5 c\'è, con i puls
   assert.deepStrictEqual(mancanti(quattro), ['inarrivo', 'cerca', 'filtri']);
 });
 
-test('T12: con 3 pulsanti (Naviga + 2) il menu ⋯ non toglie nessun pulsante', () => {
+test('T12: con 3 pulsanti (Naviga + 2) il menu ☰ non toglie nessun pulsante', () => {
   const tre = barra('{"pulsanti":["oggi","cerca","naviga"],"piu":"sinistra"}');
   assert.deepStrictEqual(tre, { pulsanti: ['oggi', 'cerca', 'naviga'], piu: 'sinistra' });
   assert.strictEqual(puoTogliere(tre, 'oggi'), false);
@@ -34,7 +34,7 @@ test('T12: con 3 pulsanti (Naviga + 2) il menu ⋯ non toglie nessun pulsante', 
   assert.strictEqual(puoTogliere(tre, 'naviga'), false);
 });
 
-test('con 4 pulsanti ⋯ toglie gli altri ma mai Naviga', () => {
+test('con 4 pulsanti ☰ toglie gli altri ma mai Naviga', () => {
   const quattro = barra('{"pulsanti":["oggi","prossimi","sveglie","naviga"],"piu":"destra"}');
   assert.strictEqual(puoTogliere(quattro, 'prossimi'), true);
   assert.strictEqual(puoTogliere(quattro, 'naviga'), false);

@@ -47,14 +47,6 @@
   </div>
   <aside class="rail" id="rail" aria-label="Progetti"></aside>
   <header class="top">
-    <div class="topRow">
-      <div class="kick" id="kick"></div>
-      <div class="actions">
-        <button class="iconBtn" id="btnCmd" aria-label="Barra comandi (Ctrl+K)" title="Barra comandi (Ctrl+K)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/></svg></button>
-        <button class="iconBtn" id="btnSearch" aria-label="Cerca" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
-        <button class="iconBtn" id="btnSettings" aria-label="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="dot" id="settingsDot" hidden></span></button>
-      </div>
-    </div>
     <div class="search" id="searchBox"><label class="sr" for="q">Cerca nei task</label><div class="searchRow"><input id="q" type="search" placeholder="Cerca: parole, #progetto, p1, scaduta, oggi…" autocomplete="off"><button type="button" class="iconBtn searchClose" data-act="search" aria-label="Chiudi ricerca"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><div class="filters" id="filters" role="group" aria-label="Filtri"></div></div>
     <div id="headMain"></div>
   </header>
@@ -89,11 +81,11 @@
   <form class="sheetIn" id="taskForm" method="dialog">
     <div class="grab"></div>
     <!-- Foglio del task, solo nell'app sotto i 1280px (#97, T9 #47): maniglia,
-         percorso del progetto e ⋯ in alto, spunta accanto al titolo, righe e
+         percorso del progetto e ☰ in alto, spunta accanto al titolo, righe e
          chip degli attributi sotto. I campi qui sotto entrano nelle righe. -->
     <div class="fgTop" id="fgTop" hidden>
       <div class="grab"></div>
-      <div class="fgBar"><button type="button" class="fgCrumb" id="fgCrumb"></button><button type="button" class="iconBtn" id="fgMenu" aria-label="Altre azioni"></button></div>
+      <div class="fgBar"><button type="button" class="fgCrumb" id="fgCrumb"></button><button type="button" class="iconBtn" id="fgMenu" aria-label="Menu"></button></div>
     </div>
     <div class="sheetHead">
       <h2 id="taskSheetTitle">Nuovo task</h2>

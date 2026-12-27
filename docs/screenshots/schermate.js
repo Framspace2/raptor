@@ -44,7 +44,8 @@ async function login(ctx) {
   return p;
 }
 async function settings(p, key) {
-  await p.click(await p.isVisible('#btnSettings') ? '#btnSettings' : '#deskHead [data-act="settings"]');
+  if (await p.isVisible('#deskHead')) await p.click('#deskHead [data-act="settings"]');
+  else { await p.click('#headMain [data-act="listMenu"]'); await wait(p, 300); await p.click('#sideBody [data-pk]:has-text("Impostazioni")'); }
   await wait(p, 500);
   if (key) { await p.click(`#sideBody [data-s="${key}"]`); await wait(p, 600); }
 }

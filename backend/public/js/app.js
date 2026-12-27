@@ -48,8 +48,7 @@
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
-    more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
-    view: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
     bolt: '<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H13z"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -61,7 +60,6 @@
     tag: '<path d="M3 12V4.5A1.5 1.5 0 0 1 4.5 3H12l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
-    // L'ingranaggio delle Impostazioni, lo stesso di #btnSettings.
     cog: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
@@ -841,7 +839,7 @@
         ${st.late ? `<span class="pBad late">${st.late} in ritardo</span>` : ''}${p.status ? `<span class="pBad st-${esc(p.status)}">${PSTATUS[p.status]}</span>` : ''}
         <span class="pBar" aria-label="${st.pct}% fatto"><i style="width:${st.pct}%"></i></span><span class="pnum" aria-label="${st.open} aperti">${st.open}</span></button>
       ${reorder ? `<span class="pgrip" data-pdrag="${esc(p.id)}" role="button" aria-label="Trascina ${esc(p.name)}">${ic('grip')}</span>`
-        : `<button class="pmore" data-pmore="${esc(p.id)}" aria-label="Altro: ${esc(p.name)}">${ic('more')}</button>`}</div>`;
+        : `<button class="pmore" data-pmore="${esc(p.id)}" aria-label="Menu di ${esc(p.name)}">${ic('menu')}</button>`}</div>`;
   }
   function renderProgetti() {
     const tree = projTree();
@@ -918,7 +916,7 @@
         return `<section class="col" data-drop="col:${esc(c.id)}" aria-label="${esc(c.name)}">
           <div class="colHead"><h2><i class="st-${st(c)}"></i><span class="cn">${esc(c.name)}</span></h2>
             <span class="count ${full ? 'full' : ''}" title="${lim ? `Limite: ${lim}` : ''}">${n}${lim ? '/' + lim : ''}</span>
-            ${real && c.id !== NO_SEC && !readOnly(real.id) ? `<button class="colEdit" data-secmenu="${esc(c.id)}" aria-label="Altre azioni: sezione ${esc(c.name)}">${ic('more')}</button>` : ''}</div>
+            ${real && c.id !== NO_SEC && !readOnly(real.id) ? `<button class="colEdit" data-secmenu="${esc(c.id)}" aria-label="Menu della sezione ${esc(c.name)}">${ic('menu')}</button>` : ''}</div>
           ${auto.length ? `<button class="colAuto" data-coledit="${esc(c.id)}" aria-label="Regole di ${esc(c.name)}">${ic('bolt')}<span>${esc(cap(auto.join(', ')))}</span></button>` : ''}
           ${itemsOf(all, 30).map(card).join('')}
           <button class="addCol" data-new-col="${esc(c.id)}">+ Aggiungi</button>
@@ -945,7 +943,7 @@
     for (const g of groups.slice(1)) {
       const x = g.section, shut = S.sectionCollapsed(x.id);
       html += `<section class="psec${shut ? ' shut' : ''}" data-sec="${esc(x.id)}" data-drop="col:${esc(x.id)}" aria-label="${esc(x.name)}">
-        <h2 class="secHead"${ro ? '' : ` data-secdrag="${esc(x.id)}"`}><button type="button" class="secTw" data-sectw="${esc(x.id)}" aria-expanded="${!shut}">${ic('right')}<span class="secName">${esc(x.name)}</span><span class="secN">${g.open.length}<span class="sr"> ${g.open.length === 1 ? 'task aperto' : 'task aperti'}</span></span></button>${ro ? '' : `<button type="button" class="secMore" data-secmenu="${esc(x.id)}" aria-label="Altre azioni: sezione ${esc(x.name)}">${ic('more')}</button>`}</h2>
+        <h2 class="secHead"${ro ? '' : ` data-secdrag="${esc(x.id)}"`}><button type="button" class="secTw" data-sectw="${esc(x.id)}" aria-expanded="${!shut}">${ic('right')}<span class="secName">${esc(x.name)}</span><span class="secN">${g.open.length}<span class="sr"> ${g.open.length === 1 ? 'task aperto' : 'task aperti'}</span></span></button>${ro ? '' : `<button type="button" class="secMore" data-secmenu="${esc(x.id)}" aria-label="Menu della sezione ${esc(x.name)}">${ic('menu')}</button>`}</h2>
         ${shut ? '' : rowsOf(g, x.id) + addTask(x.id, x.name)}</section>`;
     }
     const arch = real ? S.archivedSections(real.id).length : 0;
@@ -1296,7 +1294,7 @@
     $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti', filtri: 'Filtri ed etichette', filtro: filtroName() })[ui.tab] || '';
     // Dentro un progetto, accanto al nome: preferito e menu del progetto.
     $('#deskPageAct').innerHTML = proj && proj.id !== 'none' && !M.isInbox(proj)
-      ? `<button class="hIco ${isFav(proj.id) ? 'on' : ''}" data-pfav="${esc(proj.id)}" aria-pressed="${isFav(proj.id)}" title="${isFav(proj.id) ? 'Togli dai preferiti' : 'Aggiungi ai preferiti'}" aria-label="Preferito">${ic(isFav(proj.id) ? 'starF' : 'star')}</button><button class="hIco" data-pmore="${esc(proj.id)}" title="Menu del progetto" aria-label="Menu del progetto">${ic('more')}</button>` : '';
+      ? `<button class="hIco ${isFav(proj.id) ? 'on' : ''}" data-pfav="${esc(proj.id)}" aria-pressed="${isFav(proj.id)}" title="${isFav(proj.id) ? 'Togli dai preferiti' : 'Aggiungi ai preferiti'}" aria-label="Preferito">${ic(isFav(proj.id) ? 'starF' : 'star')}</button><button class="hIco" data-pmore="${esc(proj.id)}" title="Menu del progetto" aria-label="Menu del progetto">${ic('menu')}</button>` : '';
     // Barra dei progetti: In arrivo, preferiti, l'albero (i sottoprogetti
     // si chiudono con la freccia), archiviati e cestino. Ogni progetto si
     // trascina (ordine o dentro un altro), con il tasto destro ha il suo menu.
@@ -1309,7 +1307,7 @@
       return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${esc(p.id)}" ${fav ? '' : `data-pdrag="${esc(p.id)}" data-preo="${esc(p.id)}"`} aria-current="${on ? 'page' : 'false'}" style="--d:${fav ? 0 : depth}">`
         + (fav ? '' : `<span class="ptw" ${kids ? `data-ptw="${esc(p.id)}" role="button" aria-expanded="${!closed}" aria-label="${closed ? 'Mostra' : 'Nascondi'} i sottoprogetti"` : 'aria-hidden="true"'}>${kids ? ic(closed ? 'right' : 'down') : ''}</span>`)
         + `<i class="pdot" style="background:${esc(p.color)}"></i><span class="nm">${esc(p.name)}</span>${shared ? ic('people', 'psh') : ''}<span class="n">${n || ''}</span>`
-        + `<span class="pmore" data-pmore="${esc(p.id)}" role="button" aria-label="Menu di ${esc(p.name)}">${ic('more')}</span></button>`;
+        + `<span class="pmore" data-pmore="${esc(p.id)}" role="button" aria-label="Menu di ${esc(p.name)}">${ic('menu')}</span></button>`;
     };
     const tree = projTree(), box = S.inbox();
     const live = new Set(tree.map((x) => x.p.id));
@@ -1426,7 +1424,7 @@
     const labels = allLabels().map((l) => navItem(`<i class="pdot" style="background:${esc(labelColor(l))};border-radius:50%"></i>`, l, `data-act="filtro" data-k="${esc('%' + F.escape(l))}"`)).join('');
     const saved = S.filters().slice().sort((a, b) => b.favorite - a.favorite || a.position - b.position).map((f) =>
       `<div class="filterRow">${navItem(`<i class="pdot" style="background:${esc(f.color)}"></i>`, f.name, `data-act="openFilter" data-k="${esc(f.id)}"`)}
-      <button class="iconBtn" data-act="editFilter" data-k="${esc(f.id)}" aria-label="Modifica ${esc(f.name)}">${ic('more')}</button></div>`).join('');
+      <button class="iconBtn" data-act="editFilter" data-k="${esc(f.id)}" aria-label="Modifica ${esc(f.name)}">${ic('edit')}</button></div>`).join('');
     return `<div class="list navPage">
       <section><h2 class="secTitle"><i></i>Filtri salvati</h2><div class="navGroup">${saved}${navItem(ic('plus'), 'Nuovo filtro', 'data-act="newFilter"')}</div></section>
       <section><h2 class="secTitle"><i></i>Filtri rapidi</h2><div class="navGroup">${NAV_FILTERS.map(([k, l]) => navItem(ic('flag'), l, `data-act="filtro" data-k="${esc(k)}"`)).join('')}</div></section>
@@ -1517,11 +1515,13 @@
   });
 
   // ── Intestazione ────────────────────────────────────────────
-  // Nell'app (#93, T6 #44) a destra del titolo: Vista (nel progetto) e ⋯,
-  // che aprono un foglio dal basso (data-act viewMenu e listMenu).
+  // ☰ apre sempre un menu, qui e sulle righe. Sotto i 1280px quello a destra del
+  // titolo è un foglio dal basso (listMenu); nel browser ha anche Barra comandi e
+  // Impostazioni, col pallino, che nell'app stanno in Naviga (#93, T6 #44).
   const PROJ_VIEWS = [['list', 'Elenco'], ['kanban', 'Kanban'], ['gantt', 'Gantt'], ['calendar', 'Calendario']];
-  const viewBtn = () => `<button class="iconBtn" data-act="viewMenu" aria-label="Vista: ${PROJ_VIEWS.find(([v]) => v === ui.projView)?.[1] || 'Elenco'}">${ic('view')}</button>`;
-  const moreBtn = () => `<button class="iconBtn" data-act="listMenu" aria-label="Altre azioni">${ic('more')}</button>`;
+  const menuBtn = () => `<button class="iconBtn" data-act="listMenu">${ic('menu')}<span class="sr">Menu</span>${appNav() ? '' : '<span class="dot" id="settingsDot" hidden><span class="sr"></span></span>'}</button>`;
+  const toggleSwim = () => { ui.swim = !ui.swim; localStorage.setItem('raptor.swim', ui.swim ? 'on' : 'off'); render(); };
+  const canSwim = (p) => ui.projView === 'kanban' && p.people?.length > 1;
   // «Ordinamento: Automatico / Manuale» della vista aperta (F1): chiave della
   // vista o null dove non c'è (Gantt, ricerca, filtri). Con un server che non
   // conosce l'ordine manuale (S.manualSupported) il menu non c'è: resterebbe solo Automatico.
@@ -1545,17 +1545,17 @@
   const sortBtn = (cls) => { const k = viewKey(); return k ? `<button class="${cls}" data-act="sortMenu">Ordinamento: ${SORT_LABEL[S.sortMode(k)]}</button>` : ''; };
   const searchBtn = () => `<button class="iconBtn" data-act="search" aria-label="Cerca" aria-expanded="${$('#searchBox').classList.contains('on')}">${ic('search')}</button>`;
   const backIconBtn = () => `<button class="iconBtn hBack" data-act="back" aria-label="Indietro">${ic('left')}</button>`;
+  // Sul PC largo titolo, persone e azioni stanno nella barra in alto (renderRail).
+  // Sotto i 1280px restano davanti titolo, ricerca e viste; il resto è nel menu.
   function headHtml() {
     const seg = (act, items, cur) => `<div class="seg mini" role="group" aria-label="Vista">${items.map(([v, l]) => `<button data-${act}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
+    const riga = (left, acts) => `<div class="hRow">${left}<div class="hActs">${acts}</div></div>`;
+    const sotto = (html) => `<div class="hRow2">${html}</div>`;
     if (ui.tab === 'progetto') {
       const p = currentProject();
       const mom = p.parent_id && S.project(p.parent_id);
       const kids = S.projects().filter((x) => x.parent_id === p.id);
-      const people = p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : '';
-      const swim = ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : '';
       const real = p.id !== 'none' && !M.isInbox(p);
-      // Sul telefono preferito e menu stanno accanto al titolo (sul PC nell'header, nell'app nel ⋯).
-      const acts = real ? `<span class="hActs"><button class="iconBtn ${isFav(p.id) ? 'on' : ''}" data-pfav="${esc(p.id)}" aria-pressed="${isFav(p.id)}" aria-label="Preferito">${ic(isFav(p.id) ? 'starF' : 'star')}</button><button class="iconBtn" data-pmore="${esc(p.id)}" aria-label="Menu del progetto">${ic('more')}</button></span>` : '';
       const left = p.target_date ? Math.round((M.parseYmd(p.target_date) - M.parseYmd(M.today())) / 86400000) : null;
       const info = real && (p.status || p.target_date) ? `<div class="pInfo">${p.status ? `<span class="pBad st-${esc(p.status)}">${PSTATUS[p.status]}</span>` : ''}${p.target_date ? `<span class="${left < 0 && p.status !== 'done' ? 'late' : ''}">${ic('flag')}Obiettivo: ${esc(relDate(p.target_date).toLowerCase())}${left > 1 ? ` · tra ${left} giorni` : left < -1 && p.status !== 'done' ? ` · ${-left} giorni fa` : ''}</span>` : ''}</div>` : '';
       const crumb = mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : '';
@@ -1563,48 +1563,36 @@
         ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}
           ${canWriteP(p) && depthOf(p.id) < 4 ? `<button class="chip dashed" data-act="newSub">${ic('plus')}Sottoprogetto</button>` : ''}
           <button class="chip subsTgl" data-psubs="${esc(p.id)}" aria-pressed="${withSubs(p.id)}" title="Mostra qui anche i task dei sottoprogetti">${withSubs(p.id) ? ic('check') : ''}Con i sottoprogetti</button></div>` : ''}`;
-      if (appNav()) {
-        return `<div class="hRow"><div class="hLeft">${backIconBtn()}<h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div><div class="hActs">${people}${viewBtn()}${searchBtn()}${moreBtn()}</div></div>
-          ${crumb}${about}${swim ? `<div class="hRow2">${swim}</div>` : ''}`;
-      }
-      return `${crumb}
-        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${people}${acts}</div>
-        ${about}
-        <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt'], ['calendar', 'Calendario']], ui.projView)}${swim}${desk() ? '' : sortBtn('btn sm')}</div>`;
+      if (desk()) return crumb + about;
+      return riga(`<div class="hLeft">${backIconBtn()}<h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div>`, searchBtn() + menuBtn())
+        + crumb + about + sotto(seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt'], ['calendar', 'Calendario']], ui.projView));
+    }
+    const week = () => (ui.cal === 'month' && !desk() ? monthHtml() : weekHtml());
+    if (desk()) {
+      const right = ui.tab === 'filtro' ? filterViews() : ui.tab === 'progetti' && !ui.reorder ? `<button class="btn sm hNewProj" data-act="newProject">${ic('plus')}Progetto</button>` : hourSwitch();
+      return `<div class="hRow">${right}</div>${ui.tab === 'prossimi' && !hourOn() ? week() : ''}`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
-    const d = ui.tab === 'oggi' && !desk() && !hourOn() ? today() : null;
-    if (appNav()) {
-      const left = ui.tab === 'oggi' ? `<div class="hTitle"><h1>Oggi</h1><div class="hSub">${esc(cap(longDate(M.today())))}</div></div>`
-        : ui.tab === 'sveglie' ? `<div class="hTitle"><h1>Sveglie</h1><div class="hSub">${esc(alarmsKick())}</div></div>`
-        : ui.tab === 'filtri' || ui.tab === 'filtro' ? `<div class="hLeft">${backIconBtn()}<h1>${heading}</h1></div>`
-        : `<h1>${heading}</h1>`;
-      const acts = ui.tab === 'oggi' || ui.tab === 'prossimi' ? `${searchBtn()}${moreBtn()}`
-        : ui.tab === 'naviga' ? `${searchBtn()}<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>`
-        : searchBtn();
-      let h = `<div class="hRow">${left}<div class="hActs">${hourSwitch()}${acts}</div></div>`;
-      // Le viste stanno sotto, come nei progetti: accanto coprirebbero il nome del filtro.
-      if (ui.tab === 'filtro') h += `<div class="hRow2">${filterViews()}</div>`;
-      // Nell'app Raptor sta in piedi a destra della barra, che c'è solo se oggi ci sono task.
-      if (d) h += d.total ? `<div class="progRiga">${progressHtml(d)}${residentHtml()}</div>` : '';
-      if (ui.tab === 'prossimi' && !hourOn()) h += calAppHtml();
-      return h;
-    }
-    let right = '';
-    if (ui.tab === 'progetti' && !ui.reorder) right = `<button class="btn sm hNewProj" data-act="newProject">${ic('plus')}Progetto</button>`;
-    if (ui.tab === 'prossimi' && !desk() && !hourOn()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
-    // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
-    if (d && d.late.length + d.todayAll.length) right = residentHtml();
-    let h = `<div class="hRow"><h1>${heading}</h1>${ui.tab === 'filtro' ? (desk() ? filterViews() : '') : hourSwitch()}${right}</div>`;
-    // Sotto i 1280px fuori dall'app; sul PC largo l'Ordinamento sta nella barra in alto (renderRail).
-    if (!desk() && (viewKey() || ui.tab === 'filtro')) h += `<div class="hRow2">${ui.tab === 'filtro' ? filterViews() : ''}${sortBtn('btn sm')}</div>`;
-    if (d) h += progressHtml(d);
-    if (ui.tab === 'prossimi' && !hourOn()) h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
+    const sub = ui.tab === 'oggi' ? cap(longDate(M.today()))
+      : ui.tab === 'sveglie' ? alarmsKick()
+      : ui.tab === 'progetti' && !ui.reorder ? `${projTree().length === 1 ? '1 progetto' : `${projTree().length} progetti`} · ${open().length === 1 ? '1 task aperto' : `${open().length} task aperti`}` : '';
+    const left = ui.tab === 'filtri' || ui.tab === 'filtro' ? `<div class="hLeft">${backIconBtn()}<h1>${heading}</h1></div>`
+      : sub ? `<div class="hTitle"><h1>${heading}</h1><div class="hSub">${esc(sub)}</div></div>` : `<h1>${heading}</h1>`;
+    const acts = !appNav() || ui.tab === 'oggi' || ui.tab === 'prossimi' ? menuBtn()
+      : ui.tab === 'naviga' ? `<button class="iconBtn" data-act="settings" aria-label="Impostazioni">${ic('cog')}</button>` : '';
+    let h = riga(left, hourSwitch() + searchBtn() + acts);
+    // Le viste stanno sotto, come nei progetti: accanto coprirebbero il nome del filtro.
+    if (ui.tab === 'filtro') h += sotto(filterViews());
+    // Nell'app Raptor sta in piedi a destra della barra, che lì c'è solo se oggi
+    // ci sono task; nel browser c'è sempre, perché apre «La tua settimana».
+    const d = ui.tab === 'oggi' && !hourOn() ? today() : null;
+    if (d && (d.total || !appNav())) h += `<div class="progRiga">${progressHtml(d)}${appNav() ? residentHtml() : ''}</div>`;
+    if (ui.tab === 'prossimi' && !hourOn()) h += appNav() ? calAppHtml() : sotto(seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal)) + week();
     return h;
   }
   // Sul PC largo persone e «Corsie» stanno in una barra in testa alla board
-  // (in alto a sinistra la vista, a destra chi c'è); sul telefono restano
-  // nell'intestazione.
+  // (in alto a sinistra la vista, a destra chi c'è); sotto i 1280px
+  // sono nel menu accanto al titolo.
   function boardBarHtml() {
     const p = currentProject();
     if (!(p.people?.length > 1)) return '';
@@ -1616,15 +1604,6 @@
   function progressHtml(d) {
     const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
     return `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
-  }
-  function kickHtml() {
-    if (appNav()) return '';
-    if (ui.tab === 'progetto') return `<button class="back" data-act="back">${ic('left')}Progetti</button>`;
-    const txt = ui.tab === 'oggi' ? cap(longDate(M.today()))
-      : ui.tab === 'prossimi' ? (ui.cal === 'month' && !desk() ? 'Il calendario' : 'I prossimi 7 giorni')
-      : ui.tab === 'sveglie' ? alarmsKick()
-      : `${projTree().length} progetti · ${open().length} task aperti`;
-    return `<i class="amber"></i>${esc(txt)}`;
   }
 
   // Calendario a ore: la stessa griglia nel browser e nella WebView offline.
@@ -1649,7 +1628,7 @@
   const hourDay = () => ui.tab === 'oggi' ? M.today() : hourView.day || ui.sel || M.today();
   const hourMayAdd = () => ui.tab !== 'progetto' || !readOnly(ui.project);
   const hourSwitch = () => hourContext() && ui.tab !== 'progetto' && ui.tab !== 'filtro' ?
-    appNav() ? `<button class="iconBtn ${hourOn() ? 'on' : ''}" data-act="hourToggle" aria-pressed="${hourOn()}" aria-label="Calendario a ore">${ic('cal')}</button>` :
+    !desk() ? `<button class="iconBtn ${hourOn() ? 'on' : ''}" data-act="hourToggle" aria-pressed="${hourOn()}" aria-label="Calendario a ore">${ic('cal')}</button>` :
     `<button class="btn sm" data-act="hourToggle" aria-pressed="${hourOn()}">${ic('cal')}${hourOn() ? (ui.tab === 'prossimi' ? 'Agenda' : 'Elenco') : 'Calendario'}</button>` : '';
   function hourOpen(day, minute) {
     if (!hourMayAdd()) return;
@@ -1933,8 +1912,11 @@
     if (ui.tab === 'filtro' && ui.savedFilter && !currentFilter()) ui.tab = 'filtri';
     if (appNav() && ui.tab === 'progetti' && !ui.reorder) ui.tab = 'naviga';
     if (sheet.open && editing) { paintSubs(); paintDeps(); remArrivati(); }
-    $('#kick').innerHTML = kickHtml();
-    $('#headMain').innerHTML = ui.q ? '' : headHtml();
+    const testa = $('#headMain');
+    // Chi usa la tastiera resta sul pulsante della testata anche quando si ridisegna.
+    const fuoco = testa.contains(document.activeElement) ? document.activeElement.dataset.act : '';
+    testa.innerHTML = ui.q ? '' : headHtml();
+    if (fuoco) $(`[data-act="${fuoco}"]`, testa)?.focus({ preventScroll: true });
     const main = $('#main');
     const scroll = main.scrollTop;
     const oldHour = $('.hourScroll', main);
@@ -2055,8 +2037,8 @@
     if (t.dataset.twisty) { refocusTwisty = t.dataset.twisty; return S.setCollapsed(refocusTwisty, !S.isCollapsed(refocusTwisty)); }
     if (t.dataset.toggle) return toggle(t.dataset.toggle);
     if (t.dataset.open) return openTask(S.task(t.dataset.open));
-    // Nell'app un pulsante della barra, tranne Cerca, chiude la ricerca anche senza testo.
-    if (appNav() && t.closest('.tabs') && t.dataset.act !== 'search' && $('#searchBox').classList.contains('on')) closeSearch();
+    // Un pulsante della barra in basso, tranne Cerca, chiude la ricerca anche senza testo.
+    if (t.closest('.tabs') && t.dataset.act !== 'search' && $('#searchBox').classList.contains('on')) closeSearch();
     if (t.dataset.tab) { if (ui.q) closeSearch(); return go(t.dataset.tab, t.dataset.tab === 'prossimi' ? {} : { sel: null }); }
     if (t.dataset.proj) return go('progetto', { project: t.dataset.proj });
     if (t.dataset.day) {
@@ -2124,13 +2106,17 @@
     if (a === 'reorder') { ui.reorder = !ui.reorder; render(); }
     if (a === 'cmd') openCmd();
     if (a === 'listMenu') {
-      const pid = ui.tab === 'progetto' && S.project(ui.project) ? ui.project : null;
-      // In Oggi e Prossimi l'Ordinamento sta qui; nel progetto sta in «Vista».
-      const k = pid ? null : viewKey();
-      pickSheet('Altre azioni', [...(k ? [sortItem(k)] : []), { label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore },
+      const web = !appNav(), prog = ui.tab === 'progetto', pid = prog && S.project(ui.project) ? ui.project : null, p = pid && currentProject();
+      const k = viewKey();
+      pickSheet('Menu', [...(k ? [sortItem(k)] : []),
+        ...(p && canSwim(p) ? [{ label: 'Corsie per persona', sub: ui.swim ? 'Mostrate' : 'Nascoste', run: toggleSwim }] : []),
+        ...(p?.people?.length > 1 ? [{ label: 'Carico di lavoro', sub: `${p.people.length} persone`, run: () => openWorkload(pid) }] : []),
+        ...(prog || ui.tab === 'oggi' || ui.tab === 'prossimi' ? [{ label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore }] : []),
+        ...(ui.tab === 'progetti' && !ui.reorder ? [{ label: 'Nuovo progetto', run: () => openProjectForm(null) }] : []),
         ...(projectItems(pid) ? [{ label: 'Menu del progetto', run: () => openProjectSheet(pid) }] : []),
         ...(pid && !readOnly(pid) ? [{ label: 'Aggiungi sezione', run: () => addColumn(pid) }] : []),
-        ...(pid && S.archivedSections(pid).length ? [{ label: 'Sezioni archiviate', sub: String(S.archivedSections(pid).length), run: () => openArchivedSections(pid) }] : [])]);
+        ...(pid && S.archivedSections(pid).length ? [{ label: 'Sezioni archiviate', sub: String(S.archivedSections(pid).length), run: () => openArchivedSections(pid) }] : []),
+        ...(web ? [{ label: 'Barra comandi', run: openCmd }, { label: 'Impostazioni', sub: needsAttention() ? 'Da controllare' : '', run: openSettings }] : [])]);
     }
     if (a === 'hourToggle') { save('raptor.hour.' + ui.tab, hourOn() ? '0' : '1'); return render(); }
     if (a === 'hourUndated') { hourView.undated = !hourView.undated; return render(); }
@@ -2138,10 +2124,9 @@
       { label: 'Occorrenze future', sub: hourView.future ? 'Mostrate' : 'Nascoste', run: () => { hourView.future = !hourView.future; render(); } },
       { label: 'Task completati', sub: ui.showDone ? 'Mostrati' : 'Nascosti', run: () => { ui.showDone = !ui.showDone; render(); } },
     ]);
-    if (a === 'viewMenu') pickSheet('Vista', [...PROJ_VIEWS.map(([v, l]) => ({ label: l, sub: ui.projView === v ? 'In uso' : '', run: () => setProjView(v) })), ...(viewKey() ? [sortItem(viewKey())] : [])]);
     if (a === 'sortMenu' && viewKey()) sortSheet(viewKey());
     if (a === 'settings') openSettings();
-    if (a === 'search') $('#btnSearch').click();
+    if (a === 'search') toggleSearch();
     if (a === 'conflicts') openConflicts();
     if (a === 'newTask') newItem();
     if (a === 'alarms') showAlarms();
@@ -2162,7 +2147,7 @@
     if (a === 'templates') openTemplates();
     if (a === 'copyNow') openExport();
     if (a === 'copyLater') { setCopyState({ later: Date.now() + 3 * 86400000 }); render(); }
-    if (a === 'swim') { ui.swim = !ui.swim; localStorage.setItem('raptor.swim', ui.swim ? 'on' : 'off'); render(); }
+    if (a === 'swim') toggleSwim();
     if (a === 'lateToToday') {
       const moved = today().late.filter((x) => x.due_date < M.today()).map((x) => ({ id: x.id, due_date: x.due_date }));
       for (const m of moved) S.saveTask({ id: m.id, due_date: M.today() });
@@ -2752,7 +2737,6 @@
   fab.addEventListener('pointercancel', piuFine);
   fab.addEventListener('contextmenu', (e) => { if (appNav()) e.preventDefault(); });
   function paintSearchExp(on) {
-    $('#btnSearch').setAttribute('aria-expanded', String(on));
     for (const b of $$('[data-act="search"]:not(.searchClose)')) b.setAttribute('aria-expanded', String(on));
   }
   function closeSearch() {
@@ -2760,16 +2744,19 @@
     paintSearchExp(false);
     resetChips(); ui.q = ''; $('#q').value = ''; $('#q').blur();
   }
-  $('#btnSearch').addEventListener('click', () => {
-    if ($('#searchBox').classList.contains('on')) { closeSearch(); return render(); }
+  function toggleSearch() {
+    if ($('#searchBox').classList.contains('on')) {
+      closeSearch(); render();
+      // Il pulsante con cui si era aperta: la X si è appena nascosta.
+      return $(`${desk() ? '#deskHead' : '#headMain'} [data-act="search"]`)?.focus({ preventScroll: true });
+    }
     $('#searchBox').classList.add('on');
     paintSearchExp(true);
     paintNavCur();
     paintFilters();
     $('#q').focus();
-  });
+  }
   $('#q').addEventListener('input', (e) => { resetChips(); ui.q = e.target.value; paintFilters(); render(); });
-  $('#btnSettings').addEventListener('click', openSettings);
 
   // ── L'ingresso di Raptor all'apertura ───────────────────────
   // Corre dentro, frena, ruggisce e saluta; poi lascia il posto all'app.
@@ -3361,8 +3348,8 @@
     if (index != null) S.moveSection(x.id, index);
     openColEdit(pid, x.id, true);
   }
-  // Il menu ⋯ di una sezione, uguale nell'Elenco e nel Kanban (B4). Serve il permesso di scrittura.
-  // Le voci di una sezione: nel foglio del ⋯ e nel menu del tasto destro sul PC.
+  // Il menu ☰ di una sezione, uguale nell'Elenco e nel Kanban (B4). Serve il permesso di scrittura.
+  // Le voci di una sezione: nel foglio del ☰ e nel menu del tasto destro sul PC.
   function sectionItems(pid, sid) {
     const x = secOf(pid, sid);
     if (!x || readOnly(pid)) return null;
@@ -4494,7 +4481,7 @@
   }
   // ── Foglio del task (app sotto i 1280px, #97, T9 #47) ────────
   // Il pannello di un task esistente diventa il Foglio: maniglia, percorso del
-  // progetto e ⋯ in alto, spunta e titolo, una riga per ogni attributo
+  // progetto e ☰ in alto, spunta e titolo, una riga per ogni attributo
   // impostato e chip per quelli vuoti, poi sottotask e commenti con la barra
   // fissa in basso. I campi restano quelli del pannello: un tocco su una riga
   // li sposta sotto di lei (senza fuoco, il nome lo dice già la riga) e
@@ -4512,7 +4499,7 @@
     ['dipende', 'Dipende da', 'lock', '#fDepsBox'], ['descrizione', 'Descrizione', 'notes', 'label.more-notes'],
     ['allegati', 'Allegati', 'copy', '#fFilesBox'], ['pomodoro', 'Pomodoro', 'timer', '#fPomoBox'],
   ];
-  $('#fgMenu').innerHTML = ic('more');
+  $('#fgMenu').innerHTML = ic('menu');
   $('#fgCheck').innerHTML = checkSvg;
   // Una riga c'è solo se il suo campo c'è per questo task (persone, server, task aperto).
   const FG_SE = { assegnato: '#fWhoBox', allegati: '#fFilesBox', pomodoro: '#fPomoBox' };
@@ -4556,7 +4543,7 @@
     crumb.innerHTML = `<i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span>${esc(par ? `${nome} › ${par.title || 'Senza titolo'}` : nome)}</span>`;
     crumb.setAttribute('aria-label', par ? (S.ancestors(t.id).length > 1 ? 'Vai a un antenato' : `Apri ${par.title || 'Senza titolo'}`) : `Progetto: ${nome}`);
     crumb.disabled = !par && ro;
-    // In sola lettura il ⋯ non avrebbe voci.
+    // In sola lettura il ☰ non avrebbe voci.
     $('#fgMenu').hidden = ro;
     const ci = FG.filter(([k]) => fgC(k));
     const righe = ci.filter(([k]) => fg.aperti.has(k) || fgValore(k).testo);
@@ -4727,7 +4714,7 @@
         $('#fDelete').click();
       } });
     }
-    pickSheet('Altre azioni', voci);
+    pickSheet('Menu', voci);
   }
   form.addEventListener('click', (e) => {
     if (!fg.on) return;
@@ -5037,7 +5024,7 @@
   const SWATCH_NAMES = ['Blu', 'Verde', 'Terracotta', 'Viola', 'Ambra', 'Rosso', 'Petrolio', 'Grigio'];
 
   // ── Progetti: nuovo, impostazioni, menu ─────────────────────
-  // Tutto parte dal progetto: il menu ⋯ (o il tasto destro sul PC, la
+  // Tutto parte dal progetto: il menu ☰ (o il tasto destro sul PC, la
   // pressione lunga sul telefono) e la scheda Impostazioni progetto con
   // Generale, Persone, Link e Webhook.
   const projKick = (p, label) => `<span class="pKick"><i style="background:${esc(p.color)}"></i>${label}</span>`;
@@ -5290,7 +5277,7 @@
     if (!side.open) side.showModal();
   }
 
-  // Le voci del menu di un progetto (PC: tasto destro o ⋯; telefono: foglio).
+  // Le voci del menu di un progetto (PC: tasto destro o ☰; telefono: foglio).
   function tidy(items) {
     const out = [];
     for (const it of items) if (!it.sep || (out.length && !out[out.length - 1].sep)) out.push(it);
@@ -5317,7 +5304,7 @@
         : S.hasServer() && p.role !== 'owner' ? [{ key: 'leave', label: 'Lascia il progetto', icon: 'exit', danger: true, run: () => leaveProject(p.id) }] : []),
     ]);
   }
-  // Dal ⋯: sul PC il menu sotto il pulsante, al tocco il foglio dal basso.
+  // Dal ☰: sul PC il menu sotto il pulsante, al tocco il foglio dal basso.
   function projectMenuFrom(el, pid, e) {
     if (!S.project(pid)) return;
     if (e?.pointerType === 'touch' || !finePointer.matches) return openProjectSheet(pid);
@@ -5635,7 +5622,7 @@
     { label: 'Nuova sveglia', icon: 'alarm', run: () => openAlarm(null) },
     { label: 'Nuovo progetto', icon: 'folder', run: () => openProjectForm(null) },
     { sep: 1 },
-    { label: 'Cerca', icon: 'search', hint: '/', run: () => $('#btnSearch').click() },
+    { label: 'Cerca', icon: 'search', hint: '/', run: () => toggleSearch() },
     { label: 'Barra comandi', icon: 'bolt', hint: 'Ctrl K', run: openCmd },
   ];
   function ctxFor(el) {
@@ -5761,7 +5748,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <div class="btns"><button type="button" class="btn" data-tback="1">Indietro</button><button class="btn primary" type="submit">Crea il progetto</button></div>
         </form>` : all().map((x) => `<div class="setRow tplRow"><button type="button" class="txt grow" data-tpick="${esc(x.key)}"><b><i class="pdot" style="background:${esc(x.data.color)}"></i>${esc(x.data.name)}</b><small>${esc(x.kind)} · ${x.data.tasks.length} task${x.data.description ? ' · ' + esc(x.data.description) : ''}</small></button>
           ${x.mine ? `<button class="iconBtn" data-tdel="${x.id}" aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
-        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: menu del progetto (⋯ o tasto destro), «Salva come modello».' : ''}</p><button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button>`}
+        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: menu del progetto (☰ o tasto destro), «Salva come modello».' : ''}</p><button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button>`}
       </div>`;
       $('#tplForm', body)?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -6247,7 +6234,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function openNavbar() {
     const body = $('#sideBody');
     body.oninput = null;
-    // menu: pulsante col menu ⋯ aperto; adding: elenco di «Aggiungi» aperto;
+    // menu: pulsante col menu ☰ aperto; adding: elenco di «Aggiungi» aperto;
     // fuoco: selettore da rimettere a fuoco dopo il ridisegno.
     let menu = null, adding = false, fuoco = null;
     // Si salva sempre con Naviga in fondo, come la barra mostrata.
@@ -6272,7 +6259,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           i < scelti.length - 1 ? `<button type="button" class="btn sm" data-nbgiu="${p}">Sposta giù</button>` : '',
           RB.puoTogliere(navbar, p) ? `<button type="button" class="btn sm danger" data-nbvia="${p}">Togli</button>` : `<small class="hint">Servono almeno ${RB.MIN} pulsanti: non se ne possono togliere altri.</small>`,
         ].join('') : '';
-        return `<div class="nbItem" data-nb="${p}">${p === 'naviga' ? '<span class="nbGrip"></span>' : `<span class="nbGrip" data-grip="${p}" aria-hidden="true">${ic('grip')}</span>`}${ic(NAV_IC[p])}<span class="grow">${esc(nome)}</span>${p === 'naviga' ? '' : `<button type="button" class="iconBtn" data-nbmenu="${p}" aria-expanded="${p === menu}" aria-label="Altre azioni per ${esc(nome)}">${ic('more')}</button>`}</div>${voci ? `<div class="nbMenu" role="group" aria-label="Azioni per ${esc(nome)}">${voci}</div>` : ''}`;
+        return `<div class="nbItem" data-nb="${p}">${p === 'naviga' ? '<span class="nbGrip"></span>' : `<span class="nbGrip" data-grip="${p}" aria-hidden="true">${ic('grip')}</span>`}${ic(NAV_IC[p])}<span class="grow">${esc(nome)}</span>${p === 'naviga' ? '' : `<button type="button" class="iconBtn" data-nbmenu="${p}" aria-expanded="${p === menu}" aria-label="Menu per ${esc(nome)}">${ic('menu')}</button>`}</div>${voci ? `<div class="nbMenu" role="group" aria-label="Azioni per ${esc(nome)}">${voci}</div>` : ''}`;
       };
       body.innerHTML = head('Barra di navigazione', openSettings) + `<div class="setList nbPage">
         <h3 class="setGroup" id="nbPosT">Posizione del pulsante di aggiunta</h3>
@@ -6340,7 +6327,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   function updateStatus() {
     const version = S.native?.availableUpdateVersion?.() || '';
-    // Il pallino sta sull'ingranaggio e sul pulsante Naviga: impostazioni da
+    // Il pallino sta sul menu ☰ e sul pulsante Naviga: impostazioni da
     // controllare o, più grande, un aggiornamento pronto.
     const att = needsAttention();
     for (const dot of [$('#settingsDot'), $('#navDot')]) if (dot) {
@@ -6349,7 +6336,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const sr = $('.sr', dot);
       if (sr) sr.textContent = version ? ', aggiornamento disponibile' : ', Impostazioni da controllare';
     }
-    $('#btnSettings').setAttribute('aria-label', version ? 'Impostazioni, aggiornamento disponibile' : 'Impostazioni');
     const banner = $('#updateBanner');
     if (banner) {
       banner.hidden = !version;
@@ -7595,7 +7581,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // una volta o si modificano quelli esistenti come testo (vedi bulk.js).
   const BK = window.RaptorBulk;
   const visibleTasks = () => [...new Set($$('#main [data-open]').map((el) => el.dataset.open))].map((id) => S.task(id)).filter((t) => t && !t.deleted);
-  // «Modifica come testo» e «Seleziona più task»: dalla Barra comandi e dal ⋯ delle liste dell'app (#93).
+  // «Modifica come testo» e «Seleziona più task»: dalla Barra comandi e dal ☰ delle liste dell'app (#93).
   function editAsText() { openBulk({ tasks: visibleTasks() }); }
   function selectMore() { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); }
   const withChildren = (list) => { const out = [...list]; for (const t of list) for (const c of S.descendants(t.id)) if (!out.includes(c)) out.push(c); return out; };
@@ -7951,7 +7937,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (id) { e.preventDefault(); levelKey(id, e.key === ']' ? 1 : -1); }
       return;
     }
-    if (e.key === 'Escape' && !modalOpen() && $('#searchBox').classList.contains('on')) { closeSearch(); render(); return; }
+    if (e.key === 'Escape' && !modalOpen() && $('#searchBox').classList.contains('on')) return toggleSearch();
     if (typing || e.ctrlKey || e.metaKey || e.altKey || modalOpen() || document.querySelector('.alarmOverlay')) return;
     const k = e.key.toLowerCase();
     const act = {
@@ -7959,8 +7945,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       '+': () => openTask(null, composeDefaults()),
       e: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }),
       a: showAlarms,
-      '/': () => $('#btnSearch').click(),
-      f: () => $('#btnSearch').click(),
+      '/': () => toggleSearch(),
+      f: () => toggleSearch(),
       1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => (appNav() ? go('naviga') : go('progetti', { sel: null })),
       s: openStats, '?': openKeys,
       t: () => openBulk({ tasks: sel.size ? [...sel].map((id) => S.task(id)) : visibleTasks() }),
@@ -8091,7 +8077,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Cestino dei progetti', icon: 'trash', run: () => openTrash() },
       { label: 'Riordina i progetti', icon: 'grip', run: () => go('progetti', { reorder: true }) },
       { label: 'Seleziona più task', icon: 'subs', run: selectMore },
-      { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
+      { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => toggleSearch() },
       { label: 'La tua settimana', hint: 'S', icon: 'chart', run: openStats },
       { label: 'Scrivi in blocco: più task, uno per riga', icon: 'notes', run: () => openBulk() },
       { label: 'Modifica come testo i task di questa vista', hint: 'T', icon: 'notes', run: editAsText },
@@ -8184,7 +8170,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const b = e.target.closest('[data-ci]');
     if (b) runCmd(Number(b.dataset.ci));
   });
-  $('#btnCmd').addEventListener('click', openCmd);
 
   // ── Guida breve ai gesti (primo avvio, poi dalle impostazioni) ─
   const TIPS = [
@@ -8192,7 +8177,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     { demo: 'l', title: 'Scorri a sinistra', text: 'Lo rimandi: tra un\'ora, in serata, domani o lunedì.' },
     { demo: 'hold', title: 'Tieni premuto', text: 'Selezioni più task e li chiudi o sposti insieme. Se invece trascini, lo metti nell\'ordine che vuoi, su un altro giorno o in un\'altra colonna del Kanban.' },
     { demo: 'type', title: 'Scrivi come parli', text: 'Data, ora, #progetto e priorità (p1, p2, p3) li capisce da solo.' },
-    { demo: 'cmd', title: 'Barra comandi', text: 'Ctrl+K oppure il tasto in alto: cerchi, crei e sposti i task al volo.' },
+    { demo: 'cmd', title: 'Barra comandi', get text() { return `Ctrl+K oppure ${desk() ? 'il tasto in alto' : 'il menu ☰'}: cerchi, crei e sposti i task al volo.`; } },
   ];
   const tipsDlg = document.createElement('dialog');
   tipsDlg.className = 'tips';
@@ -8919,7 +8904,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (open === qa) { qaChiudi(true); return true; }
       if (open) { open.close(); return true; }
       if (sel.size) { clearSel(); return true; }
-      if ($('#searchBox').classList.contains('on')) { $('#btnSearch').click(); return true; }
+      if ($('#searchBox').classList.contains('on')) { toggleSearch(); return true; }
       if (['progetto', 'filtri', 'filtro'].includes(ui.tab) || ui.reorder) { go(parentTab()); return true; }
       if (ui.tab === 'prossimi' && appNav() && calApp.exp) { calToggleApp(); return true; }
       if (ui.tab !== 'oggi') { go('oggi'); return true; }
