@@ -10,6 +10,7 @@ Un task aveva un solo promemoria, nei suoi campi `remind`, `remind_offset`, `rem
 
 ### Dati
 - **Lo schema 14 aggiunge `reminders`, una riga per avviso:** task, persona che lo riceve (`user_id`), chi l'ha messo (`created_by`), tipo (`notify` o `alarm`), e **o** l'anticipo in minuti (`offset_min`, 0 = all'ora) **o** un istante preciso come ora locale `YYYY-MM-DDTHH:MM` (`at`). Un vincolo del database vieta di averli tutti e due o nessuno.
+- Nell'ora ripetuta al ritorno all'ora solare, un valore `at` identifica la prima occorrenza dell'ora locale.
 - **«Già avvisato» è l'ora prevista per cui ha avvisato** (`notified_at`, ora locale), non un sì o un no. Quando il task si sposta o il ricorrente avanza, l'ora prevista degli anticipi cambia e l'avviso torna da dare senza riscrivere nessun promemoria: vale anche se a spostare il task è un'app che non li conosce.
 - **Il posticipo è un istante in millisecondi** (`snoozed_to`): «fra 10 minuti» è lo stesso momento in ogni fuso. Vale finché l'ora prevista è quella già avvisata.
 - **Le regole stanno in `model.js`** (`reminderSlot`, `reminderAt`, `lostReminders`, `newReminders`…).
@@ -43,7 +44,7 @@ Un task aveva un solo promemoria, nei suoi campi `remind`, `remind_offset`, `rem
 - **Chi non vede più il task** riceve per ogni promemoria solo l'id e che non c'è più (con `updated_at`, come le altre righe di `gone`), mai i valori.
 
 ### Chi non conosce la tabella
-- **La tabella è l'unica fonte.** Un'app che non manda `reminders` (fino alla 0.6.1) e l'API v1 usano i quattro campi vecchi del task, che il server calcola a ogni lettura per la persona che legge (`legacyFields`): il suo primo promemoria in anticipo o all'ora. Un istante preciso lì non ci sta, quindi non si vede e non si tocca.
+- **La tabella è l'unica fonte.** Un'app che non manda `reminders` (prima della 0.8.0) e l'API v1 usano i quattro campi vecchi del task, che il server calcola a ogni lettura per la persona che legge (`legacyFields`): il suo primo promemoria in anticipo o all'ora. Un istante preciso lì non ci sta, quindi non si vede e non si tocca.
 - **Di ciò che manda conta solo la differenza** rispetto alla versione da cui è partita (`legacyChange`): cambia o toglie quel promemoria, riconosciuto da tipo e anticipo, oppure ne aggiunge uno. Un'ora solo ricalcolata non è una modifica: quella app lo fa a ogni salvataggio. Se intanto il promemoria è cambiato altrove, un valore nuovo si aggiunge e un «Nessuno» non toglie niente: meglio un avviso in più che uno perso. Se il valore nuovo ce l'ha già un altro promemoria, quello cambiato si toglie.
 - **Un posticipo rimasto in coda** non prende il posto di uno più avanti che l'app non conosceva, e uno già passato non prende il posto di nessun avviso futuro.
 - **Non è una modifica del task:** non ne cambia la revisione e non dà conflitti. A quell'app il server rimanda il task quando cambia un suo promemoria, e dopo ogni invio.
@@ -53,12 +54,12 @@ Un task aveva un solo promemoria, nei suoi campi `remind`, `remind_offset`, `rem
 - **I promemoria del dispositivo sono l'unica fonte anche lì.** I quattro campi vecchi del task sono una vista del primo promemoria della persona: la porta il task a un server che non conosce la tabella, e chi la cambia cambia quel promemoria.
 - **I dati già salvati si convertono all'apertura,** con lo stesso id del server. Senza account la persona nell'id è 0; al primo collegamento l'id si ricalcola con quella vera, quindi non nascono doppioni.
 - **«Annulla» dopo aver tolto l'ora rimette tutti gli anticipi.** Quelli degli altri li ha eliminati il server e non si possono riscrivere: ne nasce uno uguale per la stessa persona, messo da chi annulla.
-- **Con un server fino alla 0.6.1** i promemoria avvisano e restano in coda. Aggiornato il server, l'app rilegge tutto da zero e solo dopo li manda. La sua migrazione fa una riga sola per persona e task, con l'id ricavato e il valore che il task porta nei campi vecchi. L'app dà lo stesso id al promemoria con quel valore, ogni volta che il server riceve o manda il task, e tiene gli altri in coda come nuovi: così due telefoni e il server parlano della stessa riga. Un promemoria può quindi cambiare id finché il server non si aggiorna.
+- **Con un server che non conosce la tabella** i promemoria avvisano e restano in coda. Aggiornato il server, l'app rilegge tutto da zero e solo dopo li manda. La sua migrazione fa una riga sola per persona e task, con l'id ricavato e il valore che il task porta nei campi vecchi. L'app dà lo stesso id al promemoria con quel valore, ogni volta che il server riceve o manda il task, e tiene gli altri in coda come nuovi: così due telefoni e il server parlano della stessa riga. Un promemoria può quindi cambiare id finché il server non si aggiorna.
 - **Un server che li conosceva già** ha la precedenza sui convertiti mai toccati: se ha il task e non quel promemoria, era stato tolto. Non vale per i dati di una copia o di un altro account, che lì non sono mai arrivati.
-- **Un'ora tolta con la 0.6.1 e non ancora inviata** segue la regola di qui: all'invio l'anticipo si elimina, anche se la 0.6.1 avrebbe avvisato alle 9:00.
+- **Un'ora tolta con un'app precedente e non ancora inviata** segue la regola di qui: all'invio l'anticipo si elimina, anche se quell'app avrebbe avvisato alle 9:00.
 - **Collegando un altro server o account** i propri promemoria restano, senza persona finché non si sa chi si è; quelli degli altri si tolgono.
 - **`notified_at` non fa tacere il dispositivo:** può averlo scritto il server, che ha avvisato altrove. Lì serve solo a riconoscere un posticipo.
-- **Sul telefono ogni avviso ha l'id di un suo promemoria e porta quello del task** (`task`, `reminders`), quindi due avvisi dello stesso task non si sostituiscono. Fino alla 0.6.1 l'id era quello del task. Un avviso in attesa si riconosce dal task e dall'istante, e solo dopo dall'id, che un sync può cambiare: così suona una volta sola, anche dopo l'aggiornamento.
+- **Sul telefono ogni avviso ha l'id di un suo promemoria e porta quello del task** (`task`, `reminders`), quindi due avvisi dello stesso task non si sostituiscono. Nelle versioni precedenti l'id era quello del task. Un avviso in attesa si riconosce dal task e dall'istante, e solo dopo dall'id, che un sync può cambiare: così suona una volta sola, anche dopo l'aggiornamento.
 - **«Fatto» e «Posticipa» valgono subito anche ad app chiusa:** il telefono spegne gli altri avvisi del task, tranne quelli segnati `stays` (istante preciso di un ricorrente, e tutti in un progetto in sola lettura, dove «Fatto» non chiude il task), e tiene l'azione per quando si apre l'app. Un posticipo da una notifica vecchia non prende il posto della volta nuova già programmata.
 
 ### Invio e azioni
@@ -83,8 +84,8 @@ Un task aveva un solo promemoria, nei suoi campi `remind`, `remind_offset`, `rem
 - Chi scrive in un progetto può riempire il limite di un'altra persona: lei può toglierli.
 - Un'app che scrive un task riceve indietro anche i suoi promemoria, pure se non sono cambiati.
 - Chi esce da un progetto e rientra non ritrova i suoi promemoria.
-- L'app 0.6.1 fa suonare sul telefono solo i task di chi li ha creati o ci è assegnato: chi si mette un promemoria sul task di un altro lo riceve dal browser e per mail, sul telefono dopo l'aggiornamento.
+- Un'app precedente fa suonare sul telefono solo i task di chi li ha creati o ci è assegnato: chi si mette un promemoria sul task di un altro lo riceve dal browser e per mail, sul telefono dopo l'aggiornamento.
 - Se un promemoria è già stato avvisato dal server, sul dispositivo arriva come tale solo insieme a un'altra modifica: chi programma gli avvisi non può contare di saperlo subito.
-- Spostando una sola volta di una serie, l'app 0.6.1 crea per il resto della serie un task nuovo con il solo promemoria che vede: gli altri, compreso l'istante preciso, restano sulla volta spostata.
-- Un'app 0.6.1 che porta un promemoria al valore di un altro e poi lo rimette com'era ne lascia uno solo: vede un promemoria alla volta e non sa che i due si erano uniti.
-- A quota 700, un promemoria tolto e rimesso da un'app 0.6.1 torna a «Nessuno» senza spiegazione: quell'app non legge i rifiuti dei promemoria.
+- Spostando una sola volta di una serie, un'app precedente crea per il resto della serie un task nuovo con il solo promemoria che vede: gli altri, compreso l'istante preciso, restano sulla volta spostata.
+- Un'app precedente che porta un promemoria al valore di un altro e poi lo rimette com'era ne lascia uno solo: vede un promemoria alla volta e non sa che i due si erano uniti.
+- A quota 700, un promemoria tolto e rimesso da un'app precedente torna a «Nessuno» senza spiegazione: quell'app non legge i rifiuti dei promemoria.

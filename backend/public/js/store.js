@@ -896,7 +896,7 @@
     if (toInbox) for (const d of descendants(t.id)) if (d.assignees?.length || d.assigned_by != null) touch('tasks', { ...data.tasks[d.id], project_id: t.project_id, assignees: [], assigned_by: null });
     if (prev && (prev.due_date !== t.due_date || (prev.start_date || null) !== (t.start_date || null))) shiftAfter(prev);
     if (!prev && opts.written) {
-      const standard = opts.standard ?? ruleReminder ?? M.defaultRemind(saved);
+      const standard = opts.standard ?? ruleReminder ?? undefined;
       for (const { id, ...r } of M.newReminders(saved, data.me ?? null, opts.written, Date.now(), standard)) {
         saveReminder(r, { natoColTask: true });
       }

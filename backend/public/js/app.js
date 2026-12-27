@@ -2387,7 +2387,7 @@
     const sid = par || nuovo ? null : qaSezione(r, s, p?.id || S.inbox()?.id);
     const g = qaGiorno(r, s), written = righeQa(r, s);
     const timed = { due_date: g.due, due_time: g.ora, repeat: r?.repeat };
-    const standard = s.remind ? 'none' : M.newRemind(timed, S.section(sid));
+    const standard = s.remind ? 'none' : M.sectionReminder(S.section(sid), []) || undefined;
     const reminders = M.newReminders(timed, S.me(), written, Date.now(), standard);
     let due = g.due;
     // La data messa da un promemoria scelto; quella di una regola arriva col salvataggio.
@@ -2576,18 +2576,21 @@
       if (intervallo) Object.assign(s, M.settleDuration(r));
       if (ora || intervallo) {
         const solo = { due_date: undefined, due_time: undefined };
+        const fonte = ora && !campi.due_time && r.tokens.find((t) => t.setsTime);
+        if (fonte) q.value = q.value.slice(0, fonte.start) + q.value.slice(fonte.end);
         q.value = P.dropTime(q.value, qOpzioni(solo));
         // Un giorno che dice ancora l'ora («stasera») è una parola sola: passa nella scelta.
         // L'ora di «!14:00» invece è dell'avviso: esce solo se si toglie l'ora.
         const resto = qParse(solo), avvisi = resto.tokens.filter((t) => t.kind === 'remind').reverse();
         const senza = avvisi.reduce((v, t) => v.slice(0, t.start) + v.slice(t.end), q.value), conOra = ha(resto, 'date') && P.parse(senza, qOpzioni(solo)).due_time;
-        if (ora && !campi.due_time && resto.due_time && avvisi.length) q.value = senza;
         if (conOra) qaTogli(['date']);
         if (!ha(resto, 'repeat') && (conOra || !ha(resto, 'date'))) s.due_date = g.due;
         Object.assign(s, { due_time: g.ora, dataDalChip: true, oraDalChip: true });
       }
       if (!ora) qaTogli(['duration']);
       Object.assign(s, campi);
+      // Tolta l'ora, nessun altro «!12:00» già scritto può rimetterla.
+      for (let t; ora && !campi.due_time && (t = qParse().tokens.find((x) => x.setsTime));) q.value = q.value.slice(0, t.start) + q.value.slice(t.end);
       paintQuick();
     };
     if (k === 'continua') { $('#qaChiedi').hidden = true; $('#quick').focus(); }
@@ -3688,7 +3691,12 @@
     const salvati = prima ? S.reminders(prima.id).map((r) => ({ ...r, ...fRem.get(r.id) })) : [];
     const persi = new Set(prima ? M.lostReminders(prima, dopo, salvati) : []);
     const nuovi = [...fRem.values()].filter((r) => r.nuovo && (remMio(r) || membri.some((x) => x.id === r.user_id)) && !M.lostReminders(r.agenda, dopo, [r]).length);
-    return [...salvati, ...nuovi].filter((r) => !r.deleted && !persi.has(r))
+    const rows = [...salvati, ...nuovi].filter((r) => !r.deleted && !persi.has(r));
+    const regola = !prima && regolaAvviso();
+    // Conta anche uno scritto tolto a mano: toglierlo non fa tornare l'avviso della Sezione.
+    const senzaSerie = regola && M.standardReminder(dopo, [...fRem.values()].filter((r) => r.scritto), Date.now(), regola) === 'none';
+    const visibili = senzaSerie ? rows.filter((r) => !r.diSerie) : rows;
+    return visibili.filter((r, i) => !r.scritto || !visibili.some((x, j) => x !== r && (!x.scritto || j < i) && remUguali(x, r)))
       .sort((a, b) => remMio(b) - remMio(a) || !!a.at - !!b.at || (a.at ? a.at.localeCompare(b.at) : b.offset_min - a.offset_min));
   }
   function remBozza(rows) {
@@ -3697,6 +3705,25 @@
       fRem.set(id, { at: null, offset_min: null, ...r, id, nuovo: true,
         user_id: S.me(), created_by: S.me(), agenda: remAgendaEffettiva(editing && S.task(editing.id)) });
     }
+  }
+  function remTesto(tokens) {
+    // «!30m !30m» può dare due avvisi diversi: conta anche quale dei due è.
+    const scritti = new Map(), volte = {};
+    for (const t of tokens) if (t.reminder) {
+      const k = t.text.toLowerCase();
+      volte[k] = (volte[k] || 0) + 1;
+      scritti.set(k + '\n' + volte[k], t.reminder);
+    }
+    for (const [id, r] of fRem) {
+      if (!r.scritto) continue;
+      const valore = scritti.get(r.scritto);
+      if (!valore) fRem.delete(id);
+      else {
+        if (!r.deleted) fRem.set(id, { ...r, at: null, offset_min: null, ...valore, agenda: remAgenda() });
+        scritti.delete(r.scritto);
+      }
+    }
+    for (const [scritto, r] of scritti) remBozza([{ ...r, scritto }]);
   }
   function remAuto(type, offset_min = 0) {
     fRem = new Map();
@@ -3823,7 +3850,10 @@
       const valore = { ...corrente, ...fRem.get(id), ...delta, user_id };
       if (delta.at && new Date(delta.at).getTime() <= Date.now()) return di('Questo momento è già passato: scegline uno che deve ancora venire.');
       if (Object.keys(delta).length && remRows().some((y) => y.id !== id && remUguali(y, valore))) return di('C\'è già un promemoria uguale.');
-      if (!r || r.nuovo) fRem.set(id, { ...valore, id, nuovo: true, created_by: S.me(), agenda: remAgendaEffettiva(editing && S.task(editing.id)) });
+      if (!r || r.nuovo) {
+        if (r?.scritto) fRem.set('tolto-' + ++remN, { ...r, deleted: 1 });
+        fRem.set(id, { ...valore, scritto: null, diSerie: false, id, nuovo: true, created_by: S.me(), agenda: remAgendaEffettiva(editing && S.task(editing.id)) });
+      }
       else if (corrente) {
         const cambi = remCampi(corrente, valore);
         if (Object.keys(cambi).length) fRem.set(id, cambi);
@@ -4224,12 +4254,15 @@
     if (!byHand.has('remind')) {
       fRem = new Map();
       const agenda = { ...remAgenda(), repeat: fRepeat.repeat };
-      remBozza(M.newReminders(agenda, S.me(), r.reminders, Date.now(), avvisoDiSerie()));
+      remBozza(M.newReminders(agenda, S.me(), [], Date.now(), regolaAvviso()).map((w) => ({ ...w, diSerie: true })));
     }
+    remTesto(r.tokens);
     paintRemind();
     saveLabel();
   }
-  const avvisoDiSerie = () => M.newRemind({ ...remAgenda(), repeat: fRepeat.repeat }, S.section(parsed?.section_id || newSection));
+  const sezioneAvviso = () => S.section(parsed?.section_id || newSection);
+  const regolaAvviso = () => M.sectionReminder(sezioneAvviso(), []) || undefined;
+  const avvisoDiSerie = () => M.newRemind({ ...remAgenda(), repeat: fRepeat.repeat }, sezioneAvviso());
   const avvisoScelto = () => byHand.has('remind');
   $('#fTitle').addEventListener('input', liveParse);
   // Incollare più righe nel titolo di un task nuovo: si apre Scrivi in blocco.
@@ -4311,11 +4344,14 @@
     if (!b) return;
     if (b.dataset.rem) return remEdit(remRows().find((r) => r.id === b.dataset.rem));
     const id = b.dataset.remDel, x = fRem.get(id);
-    if (x?.nuovo) fRem.delete(id); else fRem.set(id, { ...x, deleted: 1 });
+    if (x?.nuovo) {
+      for (const [key, r] of fRem) if (r.scritto && remUguali(r, x)) fRem.set(key, { ...r, deleted: 1 });
+      if (!x.scritto) fRem.delete(id);
+    } else fRem.set(id, { ...x, deleted: 1 });
     remCambiati();
   });
   const rifaiAvviso = () => {
-    if ($('#fTitle').value.includes('!') && !byHand.has('remind')) liveParse(); // «!30m» si conta dalla data definitiva
+    if ($('#fTitle').value.includes('!')) liveParse(); // «!30m» si conta dalla data definitiva
     else if (!editing && !avvisoScelto()) remAuto(avvisoDiSerie());
   };
   $('#fDate').addEventListener('change', () => { rifaiAvviso(); paintRemind(); saveLabel(); });

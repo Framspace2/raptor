@@ -637,3 +637,62 @@ test('scrivere un anticipo usa la data e l’ora già scelte', () => {
   });
   check('Pillola ogni giorno alle 9 !30m', { title: 'Pillola !30m', reminders: [] }, { singleReminder: true });
 });
+
+test('!HH:mm conta i minuti reali nella notte del cambio d’ora', () => {
+  const M = require('../public/js/model.js');
+  const r = check('X 2026-03-29 alle 03:30 !01:30', {
+    reminders: [{ type: 'notify', offset_min: 60 }],
+  });
+  assert.equal(M.reminderSlot(r, r.reminders[0]), '2026-03-29T01:30');
+  check('X ogni domenica alle 03:30 !01:30', {
+    due_date: '2026-03-29', reminders: [{ type: 'notify', offset_min: 60 }],
+  }, { now: new Date(2026, 2, 23, 2) });
+});
+
+test('la serie scritta col solo istante preciso riceve il titolo di ripiego', () => {
+  check('ogni giorno alle 23:40 !30m', { title: 'Promemoria', repeat: 'FREQ=DAILY' });
+});
+
+test('!30m distingue il giorno scelto dal giorno predefinito della vista', () => {
+  const now = new Date(2026, 11, 5, 7);
+  const due_date = '2026-12-05';
+  check('X !30m', { due_time: null, reminders: [{ type: 'notify', at: due_date + 'T07:30' }] }, { now, due_date, chip: true });
+  check('X !30m', { due_time: '07:30', reminders: [{ type: 'notify', offset_min: 0 }] }, { now, due_date });
+});
+
+test('le forme ! rimaste nel titolo conservano la punteggiatura', () => {
+  for (const literal of ['!14::60', '!12:00:', '!14::60;']) {
+    check('X ' + literal + ' !20m', { title: 'X ' + literal, due_time: '22:20' });
+  }
+});
+
+test('!HH:mm si convalida sulla prima data della serie', () => {
+  const now = new Date(2026, 2, 29, 0, 1);
+  for (const [text, day] of [
+    ['X ogni lunedì alle 03:00 !02:30', '2026-03-30'],
+    ['X ogni martedì alle 03:00 !02:15', '2026-03-31'],
+    ['X ogni lunedì alle 03:00 !03:15', '2026-03-30'],
+  ]) {
+    const late = text.endsWith('!03:15');
+    check(text, {
+      title: late ? 'X !03:15' : 'X', due_date: day, due_time: '03:00',
+      reminders: late ? [] : [{ type: 'notify', offset_min: text.endsWith('!02:15') ? 45 : 30 }],
+    }, { now });
+  }
+});
+
+test('la pulizia lascia integre più forme di promemoria invalide', () => {
+  for (const text of ['(!14::60)', '!  999999m:', '[!12::00]; (!14:99),', '!  14::60;  (!  25:99):']) {
+    check('X ' + text + ' !20m', { title: 'X ' + text.replace(';  (', '; ('), due_time: '22:20' });
+  }
+});
+
+test('tolta l’ora a mano, nessun promemoria scritto la rimette', () => {
+  const decided = { due_time: null };
+  check('X domani !14:00 !30m', { title: 'X', due_time: null, reminders: [{ type: 'notify', at: '2026-12-06T14:00' }, { type: 'notify', at: '2026-12-05T22:30' }] }, { decided });
+  check('X !30m', { title: 'X', due_time: null }, { decided: { ...decided, due_date: '2026-12-06' } });
+});
+
+test('una data impossibile accanto a una serie non blocca la lettura', () => {
+  assert.doesNotThrow(() => p('X 31 febbraio ogni lunedì alle 9 !8:30'));
+});

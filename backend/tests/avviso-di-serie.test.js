@@ -81,6 +81,8 @@ test('API: «remind: none» rifiuta l’avviso, anche contro la sezione', async 
   const p = (await crea({ name: 'Casa' }, '/api/v1/projects')).project.id;
   const s = (await crea({ project_id: p, name: 'S', config: { rules: { remind: 'alarm' } } }, '/api/v1/sections')).section.id;
   assert.equal((await crea({ text: 'domani alle 10 cose', project_id: p, section_id: s, remind: 'none' })).remind, 'none');
+  const senza = await crea({ title: 'Senza data', project_id: p, section_id: s, remind: 'none' });
+  assert.deepEqual([senza.due_date, senza.remind], [null, 'none']);
 });
 
 test('ricorrente con la prima ora già passata: non avvisa subito, dalla volta dopo sì', async () => {
@@ -116,4 +118,22 @@ test('Scrivi in blocco: solo le righe nuove', () => {
   assert.equal(items[3].type, 'same');
   const [mod] = B.plan('Vecchio alle 11 {aaaaaaaa}', { parse, now, tasks: [vecchio] }).items;
   assert.ok(mod.type === 'edit' && !mod.changes.some((c) => c.f === 'remind'));
+});
+
+test('rifiutare l’avviso della sezione lascia il task senza data implicita', () => {
+  const oggi = '2026-12-10', t = { due_date: null };
+  const entra = (rules, explicit = []) => M.enterSection(t, { config: { rules } }, oggi, { explicit }).patch;
+  assert.deepEqual(entra({ remind: 'alarm' }, ['remind']), {});
+  assert.deepEqual(entra({ remind: 'alarm' }), { remind: 'alarm', due_date: oggi });
+  assert.deepEqual(entra({ remind: 'alarm', due: 'tomorrow' }, ['remind']), { due_date: '2026-12-11' });
+});
+
+test('un avviso scritto all’ora prevale sulla regola della sezione', () => {
+  const now = +new Date(2026, 11, 10, 8), t = { due_date: '2026-12-11', due_time: '15:00' };
+  const rows = (type, offset_min, rule) => M.newReminders(t, 7, [{ type, offset_min }], now, rule).map((r) => [r.type, r.offset_min]);
+  assert.deepEqual(rows('notify', 0, 'alarm'), [['notify', 0]]);
+  assert.deepEqual(rows('alarm', 0, 'notify'), [['alarm', 0]]);
+  assert.deepEqual(rows('notify', 30, 'alarm'), [['notify', 30], ['alarm', 0]]);
+  assert.deepEqual(rows('notify', 30, 'none'), [['notify', 30]]);
+  assert.deepEqual(rows('alarm', 0), [['alarm', 0], ['notify', 0]]);
 });

@@ -964,14 +964,14 @@
   }
 
   // Cosa cambia in un task che entra in una sezione con queste regole (lo stato è a parte).
-  function entryPatch(t, r, today) {
+  function entryPatch(t, r, today, remind = r.remind) {
     const p = {};
     if (r.due === 'none') { p.due_date = null; p.due_time = null; }
     else if (r.due) p.due_date = r.due === 'today' ? today : addDays(today, r.due === 'tomorrow' ? 1 : Number(r.due));
     if (r.priority !== undefined) p.priority = r.priority;
-    if (r.remind) {
-      p.remind = r.remind;
-      if (r.remind === 'none') p.remind_offset = 0;
+    if (remind) {
+      p.remind = remind;
+      if (remind === 'none') p.remind_offset = 0;
       else if (!('due_date' in p ? p.due_date : t.due_date)) p.due_date = today;
     }
     for (const k of Object.keys(p)) if (p[k] === t[k] || (p[k] == null && t[k] == null)) delete p[k];
@@ -1002,7 +1002,7 @@
     const out = { patch: {}, done: false, close: [], subs: [] };
     if (!section) return out;
     const r = (section.config && section.config.rules) || {};
-    const p = entryPatch(t, r, today);
+    const p = entryPatch(t, r, today, sectionReminder(section, explicit));
     if (r.status && t.status !== r.status && !explicit.includes('status')) {
       if (r.status === 'done') out.done = true;
       else { p.status = r.status; p.completed_at = null; }
@@ -1289,11 +1289,14 @@
   // dell'avviso all'ora si può cambiare o passare come «none».
   // Si tolgono solo i doppioni identici: due che cadono insieme suonano una volta sola
   // (reminderAlerts), ma restano due, perché poi possono separarsi.
-  function newReminders(t, me, written = [], now = Date.now(), standard = defaultRemind(t, now)) {
+  const standardReminder = (t, written, now, standard) => standard === undefined ? defaultRemind(t, now)
+    : written.some((w) => w.offset_min === 0) ? 'none' : standard;
+  function newReminders(t, me, written = [], now = Date.now(), standard) {
     const make = (w) => ({ id: uuid(), task_id: t.id, user_id: me, created_by: me, type: w.type, offset_min: w.at ? null : w.offset_min || 0, at: w.at || null, notified_at: null, snoozed_to: null, deleted: 0 });
     const out = written.map(make);
-    if (standard !== 'none') {
-      const r = make({ type: standard, offset_min: 0 });
+    const type = standardReminder(t, written, now, standard);
+    if (type !== 'none') {
+      const r = make({ type, offset_min: 0 });
       // Una prima volta già passata nasce come già avvisata (defaultRemindFields).
       out.push(reminderAt(t, r) <= now && defaultRemind(t, now) !== 'none' ? { ...r, ...reminderFired(t, r) } : r);
     }
@@ -1395,6 +1398,6 @@
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
-    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, firstReminder, heirReminder, sameReminder, uniqueReminders, newReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
+    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, firstReminder, heirReminder, sameReminder, uniqueReminders, standardReminder, newReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS, addSkip, alarmOn };
 });

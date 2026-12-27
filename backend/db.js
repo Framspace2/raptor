@@ -3517,7 +3517,7 @@ module.exports = {
   raw: db, MINE_OR_SHARED, EMAIL_RE, isId, personOf, getSetting, setSetting, noteSeen,
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, getUserByOidc, linkOidc, listUsers, createUser, updateUser, setPassword, revokeAccess, accessRev, deviceAlive, apiKeyAlive, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
-  createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, 
+  createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken,
   filtersFor, getFilter, writeFilter, cleanTask, cleanEvent, cleanAlarm, applyChanges, createSection, updateSection, archiveSection, unarchiveSection, deleteSection, enterSection, activityFor, liveEventsWithReminders, userAlarms, changesSince, liveProjects, liveSections, liveTask, liveBranch, liveWithDeps, liveLabels, liveTasks, visibleSections, isSectionCollapsed, currentRev, getTask, visibleTask, descendantsOf, inTx, canNestUnder, taskCycle, patchTask, dueReminders, markReminded, snoozeReminders,
   savePushSub, pushSubsFor, deletePushSub,
   canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,

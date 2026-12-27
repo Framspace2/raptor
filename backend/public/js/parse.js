@@ -411,6 +411,8 @@
    * opts.ignore: testi riconosciuti che la persona vuole tenere nel titolo;
    *   ogni voce salta un'occorrenza, dalla prima («domani spesa domani»).
    */
+  const clockOffset = (day, time, hour) => (new Date(day + 'T' + time) - new Date(day + 'T' + hm(hour.h, hour.min))) / 60000;
+
   function parse(text, opts = {}) {
     const now = opts.now ? new Date(opts.now) : new Date();
     const projects = opts.projects || [];
@@ -602,7 +604,9 @@
     // Con un'ora scelta apposta, «!14:00» è solo l'avviso, come in «alle 15 !14:00».
     const own = opts.decided || {};
     const chosen = 'due_time' in own ? own.due_time : opts.chipTime ? opts.due_time : null;
-    let T = first.time?.v || first.date?.v.hour || (chosen ? null : clock?.v.hour);
+    const senzaOra = 'due_time' in own && !own.due_time;
+    let T = first.time?.v || first.date?.v.hour || (chosen || senzaOra ? null : clock?.v.hour);
+    const fromClock = !time && T && T === clock?.v.hour ? clock : null;
     // «alle 25»: resta testo
     if (T && (T.h > 23 || T.min > 59)) { delete first.time; T = null; }
     // Orologio a 24 ore: con un'ora scritta la parte del giorno non conta e resta nel titolo.
@@ -617,7 +621,8 @@
 
     // L'ora già scelta cade se il testo scrive un giorno, salvo una scelta esplicita.
     const known = 'due_time' in own ? own.due_time : opts.chip && !opts.chipTime && (first.date || first.repeat) ? null : opts.due_time;
-    const agenda = !!(date || time || known || (opts.due_date && opts.due_date !== ymd(now)));
+    const day = 'due_date' in own ? own.due_date : opts.due_date;
+    const agenda = !!(date || time || known || (day && (opts.chip || 'due_date' in own || day !== ymd(now))));
     const fromDelay = !agenda && written.find((f) => f.v.delay != null);
     if (fromDelay) {
       const target = new Date(now.getTime() + fromDelay.v.delay * 60000);
@@ -631,19 +636,37 @@
       date = at(now, passed ? 1 : 0);
     }
     const explicitTime = 'due_time' in own ? known : time ? hm(...time) : known;
-    const from = explicitTime ? explicitTime.split(':').map(Number) : null;
     const baseDay = 'due_date' in own ? own.due_date
       : date && (D || !opts.chip || !opts.due_date) ? ymd(date) : opts.due_date
         || ymd(at(now, explicitTime && explicitTime <= hm(now.getHours(), now.getMinutes()) ? 1 : 0));
     const series = !!(R || alarmRepeat || M.isRepeat(opts.repeat));
+    // Una serie parte dalla sua prima data: «!02:30» si conta su quel giorno, non su oggi.
+    const serie = (phrase) => {
+      const s = phrase && Ricorrenza.read(phrase, ymd(passed ? today : date || today));
+      if (!s) return null;
+      // Oggi a un'ora già passata: si parte dalla volta dopo della serie.
+      const next = passed && s.date === ymd(today) && M.nextDue(s.date, s.repeat, M.stepOf(s));
+      return { ...s, date: D && date ? ymd(date) : next || s.date };
+    };
+    let phrase = bound ? `${R.phrase || 'ogni giorno'} ${bound.v.phrase}` : R?.phrase || alarmRepeat?.v.phrase;
+    let recurrence = serie(phrase);
+    const reminderDay = () => 'due_date' in own ? own.due_date : recurrence?.date || baseDay;
+    // «!ogni lunedì 9!» dopo l'ora del task non è un promemoria, quindi non dice la serie.
+    if (alarmRepeat && phrase === alarmRepeat.v.phrase && explicitTime && reminderDay() && clockOffset(reminderDay(), explicitTime, alarmRepeat.v.hour) < 0) recurrence = phrase = null;
     const deadline = baseDay && new Date(baseDay + 'T' + (explicitTime || M.DEFAULT_TIME)).getTime();
     const accepted = [];
     for (const f of written) {
       const q = f.v;
-      let offset = q.offset || (q.hour && from ? from[0] * 60 + from[1] - q.hour.h * 60 - q.hour.min : 0);
+      const day = reminderDay();
+      let offset = q.offset || (q.hour && explicitTime && day ? clockOffset(day, explicitTime, q.hour) : 0);
       if (offset < 0 || q.offset && !time && !known && !opts.dayRemind) continue;
       let abs = null;
-      if (q.delay != null && f !== fromDelay) {
+      // Tolta l'ora del task a mano, «!14:00» resta un avviso a quell'ora di quel giorno.
+      if (q.hour && !q.phrase && senzaOra && day) {
+        abs = new Date(day + 'T' + hm(q.hour.h, q.hour.min)).getTime();
+        offset = null;
+        if (opts.singleReminder) continue;
+      } else if (q.delay != null && f !== fromDelay) {
         abs = Math.floor(now.getTime() / 60000 + q.delay) * 60000;
         if (deadline && abs > deadline && !fromDelay && !series) continue;
         offset = series ? null : M.remindOffset({ remind: q.remind, remind_abs: abs }, baseDay, explicitTime);
@@ -653,6 +676,17 @@
       const row = abs == null ? { type: q.remind, offset_min: offset } : { type: q.remind, at: M.stamp(abs) };
       accepted.push({ f, row, offset, abs });
     }
+    if (phrase) {
+      if (recurrence) {
+        const { date: day, ...rule } = recurrence;
+        if (bound) rule.repeat_text = `${R.phrase || R.repeat_text} ${bound.v.phrase}`;
+        Object.assign(out, M.settleRepeat(rule));
+        if (!D || !date) date = M.parseYmd(day);
+      } else if (R) delete first.repeat;
+    } else if (R) {
+      Object.assign(out, M.settleRepeat(R));
+      if (!date) date = today;
+    }
     out.reminders = M.uniqueReminders(accepted.map((x) => x.row));
     // API v1, posta ed Eventi leggono ancora un solo promemoria.
     const legacy = accepted.find((x) => x.offset !== null);
@@ -661,22 +695,6 @@
       out.remind_offset = legacy.offset;
       out.remind_abs = legacy.abs;
     }
-    const phrase = bound ? `${R.phrase || 'ogni giorno'} ${bound.v.phrase}` : R?.phrase || accepted.find((x) => x.f.v.phrase)?.f.v.phrase;
-    if (phrase) {
-      const reference = ymd(passed ? today : date || today);
-      const recurrence = Ricorrenza.read(phrase, reference);
-      if (recurrence) {
-        if (bound) recurrence.repeat_text = `${R.phrase || R.repeat_text} ${bound.v.phrase}`;
-        Object.assign(out, M.settleRepeat(recurrence));
-        // Oggi a un'ora già passata: si parte dalla volta dopo della serie.
-        const next = passed && recurrence.date === ymd(today) && M.nextDue(recurrence.date, recurrence.repeat, M.stepOf(recurrence));
-        if (!D) date = M.parseYmd(next || recurrence.date);
-      } else if (R) delete first.repeat;
-    } else if (R) {
-      Object.assign(out, M.settleRepeat(R));
-      if (!date) date = today;
-    }
-
     if (first.priority) out.priority = first.priority.v.priority;
     if (first.project) {
       const name = first.project.v.project;
@@ -733,7 +751,7 @@
     }
     for (const { f, row } of accepted) {
       const when = row.at ? relDay(new Date(row.at)).toLowerCase() + ' ' + row.at.slice(11) : OFFSET_LABEL(row.offset_min);
-      out.tokens.push({ kind: 'remind', start: f.start, end: f.end, text: text.slice(f.start, f.end), label: (row.type === 'alarm' ? 'Sveglia ' : 'Notifica ') + when });
+      out.tokens.push({ kind: 'remind', start: f.start, end: f.end, text: text.slice(f.start, f.end), setsTime: f === fromClock || f === fromDelay, reminder: row, label: (row.type === 'alarm' ? 'Sveglia ' : 'Notifica ') + when });
     }
     if (bound && first.repeat) out.tokens.push({ kind: 'repeat', start: bound.start, end: bound.end, text: text.slice(bound.start, bound.end), label: label.repeat() });
     for (const a of assigned) out.tokens.push({ kind: 'assign', start: a.f.start, end: a.f.end, text: text.slice(a.f.start, a.f.end), label: 'Assegnato a ' + (a.p.id === opts.me ? 'me' : a.p.name), id: a.p.id });
@@ -745,8 +763,8 @@
     let i = 0;
     for (const k of out.tokens) { t += text.slice(i, k.start) + ' '; i = k.end; }
     t += text.slice(i);
-    const braceLiterals = [];
-    t = t.replace(/\{[^]*?(?:\}|$)/g, (value) => '\u0001' + (braceLiterals.push(value) - 1) + '\u0002');
+    const literalsInTitle = [];
+    t = t.replace(/\{[^]*?(?:\}|$)|(?<![^\s([{«"'])!(?:\s*\d)?\S*/g, (value) => '\u0001' + (literalsInTitle.push(value) - 1) + '\u0002');
     t = t.replace(/\s+/g, ' ').trim();
     if (out.tokens.length) {
       t = t.replace(/\s+([,.;:?])/g, '$1').replace(/([,;:])(?=[,;:])/g, '');
@@ -754,8 +772,8 @@
       if (t) t = t.charAt(0).toUpperCase() + t.slice(1);
     }
     // Solo istruzioni: sveglie e promemoria hanno un titolo, il resto resta vuoto (non si crea).
-    if (!t) t = out.remind === 'alarm' ? 'Sveglia' : out.remind === 'notify' ? 'Promemoria' : '';
-    out.title = t.replace(/\u0001(\d+)\u0002/g, (_, n) => braceLiterals[Number(n)]);
+    if (!t && out.reminders.length) t = (out.remind === 'alarm' || out.remind === 'none' && out.reminders[0].type === 'alarm') ? 'Sveglia' : 'Promemoria';
+    out.title = t.replace(/\u0001(\d+)\u0002/g, (_, n) => literalsInTitle[Number(n)]);
     return out;
   }
 
