@@ -11,6 +11,15 @@ const { PAST_DAYS, FUTURE_DAYS, hexColor, HttpError } = require('./common');
 const MAX_BYTES = 5 * 1024 * 1024, MAX_EVENTS = 5000;
 const sha = (s) => crypto.createHash('sha256').update(s).digest('base64url');
 const { parseObject } = caldav._internal;
+// Tra un gruppo di eventi e l'altro il server risponde anche agli altri.
+const breathe = () => new Promise((r) => setImmediate(r));
+// Pochi file alla volta, o tanti abbonamenti insieme riempirebbero la memoria.
+const MAX_READS = 3, waiting = [];
+let reading = 0;
+async function inTurn(fn) {
+  if (reading >= MAX_READS) await new Promise((r) => waiting.push(r)); else reading++;
+  try { return await fn(); } finally { const next = waiting.shift(); if (next) next(); else reading--; }
+}
 
 // webcal:// è https:// con un altro nome. Nome e password nell'indirizzo no: finirebbero nei registri.
 function addressOf(v) {
@@ -27,13 +36,14 @@ async function read(ctx, { fresh = false } = {}) {
   if (res.status === 304) return null;
   // Un 401 qui è dell'indirizzo, non di credenziali da ricollegare.
   if (!res.ok) throw new HttpError(res.status === 401 ? 403 : res.status, `Il calendario non risponde (HTTP ${res.status})`);
-  if (res.text.length > MAX_BYTES) throw new Error('Il calendario è troppo grande (più di 5 MB)');
   return { text: res.text, etag: res.headers.get('etag'), modified: res.headers.get('last-modified') };
 }
 // Il file intero → un oggetto per evento, come li tiene CalDAV: la serie con le sue eccezioni.
-function objectsOf(text) {
+// left: il tempo e gli eventi che il file ha a disposizione (caldav.budget).
+function objectsOf(text, left = caldav.budget()) {
+  if (Buffer.byteLength(text) > MAX_BYTES) throw new HttpError(413, 'Il calendario è troppo grande (più di 5 MB)');
   let root;
-  try { root = caldav.timed(() => ICAL.parse(text)); } catch { throw new HttpError(400, 'Non è un calendario .ics'); }
+  try { root = caldav.spend(left, () => ICAL.parse(text)); } catch (err) { throw err.status === 413 ? err : new HttpError(400, 'Non è un calendario .ics'); }
   const cals = (Array.isArray(root[0]) ? root : [root]).map((r) => new ICAL.Component(r)).filter((c) => c.name === 'vcalendar');
   if (!cals.length) throw new HttpError(400, 'Non è un calendario .ics');
   const out = [];
@@ -51,7 +61,43 @@ function objectsOf(text) {
     }
   }
   const prop = (k) => cals.map((c) => c.getFirstPropertyValue(k)).find(Boolean);
-  return { objects: out, name: String(prop('x-wr-calname') || prop('name') || '').trim(), color: hexColor(prop('x-apple-calendar-color') || prop('color')) };
+  return { objects: out, left, name: String(prop('x-wr-calname') || prop('name') || '').trim(), color: hexColor(prop('x-apple-calendar-color') || prop('color')) };
+}
+
+async function readAll(ctx) {
+  const today = M.today(), start = M.addDays(today, -PAST_DAYS), end = M.addDays(today, FUTURE_DAYS);
+  // Una serie complessa va riletta anche se il file è uguale: la finestra si sposta.
+  const got = await read(ctx, { fresh: ctx.state.day !== today });
+  if (!got) return;
+  // Un file troppo pesante non si ricalcola a ogni giro: basta una volta al giorno, o quando cambia.
+  const tag = sha(got.text), { refused } = ctx.state;
+  if (refused?.tag === tag && refused.day === today) throw new HttpError(413, refused.why);
+  try { await readEvents(ctx, got.text, start, end); } catch (err) {
+    if (err.status === 413) ctx.saveState({ refused: { tag, day: today, why: err.message } });
+    throw err;
+  }
+  ctx.saveState({ etag: got.etag, modified: got.modified, day: today, refused: undefined });
+}
+async function readEvents(ctx, text, start, end) {
+  const seen = new Set(), { objects, left } = objectsOf(text);
+  let done = 0;
+  for (const o of objects) {
+    if (done >= 50) { done = 0; await breathe(); ctx.check(); }
+    const base = sha(o.uid).slice(0, 27);
+    let items;
+    // Finito il tempo del file si smette: quello che c'è già in Raptor resta.
+    try { items = parseObject(base, o.component(), o.tag, ctx, left); } catch (err) { if (err.status === 413) throw err; console.warn('[calendari] abbonamento: evento non letto', err.message); continue; }
+    if ((left.items -= items.length) < 0) throw new HttpError(413, `Il calendario ha più di ${MAX_EVENTS} eventi`);
+    done += 1 + items.length;
+    for (const it of items) {
+      const f = it.fields;
+      if (it.cancelled || (!it.series && (M.evEnd(f) < start || f.start_date > end))) continue;
+      // Gli invitati di un calendario pubblicato non sono affar di chi lo guarda.
+      ctx.upsertItem({ ...it, mark: null, fields: { ...f, attendees: [] } });
+      seen.add(it.rid);
+    }
+  }
+  for (const m of ctx.mapsOf('remote')) if (!seen.has(m.remote_id)) ctx.removeMap(m);
 }
 
 module.exports = {
@@ -59,7 +105,7 @@ module.exports = {
   label: 'Abbonamento .ics',
   subscribe: true,
   enabled: () => process.env.ICS_ENABLED !== 'false',
-  fetch: safeFetch(caldav.rete, caldav.protocol),
+  fetch: safeFetch(caldav.rete, caldav.protocol, MAX_BYTES),
   pollMs: () => Math.max(300, Number(process.env.ICS_POLL_SECONDS) || 3600) * 1000,
   authHeaders: async () => ({}),
   // Finisce nello stato, che non è cifrato: l'indirizzo può contenere un segreto.
@@ -69,31 +115,11 @@ module.exports = {
     const url = addressOf(input?.url), ctx = makeCtx({ user_id: 0, provider: 'ics', secret: null, state: null });
     ctx.secret = { url };
     let got;
-    try { got = objectsOf((await read(ctx, { fresh: true })).text); } catch (err) { throw err.status === 400 || err.status === 413 ? err : new HttpError(400, err.message); }
+    try { got = await inTurn(async () => objectsOf((await read(ctx, { fresh: true })).text)); } catch (err) { throw err.status === 400 || err.status === 413 ? err : new HttpError(400, err.message); }
     const name = String(input.name || '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').trim() || got.name || new URL(url).hostname;
     return { secret: { url }, state: {}, id: url, name: name.slice(0, 100), color: hexColor(input.color) || got.color };
   },
-  async pull(ctx) {
-    const today = M.today(), start = M.addDays(today, -PAST_DAYS), end = M.addDays(today, FUTURE_DAYS);
-    // Una serie complessa va riletta anche se il file è uguale: la finestra si sposta.
-    const got = await read(ctx, { fresh: ctx.state.day !== today });
-    if (!got) return;
-    const seen = new Set();
-    for (const o of objectsOf(got.text).objects) {
-      const base = sha(o.uid).slice(0, 27);
-      let items;
-      try { items = parseObject(base, o.component(), o.tag, ctx); } catch (err) { console.warn('[calendari] abbonamento: evento non letto', err.message); continue; }
-      for (const it of items) {
-        const f = it.fields;
-        if (it.cancelled || (!it.series && (M.evEnd(f) < start || f.start_date > end))) continue;
-        // Gli invitati di un calendario pubblicato non sono affar di chi lo guarda.
-        ctx.upsertItem({ ...it, mark: null, fields: { ...f, attendees: [] } });
-        seen.add(it.rid);
-      }
-    }
-    for (const m of ctx.mapsOf('remote')) if (!seen.has(m.remote_id)) ctx.removeMap(m);
-    ctx.saveState({ etag: got.etag, modified: got.modified, day: today });
-  },
+  pull: (ctx) => inTurn(() => readAll(ctx)),
   async get() { return null; },
-  objectsOf,
+  objectsOf, breathe,
 };

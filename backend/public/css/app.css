@@ -1039,7 +1039,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .chip[aria-pressed="true"] .av{ background: var(--surface-raised); color: var(--text); }
 .meta .who{ display: inline-flex; align-items: center; gap: 0; }
 .meta .who .av + .av{ margin-left: -5px; box-shadow: 0 0 0 2px var(--surface-raised); }
-.roNote{ margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--auror-r); }
+.roNote{ overflow-wrap: anywhere; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--auror-r); }
 .inp.sm{ min-height: 36px; padding: 4px 8px; font-size: 14px; width: auto; }
 .shareRow{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .shareRow .txt{ flex: 1 1 140px; min-width: 0; }
@@ -1721,8 +1721,8 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 /* Risposta agli inviti: da confermare è solo bordato, rifiutato è barrato, libero è più tenue. */
 .hourItem.evMaybe, .cpTask.cpEv.evMaybe{ background:var(--surface-raised); color:var(--text); box-shadow:inset 0 0 0 2px var(--c); }
 .hourItem.evDeclined, .cpTask.cpEv.evDeclined{ background:var(--surface-raised); color:var(--text-muted); box-shadow:inset 0 0 0 1px var(--border-strong); text-decoration:line-through; }
-.hourItem.evFree, .cpTask.cpEv.evFree{ background:var(--surface-raised); background:color-mix(in srgb, var(--c) 22%, var(--surface-raised)); color:var(--text); }
-.evRow.evDeclined .t{ text-decoration:line-through; color:var(--text-muted); }
+.hourItem.evFree, .cpTask.cpEv.evFree{ background:var(--surface-raised); background:color-mix(in srgb, var(--c) 22%, var(--surface-raised)); color:var(--text); box-shadow:inset 0 0 0 1px var(--c); }
+.evRow.evDeclined .ttl{ text-decoration:line-through; color:var(--text-muted); }
 .hourNewBox{ position:absolute; left:1px; right:1px; top:calc(var(--start) * var(--hour) / 60); height:calc(var(--length) * var(--hour) / 60); z-index:3; padding:2px 4px; border-radius:5px; background:var(--accent); color:var(--text-on-accent); font-size:.68rem; font-weight:600; pointer-events:none; }
 .evJoin{ text-decoration:none; }
 a.btn.evJoin{ display:flex; align-items:center; justify-content:center; margin:0 0 12px; }
@@ -1736,6 +1736,7 @@ a.btn.evJoin{ display:flex; align-items:center; justify-content:center; margin:0
 .evGuests:empty{ display:none; }
 /* Di quale volta della serie: sul telefono due per riga. */
 #evBtns.ask{ flex-wrap:wrap; }
+#evBtns.ask .hint{ flex:1 0 100%; margin:0; }
 #evBtns.ask .btn{ flex:1 1 calc(50% - 8px); white-space:nowrap; padding:0 10px; }
 .evAdd{ display:flex; gap:8px; margin:8px 0; }
 .evAdd .inp{ flex:1; min-width:0; }
@@ -1758,7 +1759,7 @@ a.btn.evJoin{ display:flex; align-items:center; justify-content:center; margin:0
   .calPage .main{ display:flex; flex-direction:column; padding-bottom:14px; }
   .calPage .main > *{ flex:none; }
   .calPage .main > .hourScroll{ flex:1 1 auto; min-height:0; max-height:none; }
-  .calPage .main > .hourMonth{ flex:1 1 auto; grid-auto-rows:minmax(96px, 1fr); }
+  .calPage .main > .hourMonth{ flex:1 1 auto; grid-auto-rows:minmax(96px, auto); }
   .calPage .hourMonth > section{ cursor:pointer; overflow:hidden; }
   .calPage .hourMonth > .today{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
   .calPage .hourCol{ cursor:cell; -webkit-user-select:none; user-select:none; }

@@ -63,14 +63,14 @@ const guard = (allowPrivate, privateMsg = 'indirizzo non permesso') => {
 };
 
 const MAX_BODY = 100 * 1024 * 1024;
-function once(u, { method, headers, body, signal }, g) {
+function once(u, { method, headers, body, signal }, g, max) {
   return new Promise((resolve, reject) => {
     const fail = (e) => reject(e.denied || e.name === 'AbortError' || e.name === 'TimeoutError' ? e : Object.assign(new Error(e.tooBig ? 'Risposta troppo grande' : 'Server non raggiungibile'), { cause: e }));
     const data = body == null ? null : Buffer.from(body);
     const req = (u.protocol === 'https:' ? https : http).request(u, { method, signal, lookup: g.lookup, agent: false, headers: { 'User-Agent': 'Raptor/1', 'Accept-Encoding': 'identity', ...headers, ...(data ? { 'Content-Length': data.length } : {}) } }, (res) => {
       const parts = [];
       let size = 0;
-      res.on('data', (c) => { size += c.length; if (size > MAX_BODY) res.destroy(Object.assign(new Error('risposta troppo grande'), { tooBig: true })); else parts.push(c); });
+      res.on('data', (c) => { size += c.length; if (size > max) res.destroy(Object.assign(new Error('risposta troppo grande'), { tooBig: true })); else parts.push(c); });
       res.on('error', fail);
       res.on('end', () => {
         const ok = res.statusCode >= 200 && res.statusCode < 300, enc = res.headers['content-encoding'];
@@ -84,14 +84,15 @@ function once(u, { method, headers, body, signal }, g) {
   });
 }
 // Come fetch, per quello che serve qui, ma ogni indirizzo si controlla: quello
-// dato e quelli a cui rimanda il server. `url(u)` rifiuta i protocolli non voluti.
-function safeFetch(g, url) {
+// dato e quelli a cui rimanda il server. `url(u)` rifiuta i protocolli non voluti;
+// oltre `max` byte si smette di scaricare.
+function safeFetch(g, url, max = MAX_BODY) {
   return async (address, { method = 'GET', headers = {}, body, signal } = {}) => {
     let u = new URL(address);
     for (let hop = 0; ; hop++) {
       url(u);
       g.literal(u);
-      const res = await once(u, { method, headers, body, signal }, g);
+      const res = await once(u, { method, headers, body, signal }, g, max);
       const to = [301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location');
       if (!to) return res;
       if (hop >= 5) throw new Error('Troppi rimandi dal server');

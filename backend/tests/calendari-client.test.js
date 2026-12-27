@@ -60,6 +60,34 @@ test('splitSeries: le due parti insieme fanno la serie di prima, giorni saltati 
   }
 });
 
+test('shiftSeries: tutta la serie si sposta insieme, o dice che non si può', () => {
+  const lun = '2027-03-01', plus = (d, n) => M.addDays(d, n); // un lunedì
+  const list = (e, n = 9) => M.eventStarts(e, e.start_date, '2040-01-01', n);
+  const same = (e, from, to) => { const r = M.shiftSeries(e, from, to), by = M.daysBetween(from, to); assert.deepEqual(list({ ...e, ...r }), list(e).map((d) => plus(d, by)), `${e.repeat} da ${from} a ${to}`); return r; };
+  // Anche da una volta che non è la prima: l'inizio si sposta degli stessi giorni.
+  same({ start_date: lun, repeat: 'daily' }, plus(lun, 4), plus(lun, 6));
+  same({ start_date: lun, repeat: 'weekly' }, plus(lun, 14), plus(lun, 13));
+  assert.equal(same({ start_date: lun, repeat: 'FREQ=WEEKLY;BYDAY=MO,WE' }, plus(lun, 2), plus(lun, 3)).repeat, 'FREQ=WEEKLY;BYDAY=TU,TH');
+  assert.equal(same({ start_date: lun, repeat: 'FREQ=WEEKLY;BYDAY=MO' }, plus(lun, 7), plus(lun, 9)).repeat, 'FREQ=WEEKLY;BYDAY=WE');
+  same({ start_date: lun, repeat: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE' }, lun, plus(lun, 1));
+  // La fine e i giorni saltati la seguono.
+  const cut = same({ start_date: lun, repeat: 'FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270331', skip: `${plus(lun, 2)},${plus(lun, 7)}` }, lun, plus(lun, 1));
+  assert.deepEqual([cut.repeat, cut.skip], ['FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20270401', `${plus(lun, 3)},${plus(lun, 8)}`]);
+  assert.equal(M.shiftSeries({ start_date: '2027-03-10', repeat: 'FREQ=MONTHLY;BYMONTHDAY=10' }, '2027-05-10', '2027-05-12').repeat, 'FREQ=MONTHLY;BYMONTHDAY=12');
+  // Tutta la settimana lavorativa di un giorno, il 31 che cade il 28, due settimane a cavallo: no.
+  const weekdays = { start_date: lun, repeat: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' };
+  assert.equal(M.shiftSeries(weekdays, lun, plus(lun, 1)), null);
+  assert.equal(M.shiftSeries(weekdays, lun, plus(lun, 7)).start_date, plus(lun, 7));
+  assert.equal(M.shiftSeries({ start_date: '2027-01-31', repeat: 'monthly' }, '2027-02-28', '2027-02-27'), null);
+  assert.equal(M.shiftSeries({ start_date: lun, repeat: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU' }, lun, plus(lun, 1)), null);
+  assert.deepEqual(M.shiftSeries({ start_date: lun, repeat: 'weekly', skip: null }, lun, lun).start_date, lun);
+});
+
+test('meetingUrl: senza la punteggiatura della frase', () => {
+  assert.equal(M.meetingUrl({ notes: 'Ci vediamo su https://meet.google.com/abc-defg-hij.' }), 'https://meet.google.com/abc-defg-hij');
+  assert.equal(M.meetingUrl({ notes: 'Niente' }), null);
+});
+
 test('findEvents: tutte le parole, senza accenti, anche negli invitati; prima i prossimi', () => {
   const ev = (title, d, over) => ({ id: title, title, start_date: M.addDays(today, d), start_time: null, end_date: null, repeat: 'none', ...over });
   const list = [ev('Caffè con Rossi', 9), ev('Caffè', -3), ev('Caffè lungo', -1), ev('Corso', 2, { location: 'Caffè Dante' }), ev('Altro', 1, { attendees: [{ email: 'caffe@example.com' }] }), ev('Caffè di serie', -10, { repeat: 'weekly' })];

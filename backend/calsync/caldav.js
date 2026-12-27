@@ -8,7 +8,7 @@
 const ICAL = require('ical.js');
 const M = require('../public/js/model.js');
 const { guard, safeFetch } = require('../reti');
-const { icalText: esc, icalUtc: utcStamp, icalDay: compact, icalLocal: localCompact, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, hexColor, HttpError, pad } = require('./common');
+const { icalText: esc, icalUtc: utcStamp, icalDay: compact, icalLocal: localCompact, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, invited, hexColor, HttpError, pad } = require('./common');
 const vm = require('vm');
 const { vtimezone } = require('../vtimezone');
 
@@ -25,7 +25,18 @@ const NS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="htt
 // Quello che arriva dal server CalDAV può essere scritto apposta (o solo sbagliato) per
 // non finire mai, e qui un ciclo lungo ferma Raptor per tutti: al massimo 5 secondi, che
 // bastano anche a un server lento per una serie di anni.
-const limited = (fn) => vm.runInNewContext('fn()', { fn }, { timeout: 5000 });
+const limited = (fn, ms = 5000) => vm.runInNewContext('fn()', { fn }, { timeout: Math.max(1, Math.round(ms)) });
+// Un file intero (abbonamenti, importazione) ha un tempo e un numero di eventi suoi,
+// per quante serie abbia dentro: finiti quelli si smette, invece di passare alla prossima.
+const budget = (ms = 3000, items = 5000) => ({ ms, items });
+function spend(left, fn) {
+  if (!left) return limited(fn);
+  const t = Date.now();
+  try { return limited(fn, left.ms); } catch (err) {
+    if (err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw new HttpError(413, 'Il calendario ha ripetizioni troppo lunghe da calcolare');
+    throw err;
+  } finally { left.ms -= Date.now() - t; }
+}
 
 // ── XML minimo (risposte multistatus di WebDAV) ──────────────
 const tagRe = (name) => new RegExp(`<(?:[\\w.-]+:)?${name}(?=[\\s/>])[^>]*?(?:/>|>([\\s\\S]*?)</(?:[\\w.-]+:)?${name}>)`, 'gi');
@@ -121,7 +132,9 @@ function eventLines(e, { changed = null, series = false, keepDates = new Set() }
   if (want('remind', 'remind_offset')) out.valarm = e.remind && e.remind !== 'none' ? [Number(e.remind_offset) || 0] : [];
   return out;
 }
-function applyLines(vevent, lines) {
+// bump: la modifica riguarda anche gli altri. Il proprio promemoria, o la copia di un
+// invito, no: con un numero più alto del suo l'organizzatore non verrebbe più ascoltato.
+function applyLines(vevent, lines, bump = true) {
   for (const [name, vals] of Object.entries(lines)) {
     if (name === 'valarm') {
       for (const a of vevent.getAllSubcomponents('valarm')) vevent.removeSubcomponent(a);
@@ -134,17 +147,20 @@ function applyLines(vevent, lines) {
     for (const v of vals) vevent.addProperty(ICAL.Property.fromString(v));
   }
   vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true));
+  if (!bump) return;
   const seq = Number(vevent.getFirstPropertyValue('sequence')) || 0;
   vevent.updatePropertyWithValue('sequence', seq + 1);
 }
 // ── Invitati (RFC 5545 §3.8.4.1, RFC 6638) ──────────────────
 const mailOf = (v) => (/^mailto:(.+)$/i.exec(String(v || '').trim()) || [])[1]?.trim() || null;
+// iCloud scrive un suo indirizzo e mette l'email in un parametro.
+const emailOf = (p) => { const v = mailOf(p?.getFirstValue()) || String(p?.getParameter('email') || '').trim(); return v || null; };
 const RESPONSE = { ACCEPTED: 'accepted', TENTATIVE: 'tentative', DECLINED: 'declined' };
 const PARTSTAT = { accepted: 'ACCEPTED', tentative: 'TENTATIVE', declined: 'DECLINED' };
 const isMe = (ctx, email) => !!email && (ctx?.state.me || []).includes(email.toLowerCase());
 function attendeesFrom(ev, ctx) {
-  const boss = ev.getFirstProperty('organizer'), bossMail = mailOf(boss?.getFirstValue());
-  const list = ev.getAllProperties('attendee').map((p) => ({ p, email: mailOf(p.getFirstValue()) || p.getParameter('email') })).filter((a) => a.email)
+  const boss = ev.getFirstProperty('organizer'), bossMail = emailOf(boss);
+  const list = ev.getAllProperties('attendee').map((p) => ({ p, email: emailOf(p) })).filter((a) => a.email)
     .map(({ p, email }) => ({ email, name: p.getParameter('cn'), response: RESPONSE[String(p.getParameter('partstat') || '').toUpperCase()], optional: String(p.getParameter('role') || '').toUpperCase() === 'OPT-PARTICIPANT', self: isMe(ctx, email) }));
   if (!list.length || !bossMail) return list;
   let o = list.find((a) => a.email.toLowerCase() === bossMail.toLowerCase());
@@ -159,18 +175,22 @@ const person = (name, a, params) => {
   p.setValue('mailto:' + a.email);
   return p;
 };
-// Chi c'era resta com'era; tolti tutti, l'evento non è più una riunione.
-function setAttendees(vevent, e, ctx) {
-  const want = new Map(M.guestsOf(e).map((a) => [a.email.toLowerCase(), a])), me = ctx.state.me?.[0];
-  if (!me) return;
+// Chi c'era resta com'era, e si toglie solo chi Raptor sapeva invitato (before). Tolti
+// tutti, l'evento non è più una riunione. Vero se là c'è qualcuno che Raptor non sa.
+function setAttendees(vevent, e, ctx, before = '') {
+  const want = new Map(M.guestsOf(e).map((a) => [a.email.toLowerCase(), a])), me = ctx.state.me?.[0], known = invited(before);
+  if (!me) return false;
+  let others = false;
+  const boss = (emailOf(vevent.getFirstProperty('organizer')) || '').toLowerCase();
   for (const p of vevent.getAllProperties('attendee')) {
-    const email = (mailOf(p.getFirstValue()) || '').toLowerCase();
-    if (want.size && (isMe(ctx, email) || want.delete(email))) continue;
-    vevent.removeProperty(p);
+    const email = (emailOf(p) || '').toLowerCase();
+    if (isMe(ctx, email) || (email && email === boss) || want.delete(email)) continue;
+    if (known.has(email)) vevent.removeProperty(p); else others = true;
   }
-  if (!M.guestsOf(e).length) { vevent.removeAllProperties('organizer'); return; }
+  if (!M.guestsOf(e).length && !others) { vevent.removeAllProperties('attendee'); vevent.removeAllProperties('organizer'); return false; }
   if (!vevent.hasProperty('organizer')) vevent.addProperty(person('organizer', { email: me }, {}));
   for (const a of want.values()) vevent.addProperty(person('attendee', a, { role: a.optional ? 'OPT-PARTICIPANT' : 'REQ-PARTICIPANT', partstat: 'NEEDS-ACTION', rsvp: 'TRUE' }));
+  return others;
 }
 const meetingOf = (ev) => ['conference', 'x-google-conference', 'x-microsoft-skypeteamsmeetingurl', 'x-microsoft-onlinemeetingexternallink'].map((k) => String(ev.getFirstPropertyValue(k) || '')).find((v) => /^https:/i.test(v)) || null;
 function ensureTimezone(cal) {
@@ -212,7 +232,8 @@ const modOf = (ev) => { const t = ev.getFirstPropertyValue('last-modified') || e
 const cancelledOf = (ev) => String(ev.getFirstPropertyValue('status') || '').toUpperCase() === 'CANCELLED';
 
 // ctx: gli abbinamenti che ci sono già (known, keeps); senza, si legge e basta.
-function parseObject(href, ics, etag, ctx = null) {
+// left: quanto resta al file intero (budget).
+function parseObject(href, ics, etag, ctx = null, left = null) {
   const cal = typeof ics === 'string' ? new ICAL.Component(ICAL.parse(ics)) : ics;
   const vevents = cal.getAllSubcomponents('vevent');
   const master = vevents.find((v) => !v.hasProperty('recurrence-id'));
@@ -249,7 +270,7 @@ function parseObject(href, ics, etag, ctx = null) {
   const from = localMs(M.addDays(M.today(), -PAST_DAYS)), to = localMs(M.addDays(M.today(), FUTURE_DAYS));
   const it = event.iterator();
   // Anche una sola next() può non tornare: «ogni giorno, ma solo il 30 febbraio».
-  limited(() => { for (let n = 0, next; (next = it.next()) && n < 20000; n++) {
+  spend(left, () => { for (let n = 0, next; (next = it.next()) && n < 20000; n++) {
     const det = event.getOccurrenceDetails(next);
     // Senza un VTIMEZONE nel file le volte calcolate perdono il fuso dell'inizio.
     if (zone) for (const t of [det.startDate, det.endDate, det.recurrenceId]) if (!t.isDate && !t.timezone && (!t.zone || t.zone.tzid === 'floating')) t.timezone = zone;
@@ -258,6 +279,7 @@ function parseObject(href, ics, etag, ctx = null) {
     if (tms(det.endDate) < from) continue;
     const ev = det.item.component;
     if (cancelledOf(ev)) continue;
+    if (left && items.length >= left.items) throw new HttpError(413, 'Il calendario ha troppi eventi');
     items.push({ rid: `${href}#${tdate(det.recurrenceId)}`, etag, modifiedAt: modOf(ev), cancelled: false, series: false,
       fields: fieldsOf(ev, det.startDate, det.endDate, ctx) });
   } });
@@ -408,6 +430,15 @@ module.exports = {
     if (!cal) throw new HttpError(400, 'Nessun calendario di eventi su questo account');
     return { secret, state: { collection: slash(cal.url), calName: cal.name } };
   },
+  // Rinominato sul server, o un altro calendario dello stesso account.
+  sameAccount: (a, b, was, now) => a.split(' · ')[0] === b.split(' · ')[0] && !!was.collection && new URL(was.collection).origin === new URL(now.collection).origin,
+  // WebDAV MOVE: il server sposta l'oggetto intero, e non avvisa nessuno (RFC 6638 §3.2.3).
+  async move(ctx, m, from) {
+    const url = abs(from.state.collection, m.remote_id), to = new URL(m.remote_id.split('/').pop(), ctx.state.collection);
+    const res = await ctx.http(url, { method: 'MOVE', headers: { Destination: to.toString(), Overwrite: 'F' } });
+    if (!res.ok && !((res.status === 404 || res.status === 412) && (await ctx.http(url, { method: 'GET' })).status === 404 && (await ctx.http(to.toString(), { method: 'GET' })).ok)) throw new HttpError(res.status, `CalDAV: MOVE → HTTP ${res.status}`);
+    return { rid: to.pathname };
+  },
   async account(ctx) { return `${ctx.secret.username} · ${ctx.state.calName}`; },
 
   async pull(ctx) {
@@ -477,7 +508,7 @@ module.exports = {
     await rewrite(ctx, hrefOf(m.remote_id), (cal) => {
       for (const ev of date ? [overrideOf(cal, date).target].filter(Boolean) : cal.getAllSubcomponents('vevent')) {
         for (const p of ev.getAllProperties('attendee')) {
-          if (!isMe(ctx, mailOf(p.getFirstValue()))) continue;
+          if (!isMe(ctx, emailOf(p))) continue;
           p.setParameter('partstat', PARTSTAT[response]);
           p.removeParameter('rsvp');
           found = true;
@@ -498,11 +529,13 @@ module.exports = {
     rememberEtag(ctx, href, etagOf(res) || undefined);
     return { rid: href, etag: etagOf(res) };
   },
-  async update(ctx, m, e, changed) {
+  async update(ctx, m, e, changed, before = {}) {
     const href = hrefOf(m.remote_id);
+    const bump = !M.isGuest(e) && changed.some((k) => !['remind', 'remind_offset', 'busy'].includes(k));
+    let others = false;
     const date = m.remote_id.includes('#') ? m.remote_id.split('#')[1] : null;
     const series = !date && !!m.series;
-    return rewrite(ctx, href, (cal) => {
+    const done = await rewrite(ctx, href, (cal) => {
       // Una volta di una serie complessa: diventa un'eccezione, con tutti i campi.
       const { target, isNew } = date ? overrideOf(cal, date) : { target: masterOf(cal) };
       if (!target) return false;
@@ -516,11 +549,14 @@ module.exports = {
         lines.rrule = [m.keepRule(mine.toICALString())];
         lines.exdate = exdateLines(e, keepDates);
       }
-      applyLines(target, lines);
-      if (changed?.includes('attendees')) setAttendees(target, e, ctx);
+      applyLines(target, lines, bump);
+      if (changed?.includes('attendees')) others = setAttendees(target, e, ctx, before.attendees);
       ensureTimezone(cal);
       return true;
     });
+    if (!others) return done;
+    rememberEtag(ctx, href, undefined); // al prossimo giro si rilegge
+    return { etag: null };
   },
   async remove(ctx, m) {
     const href = hrefOf(m.remote_id);
@@ -542,6 +578,6 @@ module.exports = {
     if (!res.ok && res.status !== 404 && res.status !== 410) throw new HttpError(res.status, `CalDAV: DELETE → HTTP ${res.status}`);
     rememberEtag(ctx, href, undefined);
   },
-  rete, protocol, httpOk, timed: limited,
+  rete, protocol, httpOk, budget, spend,
   _internal: { eventLines, parseObject, newObject, responses },
 };

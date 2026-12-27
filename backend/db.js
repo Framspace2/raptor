@@ -1731,8 +1731,12 @@ function audienceChanged(taskId, inherit) {
 // Quello che una persona ha creato in un progetto passa al proprietario: chi
 // esce dal progetto non se lo porta via (docs/adr/0012-chi-lascia-un-progetto.md).
 function handOver(pid, from, owner) {
-  // Il calendario collegato di un evento è di chi l'aveva, non di chi lo riceve.
-  db.prepare('UPDATE events SET calendar = NULL WHERE project_id = ? AND user_id = ?').run(pid, from);
+  // Il calendario collegato di un evento è di chi l'aveva, non di chi lo riceve. Della sua
+  // riunione restano gli invitati, senza risposte; di quella di un altro no.
+  const release = db.prepare('UPDATE events SET calendar = NULL, attendees = ? WHERE id = ?');
+  for (const e of db.prepare('SELECT id, attendees FROM events WHERE project_id = ? AND user_id = ? AND (calendar IS NOT NULL OR attendees IS NOT NULL)').all(pid, from)) {
+    release.run(packAttendees(Model.isGuest(e) ? [] : Model.cleanAttendees(Model.guestsOf(e).map(({ response, ...a }) => a))), e.id);
+  }
   for (const t of ['tasks', 'events', 'sections']) db.prepare(`UPDATE ${t} SET user_id = ? WHERE project_id = ? AND user_id = ?`).run(owner, pid, from);
   db.prepare('UPDATE attachments SET user_id = ? WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE project_id = ?)').run(owner, from, pid);
 }
@@ -1921,6 +1925,10 @@ const ADMIN_COLS = new Set(['name', 'color', 'parent_id', 'position', 'descripti
 const EVENT_NEW = { calendar: null, busy: 1, attendees: null, meeting_url: null };
 const calLink = db.prepare('SELECT provider, readonly FROM cal_links WHERE user_id = ? AND provider = ?');
 const calRemote = db.prepare("SELECT 1 FROM cal_map WHERE user_id = ? AND event_id = ? AND origin = 'remote'");
+const calSent = db.prepare('SELECT 1 FROM cal_map WHERE user_id = ? AND event_id = ? AND provider = ?');
+// Il blocco di un evento lo decide il calendario di chi lo possiede; per gli altri vale
+// come di sola lettura: nemmeno la risposta e l'eliminazione sono loro.
+const lockOf = (e, userId) => { const lock = e && !e.deleted ? Model.eventLock(e, e.calendar && calLink.get(e.user_id, e.calendar)) : null; return lock && e.user_id !== userId ? 'readonly' : lock; };
 function keepEventSource(userId, cur, row, bases) {
   const keep = (c, v) => { row[c] = v; for (const b of bases) b[c] = v; };
   for (const [c, empty] of Object.entries(EVENT_NEW)) {
@@ -1928,10 +1936,9 @@ function keepEventSource(userId, cur, row, bases) {
     for (const b of bases) if (b[c] === undefined) b[c] = cur ? cur[c] : empty;
   }
   if (batch?.external) return false;
-  // Il calendario e gli invitati sono di chi possiede l'evento.
-  if (cur && cur.user_id !== userId) { keep('calendar', cur.calendar); keep('attendees', cur.attendees); return false; }
-  const link = (key) => (key ? calLink.get(userId, key) : null);
-  const lock = cur && !cur.deleted ? Model.eventLock(cur, link(cur.calendar)) : null;
+  // Il calendario e gli invitati sono di chi possiede l'evento: agli altri non si mandano.
+  if (cur && cur.user_id !== userId) { keep('calendar', cur.calendar); keep('attendees', cur.attendees); }
+  const link = (key) => (key ? calLink.get(userId, key) : null), lock = lockOf(cur, userId);
   if (lock) {
     const free = [...Model.LOCK_FIELDS[lock], 'created_at', 'updated_at'];
     const stuck = EVENT_COLS.filter((c) => !free.includes(c) && !same(row[c], cur[c]));
@@ -1940,11 +1947,21 @@ function keepEventSource(userId, cur, row, bases) {
     for (const c of stuck) keep(c, cur[c]);
     return tried;
   }
-  const want = packAttendees(Model.mergeAttendees(row.attendees, cur?.attendees));
-  for (const b of bases) if (same(b.attendees, row.attendees)) b.attendees = want;
+  if (cur && cur.user_id !== userId) return false;
+  // Persone aggiunte e tolte rispetto a quello che il dispositivo aveva ricevuto: una
+  // risposta arrivata intanto non annulla l'invito a qualcun altro, e viceversa.
+  const [base] = bases, key = (a) => a.email.toLowerCase();
+  let asked = Model.attendeesOf(row);
+  if (cur && base) {
+    const had = new Set(Model.attendeesOf(base).map(key)), now = new Set(asked.map(key)), there = Model.attendeesOf(cur);
+    asked = [...there.filter((a) => now.has(key(a)) || !had.has(key(a))).map((a) => asked.find((x) => key(x) === key(a)) || a), ...asked.filter((a) => !had.has(key(a)) && !there.some((x) => key(x) === key(a)))];
+  }
+  const want = packAttendees(Model.mergeAttendees(asked, cur?.attendees));
+  for (const b of bases) b.attendees = cur ? cur.attendees : want;
   row.attendees = want;
   // In un calendario in sola lettura non si mette niente; un evento arrivato da fuori ne ha sempre uno.
-  if (row.calendar !== (cur?.calendar ?? null) && (link(row.calendar)?.readonly || (!row.calendar && calRemote.get(userId, row.id)))) { keep('calendar', cur?.calendar ?? null); return true; }
+  if (row.calendar !== (cur?.calendar ?? null) && (link(row.calendar)?.readonly || (!row.calendar && calRemote.get(userId, row.id))
+    || (cur?.calendar && !Model.canMoveTo(cur, row.calendar) && calSent.get(userId, row.id, cur.calendar)))) { keep('calendar', cur?.calendar ?? null); return true; }
   return false;
 }
 // place (solo tasks): la posizione la decide la regola d'inserimento (keepOrPlace),
@@ -2763,7 +2780,7 @@ function calendarRows(userId, withAssigned = false) {
   const seen = new Set(own.tasks.map((t) => t.id));
   const assigned = db.prepare(`SELECT * FROM tasks WHERE deleted = 0 AND user_id != @u AND assignees IS NOT NULL AND project_id IN ${MINE_OR_SHARED} AND ${SHOWN}`).all(q)
     .filter((t) => cleanAssignees(t.assignees).includes(userId) && !seen.has(t.id)).map(stripUser);
-  const events = all ? db.prepare(`SELECT * FROM events WHERE deleted = 0 AND user_id != @u AND project_id IN ${MINE_OR_SHARED} AND ${SHOWN}`).all(q).map(stripUser) : [];
+  const events = all ? db.prepare(`SELECT * FROM events WHERE deleted = 0 AND user_id != @u AND project_id IN ${MINE_OR_SHARED} AND ${SHOWN}`).all(q).map((e) => eventFor(userId, e)) : [];
   const projects = db.prepare(`SELECT * FROM projects WHERE deleted = 0 AND archived_at IS NULL AND trashed_at IS NULL AND user_id != @u AND id IN ${MINE_OR_SHARED}`).all(q).map(stripUser);
   return { tasks: [...own.tasks, ...assigned], events: [...own.events, ...events], projects: [...own.projects, ...projects] };
 }
@@ -3179,11 +3196,11 @@ function stripUser(r) {
   if ('attendees' in rest) rest.attendees = Model.cleanAttendees(rest.attendees);
   return rest;
 }
-// Un evento come lo riceve una persona: di quello di un altro non sa in quale
-// calendario sta, e fra gli invitati non è «sé stesso».
+// Un evento come lo riceve una persona. Di quello di un altro non sa in quale
+// calendario sta né chi è invitato: sono indirizzi di gente che non c'entra. Sa se è bloccato.
 function eventFor(userId, r) {
   const e = stripUser(r);
-  if (r.user_id !== userId) { e.calendar = null; e.attendees = e.attendees.map(({ self, organizer, ...a }) => a); }
+  if (r.user_id !== userId) Object.assign(e, { calendar: null, attendees: [], others: 1, ...(lockOf(r, userId) && { locked: 1 }) });
   return e;
 }
 const calendarsOf = (userId) => db.prepare('SELECT provider AS id, account, name, color, hidden, readonly, invites FROM cal_links WHERE user_id = ? ORDER BY created_at, rowid').all(userId);

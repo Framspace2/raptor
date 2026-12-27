@@ -20,7 +20,7 @@ function fakeGoogle(me = 'marco@gmail.com') {
     g.log.push(`${method} ${decodeURIComponent(p)}${u.searchParams.get('sendUpdates') ? ' sendUpdates=' + u.searchParams.get('sendUpdates') : ''}`);
     if (p === '/users/me/calendarList') return res(200, { items: g.calendars });
     if (p.startsWith('/users/me/calendarList/')) return res(200, { id: me, defaultReminders: [] });
-    const m = /^\/calendars\/([^/]+)\/events(?:\/([^/]+))?(\/instances)?$/.exec(p), c = m && real(decodeURIComponent(m[1]));
+    const m = /^\/calendars\/([^/]+)\/events(?:\/([^/]+))?(\/instances|\/move)?$/.exec(p), c = m && real(decodeURIComponent(m[1]));
     if (!m || !g.calendars.some((x) => x.id === c)) return res(404, { error: { message: 'Not Found' } });
     if (g.refuse?.(method, c, body)) return res(403, { error: { message: 'Forbidden' } });
     if (!m[2] && method === 'GET') {
@@ -33,6 +33,12 @@ function fakeGoogle(me = 'marco@gmail.com') {
     if (!o || (o.status === 'cancelled' && method !== 'GET')) return res(404, { error: { message: 'Not Found' } });
     if (method === 'GET') return res(200, strip(o));
     if (method === 'DELETE') { Object.assign(o, { status: 'cancelled', _t: ++g.tick }); return res(204, null); }
+    if (m[3] === '/move') {
+      const to = u.searchParams.get('destination');
+      if (!g.calendars.some((x) => x.id === to)) return res(404, { error: { message: 'Not Found' } }); // «primary» qui non vale
+      g.events.set(key(c, o.id), { ...o, status: 'cancelled', _t: ++g.tick });
+      return res(200, strip(g.add(to, { ...o, etag: `"e${++g.seq}"` })));
+    }
     g.bodies.push(body);
     Object.assign(o, body, { etag: `"e${++g.seq}"`, _t: ++g.tick, updated: new Date().toISOString() });
     return res(200, strip(o));

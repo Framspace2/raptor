@@ -537,7 +537,7 @@ app.post('/api/calendars/ics', requireAuth, calendarRoute(async (req) => { await
 app.post('/api/calendars/import', requireAuth, express.text({ type: () => true, limit: '5mb' }), calendarRoute(async (req) => {
   const key = typeof req.query.calendar === 'string' && req.query.calendar ? req.query.calendar : null;
   if (key && !calendars.calendarsOf(req.user.id).some((c) => c.id === key && !c.readonly)) throw Object.assign(new Error('In questo calendario non si può scrivere'), { status: 400 });
-  const done = importIcs(req.user.id, req.body, key);
+  const done = await importIcs(req.user.id, req.body, key);
   calendars.kick(req.user.id, 0);
   return done;
 }));
@@ -545,7 +545,7 @@ app.post('/api/calendars/import', requireAuth, express.text({ type: () => true, 
 app.get('/api/calendars/:provider/available', requireAuth, calendarRoute(async (req) => ({ calendars: await calendars.available(req.user.id, req.params.provider) })));
 app.put('/api/calendars/:provider/available', requireAuth, calendarRoute(async (req) => { await calendars.choose(req.user.id, req.params.provider, req.body?.ids); return calendarList(req); }));
 app.post('/api/calendars/:provider/sync', requireAuth, later(async (req, res) => {
-  await calendars.syncUser(req.user.id, req.params.provider === 'all' ? null : req.params.provider);
+  await calendars.syncUser(req.user.id, req.params.provider === 'all' ? null : req.params.provider, { whole: true });
   res.json(calendarList(req));
 }));
 // CalDAV: indirizzo, utente e password.

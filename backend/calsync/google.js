@@ -5,7 +5,7 @@
 // volte modificate in Google arrivano come eventi a sé. Le serie che non sa
 // ripetere (dopo N volte, in un fuso con altre ore) arrivano una volta per volta.
 const M = require('../public/js/model.js');
-const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, hexColor, HttpError } = require('./common');
+const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, invited, hexColor, HttpError } = require('./common');
 
 const API = 'https://www.googleapis.com/calendar/v3';
 const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly';
@@ -19,6 +19,8 @@ const telling = (url, tell) => (tell ? `${url}?sendUpdates=all` : url);
 // Una volta di una serie complessa: rid «master#istanza».
 const gidOf = (rid) => (rid.includes('#') ? rid.split('#')[1] : rid);
 
+// «primary» come destinazione non vale: serve l'id vero.
+const destination = async (ctx) => (calendarOf(ctx) === 'primary' ? (await api(ctx, 'GET', `${API}/users/me/calendarList/primary`)).id : calendarOf(ctx));
 async function api(ctx, method, url, body, opts) {
   const res = await ctx.http(url, { ...opts, method, body: body ? JSON.stringify(body) : undefined, headers: body ? { 'Content-Type': 'application/json' } : {} });
   if (!res.ok) {
@@ -83,9 +85,11 @@ function attendeesFrom(o) {
   return list;
 }
 // Gli invitati da scrivere: chi c'era resta com'era là (risposta, commento, accompagnatori).
-function attendeesTo(e, there = []) {
+// Si toglie solo chi Raptor sapeva invitato (known).
+const mail = (a) => String(a.email).toLowerCase();
+function attendeesTo(e, there = [], known = new Set()) {
   const want = new Map(M.guestsOf(e).map((a) => [a.email.toLowerCase(), a]));
-  const kept = there.filter((a) => a.self || a.organizer || want.has(String(a.email).toLowerCase()));
+  const kept = there.filter((a) => a.self || a.organizer || want.has(mail(a)) || !known.has(mail(a)));
   for (const a of kept) want.delete(String(a.email).toLowerCase());
   return [...kept, ...[...want.values()].map((a) => ({ email: a.email, ...(a.name && { displayName: a.name }), ...(a.optional && { optional: true }) }))];
 }
@@ -281,7 +285,8 @@ module.exports = {
   // Una volta di una serie non può a sua volta ripetersi.
   canRepeat: (rid) => !/#|_\d{8}(T\d{6}Z?)?$/.test(rid),
   // Google segnala i limiti di frequenza anche con 403.
-  limited: (status, text) => status === 403 && /"(rateLimitExceeded|userRateLimitExceeded|quotaExceeded|dailyLimitExceeded)"/.test(text),
+  // quotaExceeded con invitati è il limite di inviti: vale per quell'evento, non per il giro.
+  limited: (status, text, guests) => status === 403 && /"(rateLimitExceeded|userRateLimitExceeded|quotaExceeded|dailyLimitExceeded)"/.test(text) && !(guests && /"quotaExceeded"/.test(text)),
   async find(ctx, eventId, mark) {
     const j = await api(ctx, 'GET', `${evUrl(ctx)}?${new URLSearchParams({ privateExtendedProperty: `${MARK}=${mark}`, singleEvents: 'false', maxResults: '50' })}`);
     const o = (j.items || []).find((x) => x.status !== 'cancelled' && markOn(x));
@@ -303,8 +308,19 @@ module.exports = {
     if (e.busy !== 0) delete body.transparency;
     const guests = attendeesTo(e);
     if (guests.length) body.attendees = guests;
-    const o = await api(ctx, 'POST', telling(evUrl(ctx), guests.length), body, { once: true });
+    const o = await api(ctx, 'POST', telling(evUrl(ctx), guests.length), body, { once: true, guests: guests.length > 0 });
     return { rid: o.id, etag: o.etag || null };
+  },
+  // Lo stesso evento in un altro calendario dell'account. Agli invitati non cambia niente: nessun avviso.
+  async move(ctx, m, from) {
+    const u = new URL(evUrl(from, m.remote_id) + '/move');
+    u.search = new URLSearchParams({ destination: await destination(ctx), sendUpdates: 'none' }).toString();
+    try { await api(ctx, 'POST', u.toString(), null, { once: true }); } catch (err) {
+      // Già spostato da un giro interrotto prima di annotarlo?
+      const there = err.status === 404 || err.status === 410 ? await api(ctx, 'GET', evUrl(ctx, m.remote_id)).catch(() => null) : null;
+      if (!there || there.status === 'cancelled') throw err;
+    }
+    return { rid: m.remote_id };
   },
   async update(ctx, m, e, changed, before = {}) {
     const series = !m.remote_id.includes('#') && !!m.series;
@@ -328,7 +344,12 @@ module.exports = {
     if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end });
     if (has('remind', 'remind_offset')) patch.reminders = want.reminders;
     if (has('busy')) patch.transparency = want.transparency;
-    if (has('attendees')) patch.attendees = attendeesTo(e, (await api(ctx, 'GET', evUrl(ctx, gidOf(m.remote_id)))).attendees);
+    let others = false; // là c'è qualcuno che Raptor non sa: si rilegge
+    if (has('attendees')) {
+      const there = (await api(ctx, 'GET', evUrl(ctx, gidOf(m.remote_id)))).attendees || [], known = invited(before.attendees), want = new Set(M.guestsOf(e).map((a) => a.email.toLowerCase()));
+      patch.attendees = attendeesTo(e, there, known);
+      others = there.some((a) => !a.self && !a.organizer && !known.has(mail(a)) && !want.has(mail(a)));
+    }
     if (series && (has('repeat', 'skip') || patch.start)) {
       patch.recurrence = want.recurrence;
       if (m.keepRule) {
@@ -343,8 +364,8 @@ module.exports = {
     if (!Object.keys(patch).length) return { unsent };
     // Agli invitati non interessano il proprio promemoria e libero/occupato.
     const tell = !M.isGuest(e) && (M.guestsOf(e).length > 0 || has('attendees')) && Object.keys(patch).some((k) => k !== 'reminders' && k !== 'transparency');
-    const o = await api(ctx, 'PATCH', telling(evUrl(ctx, gidOf(m.remote_id)), tell), patch);
-    return { etag: o?.etag || null, unsent };
+    const o = await api(ctx, 'PATCH', telling(evUrl(ctx, gidOf(m.remote_id)), tell), patch, { guests: tell });
+    return { etag: others ? null : o?.etag || null, unsent };
   },
   async remove(ctx, m) {
     try { await api(ctx, 'DELETE', telling(evUrl(ctx, gidOf(m.remote_id)), !!JSON.parse(m.snapshot || '{}').attendees)); } catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }

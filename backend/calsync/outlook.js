@@ -6,7 +6,7 @@
 // e ricorrenze complesse restano giuste. Le serie nate in Raptor restano serie
 // in Outlook e si rileggono intere quando cambiano.
 const M = require('../public/js/model.js');
-const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, hexColor, HttpError, ruleFor, repeatFromRRule } = require('./common');
+const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, hexColor, HttpError, ruleFor, repeatFromRRule, invited } = require('./common');
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const SCOPE = 'offline_access openid email Calendars.ReadWrite User.Read';
@@ -113,9 +113,10 @@ function attendeesFrom(o, me) {
   }
   return list;
 }
-const attendeesTo = (e, there = []) => {
+// Si toglie solo chi Raptor sapeva invitato (known).
+const attendeesTo = (e, there = [], known = new Set()) => {
   const want = new Map(M.guestsOf(e).map((a) => [a.email.toLowerCase(), a])), key = (a) => String(a.emailAddress?.address).toLowerCase();
-  const kept = there.filter((a) => want.has(key(a)));
+  const kept = there.filter((a) => want.has(key(a)) || !known.has(key(a)));
   for (const a of kept) want.delete(key(a));
   return [...kept.map(({ emailAddress, type }) => ({ emailAddress, type })), ...[...want.values()].map((a) => ({ emailAddress: { address: a.email, name: a.name || a.email }, type: a.optional ? 'optional' : 'required' }))];
 };
@@ -296,14 +297,20 @@ module.exports = {
     if (has('remind', 'remind_offset')) { patch.isReminderOn = want.isReminderOn; if (want.isReminderOn) patch.reminderMinutesBeforeStart = want.reminderMinutesBeforeStart; }
     if (has('busy')) patch.showAs = want.showAs;
     // Chi c'era resta com'era: Outlook avvisa da sé chi entra, chi esce e chi resta.
-    if (has('attendees')) patch.attendees = attendeesTo(e, (await graph(ctx, 'GET', `${evPath(m.remote_id)}?$select=attendees`))?.attendees);
+    let others = false; // là c'è qualcuno che Raptor non sa: si rilegge
+    if (has('attendees')) {
+      const now = await graph(ctx, 'GET', `${evPath(m.remote_id)}?$select=attendees,organizer`), known = invited(before.attendees), want = new Set(M.guestsOf(e).map((a) => a.email.toLowerCase()));
+      const mail = (a) => String(a.emailAddress?.address).toLowerCase(), there = (now?.attendees || []).filter((a) => mail(a) !== mail(now.organizer || {}));
+      patch.attendees = attendeesTo(e, there, known);
+      others = there.some((a) => !known.has(mail(a)) && !want.has(mail(a)));
+    }
     // La ripetizione dipende dal giorno d'inizio (giorno della settimana, del mese).
     if (series && (has('repeat') || patch.start) && (want.recurrence || !M.isRepeat(e.repeat))) patch.recurrence = want.recurrence;
     let etag;
     if (Object.keys(patch).length) etag = (await graph(ctx, 'PATCH', evPath(m.remote_id), patch, PREFER))?.changeKey || null;
     // Con una regola nuova le volte cancellate possono tornare: si ricontrollano tutte.
     if (series && M.isRepeat(e.repeat) && (has('skip') || patch.recurrence)) await applySkips(ctx, m.remote_id, e.skip, patch.recurrence ? '' : before.skip);
-    return { etag };
+    return { etag: others ? null : etag };
   },
   async remove(ctx, m) {
     try { await graph(ctx, 'DELETE', evPath(m.remote_id)); } catch (err) { if (err.status !== 404) throw err; }

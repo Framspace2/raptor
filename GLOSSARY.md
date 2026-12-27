@@ -145,9 +145,9 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 
 ## Calendario collegato
 - Definizione: un calendario di Google, Outlook o CalDAV i cui Eventi stanno anche in Raptor, in tutte e due le direzioni. Il primo di ogni account è il *Calendario principale*; gli altri si scelgono da Impostazioni › Integrazioni (ADR 0020).
-- Confine: è personale: in un progetto condiviso gli altri vedono l'Evento, non da quale calendario viene. Nasconderlo lo toglie dalla vista e dagli avvisi, scollegarlo toglie i suoi Eventi da Raptor.
+- Confine: è personale: in un progetto condiviso gli altri vedono l'Evento, non da quale calendario viene né chi è invitato. Nasconderlo lo toglie dalla vista e dagli avvisi, scollegarlo toglie i suoi Eventi da Raptor.
 - Evita: «calendario esterno» nei testi dell'interfaccia; «account» per dire un calendario solo.
-- Ambiguità risolta: un Evento nato in Raptor senza un calendario scelto va in tutti i Calendari principali.
+- Ambiguità risolta: un Evento nato in Raptor senza un calendario scelto va in tutti i Calendari principali. Con degli Invitati ne ha sempre uno, e si sposta solo fra i calendari dello stesso account.
 
 ## Abbonamento
 - Definizione: un calendario `.ics` pubblicato da altri, seguito in sola lettura (festività, turni).

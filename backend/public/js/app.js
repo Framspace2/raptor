@@ -1619,9 +1619,12 @@
   const calToggles = () => [{ id: 'task', name: 'Task', color: 'var(--accent)', on: calTasks() },
     ...S.calendars().map((c) => ({ id: c.id, name: calName(c), color: c.color || EV_COLOR, on: !c.hidden, title: [c.account && c.account !== c.name ? c.account : '', c.readonly ? 'Sola lettura' : ''].filter(Boolean).join(' · ') }))];
   const calName = (c) => c.name || { google: 'Google Calendar', outlook: 'Outlook', caldav: 'CalDAV' }[M.calendarService(c.id)] || 'Calendario';
-  function setCalOn(id, on) {
-    if (id === 'task') { save('raptor.cal.tasks', on ? '1' : '0'); return render(); }
-    S.setCalendar(id, { hidden: on ? 0 : 1 }).catch((e) => toast(`Non cambiato: ${e.message}`));
+  // el: la casella toccata. Il ridisegno rifà la colonna: chi usa la tastiera ci resta sopra.
+  function setCalOn(id, on, el = null) {
+    const rail = !!el?.closest('.railCals');
+    if (id === 'task') { save('raptor.cal.tasks', on ? '1' : '0'); render(); }
+    else S.setCalendar(id, { hidden: on ? 0 : 1 }).catch((e) => { if (el?.isConnected) el.checked = !on; toast(`Non cambiato: ${e.message}`); });
+    if (rail) $$('.railCals [data-cal-on]').find((x) => x.dataset.calOn === id)?.focus();
   }
   const hourTasks = () => {
     if (ui.tab === 'calendario' && !calTasks()) return [];
@@ -1748,8 +1751,9 @@
     let box = null, from = first.minute, to = from;
     const move = (e) => {
       if (e.pointerId !== ev.pointerId || (!box && Math.abs(e.clientY - y0) < 8)) return;
+      if (!col.isConnected) return stop({ pointerId: ev.pointerId }); // ridisegnata sotto il puntatore
       if (!box) { box = document.createElement('div'); box.className = 'hourNewBox'; col.append(box); hourDrag.active = true; }
-      const rect = col.getBoundingClientRect(), at = RC.slot((e.clientY - rect.top) / rect.height);
+      const rect = col.getBoundingClientRect(), at = Math.max(0, Math.min(1440, Math.round((e.clientY - rect.top) / rect.height * 96) * 15));
       from = Math.min(first.minute, at); to = Math.max(from + 15, first.minute, at);
       box.style.cssText = `--start:${from};--length:${to - from}`;
       box.textContent = `${RC.timeAt(from)}–${to >= 1440 ? '24:00' : RC.timeAt(to)}`;
@@ -1758,6 +1762,7 @@
       if (e.pointerId !== ev.pointerId) return;
       document.removeEventListener('pointermove', move);
       for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, stop);
+      document.removeEventListener('keydown', esc27, true);
       if (!box) return;
       box.remove();
       hourDrag.active = false;
@@ -1767,8 +1772,10 @@
       if (e.type === 'pointerup') hourOpen(first.day, from, to - from);
       else if (renderLater) render();
     };
+    const esc27 = (e) => { if (e.key === 'Escape' && box) { e.preventDefault(); e.stopPropagation(); stop({ pointerId: ev.pointerId }); } };
     document.addEventListener('pointermove', move);
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, stop);
+    document.addEventListener('keydown', esc27, true);
   }
   function hourTarget(x, y, offset = 0) {
     const col = document.elementFromPoint(x, y)?.closest('[data-hour-day]');
@@ -1910,16 +1917,19 @@
       ev.stopImmediatePropagation();
       return;
     }
-    const t = ev.target.closest('[data-hour-nav], [data-hour-date], [data-hour-new], [data-hour-plan], [data-hour-mode], [data-month-day], .hourCol');
+    const t = ev.target.closest('[data-hour-nav], [data-hour-date], [data-hour-new], [data-hour-plan], [data-hour-mode], [data-month-day], .hourAll, .hourCol');
     if (!t || !hourOn()) return;
     if (t.dataset.hourNav !== undefined) {
       const sign = Number(t.dataset.hourNav), mode = hourMode(), d = M.parseYmd(hourDay());
       hourView.day = !sign ? M.today() : mode === 'month' ? M.ymd(new Date(d.getFullYear(), d.getMonth() + sign, 1)) : M.addDays(hourDay(), sign * Number(mode));
-      return render();
+      render();
+      return $(`[data-hour-nav="${t.dataset.hourNav}"]`)?.focus();
     }
     const setMode = (v) => { if (ui.tab === 'calendario') save('raptor.cal.mode', v); else hourView.mode = v; };
     if (t.dataset.hourMode) { setMode(t.dataset.hourMode); render(); return $(`[data-hour-mode="${t.dataset.hourMode}"]`)?.focus(); }
     if (t.dataset.hourDate && ui.tab !== 'oggi') { hourView.day = t.dataset.hourDate; setMode('1'); return render(); }
+    // Un posto vuoto di «Tutto il giorno», nella scheda Calendario.
+    if (t.classList.contains('hourAll')) { if (ev.target === t && ui.tab === 'calendario') hourOpen(t.dataset.hourDay, null); return; }
     if (t.dataset.monthDay) { if (ev.target === t) hourOpen(t.dataset.monthDay, null); return; }
     if (t.dataset.hourPlan) {
       const row = S.task(t.dataset.hourPlan);
@@ -1960,7 +1970,9 @@
     // Sul PC le sveglie stanno nella colonna a sinistra: niente scheda.
     if (ui.tab === 'sveglie' && desk()) ui.tab = 'oggi';
     // La scheda Calendario è del PC largo: sotto i 1280px il calendario sta in Prossimi.
-    if (ui.tab === 'calendario' && !desk()) ui.tab = 'prossimi';
+    // Riallargata la finestra, ci si torna.
+    if (ui.tab === 'calendario' && !desk()) { ui.tab = 'prossimi'; ui.wide = true; }
+    else if (ui.wide && desk()) { if (ui.tab === 'prossimi') ui.tab = 'calendario'; ui.wide = false; }
     // Naviga c'è solo nell'app sotto i 1280px: lì prende il posto di Progetti.
     if (!appNav() && ui.tab === 'naviga') ui.tab = 'progetti';
     if (ui.tab === 'filtro' && ui.savedFilter && !currentFilter()) ui.tab = 'filtri';
@@ -2011,6 +2023,9 @@
     setN('nSveglie', () => { const na = nextAlarmOverall(); return na ? na.a.time : '–'; });
     const p = ui.tab === 'progetto' ? currentProject() : null;
     // Nell'Aggiunta rapida un segnaposto breve, senza testo d'aiuto (#96).
+    // Sul PC il + della testata: nella scheda Calendario è un evento.
+    const piuPc = $('.hNew'), nuovo = ui.tab === 'calendario' ? 'Nuovo evento (E)' : 'Nuovo task (N)';
+    piuPc.title = nuovo; piuPc.setAttribute('aria-label', nuovo);
     $('#quick').placeholder = appNav() ? 'Nome del task' : p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
     updateStatus();
     document.body.classList.toggle('calPage', ui.tab === 'calendario');
@@ -2045,7 +2060,7 @@
     if (tab !== prevTab || extra.project) hourView.day = extra.sel || null;
     sel.clear();
     if (tab !== 'progetti') ui.reorder = false;
-    Object.assign(ui, { tab, showDone: false }, extra);
+    Object.assign(ui, { tab, showDone: false, wide: false }, extra);
     if (tab === 'prossimi' && prevTab !== 'prossimi' && appNav()) {
       if (!('sel' in extra)) ui.sel = null;
       resetCalApp(ui.sel || M.today());
@@ -6611,7 +6626,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (act === 'sync') { b.disabled = true; $('#calTxt-' + id, body).textContent = 'Sincronizzo…'; await S.api(`/api/calendars/${id}/sync`, { body: {} }); await S.sync(); loadCalendars(body); }
           if (act === 'pick') await pickCalendars(body, id);
           // off: tutto l'account (o un abbonamento); drop: uno solo dei suoi calendari.
-          if ((act === 'off' || act === 'drop') && confirm(act === 'drop' ? 'Togliere questo calendario? I suoi eventi spariscono da Raptor e restano nel tuo account.' : id.startsWith('ics') ? 'Togliere questo abbonamento? I suoi eventi spariscono da Raptor.' : 'Scollegare questo account, con tutti i suoi calendari? I loro eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + encodeURIComponent(id), { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast(act === 'drop' || id.startsWith('ics') ? 'Calendario tolto' : 'Account scollegato'); }
+          if ((act === 'off' || act === 'drop') && confirm(act === 'drop' ? 'Togliere questo calendario? Gli eventi arrivati da lì spariscono da Raptor e restano nel tuo account; quelli creati in Raptor restano anche qui.' : id.startsWith('ics') ? 'Togliere questo abbonamento? I suoi eventi spariscono da Raptor.' : 'Scollegare questo account, con tutti i suoi calendari? I loro eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + encodeURIComponent(id), { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast(act === 'drop' || id.startsWith('ics') ? 'Calendario tolto' : 'Account scollegato'); }
         }
         if (s === 'users') openUsers();
         if (s === 'usage') openUsage();
@@ -6659,8 +6674,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <div class="btns"><button class="btn sm primary">Aggiungi</button></div><p class="hint" hidden></p></form>
         <div class="calList">${list.filter((c) => c.service === 'ics').map(calRow).join('')}</div>
         <div class="setRow"><div class="txt"><b>Importa un file .ics</b><small>Gli eventi del file diventano tuoi. Gli invitati non si importano, così non partono inviti.</small></div>
-          <div class="btns">${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">Raptor</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
-          <label class="btn sm">Scegli il file<input type="file" id="icsFile" accept=".ics,text/calendar" hidden></label></div></div><p class="hint" id="icsMsg" role="status" hidden></p>` : '');
+          <div class="btns">${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">${list.some((c) => c.main && !c.readonly && c.service !== 'ics') ? 'Raptor e principali' : 'Raptor'}</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
+          <label class="btn sm fileBtn"><input type="file" id="icsFile" ${S.isApp ? '' : 'accept=".ics,text/calendar"'} class="sr">Scegli il file</label></div></div><p class="hint" id="icsMsg" role="status" hidden></p>` : '');
     if (show) box.scrollIntoView({ block: 'start' });
     for (const f of $$('.calForm', box)) f.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -6707,7 +6722,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     } catch (err) { f.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`; return; }
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const btn = f.querySelector('button'), msg = f.querySelector('.hint');
+      const btn = f.querySelector('button'), msg = f.querySelector('.hint'), off = $$('[name="cal"]:not(:checked)', f).filter((x) => x.defaultChecked).length;
+      if (off && !confirm(`Togliere ${off === 1 ? 'un calendario' : off + ' calendari'}? Gli eventi arrivati da lì spariscono da Raptor e restano nel tuo account.`)) return;
       btn.disabled = true;
       try {
         await S.api(`/api/calendars/${id}/available`, { method: 'PUT', body: { ids: $$('[name="cal"]:checked:not(:disabled)', f).map((x) => x.value) }, timeout: 60000 });
@@ -6717,7 +6733,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   document.addEventListener('change', (e) => {
     const { calOn, calColor } = e.target.dataset || {};
-    if (calOn) setCalOn(calOn, e.target.checked);
+    if (calOn) setCalOn(calOn, e.target.checked, e.target);
     if (calColor) S.setCalendar(calColor, { color: e.target.value }).catch((err) => toast(`Non cambiato: ${err.message}`));
   });
   function setSeg2(el, v) { for (const b of $$('button', el)) b.setAttribute('aria-pressed', String(b.dataset.themeV === v)); }
@@ -8070,7 +8086,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const act = {
       n: () => (ui.tab === 'calendario' ? openTask(null, composeDefaults()) : newItem()),
       '+': () => openTask(null, composeDefaults()),
-      e: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }),
+      e: () => openEvent(null, { start_date: (ui.tab === 'calendario' ? hourDay() : composeDefaults().due_date) || M.today() }),
       a: showAlarms,
       '/': () => toggleSearch(),
       f: () => toggleSearch(),
@@ -8450,7 +8466,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Riunione di un altro: il calendario, il link e la risposta stanno in cima.
   function evTopHtml(ev, lock) {
     const c = S.calendar(ev.calendar), boss = M.attendeesOf(ev).find((a) => a.organizer && !a.self), url = M.meetingUrl(ev), mine = M.selfOf(ev)?.response;
-    const why = lock === 'readonly' ? `${c ? `«${calName(c)}»` : 'Questo calendario'} è in sola lettura: puoi cambiare colore, progetto e promemoria.`
+    const why = ev.others && lock ? 'Arriva dal calendario di chi l’ha messo nel progetto: puoi cambiare colore, progetto e promemoria.'
+      : lock === 'readonly' ? `${c ? `«${calName(c)}»` : 'Questo calendario'} è in sola lettura: puoi cambiare colore, progetto e promemoria.`
       : lock === 'guest' ? `La riunione è di ${boss?.name || boss?.email}: qui rispondi, e cambi colore, progetto e promemoria.` : '';
     return (why ? `<p class="hint roNote">${esc(why)}</p>` : '')
       + (url ? `<a class="btn primary evJoin" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Entra nella riunione</a>` : '')
@@ -8464,7 +8481,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const r = await S.rsvp(ev.id, response, all);
       const said = REPLIES.find(([v]) => v === response)[1].toLowerCase();
       if (here()) side.close();
-      toast(`Risposta inviata${all ? ' per tutta la serie' : ''}: ${said}`, r.series ? 'Tutta la serie' : null, () => evReply(ev, null, response, true));
+      const sent = S.calendar(ev.calendar)?.invites === 1 ? 'Risposta segnata' : 'Risposta inviata';
+      toast(`${sent}${all ? ' per tutta la serie' : ''}: ${said}`, r.series ? 'Tutta la serie' : null, () => evReply(ev, null, response, true));
     } catch (e) {
       if (box) for (const x of $$('button', box)) x.disabled = false;
       toast(e.network ? 'Per rispondere serve la rete' : e.message);
@@ -8478,14 +8496,20 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null; body.onkeydown = null;
     const lastCal = S.calendar(localStorage.getItem('raptor.cal.new'));
     const v = ev || { title: '', project_id: composeDefaults().project_id, start_date: M.today(), start_time: null, end_date: null, end_time: null, location: '', repeat: 'none', remind: 'none', remind_offset: 0, color: null, notes: '',
-      busy: 1, attendees: [], calendar: lastCal && !lastCal.readonly ? lastCal.id : null, ...defaults };
+      busy: 1, attendees: [], calendar: lastCal && !lastCal.readonly && !lastCal.hidden ? lastCal.id : null, ...defaults };
     Object.assign(evForm, { remind: v.remind || 'none', offset: v.remind_offset || 0, color: v.color || null, people: M.guestsOf(v).map((a) => ({ ...a })) });
     const allDay = !v.start_time && !defaults.timed;
     // Un evento in un progetto condiviso lo vedono tutti quelli del progetto.
     const evRo = !!ev && readOnly(ev.project_id), lock = ev ? S.eventLock(ev) : null;
     const evProjects = S.projects().filter((p) => !readOnly(p.id) || p.id === v.project_id);
     // Un evento arrivato da un calendario ne ha sempre uno: si sposta in un altro, non si toglie.
-    const cals = S.calendars().filter((c) => !c.readonly || c.id === v.calendar), born = !!ev && !!ev.calendar && M.EXTERNAL_ID.test(ev.id);
+    // Dell'evento di un altro non si sa né in quale sta né chi è invitato.
+    const others = !!ev?.others, linked = S.calendar(v.calendar), born = !!ev && !!ev.calendar && M.EXTERNAL_ID.test(ev.id);
+    const every = others ? [] : S.calendars().filter((c) => !c.readonly || c.id === v.calendar);
+    // Una riunione già spedita si sposta solo dove il servizio la sa spostare.
+    const fits = (id) => !ev || !linked || M.canMoveTo(ev, id), cals = every.filter((c) => fits(c.id));
+    const noCal = !born && fits(null) ? `<option value="">${S.calendars().some((c) => M.isMainCalendar(c.id) && !c.readonly) ? 'Raptor e calendari principali' : 'Raptor'}</option>` : '';
+    const gone = v.calendar && !linked ? `<option value="${esc(v.calendar)}" selected>Calendario non collegato</option>` : '';
     const canInvite = cals.some((c) => c.invites === 2), from = (series && occ) || v.start_date || M.today();
     const upTo = M.addDays(from, M.daysBetween(v.start_date || from, v.end_date ? M.evEnd(v) : v.start_date || from));
     body.innerHTML = head(ev ? 'Evento' : 'Nuovo evento') + `${evRo ? '<p class="hint roNote">Progetto condiviso in sola lettura: puoi guardare, non modificare.</p>' : ''}${ev ? evTopHtml(ev, lock) : ''}<form class="setList evForm ${allDay ? 'allDay' : ''}" id="evForm" novalidate>
@@ -8498,10 +8522,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <label class="field"><span>Fine</span><input class="inp" type="date" name="end_date" value="${esc(upTo)}"></label>
         <div class="field evT"><span aria-hidden="true">Ora</span>${timeField('end_time', v.end_time, 'Ora di fine', true)}</div>
       </div>
-      ${cals.length ? `<label class="field"><span>Calendario</span><select class="inp" name="calendar">${born ? '' : `<option value="">Raptor</option>`}${cals.map((c) => `<option value="${esc(c.id)}" ${c.id === v.calendar ? 'selected' : ''}>${esc(calName(c))}</option>`).join('')}</select></label>` : ''}
+      ${cals.length ? `<label class="field"><span>Calendario</span><select class="inp" name="calendar">${noCal}${gone}${cals.map((c) => `<option value="${esc(c.id)}" ${c.id === v.calendar ? 'selected' : ''}>${esc(calName(c))}${c.hidden ? ' (nascosto)' : ''}</option>`).join('')}</select></label>${every.length > cals.length ? '<p class="hint">Con gli invitati passa solo fra i calendari dello stesso account: altrove la riunione andrebbe annullata e rifatta.</p>' : ''}` : ''}
       ${evProjects.length ? `<label class="field"><span>Progetto</span><select class="inp" name="project_id"><option value="">Nessun progetto</option>${evProjects.map((p) => `<option value="${esc(p.id)}" ${p.id === v.project_id ? 'selected' : ''}>${esc(p.name)}${p.people?.length > 1 ? ' (condiviso)' : ''}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Luogo</span><input class="inp" name="location" maxlength="300" placeholder="Indirizzo, sala, link della call" value="${esc(v.location || '')}"></label>
-      ${canInvite || M.attendeesOf(v).length ? `<div class="field evPeople"><span class="lbl" id="lblPeople">Invitati</span><ul class="evGuests" aria-labelledby="lblPeople"></ul>
+      ${!others && (canInvite || M.attendeesOf(v).length) ? `<div class="field evPeople"><span class="lbl" id="lblPeople">Invitati</span><ul class="evGuests" aria-labelledby="lblPeople"></ul>
         ${lock || !canInvite ? '' : '<div class="evAdd"><input class="inp" type="email" name="guest" placeholder="nome@esempio.it" autocomplete="off" aria-label="Email da invitare"><button type="button" class="btn" data-guest-add>Aggiungi</button></div>'}
         <p class="hint" id="evInvite" hidden></p></div>` : ''}
       <div class="dateRepeat" data-event-repeat></div>
@@ -8519,14 +8543,19 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     </form>`;
     const f = $('#evForm', body), foot = $('#evBtns', body);
     const start = M.settleRepeat(v, v.start_date);
-    let repeat = start, repeatStart = f.start_date.value;
+    let repeat = start, repeatStart = f.start_date.value, chosen = false; // chosen: la ripetizione l'ha scelta la persona
+    // Com'erano i campi appena aperti: quello che il campo ha normalizzato (gli a capo) non è una modifica.
+    const shown = { title: f.title.value, location: f.location.value, notes: f.notes.value };
     const updateRepeat = SD.mountRepeat($('[data-event-repeat]', f), {
       getDate: () => f.start_date.value, getRepeat: () => repeat,
-      onRepeat: (next) => { repeat = M.settleRepeat(next); },
+      onRepeat: (next) => { repeat = M.settleRepeat(next); chosen = true; settle(); },
       event: true, disabled: evRo || !!lock,
     });
     const footer = () => { foot.classList.remove('ask'); foot.innerHTML = `${ev && lock !== 'readonly' ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button>`; };
     footer();
+    // Cambiato qualcosa dopo la domanda («solo questa, da qui in poi…»): si richiede.
+    const settle = () => { if (foot.classList.contains('ask')) footer(); };
+    body.oninput = settle;
     if (evRo) for (const el of f.elements) el.disabled = true;
     // Bloccato: restano i campi propri (LOCK_FIELDS in model.js).
     else if (lock) for (const el of [f.title, f.allDay, f.start_date, f.end_date, f.calendar, f.location, f.notes, ...(lock === 'readonly' ? [f.free] : []), ...$$('[data-time-of]', f)]) if (el) el.disabled = true;
@@ -8564,17 +8593,20 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onkeydown = (e) => { if (e.key === 'Enter' && e.target === f.guest) { e.preventDefault(); addGuest(); } };
     const ask = (html) => { foot.classList.add('ask'); foot.innerHTML = html + '<button type="button" class="btn" data-ev-del="no">Annulla</button>'; foot.querySelector('button').focus(); };
-    const WHICH = (attr, cls) => `<button type="button" class="btn ${cls}" ${attr}="one">Solo ${esc(relDate(occ).toLowerCase())}</button>${occ > ev.start_date ? `<button type="button" class="btn ${cls}" ${attr}="next">Da qui in poi</button>` : ''}<button type="button" class="btn ${cls}" ${attr}="all">Tutta la serie</button>`;
+    // Quali volte: di serie tutte e tre le scelte. «Da qui in poi» dalla prima volta è tutta la serie.
+    const WHICH = (attr, cls, can = ['one', 'next', 'all']) => [['one', `Solo ${esc(relDate(occ).toLowerCase())}`], ['next', 'Da qui in poi'], ['all', 'Tutta la serie']]
+      .filter(([k]) => can.includes(k) && (k !== 'next' || occ > ev.start_date)).map(([k, l]) => `<button type="button" class="btn ${cls}" ${attr}="${k}">${l}</button>`).join('');
     body.onclick = (e) => {
       if (clickTime(e, f)) return;
       const r = e.target.closest('#evRemind button');
-      if (r) { evForm.remind = r.dataset.v; paint(); return; }
+      if (r) { evForm.remind = r.dataset.v; settle(); paint(); return; }
       const o = e.target.closest('[data-ev-off]');
-      if (o) { evForm.offset = Number(o.dataset.evOff); paint(); return; }
+      if (o) { evForm.offset = Number(o.dataset.evOff); settle(); paint(); return; }
       const c = e.target.closest('[data-ev-color]');
-      if (c) { evForm.color = c.dataset.evColor || null; paint(); return; }
+      if (c) { evForm.color = c.dataset.evColor || null; settle(); paint(); return; }
       const reply = e.target.closest('[data-reply]');
       if (reply) return void evReply(ev, reply, reply.dataset.reply, false);
+      if (e.target.closest('[data-guest-add], [data-guest-off]')) settle();
       if (e.target.closest('[data-guest-add]')) { addGuest(); f.guest.focus(); return; }
       const off = e.target.closest('[data-guest-off]');
       if (off) { evForm.people = evForm.people.filter((a) => a.email !== off.dataset.guestOff); paint(); f.guest?.focus(); return; }
@@ -8600,6 +8632,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onchange = (e) => {
       const n = e.target.name;
+      settle();
       if (n === 'calendar') paint();
       if (n === 'allDay') { f.classList.toggle('allDay', e.target.checked); if (!e.target.checked && !f.start_time.value) { f.start_time.value = nextHour(); f.end_time.value = addHour(f.start_time.value); paintTimes(f); } }
       if (n === 'start_date') {
@@ -8615,37 +8648,46 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // I campi del modulo; le date sono quelle della volta mostrata.
     const read = () => {
       const all = f.allDay.checked, end = f.end_date.value && f.end_date.value > f.start_date.value ? f.end_date.value : null;
-      return { title: f.title.value.trim(), start_date: f.start_date.value, end_date: end, start_time: all ? null : f.start_time.value || null, end_time: all ? null : f.end_time.value || null,
-        location: f.location.value.trim(), notes: f.notes.value, remind: evForm.remind, remind_offset: evForm.remind === 'none' ? 0 : evForm.offset, color: evForm.color, project_id: f.project_id ? f.project_id.value || null : v.project_id || null,
+      const text = (k) => (f[k].value === shown[k] ? v[k] || '' : k === 'notes' ? f[k].value : f[k].value.trim());
+      return { title: text('title'), start_date: f.start_date.value, end_date: end, start_time: all ? null : f.start_time.value || null, end_time: all ? null : f.end_time.value || null,
+        location: text('location'), notes: text('notes'), remind: evForm.remind, remind_offset: evForm.remind === 'none' ? 0 : evForm.offset, color: evForm.color, project_id: f.project_id ? f.project_id.value || null : v.project_id || null,
         calendar: f.calendar ? f.calendar.value || null : v.calendar || null, busy: f.free?.checked ? 0 : f.free ? 1 : v.busy ?? 1,
         attendees: evForm.people.length ? [...M.attendeesOf(v).filter((a) => a.organizer || a.self), ...evForm.people] : lock ? v.attendees : [] };
     };
     const rule = () => ({ repeat: repeat.repeat, repeat_step: repeat.repeat_step, repeat_text: repeat.repeat_text });
+    // La serie com'è adesso spostata al giorno del modulo; null se la sua regola non si sposta così.
+    const moved = (row) => M.shiftSeries(row, occ, f.start_date.value);
+    const onwards = (now) => ({ ...now, start_date: occ, ...M.splitSeries(now, occ).after });
     // which: di una serie, solo questa volta, da qui in poi, o tutta.
     function commit(which) {
       const now = ev && S.event(ev.id);
       // Il modulo resta aperto: quello che si è scritto si può ancora copiare.
       if (ev && intoccabile(now)) return;
-      const g = read();
+      const all = read(), g = lock ? Object.fromEntries(M.LOCK_FIELDS[lock].filter((k) => k in all).map((k) => [k, all[k]])) : all;
       let saved, undo = null;
       if (which === 'one' || which === 'next') {
-        const { id, created_at, updated_at, deleted, ...copy } = now, { repeat: was, repeat_step, repeat_text, skip } = now, cut = M.splitSeries(now, occ);
-        S.saveEvent({ id, ...(which === 'one' ? { skip: M.addSkip(skip, occ) } : cut.before) });
+        const { id, created_at, updated_at, deleted, ...copy } = now, { repeat: was, repeat_step, repeat_text, skip } = now;
+        S.saveEvent({ id, ...(which === 'one' ? { skip: M.addSkip(skip, occ) } : M.splitSeries(now, occ).before) });
         // «Da qui in poi» con la ripetizione di prima: la fine e i giorni saltati restano.
-        const kept = ['repeat', 'repeat_step'].every((k) => (repeat[k] || null) === (start[k] || null));
-        saved = S.saveEvent({ ...copy, ...g, ...(which === 'one' ? { repeat: 'none', repeat_step: null, repeat_text: null, skip: null } : kept && g.start_date === occ ? cut.after : { ...rule(), skip: null }) });
+        saved = S.saveEvent({ ...copy, ...g, ...(which === 'one' ? { repeat: 'none', repeat_step: null, repeat_text: null, skip: null } : chosen ? { ...rule(), skip: null } : moved(onwards(now)) || { ...rule(), skip: null }) });
         const born = saved.id;
         undo = () => { S.deleteEvent(born); S.saveEvent({ id, repeat: was, repeat_step, repeat_text, skip }); };
       } else {
-        // Tutta la serie: si sposta di quanto si è spostata questa volta.
-        const shift = series && occ ? M.daysBetween(occ, g.start_date) : 0;
-        const dates = series && occ ? { start_date: M.addDays(ev.start_date, shift), end_date: g.end_date && M.addDays(ev.start_date, shift + M.daysBetween(g.start_date, g.end_date)) } : {};
-        saved = S.saveEvent({ ...(ev ? { id: ev.id } : {}), ...g, ...dates, ...rule(), ...(shift && now.skip && (M.readRule(start.repeat)?.plain || repeat.repeat !== start.repeat) ? { skip: now.skip.split(',').map((d) => M.addDays(d, shift)).join(',') } : {}) });
+        let whole = lock ? {} : rule();
+        // Tutta la serie: si sposta di quanto si è spostata questa volta. Se smette di
+        // ripetersi, l'evento che resta è quello mostrato.
+        if (series && occ && !lock && M.isRepeat(repeat.repeat)) {
+          const shift = M.daysBetween(occ, g.start_date), first = M.addDays(now.start_date, shift);
+          whole = { start_date: first, ...(!chosen && moved(now)) || { ...rule(), ...(shift && now.skip && { skip: now.skip.split(',').map((d) => M.addDays(d, shift)).join(',') }) } };
+          whole.end_date = g.end_date && M.addDays(whole.start_date, M.daysBetween(g.start_date, g.end_date));
+        }
+        saved = S.saveEvent({ ...(ev ? { id: ev.id } : {}), ...g, ...whole });
+        if (series) undo = () => S.saveEvent({ id: ev.id, ...Object.fromEntries(Object.keys({ ...g, ...whole }).map((k) => [k, now[k] ?? null])) });
       }
       if (!ev && f.calendar) localStorage.setItem('raptor.cal.new', saved.calendar || '');
       side.close();
       if (saved.remind !== 'none' && S.isApp) ensureNativePermissions(saved.remind === 'alarm');
-      toast(`${ev ? 'Evento salvato' : 'Evento aggiunto'}: ${relDate(g.start_date).toLowerCase()}${saved.start_time ? ' ' + saved.start_time : ''}`, undo ? 'Annulla' : null, undo);
+      toast(`${ev ? 'Evento salvato' : 'Evento aggiunto'}: ${relDate(all.start_date).toLowerCase()}${saved.start_time ? ' ' + saved.start_time : ''}`, undo ? 'Annulla' : null, undo);
     }
     f.onsubmit = (e) => {
       e.preventDefault();
@@ -8654,14 +8696,17 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (!addGuest()) return;
       const g = read();
       if (g.start_time && g.end_time && !g.end_date && g.end_time < g.start_time) return fail('La fine viene prima dell\'inizio.');
-      if (!lock && evForm.people.length && S.calendar(g.calendar)?.invites !== 2 && !(ev && ev.calendar === g.calendar)) return fail('Per invitare serve un calendario che spedisce gli inviti: sceglilo in «Calendario».');
+      const had = new Set(M.guestsOf(ev).map((a) => a.email.toLowerCase()));
+      if (!lock && !others && (evForm.people.some((a) => !had.has(a.email.toLowerCase())) || (evForm.people.length && ev?.calendar !== g.calendar)) && S.calendar(g.calendar)?.invites !== 2) return fail('Per invitare serve un calendario che spedisce gli inviti: sceglilo in «Calendario».');
       // Serie: si chiede che cosa cambiare, se è cambiato qualcosa che non vale solo in Raptor per tutte.
       const same = (k, a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) || (!a && !b && k !== 'busy');
       const before = { ...v, start_date: from, end_date: upTo > from ? upTo : null };
-      const newRule = ['repeat', 'repeat_step'].some((k) => (repeat[k] || null) !== (start[k] || null)) && g.start_date === from;
+      const newRule = chosen && ['repeat', 'repeat_step'].some((k) => (repeat[k] || null) !== (start[k] || null));
       if (!series || !occ || lock || !(newRule || Object.keys(g).some((k) => !same(k, k === 'attendees' ? evForm.people.map((a) => a.email) : g[k], k === 'attendees' ? M.guestsOf(v).map((a) => a.email) : before[k])))) return commit('all');
       // Una ripetizione nuova non può valere per una volta sola.
-      ask(newRule ? WHICH('data-ev-save', 'primary').replace(/^<button.*?<\/button>/, '') : WHICH('data-ev-save', 'primary'));
+      if (newRule) return ask(WHICH('data-ev-save', 'primary', ['next', 'all']));
+      const now = S.event(ev.id) || ev, can = ['one', ...(moved(onwards(now)) ? ['next'] : []), ...(moved(now) ? ['all'] : [])];
+      ask((can.length < 3 ? '<p class="hint">Questa ripetizione non si sposta di giorno: per cambiare anche le altre volte, scegli la nuova in «Ripeti».</p>' : '') + WHICH('data-ev-save', 'primary', can));
     };
     if (!side.open) side.showModal();
     if (!ev) setTimeout(() => f.title.focus(), 50);

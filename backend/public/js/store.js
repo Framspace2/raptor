@@ -1577,11 +1577,12 @@
   async function setCalendar(id, patch) {
     const c = calendar(id), old = c && { ...c };
     if (!c) return;
-    Object.assign(c, patch); persist(); emit();
+    // Un calendario nascosto non avvisa: il telefono riprogramma.
+    Object.assign(c, patch); persist(); emit(); scheduleNative();
     try { await api('/api/calendars/' + encodeURIComponent(id), { method: 'PATCH', body: patch }); } catch (err) {
       const now = calendar(id);
       if (now) Object.assign(now, old);
-      persist(); emit();
+      persist(); emit(); scheduleNative();
       throw err;
     }
   }
@@ -1604,6 +1605,7 @@
     if (e.end_date && e.end_date <= e.start_date) e.end_date = null;
     if (!e.start_time) e.end_time = null;
     if (e.remind === 'none') e.remind_offset = 0;
+    if (!prev) for (const k of ['others', 'locked']) delete e[k]; // la copia di un evento altrui è propria
     settleRule('events', prev, e);
     return touch('events', e);
   }

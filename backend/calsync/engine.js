@@ -155,13 +155,14 @@ function makeCtx(link, draft = null) {
     // Richiesta HTTP con l'autenticazione del connettore e i tentativi su 429/503.
     // Con `once` (le creazioni) un 503 o 504 non si ripete: può essere andata a
     // buon fine lo stesso. Ci pensa il giro dopo, che prima di creare cerca.
-    async http(url, { method = 'GET', headers = {}, body, timeout = 30000, once = false } = {}) {
+    // guests: la richiesta spedisce inviti, e può superare un limite che è solo di quelli.
+    async http(url, { method = 'GET', headers = {}, body, timeout = 30000, once = false, guests = false } = {}) {
       for (let attempt = 0; ; attempt++) {
         ctx.check();
         const res = await (testFetch || p.fetch || fetch)(url, { method, body, signal: AbortSignal.timeout(timeout), headers: { ...(await p.authHeaders(ctx)), ...headers } });
         const text = res.status === 204 ? '' : await res.text();
         ctx.check();
-        const status = p.limited?.(res.status, text) ? 429 : res.status;
+        const status = p.limited?.(res.status, text, guests) ? 429 : res.status;
         if ((status === 429 || (!once && (res.status === 503 || res.status === 504))) && attempt < 3) {
           const wait = Math.min(30, Number(res.headers.get('retry-after')) || 2 ** attempt * 2);
           await new Promise((r) => setTimeout(r, wait * 1000));
@@ -241,14 +242,21 @@ async function saveConnection(userId, p, secret, tokenResponse, state = {}) {
   // Un altro account, o un altro calendario: si riparte da zero con gli abbinamenti.
   const before = prevState.calendar || prevState.collection, now = p.calendar(ctx);
   // Gli altri calendari erano dell'account di prima; con lo stesso ripartono.
-  const other = !!prev?.account && prev.account !== account && !(p.sameAccount && p.sameAccount(prev.account, account));
+  const other = !!prev?.account && prev.account !== account && !p.sameAccount?.(prev.account, account, prevState, asked.state);
   for (const x of extrasOf(userId, p.id)) {
     if (other) disconnect(userId, x.provider);
+    else if (x.calendar === now) {
+      // Diventa il principale: i suoi eventi lo seguono.
+      for (const m of q.ofOrigin.all(userId, x.provider, 'raptor')) if (q.event.get(m.event_id)?.calendar === x.provider) saveRaptor(userId, m.event_id, { calendar: p.id });
+      disconnect(userId, x.provider);
+    }
     else { pauses.delete(`${userId}:${x.provider}`); setLink(userId, x.provider, { last_error: null }); }
   }
-  if (prev && ((prev.account && prev.account !== account) || (before && before !== now))) restart(ctx);
+  if (prev && (other || (before && before !== now))) restart(ctx);
+  else if (!prev) ctx.saveState({ older: olderIn(userId, p.id) });
   else if (prevState.marked) ctx.saveState({ calendar: before, marked: true, rules: prevState.rules });
   if (prevState.parts) ctx.saveState({ parts: prevState.parts });
+  if (prevState.older && !ctx.state.older) ctx.saveState({ older: prevState.older });
   pauses.delete(`${userId}:${p.id}`);
   kick(userId, 0);
   return account;
@@ -286,7 +294,11 @@ const people = (list) => list.filter((a) => !a.self && !a.organizer).map((a) => 
 // l'evento: nelle copie negli altri partirebbero altri inviti.
 // In quale calendario va un evento: il suo, o quelli principali se non ne ha uno.
 const livesIn = (key, e) => (e.calendar ? e.calendar === key : isMain(key));
-const forLink = (ctx, e) => ({ ...norm(e), ...(e.calendar !== ctx.p.id && { attendees: [] }) });
+// La chiave da sola non basta: «google» è anche il calendario di un collega.
+const hosts = (ctx, e) => e.user_id === ctx.uid && e.calendar === ctx.p.id;
+const forLink = (ctx, e) => ({ ...norm(e), ...(!hosts(ctx, e) && { attendees: [] }) });
+// Una copia con invitati: toglierla vuol dire annullare la riunione, con una mail a tutti.
+const isMeeting = (m) => !!JSON.parse(m?.snapshot || '{}').attendees;
 function snapshotOf(e, series) {
   const c = norm(e);
   const s = {};
@@ -339,7 +351,7 @@ function keeps(ctx, item) {
 function fillLater(ctx, eventId, item, m) {
   const before = m.snapshot ? JSON.parse(m.snapshot) : null, cur = q.event.get(eventId);
   if (!before || LATER.every((k) => k in before) || !cur || cur.deleted || cur.user_id !== ctx.uid || cur.updated_at !== m.raptor_updated) return;
-  const there = norm(item.fields), later = { busy: there.busy, attendees: there.attendees.length ? JSON.stringify(there.attendees) : null, meeting_url: there.meeting_url ?? null };
+  const there = norm(item.fields), later = { busy: there.busy, ...(m.origin === 'remote' || hosts(ctx, cur) ? { attendees: there.attendees.length ? JSON.stringify(there.attendees) : null, meeting_url: there.meeting_url ?? null } : {}) };
   const saved = Object.keys(later).every((k) => (cur[k] ?? null) === (later[k] ?? null)) ? cur : saveRaptor(ctx.uid, eventId, later);
   if (saved) q.saveMap.run({ ...m, raptor_updated: saved.updated_at, snapshot: JSON.stringify({ ...before, busy: there.busy, attendees: people(there.attendees) }) });
 }
@@ -545,15 +557,20 @@ async function pushOne(ctx, e) {
   const { uid, p } = ctx;
   let m = ctx.mapByEvent(e.id);
   // Progetto archiviato o nel cestino: via la copia, ma solo se è nata da qui.
-  if (db.eventHidden(e) && m?.origin !== 'remote') e = { ...e, deleted: 1 };
   // Evento di un progetto condiviso che non si vede più (o interruttore spento): via la copia.
-  if (e.user_id !== uid && !db.canSeeEvent(uid, e)) e = { ...e, deleted: 1 };
+  if (!e.deleted && ((db.eventHidden(e) && m?.origin !== 'remote') || (e.user_id !== uid && !db.canSeeEvent(uid, e)))) {
+    if (m && staysThere(ctx, m, e)) return;
+    e = { ...e, deleted: 1 };
+  }
   if (m && m.raptor_updated === e.updated_at && !e.deleted) return; // scritto da noi
   // In un calendario in sola lettura non si scrive: quello che è cambiato (colore,
   // progetto, promemoria) è solo di Raptor.
   if (ctx.link.readonly) return void (m && (e.deleted ? q.delMap.run(uid, p.id, e.id) : q.saveMap.run({ ...m, raptor_updated: e.updated_at })));
+  if (e.calendar !== p.id) notOlder(ctx, e.id);
   // Di un altro calendario. Finché là non c'è ancora, la copia di qui si tiene aggiornata.
   if (e.user_id === uid && !e.deleted && !livesIn(p.id, e) && !(m && e.calendar && !q.byEvent.get(uid, e.calendar, e.id))) return;
+  // Gli eventi degli altri vanno solo nel principale: gli altri calendari può vederli chiunque.
+  if (e.user_id !== uid && !m && !isMain(p.id)) return;
   // Serie appena riabbinata: prima si rileggono le sue volte spostate, o le si
   // cancellerebbe come giorni saltati. La manda pushAgain, dopo la lettura.
   if (m && m.raptor_updated === 0 && m.series && !e.deleted && !ctx.pulled) return;
@@ -567,9 +584,13 @@ async function pushOne(ctx, e) {
     if (q.isCopy.get(uid, e.id) && !moving) return; // copia da un altro calendario
     // Nato in un calendario esterno (eventIdFor) e tornato da una copia: là c'è già.
     // Tranne le volte staccate dalla loro serie (keepParts): là non ci sono più.
-    if (M.EXTERNAL_ID.test(e.id) && e.user_id === uid && !moving && !ctx.state.parts?.includes(e.id)) return;
+    // E tranne quello a cui l'utente ha dato questo calendario dopo averlo collegato, se
+    // non è l'invito di un altro.
+    const chosen = hosts(ctx, e) && !M.isGuest(e) && !ctx.state.older?.includes(e.id);
+    if (M.EXTERNAL_ID.test(e.id) && e.user_id === uid && !moving && !ctx.state.parts?.includes(e.id) && !chosen) return;
     // Eventi vecchi già passati non si copiano al primo collegamento.
     if (lastDay(e) < M.addDays(M.today(), -PAST_DAYS)) return;
+    if (moving && await moveHere(ctx, e)) return pushOne(ctx, e);
     // Una ricerca rifiutata (non un servizio fermo) non deve impedire di creare.
     const found = await p.find(ctx, e.id, markOf(uid, e.id)).catch((err) => {
       if (!rejected(err)) throw err;
@@ -580,10 +601,18 @@ async function pushOne(ctx, e) {
       // Era entrata come evento esterno mentre questo non si vedeva: torna lui.
       ctx.removeRemote(found.rid);
       adopt(ctx, e, found);
+      notOlder(ctx, e.id);
       e = q.event.get(e.id);
       m = ctx.mapByEvent(e.id);
       if (!m || m.raptor_updated === e.updated_at || (m.series && !ctx.pulled)) return;
     }
+  }
+  // Era in questo calendario con un collegamento di prima e la sua copia non c'è: è un
+  // altro account, o là l'hanno tolta. Rifarla spedirebbe di nuovo gli inviti.
+  if (!m && notOlder(ctx, e.id) && M.guestsOf(e).length) {
+    saveRaptor(uid, e.id, { calendar: null });
+    ctx.pushError = `«${e.title}»: gli inviti di prima non ripartono. Per invitare da qui, scegli il calendario nell’evento`;
+    return;
   }
   // Resta solo in Raptor: una volta sola, là, sarebbe sbagliata (spec #137).
   if (!m && held(p, e)) return;
@@ -614,7 +643,7 @@ async function pushOne(ctx, e) {
   const keepRule = born && born === seriesKey(e.repeat, out.start_date)
     ? (line) => line.replace(/UNTIL=[^;]+/i, /UNTIL=[^;]+/.exec(rruleOf(out) || '')?.[0] || '$&') : null;
   const want = snapshotOf(forLink(ctx, out), series);
-  const changed = Object.keys(want).filter((k) => !(apart && HELD.includes(k)) && !(LATER.includes(k) && !(k in before)) && !(k === 'attendees' && e.calendar !== p.id) && JSON.stringify(want[k]) !== JSON.stringify(before[k]));
+  const changed = Object.keys(want).filter((k) => !(apart && HELD.includes(k)) && !(LATER.includes(k) && !(k in before)) && !(k === 'attendees' && !hosts(ctx, e)) && JSON.stringify(want[k]) !== JSON.stringify(before[k]));
   let etag = m.etag, rid = m.remote_id, unsent = [];
   if (changed.length) {
     try {
@@ -673,6 +702,7 @@ async function dropUnseen(ctx) {
   for (const m of ctx.mapsOf('raptor')) {
     const e = q.event.get(m.event_id);
     if (e && !e.deleted && (db.eventHidden(e) || !db.canSeeEvent(ctx.uid, e))) {
+      if (staysThere(ctx, m, e)) continue;
       try { await ctx.p.remove(ctx, m); } catch (err) {
         if (!(err.status === 404 || err.status === 410)) {
           if (!rejected(err)) throw err;
@@ -685,6 +715,42 @@ async function dropUnseen(ctx) {
       q.delMap.run(ctx.uid, ctx.p.id, m.event_id);
     }
   }
+}
+// Archiviare un progetto, o lasciarlo, non annulla le riunioni con gli altri e non
+// toglie dal calendario quello che ci era nato: vero se resta. Se ora l'evento è di
+// un altro non è più abbinato.
+function staysThere(ctx, m, e) {
+  if (!isMeeting(m) && m.origin !== 'remote') return false;
+  if (e.user_id !== ctx.uid) q.delMap.run(ctx.uid, ctx.p.id, m.event_id);
+  return true;
+}
+// Passato qui da un altro calendario dello stesso account: se il servizio lo sa
+// spostare, restano risposte, link della riunione e volte modificate. Falso se va rifatto.
+async function moveHere(ctx, e) {
+  const { uid, p } = ctx;
+  const from = p.move && q.elsewhere.all(uid, e.id, p.id).filter((x) => serviceOf(x.provider) === serviceOf(p.id)).map((x) => q.byEvent.get(uid, x.provider, e.id)).find((m) => !m.remote_id.includes('#'));
+  if (!from) return false;
+  let r;
+  try { r = await p.move(ctx, from, makeCtx(q.link.get(uid, from.provider))); } catch (err) {
+    if (!rejected(err)) throw err;
+    if (!isMeeting(from)) return false;
+    // Rifarla annullerebbe quella di prima: resta dov'è.
+    saveRaptor(uid, e.id, { calendar: from.provider });
+    throw err;
+  }
+  // Le volte cambiate fuori («serie_20270401…», «serie.ics#giorno») vanno con la loro serie.
+  const parts = q.ofOrigin.all(uid, from.provider, 'remote').filter((x) => x.event_id !== e.id && x.remote_id.startsWith(from.remote_id) && /^(#|_\d{8}(T\d{6}Z?)?$)/.test(x.remote_id.slice(from.remote_id.length)));
+  db.raw.transaction(() => {
+    for (const m of [from, ...parts]) {
+      q.delMap.run(uid, from.provider, m.event_id);
+      q.saveMap.run({ ...m, provider: p.id, remote_id: r.rid + m.remote_id.slice(from.remote_id.length), etag: null });
+    }
+  })();
+  for (const m of parts) {
+    const cur = q.event.get(m.event_id), saved = cur && !cur.deleted && saveRaptor(uid, m.event_id, { calendar: p.id });
+    if (saved && m.raptor_updated === cur.updated_at) q.saveMap.run({ ...ctx.mapByEvent(m.event_id), raptor_updated: saved.updated_at });
+  }
+  return true;
 }
 async function pushChanges(ctx) {
   await dropUnseen(ctx);
@@ -742,6 +808,16 @@ function resendRules(ctx) {
   }
   ctx.saveState({ rules: true });
 }
+// Quello che stava già in questo calendario quando il collegamento nasce o riparte e
+// che non si rifà da soli: le riunioni e gli eventi nati fuori. Vedi pushOne.
+const inside = db.raw.prepare('SELECT id, attendees FROM events WHERE user_id = ? AND calendar = ? AND deleted = 0');
+const olderIn = (userId, key) => inside.all(userId, key).filter((e) => e.attendees || M.EXTERNAL_ID.test(e.id)).map((e) => e.id);
+// Tolta dall'elenco; vero se c'era.
+function notOlder(ctx, id) {
+  if (!ctx.state.older?.includes(id)) return false;
+  ctx.saveState({ older: ctx.state.older.filter((x) => x !== id) });
+  return true;
+}
 // Abbinamenti da rifare: le copie esterne in Raptor spariscono (tornano dal
 // calendario nuovo), gli eventi di Raptor restano e si rimandano.
 function restart(ctx) {
@@ -750,6 +826,7 @@ function restart(ctx) {
   setLink(ctx.uid, ctx.p.id, { created_at: ctx.link.created_at });
   ctx.link.raptor_rev = 0;
   setLink(ctx.uid, ctx.p.id, { raptor_rev: 0 });
+  ctx.saveState({ older: olderIn(ctx.uid, ctx.p.id) });
 }
 // Prima di ogni giro. Il calendario può essere cambiato nel .env: gli eventi
 // che lì non ci sono non vanno presi per eliminati. E le copie create prima
@@ -759,7 +836,7 @@ async function prepare(ctx) {
   const now = p.calendar(ctx);
   if (ctx.state.calendar && ctx.state.calendar !== now) {
     restart(ctx);
-    ctx.state = { parts: ctx.state.parts };
+    ctx.state = { parts: ctx.state.parts, older: ctx.state.older };
     ctx.saveState({ calendar: now, marked: true });
     await p.account(ctx, null);
   }
@@ -778,7 +855,7 @@ async function prepare(ctx) {
       ctx.saveState({ markAfter: m.event_id, markFound: there || !!ctx.state.markFound });
     }
     // Nemmeno una delle copie: il calendario è un altro, da prima che lo si annotasse.
-    if (maps.length && !ctx.state.markFound) { restart(ctx); ctx.state = { defaultReminder: ctx.state.defaultReminder, parts: ctx.state.parts }; }
+    if (maps.length && !ctx.state.markFound) { restart(ctx); ctx.state = { defaultReminder: ctx.state.defaultReminder, parts: ctx.state.parts, older: ctx.state.older }; }
   }
   if (!ctx.state.marked || !ctx.state.calendar) ctx.saveState({ calendar: now, marked: true, markAfter: undefined, markFound: undefined });
   if (!ctx.state.rules) resendRules(ctx);
@@ -865,7 +942,8 @@ function syncLink(userId, providerId) {
   running.set(k, run);
   return run;
 }
-const syncUser = (userId, providerId = null, { auto = false } = {}) => Promise.all(q.linksOf.all(userId).filter((l) => (!providerId || l.provider === providerId) && !(auto && paused(userId, l.provider))).map((l) => syncLink(userId, l.provider)));
+// whole: con un servizio, anche gli altri calendari dell'account.
+const syncUser = (userId, providerId = null, { auto = false, whole = false } = {}) => Promise.all(q.linksOf.all(userId).filter((l) => (!providerId || l.provider === providerId || (whole && serviceOf(l.provider) === providerId)) && !(auto && paused(userId, l.provider))).map((l) => syncLink(userId, l.provider)));
 
 // Dopo una modifica in Raptor: si invia dopo qualche secondo.
 function kick(userId, delay = 3000) {
@@ -953,14 +1031,15 @@ async function available(userId, service) {
 }
 // ids: i calendari che si vogliono oltre al principale. Gli altri si scollegano.
 async function choose(userId, service, ids) {
+  if (!Array.isArray(ids)) throw new HttpError(400, 'Manca l’elenco dei calendari');
   await inLane(userId, service, async () => {
-    const ctx = mainCtx(userId, service), want = new Set((Array.isArray(ids) ? ids : []).map(String));
+    const ctx = mainCtx(userId, service), want = new Set(ids.map(String));
     const list = (await ctx.p.list(ctx)).filter((c) => !c.main && want.has(c.id));
     if (list.length > MAX_CALENDARS) throw new HttpError(400, `Al massimo ${MAX_CALENDARS} calendari per account`);
     const keep = new Set(list.map((c) => c.id));
     for (const l of extrasOf(userId, service)) if (!keep.has(l.calendar)) disconnect(userId, l.provider);
     for (const c of list) {
-      q.addLink.run({ user_id: userId, provider: keyFor(service, c.id), account: ctx.account, secret: null, state: JSON.stringify(ctx.p.stateFor?.(c) || {}), created_at: Date.now(),
+      q.addLink.run({ user_id: userId, provider: keyFor(service, c.id), account: ctx.account, secret: null, state: JSON.stringify({ ...ctx.p.stateFor?.(c), older: olderIn(userId, keyFor(service, c.id)) }), created_at: Date.now(),
         calendar: c.id, name: String(c.name || '').slice(0, 100), color: c.color || null, readonly: c.readonly ? 1 : 0, invites: c.invites || 0 });
     }
   });

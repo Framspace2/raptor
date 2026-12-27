@@ -1,5 +1,5 @@
 // Più calendari per account, inviti, libero/occupato, abbonamenti e file .ics (ADR 0020).
-const { test } = require('node:test');
+const { test, beforeEach } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
@@ -16,6 +16,8 @@ const M = require('../public/js/model.js');
 const { fakeGoogle, fakeGraph, res } = require('./finti-calendari');
 const { fakeDav } = require('./finto-caldav');
 
+// I giri rimandati di una prova non devono finire nel servizio finto di quella dopo.
+beforeEach(() => db.raw.exec('DELETE FROM cal_links; DELETE FROM cal_map'));
 let n = 0;
 const nuovo = () => db.createUser({ username: 'utente' + ++n, password: 'password123' }).id;
 const day = M.addDays(M.today(), 3), compact = (d) => d.replace(/-/g, '');
@@ -99,7 +101,7 @@ test('se il calendario nuovo rifiuta, l’evento resta in quello di prima e si a
   g.add('primary', { id: 'P1', summary: 'Dentista', ...slot() });
   await clean(uid);
   const e = named(uid, 'Dentista');
-  g.refuse = (method, c) => method === 'POST' && c === 'lavoro@group';
+  g.refuse = (method) => method === 'POST'; // né spostato né creato
   edit(uid, e.id, { calendar: lavoro });
   await cal.syncUser(uid);
   assert.match(link(uid, lavoro).error || '', /Dentista/);
@@ -336,12 +338,12 @@ test('importare un file .ics: eventi di Raptor, senza invitati, e una volta sola
   const uid = nuovo(), ny = ['BEGIN:VTIMEZONE', 'TZID:Eastern Standard Time', 'BEGIN:STANDARD', 'DTSTART:20001101T020000', 'TZOFFSETFROM:-0500', 'TZOFFSETTO:-0500', 'END:STANDARD', 'END:VTIMEZONE'];
   const far = ['BEGIN:VEVENT', 'UID:ny', 'DTSTAMP:20260101T000000Z', 'DTSTART;TZID=Eastern Standard Time:20270112T090000', 'DTEND;TZID=Eastern Standard Time:20270112T100000', 'SUMMARY:New York', 'END:VEVENT'];
   const text = FEED([...VE('a', '2019-05-01', ['SUMMARY:Vecchio', 'ATTENDEE:mailto:x@x.it']), ...VE('b', day, ['SUMMARY:Serie', 'RRULE:FREQ=WEEKLY']), ...far], ny);
-  assert.deepEqual(importIcs(uid, text), { name: 'Turni', added: 3, skipped: 0, single: 0, failed: 0 });
+  assert.deepEqual(await importIcs(uid, text), { name: 'Turni', added: 3, skipped: 0, single: 0, failed: 0 });
   assert.deepEqual(rows(uid).map((e) => [e.title, e.start_date, e.start_time, e.calendar, e.attendees]), [['New York', '2027-01-12', '15:00', null, null], ['Serie', day, null, null, null], ['Vecchio', '2019-05-01', null, null, null]]);
-  assert.equal(importIcs(uid, text).added, 0);
+  assert.equal((await importIcs(uid, text)).added, 0);
   db.applyChanges(uid, { events: [{ ...named(uid, 'Serie'), deleted: 1, updated_at: Date.now() + 5 }] });
-  assert.equal(importIcs(uid, text).added, 1, 'uno eliminato torna');
-  assert.throws(() => importIcs(uid, 'ciao'), { status: 400 });
+  assert.equal((await importIcs(uid, text)).added, 1, 'uno eliminato torna');
+  await assert.rejects(importIcs(uid, 'ciao'), { status: 400 });
 });
 
 test('un’app che non conosce i campi nuovi non li cancella', async () => {
@@ -362,7 +364,8 @@ test('chi vede l’evento in un progetto condiviso non sa in quale calendario st
   const e = ev({ project_id: 'progetto-1', calendar: lavoro, attendees: [{ email: 'anna@x.it' }] });
   db.applyChanges(uid, { events: [e] });
   const got = db.changesSince(other, 0).events.find((x) => x.id === e.id);
-  assert.deepEqual([got.calendar, got.attendees], [null, [{ email: 'anna@x.it', response: 'needsAction' }]]);
+  // Gli indirizzi degli invitati sono di gente che con il progetto non c'entra.
+  assert.deepEqual([got.calendar, got.attendees, got.others, got.locked], [null, [], 1, undefined]);
   db.applyChanges(other, { events: [{ ...got, title: 'Cambiato', attendees: [], _base: got, updated_at: got.updated_at + 10 }] });
   assert.deepEqual([row(e.id).title, row(e.id).calendar, M.guestsOf(row(e.id)).length], ['Cambiato', lavoro, 1]);
   assert.deepEqual(db.changesSince(uid, 0).calendars.map((c) => c.id), ['google', ...cal.calendarsOf(uid).slice(1).map((c) => c.id)]);

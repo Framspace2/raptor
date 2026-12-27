@@ -705,6 +705,32 @@
   // La serie divisa in due nel giorno di una sua volta: before finisce il giorno
   // prima, after comincia da lì. Nessun calendario sa cambiare «da qui in poi» in
   // una serie sola. occ non è la prima volta.
+  // Una serie spostata di quanti giorni passano da from (una sua volta) a to: la
+  // regola, la fine e i giorni saltati la seguono. null se la regola non lo permette
+  // («giorni feriali» di un giorno, «il 31» al 30): si sposta una volta sola.
+  function shiftSeries(e, from, to) {
+    const was = settleRepeat(e, e.start_date), shift = daysBetween(from, to), rule = ruleOf(was.repeat, e.start_date), skip = String(e.skip || '').split(',').filter(Boolean);
+    const move = (d) => addDays(d, shift), out = { start_date: move(e.start_date), repeat: was.repeat, repeat_step: was.repeat_step, repeat_text: was.repeat_text, skip: skip.map(move).join(',') || null };
+    if (!shift || !rule) return out;
+    const week = FREQ[rule.freq] === 'week';
+    let repeat = moveEventRepeat(was, from, to).repeat;
+    if (isWeekdays(rule)) { if (shift % 7) return null; }
+    else if (week && rule.days.length > 1) {
+      const days = rule.days.map((x) => (((DAYS.indexOf(x.d) + shift) % 7) + 7) % 7);
+      repeat = repeat.replace(/BYDAY=[^;]+/, 'BYDAY=' + days.sort((a, b) => a - b).map((i) => DAYS[i]).join(','));
+    }
+    repeat = cleanRepeat(repeat.replace(/UNTIL=[^;]+/, () => 'UNTIL=' + move(rule.until).replace(/-/g, '')));
+    if (repeat !== was.repeat) Object.assign(out, { repeat, repeat_text: null });
+    // Le volte nuove devono essere quelle di prima, spostate: a settimane esatte, a mesi
+    // con qualche giorno di gioco («il secondo martedì» diventa «il secondo mercoledì»).
+    const old = { ...e, ...was, skip: null }, now = { ...old, ...out, skip: null }, slack = FREQ[rule.freq] === 'month' || FREQ[rule.freq] === 'year' ? 7 : 0;
+    const follows = (a) => {
+      const x = eventStarts(old, a, addDays(a, 5000), 13), y = eventStarts(now, move(a), addDays(a, 5000 + shift), 13);
+      return x.length === y.length && y[0] === move(x[0]) && x.every((d, i) => Math.abs(daysBetween(move(d), y[i])) <= slack);
+    };
+    if (!follows(e.start_date) || !follows(from)) return null;
+    return slack && skip.some((d) => eventStarts(now, move(d), move(d), 1).length === 0) ? null : out;
+  }
   function splitSeries(e, occ) {
     const rule = settleRepeat(e, e.start_date), skip = String(e.skip || '').split(',').filter(Boolean);
     return {
@@ -792,13 +818,21 @@
   // Che cosa si può cambiare: tutto (null), o solo questi campi. calendar: il
   // calendario collegato dell'evento, o niente.
   const LOCK_FIELDS = { readonly: ['project_id', 'color', 'remind', 'remind_offset'], guest: ['project_id', 'color', 'remind', 'remind_offset', 'busy', 'deleted'] };
-  const eventLock = (e, calendar) => (calendar?.readonly ? 'readonly' : isGuest(e) ? 'guest' : null);
+  // locked: lo dice il server a chi vede l'evento di un altro in un progetto condiviso.
+  const eventLock = (e, calendar) => (e?.locked || calendar?.readonly ? 'readonly' : isGuest(e) ? 'guest' : null);
+  // In quale calendario può passare una riunione che ha già i suoi invitati. Google e
+  // CalDAV la spostano fra i calendari dello stesso account; altrove andrebbe annullata
+  // e rifatta, con due mail a tutti.
+  const canMoveTo = (e, key) => {
+    const from = calendarService(e?.calendar);
+    return !from || (key || null) === e.calendar || !guestsOf(e).length || (['google', 'caldav'].includes(from) && calendarService(key) === from);
+  };
 
   // Il link per entrare in riunione: quello del calendario, o il primo che si
   // riconosce nel luogo o nelle note.
   const MEETING = /https:\/\/(?:[\w-]+\.)*(?:zoom\.us\/(?:j|my|w)\/|teams\.microsoft\.com\/(?:l\/meetup-join|meet)\/|teams\.live\.com\/meet\/|meet\.google\.com\/|webex\.com\/|whereby\.com\/|meet\.jit\.si\/)[^\s<>"')\]]*/i;
   const isWebUrl = (v) => typeof v === 'string' && v.length <= 2000 && /^https?:\/\/[^\s<>"]+$/i.test(v);
-  const meetingUrl = (e) => (isWebUrl(e?.meeting_url) ? e.meeting_url : (MEETING.exec(`${e?.location || ''}\n${e?.notes || ''}`) || [null])[0]);
+  const meetingUrl = (e) => (isWebUrl(e?.meeting_url) ? e.meeting_url : (MEETING.exec(`${e?.location || ''}\n${e?.notes || ''}`) || [''])[0].replace(/[.,;:!?]+$/, '') || null);
 
   // ── Sveglie ─────────────────────────────────────────────────
   // time HH:MM; days: i giorni della settimana come cifre (1 lunedì … 7
@@ -1480,7 +1514,7 @@
   // da padre, come nel pannello del task. Restituisce l'id del padre o null.
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
-  return { RESPONSES, MAX_ATTENDEES, ATTENDEE_EMAIL, cleanAttendees, attendeesOf, selfOf, declined, isGuest, guestsOf, mergeAttendees, CALENDAR_KEY, calendarService, isMainCalendar, LOCK_FIELDS, eventLock, isWebUrl, meetingUrl, splitSeries, findEvents,
+  return { RESPONSES, MAX_ATTENDEES, ATTENDEE_EMAIL, cleanAttendees, attendeesOf, selfOf, declined, isGuest, guestsOf, mergeAttendees, CALENDAR_KEY, calendarService, isMainCalendar, LOCK_FIELDS, eventLock, canMoveTo, isWebUrl, meetingUrl, splitSeries, shiftSeries, findEvents,
     DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone, isId, uniqueLabels, settleWhen,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,

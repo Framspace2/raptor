@@ -379,7 +379,8 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <li><strong>Link calendario</strong> (Impostazioni › Integrazioni): un indirizzo <code>.ics</code> segreto da aggiungere a Outlook o Google come calendario da Internet.</li>
   </ul>
   <h3>Eventi che si ripetono</h3>
-  <p>Aprendo una volta della serie il modulo mostra quel giorno. Salvando o eliminando si sceglie: solo quella volta, da lì in poi o tutta la serie.</p>
+  <p>Aprendo una volta della serie il modulo mostra quel giorno. Salvando o eliminando si sceglie: solo quella volta, da lì in poi o tutta la serie.
+  Se cambi il giorno e scegli tutta la serie, le altre volte si spostano insieme. Con una ripetizione che non lo permette, come «giorni feriali», puoi spostare solo quella volta.</p>
   <h3>Calendari collegati</h3>
   <p>Impostazioni › Integrazioni, se l’amministratore li ha attivati: <strong>Outlook</strong>, <strong>Google</strong> o <strong>CalDAV</strong> (iCloud, Nextcloud…), in tutte e due le direzioni.
   Con <strong>Calendari…</strong> scegli quali seguire oltre al principale; di ognuno si cambia il colore e lo si nasconde. Un calendario nascosto non avvisa.

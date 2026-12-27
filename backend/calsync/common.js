@@ -175,6 +175,11 @@ function otherClock(tz, ms) {
   return there < 0 || there >= 1440;
 }
 
+// Gli indirizzi che l'abbinamento sapeva invitati («a@x.it,b@x.it?», vedi people nel
+// motore). Chi là non è fra questi l'ha aggiunto qualcun altro, o supera il massimo
+// di Raptor: non lo si toglie.
+const invited = (list) => new Set(String(list || '').split(',').filter(Boolean).map((x) => x.replace(/\?$/, '')));
+
 // Colore di un calendario esterno (#rrggbb, anche con la trasparenza in fondo), o null.
 const hexColor = (v) => (/^#[0-9a-f]{6}/i.exec(String(v || '').trim()) || [null])[0]?.toLowerCase() ?? null;
 
@@ -182,4 +187,4 @@ class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
-module.exports = { icalText, icalDay, icalUtc, icalLocal, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, pad, localStamp, localMs, span, fieldsFromSpan, seriesKey, sameSeries, ruleFor, outward, moveTo, rruleOf, repeatFromRRule, otherClock, hexColor, HttpError };
+module.exports = { icalText, icalDay, icalUtc, icalLocal, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, pad, localStamp, localMs, span, fieldsFromSpan, seriesKey, sameSeries, ruleFor, outward, moveTo, rruleOf, repeatFromRRule, otherClock, invited, hexColor, HttpError };

@@ -45,6 +45,13 @@ function fakeDav() {
       d.lastPut = opts.body;
       return res(o ? 204 : 201, '', { etag: put(u.pathname, opts.body) });
     }
+    if (method === 'MOVE') {
+      const to = new URL(h.Destination).pathname;
+      if (!o) return res(404, '');
+      if (d.objs.has(to)) return res(412, '');
+      d.objs.delete(u.pathname); put(to, o.ics);
+      return res(201, '');
+    }
     if (method === 'DELETE') { if (!o) return res(404, ''); d.objs.delete(u.pathname); d.ctag++; return res(204, ''); }
     return res(400, '');
   };
