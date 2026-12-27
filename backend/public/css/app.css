@@ -48,8 +48,8 @@ div.app{ height: 100%; display: flex; flex-direction: column; }
 .top .hRow .seg.mini{ margin: 0 0 2px; padding: 3px; flex: none; }
 .seg.mini button{ min-height: 34px; font-size: 13px; padding: 0 12px; }
 
-/* Oggi: quanto manca, con Raptor in piedi sulla barra */
-.progress{ margin-top: 14px; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Oggi: quanto manca; sul PC con Raptor in piedi sulla barra */
+.progress{ margin: 8px 0 2px; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .track{ flex: 1; height: 6px; border-radius: 3px; background: var(--surface-sunken); overflow: hidden; }
 .track i{ display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s; }
 .resident{ width: 126px; height: 76px; flex: none; margin: 0 -8px -24px 0; padding: 0; border: 0; background: transparent; position: relative; z-index: 1; }
@@ -579,9 +579,8 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 
 /* Priorità: niente bordo colorato sulla card, è una voce nei metadati. */
 
-/* ── Barra «fatti» che apre la settimana ───────────────── */
-button.progress{ width: 100%; border: 0; background: transparent; padding: 6px 0; margin-top: 8px; font: inherit; font-size: 13px; color: var(--text-muted); text-align: left; cursor: pointer; border-radius: 8px; }
-button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
+/* ── Barra «fatti» del PC, che apre la settimana ───────── */
+button.progress{ width: 100%; border: 0; background: transparent; padding: 6px 0; margin: 0; font: inherit; font-size: 13px; color: var(--text-muted); text-align: left; cursor: pointer; border-radius: 8px; }
 
 /* ── Barra di scrittura veloce ─────────────────────────── */
 .composer{ padding: 0 6px 0 4px; gap: 4px; }
@@ -923,8 +922,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .railDay{ margin-top: auto; padding: 14px 6px 4px; display: flex; flex-direction: column; }
   .railDay .kick{ font-size: 11px; }
   .railDay .resident{ align-self: flex-end; margin: 6px -4px -22px 0; }
-  .railDay button.progress{ margin-top: 0; gap: 8px; font-size: 12px; }
-  .railDay .pchart{ display: none; }
+  .railDay button.progress{ gap: 8px; font-size: 12px; }
 
   /* Calendario */
   .calPane{ grid-area: cal; display: flex; flex-direction: column; min-height: 0; margin: 10px 0; padding: 14px 14px 12px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--auror-r); box-shadow: var(--shadow-sm); }
@@ -1418,17 +1416,12 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #taskSheet.fg.fgTutto .fgTop{ padding-top: calc(10px + env(safe-area-inset-top)); }
 }
 @media (max-width: 1279px) and (prefers-reduced-motion: reduce){ html.app #taskSheet.fg{ transition: none; } }
-/* Mascotte dell'app (#98): in piedi a destra della barra di Oggi, alta
-   circa una riga, e piccola nello snackbar di un task chiuso. Usa le GIF
+/* Mascotte dell'app (#98): piccola nello snackbar di un task chiuso. Usa la GIF
    «-piccolo», 63×38 con un pixel per cella del disegno: quelle grandi hanno celle
    di 3 px più 1 di fuga trasparente e, ridotte a 63×38 a dpr 2 o 3, in alcuni
    fotogrammi il pixel più vicino cade sulle fughe e il Raptor esce a righe. */
 @media (max-width: 1279px){
-  .progRiga{ display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-  .progRiga button.progress{ flex: 1; min-width: 0; margin-top: 0; }
-  html.app .progRiga .resident, html.app .progRiga .resident img, html.app .toast .tRap{ width: 63px; height: 38px; }
-  html.app .progRiga .resident{ margin: 0 -4px 0 0; }
-  html.app .toast .tRap{ flex: none; margin: -3px -2px -3px -6px; }
+  html.app .toast .tRap{ flex: none; width: 63px; height: 38px; margin: -3px -2px -3px -6px; }
 }
 
 /* Calendario espandibile di Prossimi nell'app sotto i 1280px (#103):

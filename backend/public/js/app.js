@@ -88,8 +88,7 @@
   };
   // Dimensione del testo = zoom della pagina: i gesti convertono i pixel del dito.
   const zoom = () => parseFloat(document.documentElement.style.zoom) || 1;
-  // small: la GIF ridotta a un pixel per cella (63×38), per i Raptor piccoli dell'app.
-  const rap = (pose, cls = '', small) => { const f = small ? '-piccolo' : ''; return `<img class="px rd ${cls}" src="img/raptor/raptor-${pose}-scuro${f}.gif" alt="" aria-hidden="true"><img class="px rl ${cls}" src="img/raptor/raptor-${pose}-chiaro${f}.gif" alt="" aria-hidden="true">`; };
+  const rap = (pose, cls = '') => `<img class="px rd ${cls}" src="img/raptor/raptor-${pose}-scuro.gif" alt="" aria-hidden="true"><img class="px rl ${cls}" src="img/raptor/raptor-${pose}-chiaro.gif" alt="" aria-hidden="true">`;
 
   // Stato vuoto: Raptor e una riga su cosa fare.
   const emptyHtml = (pose, title, text) => `<div class="empty">${rap(pose, 'emptyRap')}<b>${title}</b>${text}</div>`;
@@ -111,7 +110,7 @@
     month: null,        // {y, m} del calendario
     q: '',
     showDone: false,
-    mood: 'idle',       // Raptor nell'intestazione: idle | roar
+    mood: 'idle',       // Raptor nella barra laterale del PC: idle | roar
     filter: null,       // il filtro aperto da «Filtri ed etichette» (Naviga dell'app)
     user: null,
   };
@@ -1324,7 +1323,7 @@
       <div class="railSec"><span>Sveglie</span><button class="railAdd" data-act="newAlarm" aria-label="Nuova sveglia">${ic('plus')}</button></div>
       <div class="railAlarms">${S.alarms().map((a) => { const at = M.nextAlarm(a); return `<button class="railItem alarm ${at ? '' : 'off'}" data-open-alarm="${esc(a.id)}" title="${esc(at ? 'Suona ' + inLabel(at) : 'Spenta')}"><b>${esc(a.time)}</b><span>${esc(a.label || M.daysLabel(a.days))}</span></button>`; }).join('') || '<p class="railHint">Nessuna sveglia</p>'}</div>
       <div class="railDay"><div class="kick"><i class="amber"></i>${esc(cap(longDate(t0)))}</div>
-        ${d.late.length + d.todayAll.length ? residentHtml() : ''}${progressHtml(d)}</div>`;
+        ${d.late.length + d.todayAll.length ? residentHtml() : ''}<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana">${fattiHtml(d)}</button></div>`;
   }
   let paneMax = 3;
   function renderPane() {
@@ -1583,10 +1582,9 @@
     let h = riga(left, hourSwitch() + searchBtn() + acts);
     // Le viste stanno sotto, come nei progetti: accanto coprirebbero il nome del filtro.
     if (ui.tab === 'filtro') h += sotto(filterViews());
-    // Nell'app Raptor sta in piedi a destra della barra, che lì c'è solo se oggi
-    // ci sono task; nel browser c'è sempre, perché apre «La tua settimana».
+    // Qui la barra dice solo a che punto è la giornata: «La tua settimana» è nel menu.
     const d = ui.tab === 'oggi' && !hourOn() ? today() : null;
-    if (d && (d.total || !appNav())) h += `<div class="progRiga">${progressHtml(d)}${appNav() ? residentHtml() : ''}</div>`;
+    if (d?.total) h += `<div class="progress">${fattiHtml(d)}</div>`;
     if (ui.tab === 'prossimi' && !hourOn()) h += appNav() ? calAppHtml() : sotto(seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal)) + week();
     return h;
   }
@@ -1600,10 +1598,10 @@
     return `<div class="boardBar">${ui.projView === 'kanban' ? `<button class="barBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie per persona</button>` : ''}
       <button class="barBtn barPeople" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${n} persone"><span class="avs">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${n > 4 ? `<span class="av more">+${n - 4}</span>` : ''}</span>${n} persone</button></div>`;
   }
-  const residentHtml = () => `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta', '', appNav())}</span><span class="loud">${rap('ruggisce', '', appNav())}</span></button>`;
-  function progressHtml(d) {
+  const residentHtml = () => `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
+  function fattiHtml(d) {
     const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
-    return `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
+    return `<span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>`;
   }
 
   // Calendario a ore: la stessa griglia nel browser e nella WebView offline.
@@ -2112,6 +2110,7 @@
         ...(p && canSwim(p) ? [{ label: 'Corsie per persona', sub: ui.swim ? 'Mostrate' : 'Nascoste', run: toggleSwim }] : []),
         ...(p?.people?.length > 1 ? [{ label: 'Carico di lavoro', sub: `${p.people.length} persone`, run: () => openWorkload(pid) }] : []),
         ...(prog || ui.tab === 'oggi' || ui.tab === 'prossimi' ? [{ label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore }] : []),
+        ...(ui.tab === 'oggi' ? [{ label: 'La tua settimana', run: openStats }] : []),
         ...(ui.tab === 'progetti' && !ui.reorder ? [{ label: 'Nuovo progetto', run: () => openProjectForm(null) }] : []),
         ...(projectItems(pid) ? [{ label: 'Menu del progetto', run: () => openProjectSheet(pid) }] : []),
         ...(pid && !readOnly(pid) ? [{ label: 'Aggiungi sezione', run: () => addColumn(pid) }] : []),
