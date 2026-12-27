@@ -8034,7 +8034,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
 
   // ── Scorciatoie da tastiera (web) ───────────────────────────
-  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['Ctrl ]', 'Rientra sotto il task sopra (progetto, In arrivo)'], ['Ctrl [', 'Esce di un livello'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'], ['T', 'Modifica come testo i task della vista'],
+  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['Ctrl ]', 'Rientra sotto il task sopra (progetto, In arrivo)'], ['Ctrl [', 'Esce di un livello'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['4', 'Calendario, su schermo largo'], ['S', 'Statistiche della settimana'], ['T', 'Modifica come testo i task della vista'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
   function openKeys() {
     const body = $('#sideBody');
@@ -8068,7 +8068,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (typing || e.ctrlKey || e.metaKey || e.altKey || modalOpen() || document.querySelector('.alarmOverlay')) return;
     const k = e.key.toLowerCase();
     const act = {
-      n: newItem,
+      n: () => (ui.tab === 'calendario' ? openTask(null, composeDefaults()) : newItem()),
       '+': () => openTask(null, composeDefaults()),
       e: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }),
       a: showAlarms,
@@ -8077,7 +8077,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => (appNav() ? go('naviga') : go('progetti', { sel: null })), ...(desk() && { 4: () => go('calendario') }),
       s: openStats, '?': openKeys,
       t: () => openBulk({ tasks: sel.size ? [...sel].map((id) => S.task(id)) : visibleTasks() }),
-      g: () => { const d = new Date(); go('prossimi', { cal: 'month', sel: M.today(), month: { y: d.getFullYear(), m: d.getMonth() } }); },
+      g: () => { if (ui.tab === 'calendario') { hourView.day = M.today(); return render(); } const d = new Date(); go('prossimi', { cal: 'month', sel: M.today(), month: { y: d.getFullYear(), m: d.getMonth() } }); },
       p: () => { const st = pomoGet(); if (!st) return toast('Avvia un pomodoro da un task'); pomoSet(st.paused != null ? { ...st, end: Date.now() + st.paused, paused: null } : { ...st, paused: pomoLeft(st) }); },
     }[k];
     if (!act) return;

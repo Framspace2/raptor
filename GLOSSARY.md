@@ -13,7 +13,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: un sottotask è un Task con `parent_id`, fino a 4 livelli sotto la radice (A2, #68); cicli e quinto livello non sono ammessi.
 
 ## Evento
-- Definizione: appuntamento del calendario con inizio e fine (o tutto il giorno), luogo, colore, ripetizione e promemoria.
+- Definizione: appuntamento del calendario con inizio e fine (o tutto il giorno), luogo, colore, ripetizione e promemoria. Può stare in un Calendario collegato e avere Invitati.
 - Confine: compare in Oggi, Prossimi e nel calendario, ma non si segna fatto; non è un Task con un orario.
 - Evita: «appuntamento» come nome di entità nel codice.
 - Ambiguità risolta: un Evento si può condividere con un progetto condiviso; una Sveglia resta sempre personale.
@@ -138,10 +138,27 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: un ricorrente spuntato avanza la data e tiene la Scadenza (D3, #77).
 
 ## Calendario
-- Definizione: il modo di vedere una pagina (Oggi, Prossimi, un progetto, In arrivo) come giorni con le ore, dove Task ed Eventi si trascinano e si allungano.
-- Confine: non è il mese a destra su PC largo, né un calendario collegato (Outlook, Google, CalDAV), né il link `.ics`.
+- Definizione: i giorni con le ore, dove Task ed Eventi si trascinano e si allungano. Sul PC largo è una scheda accanto a Prossimi; altrove è il modo di vedere una pagina (Oggi e Prossimi sul telefono, un progetto, In arrivo).
+- Confine: non è il mese a destra su PC largo, né un Calendario collegato, né il link `.ics`.
 - Evita: «griglia» e «time blocking» nei testi dell'interfaccia.
-- Ambiguità risolta: convive col mese a destra, che resta visibile (D4, #112).
+- Ambiguità risolta: nella scheda un posto vuoto crea un Evento, altrove un Task; il mese a destra resta in Oggi e Prossimi (D4, #112).
+
+## Calendario collegato
+- Definizione: un calendario di Google, Outlook o CalDAV i cui Eventi stanno anche in Raptor, in tutte e due le direzioni. Il primo di ogni account è il *Calendario principale*; gli altri si scelgono da Impostazioni › Integrazioni (ADR 0020).
+- Confine: è personale: in un progetto condiviso gli altri vedono l'Evento, non da quale calendario viene. Nasconderlo lo toglie dalla vista e dagli avvisi, scollegarlo toglie i suoi Eventi da Raptor.
+- Evita: «calendario esterno» nei testi dell'interfaccia; «account» per dire un calendario solo.
+- Ambiguità risolta: un Evento nato in Raptor senza un calendario scelto va in tutti i Calendari principali.
+
+## Abbonamento
+- Definizione: un calendario `.ics` pubblicato da altri, seguito in sola lettura (festività, turni).
+- Confine: non è il «Link calendario», che è l'indirizzo `.ics` dei propri task da dare ad altri programmi; non è l'importazione di un file, che crea Eventi propri una volta sola.
+- Evita: «feed» e «sottoscrizione» nei testi dell'interfaccia.
+
+## Invitato
+- Definizione: una persona chiamata a un Evento con la sua email. Può accettare, rispondere forse o rifiutare.
+- Confine: gli inviti e le risposte li spedisce il Calendario collegato, mai Raptor; non è un membro del progetto né un assegnato, che valgono per i Task.
+- Evita: «partecipante» nei testi dell'interfaccia.
+- Ambiguità risolta: la riunione di un altro è bloccata: di proprio restano risposta, colore, progetto, promemoria e «Segnami come libero».
 
 ## Filtro
 - Definizione: una query nel linguaggio dei filtri (`scaduta & %casa`), usata nella barra di ricerca o salvata con un nome.

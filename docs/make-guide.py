@@ -51,7 +51,7 @@ def rows(items, code=False):
 
 SHORTCUTS = [
     (("Ctrl", "K"), "Barra comandi: cerca, crea, sposta"), (("N",), "Nuovo task"), (("E",), "Nuovo evento"),
-    (("A",), "Sveglie"), (("/",), "Cerca"), (("1", "2", "3"), "Oggi, Prossimi, Progetti"),
+    (("A",), "Sveglie"), (("/",), "Cerca"), (("1", "2", "3", "4"), "Oggi, Prossimi, Progetti, Calendario"),
     (("T",), "Modifica come testo i task della vista (Scrivi in blocco)"), (("S",), "La tua settimana"),
     (("P",), "Ferma o riprendi il pomodoro"), (("G",), "Vai a oggi nel calendario"),
     (("Ctrl", "clic"), "Seleziona più task"),
@@ -97,6 +97,7 @@ ENV = [
     ("OIDC_*", "Accesso SSO con un provider OIDC esistente."),
     ("MS_*, GOOGLE_*, CALDAV_*", "Calendari esterni in tutte e due le direzioni (facoltativi)."),
     ("CALDAV_ALLOW_PRIVATE", "true per calendari CalDAV in LAN (es. Nextcloud o un NAS)."),
+    ("ICS_ENABLED", "false per non lasciare aggiungere abbonamenti a calendari .ics (attivi di serie)."),
     ("MAIL_REQUIRE_AUTH, MAIL_AUTHSERV_ID", "true: task via email solo da mittenti verificati (DMARC, o DKIM del loro dominio). Nome del tuo server di posta in Authentication-Results."),
     ("MAX_ATTACHMENT_MB, ATTACHMENTS_QUOTA_MB", "Dimensione massima di un allegato (25) e spazio per ogni utente (5000; 0 = senza limite)."),
     ("PUSH_EXTRA_HOSTS", "Altri servizi push ammessi, oltre a quelli dei browser."),
@@ -253,13 +254,13 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   Sul PC a destra c’è il calendario del mese: si trascinano i task da un giorno all’altro e quelli senza data dalla riga «Senza data».</p>
   {fig("oggi", "Oggi sul PC: progetti e sveglie a sinistra, la giornata al centro, il mese a destra.")}
   <h3>Calendario a ore</h3>
-  <p>In un progetto, in In arrivo o in un filtro è la vista <strong>Calendario</strong>. In Oggi e Prossimi si apre sul telefono dal simbolo
-  del calendario accanto al titolo, sul PC dalla barra comandi (<kbd>Ctrl</kbd>+<kbd>K</kbd>, «Calendario a ore»). Oggi ha un giorno.
-  Su schermo largo puoi scegliere settimana, tre giorni o mese e tenere visibile il mese laterale.
-  Su schermo stretto scegli giorno o tre giorni, oppure settimana in orizzontale. Per tornare ai task, sul PC c’è <strong>Elenco</strong> (in Prossimi <strong>Agenda</strong>) in testa al calendario, sul telefono lo stesso simbolo.</p>
+  <p>Sul PC è la scheda <strong>Calendario</strong>, accanto a Prossimi (<kbd>4</kbd>): giorno, tre giorni, settimana o mese a tutta larghezza.
+  Un clic su un posto vuoto apre un evento nuovo di un’ora; trascinando dura quanto hai tirato. A sinistra si mostrano o si nascondono i task e i calendari collegati.</p>
+  <p>Sul telefono, in Oggi e Prossimi, si apre e si chiude dal simbolo del calendario accanto al titolo: giorno o tre giorni, settimana in orizzontale.
+  In un progetto, in In arrivo o in un filtro è la vista <strong>Calendario</strong>: lì un posto vuoto crea un task.</p>
   <p>Un task alle 09:00 con durata di 90 minuti occupa fino alle 10:30. Senza durata occupa 15 minuti solo nella griglia.
   Task senza ora, durate in giorni e scadenze stanno in alto. La linea tratteggiata apre la sveglia.
-  Da <strong>Visualizza</strong> puoi mostrare le occorrenze future e i task completati.</p>
+  Da <strong>Visualizza</strong>, fuori dalla scheda Calendario, puoi mostrare le occorrenze future, i task completati e i calendari collegati.</p>
   <p>Trascina un blocco per spostarlo e il suo bordo inferiore per cambiarne la durata. Sul telefono tieni premuto il blocco per spostarlo
   e usa <strong>Pianifica</strong> per i task senza data. Clicca uno spazio libero per aprire un nuovo task con quel giorno e quell’ora; nell’app tienilo premuto e si apre l’Aggiunta rapida.
   Lo spostamento di una ricorrenza cambia la singola volta. Un progetto in sola lettura permette di aprire task ed eventi.</p>
@@ -376,8 +377,20 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <li><strong>Sveglie</strong>: ora, nome, giorni, «salta la prossima», posticipa. Suonano sull’app Android a schermo intero, anche ad app chiusa,
       senza rete e in silenzioso. Dal browser si preparano e si cambiano (<kbd>A</kbd>).</li>
     <li><strong>Link calendario</strong> (Impostazioni › Integrazioni): un indirizzo <code>.ics</code> segreto da aggiungere a Outlook o Google come calendario da Internet.</li>
-    <li><strong>Outlook, Google, CalDAV</strong> in tutte e due le direzioni, se l’amministratore li ha attivati.</li>
   </ul>
+  <h3>Eventi che si ripetono</h3>
+  <p>Aprendo una volta della serie il modulo mostra quel giorno. Salvando o eliminando si sceglie: solo quella volta, da lì in poi o tutta la serie.</p>
+  <h3>Calendari collegati</h3>
+  <p>Impostazioni › Integrazioni, se l’amministratore li ha attivati: <strong>Outlook</strong>, <strong>Google</strong> o <strong>CalDAV</strong> (iCloud, Nextcloud…), in tutte e due le direzioni.
+  Con <strong>Calendari…</strong> scegli quali seguire oltre al principale; di ognuno si cambia il colore e lo si nasconde. Un calendario nascosto non avvisa.
+  Nel modulo dell’evento <strong>Calendario</strong> dice dove va: senza una scelta va nei calendari principali.</p>
+  <h3>Inviti</h3>
+  <p>Negli eventi di un calendario che spedisce inviti si aggiungono le persone con la loro email: gli inviti e gli avvisi li manda il calendario, non Raptor.
+  Se ti invitano, in cima all’evento rispondi <strong>Sì</strong>, <strong>Forse</strong> o <strong>No</strong>, ed entri nella riunione dal suo link. Per rispondere serve la rete.
+  La riunione di un altro non si sposta: puoi cambiare colore, progetto e promemoria. Quella che hai rifiutato non avvisa.</p>
+  <h3>Calendari .ics</h3>
+  <p>Con <strong>Abbonamenti</strong> segui in sola lettura un calendario pubblicato, come le festività: si aggiorna ogni ora.
+  Con <strong>Importa un file .ics</strong> gli eventi del file diventano tuoi; rifarlo non li raddoppia.</p>
 </section>
 
 <section id="insieme">
