@@ -1,4 +1,6 @@
-# Raptor — Shipyard per agenti e persone
+# Raptor
+
+Alternativa a Todoist da ospitare in proprio: server Node con SQLite (`backend/`), interfaccia web (`backend/public/`) e app Android (`android/`).
 
 ## Convenzioni del progetto
 - Tutto in italiano: testi dell'interfaccia, commenti, messaggi di commit, README. (Perché: è la lingua del prodotto e della storia del repo.)
@@ -6,17 +8,20 @@
   - Tipi: `feat` funzione nuova, `fix` correzione, `perf`, `refactor`, `docs`, `test`, `chore` tutto il resto.
   - Aree: `server`, `web` (`backend/public/`), `android`, `sync`, `ci`. Se la modifica ne tocca più d'una, la principale; se non ce n'è una, `tipo: cosa cambia`.
   - `!` prima dei due punti (`feat(server)!: …`) se chi usa o gestisce Raptor deve fare qualcosa per aggiornare; il corpo dice che cosa.
-  - Il `(#N)` in fondo al titolo lo aggiunge GitHub con lo squash ed è il numero della PR. Non scrivere mai il numero di un'issue subito dopo il tipo (`fix: #12`): GitHub la chiuderebbe. Il tipo `fix` da solo non chiude niente.
-- Rami: `tipo/descrizione-breve`, con gli stessi tipi dei commit, per esempio `fix/sveglia-dopo-riavvio`. Niente prefissi che indicano chi o che cosa ha scritto il codice (`ai/`, `claude/`, `codex/`). (Perché: il nome dice che cosa cambia, non con quale strumento.)
+  - Il numero della PR non si scrive nel titolo: nelle note lo mette GitHub o lo script di release. Non scrivere mai il numero di un'issue subito dopo il tipo (`fix: #12`): GitHub la chiuderebbe. Il tipo `fix` da solo non chiude niente.
+- Rami: `tipo/descrizione-breve`, con gli stessi tipi dei commit, per esempio `fix/sveglia-dopo-riavvio`. Niente prefissi che indicano chi o che cosa ha scritto il codice (`ai/`, `claude/`, `codex/`). Fa eccezione il ramo che l'ambiente assegna alla sessione, come nelle sessioni cloud. (Perché: il nome dice che cosa cambia, non con quale strumento.)
 
 ## Quando il lavoro è finito
 1. Se il container di sviluppo non è acceso o sono cambiate le dipendenze, avvialo con `docker compose -f compose.dev.yml up -d --build -V`.
 2. `docker compose -f compose.dev.yml exec -T raptor npm test` passa. (Perché: il container ha lo stesso Node 24 della produzione e `TZ=Europe/Rome`, che serve ai test sulle date; anche la CI prova su Node 24.)
+   - Mentre lavori, un solo file: `docker compose -f compose.dev.yml exec -T raptor node --test tests/<file>.test.js`.
+   - Senza Docker, come nelle sessioni cloud: da `backend/`, con Node 24, `npm ci` e poi `TZ=Europe/Rome npm test`. (Perché: con Node 22 alcuni test falliscono.)
+   - Se la modifica tocca `android/` o le regole delle sveglie: da `android/`, `./gradlew testDebugUnitTest`. Se manca l'SDK Android, scrivi nel resoconto che li prova la CI.
 3. Se la modifica tocca `backend/public/` o `android/`, scrivi nel resoconto (e nella PR, se c'è) se l'hai provata nell'app Android e con quale risultato, oppure «non provato nell'app Android». (Perché: quella interfaccia gira anche nella WebView dell'app senza server e nessun controllo automatico la prova lì; vedi i principi sotto. Per provarla: README › Sviluppo.)
 
 ## Principi di architettura
 - `backend/public/` è anche l'interfaccia dell'app Android, copiata nell'APK al build. Ogni modifica lì deve funzionare sia servita dal server sia dentro la WebView senza server. (Perché: l'app parte senza server e sincronizza solo se se ne collega uno.)
-- Le regole sui task stanno in `backend/public/js/model.js`, condiviso da browser, app e server Node. Una regola sui task si scrive lì una volta, non duplicata in `server.js` o `app.js`. (Perché: tre copie divergono.)
+- Le regole sui task stanno in `backend/public/js/model.js`, condiviso da browser, app e server Node. Una regola sui task si scrive lì una volta, non duplicata in `server.js` o `app.js`. Eccezione: le regole delle sveglie sono replicate in `Rules.kt`, perché servono anche a interfaccia chiusa. Chi ne cambia una la cambia in tutti e due e aggiunge il caso a `backend/tests/casi-sveglie.json`, che provano i test di entrambi. (Perché: le copie divergono.)
 - Date e ore restano stringhe locali `YYYY-MM-DD`/`HH:MM`; si usano gli helper di `model.js` invece di `Date` in UTC. (Perché: un promemoria «alle 9» è alle 9 nel fuso di chi lo legge; sul server vale il `TZ` del processo.)
 - Ogni cambio di schema del DB è una voce nuova in fondo a `MIGRATIONS` in `backend/db.js`; le voci già presenti non si modificano. (Perché: `PRAGMA user_version` registra quante voci un DB installato ha già eseguito, quindi una voce modificata non riparte mai su quei server.)
 
@@ -34,41 +39,21 @@ Un indice, una colonna aggiunta, un ritocco dell'interfaccia o una dipendenza so
 
 Prima di cambiare dati salvati, sync, API, webhook, import ed export, inserimento rapido, ricerca, permessi, accesso, calendari o aggiornamenti, cerca l'ADR in [docs/adr/README.md](docs/adr/README.md) e leggilo. (Perché: questo file si carica in ogni sessione, mentre l'indice serve solo a chi tocca quelle parti.)
 
-## Standard
-- [Dati e sync](docs/standards/data.md): leggilo prima di cambiare `sync()`, i lotti o una cancellazione a cascata.
+## Regole per percorso
+- [Dati e sync](.claude/rules/dati-e-sync.md): leggila prima di cambiare `sync()`, i lotti o una cancellazione a cascata. Claude Code la carica da solo quando apre `store.js`, `server.js` o `db.js`.
 
 ## Lavoro su GitHub
-- Prima di aprire un ramo o scrivere codice per l'issue N, leggi con `gh issue view N` l'assegnatario e la riga «Sviluppatore:» nel corpo. Se una delle due indica una persona diversa da te (`gh api user -q .login`), chiedi prima di iniziare. Se l'issue è libera, assegnala a te con `gh issue edit N --add-assignee @me`. (Perché: un'issue aperta e non assegnata è libera, come fissa la mappa #66, e due persone non lavorano sulla stessa issue senza saperlo.)
+- Prima di aprire un ramo o scrivere codice per l'issue N, leggi con `gh api repos/ranzaWARE/raptor/issues/N` l'assegnatario e la riga «Sviluppatore:» nel corpo. Se una delle due indica una persona diversa da te (`gh api user -q .login`), chiedi prima di iniziare. Se l'issue è libera, assegnala a te con `gh api repos/ranzaWARE/raptor/issues/N/assignees -f 'assignees[]=<il tuo login>'`. (Perché: un'issue aperta e non assegnata è libera, e due persone non lavorano sulla stessa issue senza saperlo. `gh issue` non funziona nelle sessioni cloud, `gh api` sì.)
 - Un agente non fa il merge di una PR e non pusha su `main` di sua iniziativa: lascia il lavoro pronto e scrivi nel resoconto chi lo unirà. Il merge spetta a chi è assegnato alla PR o, se non è assegnata, al proprietario del repo (ranzaWARE); l'agente lo fa solo se quella persona lo chiede nella sessione. (Perché: ogni modifica al server o all'app che arriva su `main` pubblica da sola la release, `main` non ha protezioni su GitHub, e chi la unisce ne risponde.)
-- La versione la decide il titolo della PR: con `feat` o `!` esce la minore successiva (0.2.4 → 0.3.0), altrimenti la patch. Una funzione visibile a chi usa Raptor è quindi sempre `feat`. La versione base si alza a mano solo per una maggiore o per un numero preciso. Server: `version` in `backend/package.json` e nei due punti in testa a `backend/package-lock.json`. App: il valore di riserva di `versionName` in `android/app/build.gradle.kts`. (Perché: `.github/scripts/prossima-versione.sh` legge i titoli e usa la base solo se è più alta; una funzione nuova intitolata `fix` uscirebbe come una correzione.)
-- Le note di una release curata stanno in `docs/note-di-versione/<tag>.md` (`v0.3.0.md` per il server, `android-v0.3.0.md` per l'app), nella PR che la pubblica e con questo formato. Le sezioni vuote si tolgono. (Perché: `prossima-versione.sh` usa quel file se esiste; altrimenti divide da solo i titoli nelle stesse sezioni, senza introduzione né autori, e mette in «Altre modifiche» quelli senza `feat`, `fix` o `!`.)
-
-  ```markdown
-  Due o tre frasi per chi usa Raptor: che cosa porta la versione e che cosa bisogna fare per aggiornare.
-
-  ## Cosa cambia
-
-  ### Modifiche incompatibili
-  - feat(server)!: cosa cambia di @autore in #N
-
-  ### Novità
-  - feat(web): cosa cambia di @autore in #N
-
-  ### Correzioni
-  - fix(android): cosa cambia di @autore in #N
-
-  **Elenco completo**: https://github.com/ranzaWARE/raptor/compare/<tag precedente>...<tag>
-  ```
-
-  Ogni voce è il titolo della PR, con il suo autore e il suo numero. `refactor`, `test` e `chore` senza effetti per chi usa Raptor restano fuori: li copre l'elenco completo.
+- La versione la decide il titolo della PR: con `feat` o `!` esce la minore successiva (0.2.4 → 0.3.0), altrimenti la patch. Una funzione visibile a chi usa Raptor è quindi sempre `feat`. (Perché: una funzione nuova intitolata `fix` uscirebbe come una correzione.)
+- Per scrivere le note di una release o alzare a mano la versione base, segui [note-di-versione](.claude/skills/note-di-versione/SKILL.md).
 - Un'issue con un punto esplicito da verificare nell'app Todoist si chiude solo con una di queste prove, scritta nell'issue:
-  1. conferma esplicita dello sviluppatore dell'issue che la verifica è stata fatta;
-  2. verifica fatta dall'agente stesso: passi seguiti nell'app Todoist (ad esempio sull'emulatore di #40) e risultato osservato; pagine d'aiuto e memoria non contano;
-  3. la ragione per cui Raptor si scosta da Todoist, confermata esplicitamente dallo sviluppatore dell'issue.
+  1. lo sviluppatore dell'issue conferma che la verifica è stata fatta;
+  2. l'agente l'ha fatta nell'app Todoist: passi seguiti e risultato osservato, non pagine d'aiuto o memoria;
+  3. lo sviluppatore dell'issue conferma la ragione per cui Raptor si scosta da Todoist.
 
-  Finché manca, scrivi «Refs #N» invece di parole di chiusura (close, fix, resolve e varianti) nel titolo o nel corpo della PR e nei messaggi di commit, e lascia l'issue aperta. (Perché: GitHub chiude l'issue da solo quando quelle parole arrivano su `main`; il comportamento di Todoist è il criterio di accettazione, e una supposizione su di esso non lo è.)
+  Finché manca, scrivi «Refs #N» invece di parole di chiusura (close, fix, resolve e varianti) in PR e commit, e lascia l'issue aperta. (Perché: GitHub la chiude da solo quando quelle parole arrivano su `main`, e una supposizione su Todoist non è una prova.)
 
 ## Guida per gli agenti
 - Prima di scrivere spec, issue, testi dell'interfaccia o nuovi simboli di dominio, leggi `GLOSSARY.md`: nei conflitti di termini prevale il glossario, e ogni nuovo termine con un confine specifico di Raptor si registra lì appena si fissa. (Perché: evita che UI, codice e ticket usino sinonimi diversi per la stessa cosa.)
-- La consegna segue il flusso canonico plan → execute → review → verify; eventuali pipeline governate esterne sono solo opt-in su richiesta esplicita. (Perché: separa progettazione, modifica, revisione indipendente e verifica finale senza sovrapporre i ruoli.)
-- Quando una superficie rinviata compare per la prima volta (standard, decisioni, conoscenza di business, skill di progetto, design system), riceve qui una sezione di indice nel momento in cui viene creata, non prima; se l'indice cresce a ogni voce, come quello degli ADR, sta in un `README.md` nella cartella e qui resta il rimando; le skill locali (fuori da git) non vanno indicizzate. (Perché: l'indice serve a chi clona il repo, che le skill locali non le ha.)
+- Una modifica che cambia un comportamento si pianifica, si scrive, si fa rivedere da chi non l'ha scritta (una persona o un agente con un contesto nuovo) e poi si verifica. Per testi e correzioni ovvie bastano la modifica e la verifica. (Perché: chi ha scritto il codice non vede i propri errori.)

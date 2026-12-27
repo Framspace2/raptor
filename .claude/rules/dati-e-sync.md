@@ -1,4 +1,11 @@
-# Standard · Dati e sync
+---
+paths:
+  - "backend/public/js/store.js"
+  - "backend/server.js"
+  - "backend/db.js"
+---
+
+# Dati e sync
 
 ## Un progetto eliminato parte per ultimo e da solo
 In `sync()` (`backend/public/js/store.js`) le righe con `deleted: 1` di `projects` vanno in una richiesta che non contiene altre righe, dopo che tutte le altre modifiche in coda sono partite. Lo stesso vale per ogni nuova eliminazione a cascata del server.
