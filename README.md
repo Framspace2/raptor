@@ -165,6 +165,15 @@ Salvando un file il server riparte da solo. In VS Code, F5 con «Attach (compose
 - `backend/public/` interfaccia web, la stessa copiata nell'app Android
 - `android/` app Android (WebView + promemoria e sveglie native)
 
+Per provare l'app servono JDK 21 e l'SDK Android. Da `android/`, con un emulatore acceso o un telefono collegato:
+
+```bash
+./gradlew testDebugUnitTest   # test delle regole native
+./gradlew installDebug        # compila l'APK di debug e lo installa
+```
+
+L'APK di debug ha una firma diversa da quello delle release: se sul dispositivo c'è già Raptor va disinstallato prima, e i dati salvati solo lì si perdono.
+
 Guida e schermate: `sh docs/screenshots/make.sh` avvia un server di prova con dati di esempio (`docs/screenshots/dati.js`), fotografa l'app vera con Playwright, crea le immagini e il mockup in `docs/img` e rigenera `backend/public/guida.html`. Per cambiare solo i testi della guida: `python3 docs/make-guide.py`.
 
 Test di carico e di concorrenza: `scripts/carico/seed.js` popola un DB di prova (utenti, team, progetti condivisi, task, eventi), `scripts/carico/carico.js` avvia un server vero su quel DB e lo carica con utenti che sincronizzano, modificano, commentano in parallelo; stampa tempi, richieste al secondo, CPU e memoria, poi verifica che tutti vedano gli stessi dati. Risultati e limiti in `docs/limiti.md`.
