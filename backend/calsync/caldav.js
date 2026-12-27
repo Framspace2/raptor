@@ -28,7 +28,8 @@ const NS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="htt
 const limited = (fn, ms = 5000) => vm.runInNewContext('fn()', { fn }, { timeout: Math.max(1, Math.round(ms)) });
 // Un file intero (abbonamenti, importazione) ha un tempo e un numero di eventi suoi,
 // per quante serie abbia dentro: finiti quelli si smette, invece di passare alla prossima.
-const budget = (ms = 3000, items = 5000) => ({ ms, items });
+// Le volte di una serie complessa contano una per una, quindi sono più degli eventi del file.
+const budget = (ms = 3000, items = 10000) => ({ ms, items });
 function spend(left, fn) {
   if (!left) return limited(fn);
   const t = Date.now();
@@ -436,8 +437,17 @@ module.exports = {
   async move(ctx, m, from) {
     const url = abs(from.state.collection, m.remote_id), to = new URL(m.remote_id.split('/').pop(), ctx.state.collection);
     const res = await ctx.http(url, { method: 'MOVE', headers: { Destination: to.toString(), Overwrite: 'F' } });
-    if (!res.ok && !((res.status === 404 || res.status === 412) && (await ctx.http(url, { method: 'GET' })).status === 404 && (await ctx.http(to.toString(), { method: 'GET' })).ok)) throw new HttpError(res.status, `CalDAV: MOVE → HTTP ${res.status}`);
-    return { rid: to.pathname };
+    if (res.ok) return { rid: to.pathname };
+    const fail = (status) => new HttpError(status, `CalDAV: MOVE → HTTP ${res.status}`), here = await ctx.http(url, { method: 'GET' });
+    if (here.status === 404) {
+      // Già spostato da un giro interrotto prima di annotarlo?
+      const there = await ctx.http(to.toString(), { method: 'GET' });
+      if (there.ok) return { rid: to.pathname };
+      throw fail(there.status);
+    }
+    // Il server risponde ma non sa spostare (501, o 502 dietro certi proxy): è un rifiuto,
+    // non un guasto da aspettare.
+    throw fail(here.ok && res.status >= 500 && res.status !== 503 && res.status !== 504 ? 405 : res.status);
   },
   async account(ctx) { return `${ctx.secret.username} · ${ctx.state.calName}`; },
 

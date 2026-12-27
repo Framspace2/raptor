@@ -8548,7 +8548,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const shown = { title: f.title.value, location: f.location.value, notes: f.notes.value };
     const updateRepeat = SD.mountRepeat($('[data-event-repeat]', f), {
       getDate: () => f.start_date.value, getRepeat: () => repeat,
-      onRepeat: (next) => { repeat = M.settleRepeat(next); chosen = true; settle(); },
+      onRepeat: (next) => {
+        repeat = M.settleRepeat(next);
+        // Riscelta la stessa: resta la serie di prima, con i suoi giorni saltati.
+        const auto = M.moveEventRepeat(start, from, f.start_date.value || from);
+        chosen = ['repeat', 'repeat_step'].some((k) => (repeat[k] || null) !== (auto[k] || null));
+        settle();
+      },
       event: true, disabled: evRo || !!lock,
     });
     const footer = () => { foot.classList.remove('ask'); foot.innerHTML = `${ev && lock !== 'readonly' ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button>`; };

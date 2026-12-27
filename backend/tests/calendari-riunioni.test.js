@@ -295,12 +295,143 @@ test('un invitato aggiunto da un telefono offline e una risposta arrivata intant
 
 test('Google: il limite di inviti ferma quell’evento, non tutto il calendario', async () => {
   const { g, uid } = await google();
-  cal._setFetch(async (url, o) => (o?.method === 'POST' && /attendees/.test(o.body || '') ? res(403, { error: { message: 'Calendar usage limits exceeded.', errors: [{ reason: 'quotaExceeded' }] } }) : g.fetch(url, o)));
+  let full = true;
+  cal._setFetch(async (url, o) => (full && /sendUpdates=all/.test(url) ? res(403, { error: { message: 'Calendar usage limits exceeded.', errors: [{ reason: 'quotaExceeded' }] } }) : g.fetch(url, o)));
+  const old = ev({ title: 'Vecchia', calendar: 'google', attendees: ANNA });
+  full = false;
+  db.applyChanges(uid, { events: [old] });
+  await sync(uid);
+  full = true;
   g.add('primary', { id: 'P9', summary: 'Da fuori', ...slot() });
   db.applyChanges(uid, { events: [ev({ title: 'Con invitati', calendar: 'google', attendees: ANNA })] });
+  edit(uid, old.id, { start_time: '16:00', end_time: '17:00' });
   await cal.syncUser(uid, 'google');
   assert.ok(named(uid, 'Da fuori'));
-  assert.match(link(uid, 'google').error, /Con invitati/);
+  // Resta scritto finché il limite c'è, e in Raptor non si perde niente.
+  for (let i = 0; i < 2; i++) { assert.match(link(uid, 'google').error, /limits/); assert.equal(row(old.id).start_time, '16:00'); await cal.syncUser(uid, 'google'); }
+  full = false;
+  await sync(uid);
+  assert.deepEqual(g.in('primary').map((o) => [o.summary, o.start.dateTime.slice(11, 16)]).sort(), [['Con invitati', '10:00'], ['Da fuori', '14:00'], ['Vecchia', '16:00']]);
+  full = true; edit(uid, old.id, { deleted: 1 });
+  await cal.syncUser(uid, 'google');
+  assert.match(link(uid, 'google').error, /limits/);
+  full = false;
+  await sync(uid);
+  assert.ok(!g.in('primary').some((o) => o.summary === 'Vecchia'));
+});
+
+// Il servizio sposta, ma la risposta si perde prima che Raptor lo annoti.
+const lost = (fake, is) => { let cut = true; return async (url, o) => { const r = await fake.fetch(url, o); if (cut && is(url, o)) { cut = false; throw new Error('rete caduta'); } return r; }; };
+test('uno spostamento interrotto a metà si riprende, e l’evento non sparisce', async () => {
+  for (const attendees of [ANNA, []]) {
+    const { g, uid, lavoro } = await google();
+    const e = ev({ title: 'Kick-off', calendar: 'google', attendees });
+    db.applyChanges(uid, { events: [e] });
+    await sync(uid);
+    cal._setFetch(lost(g, (url) => /\/move/.test(url)));
+    writes(g);
+    edit(uid, e.id, { calendar: lavoro });
+    for (let i = 0; i < 3; i++) await cal.syncUser(uid);
+    await sync(uid);
+    assert.deepEqual([row(e.id).deleted, row(e.id).calendar, g.in('lavoro@group').length, g.in('primary').length, rows(uid).length], [0, lavoro, 1, 0, 1]);
+    assert.ok(!writes(g).some((l) => l.includes('sendUpdates=all')));
+    edit(uid, e.id, { title: 'Kick-off 2' });
+    await sync(uid);
+    assert.equal(g.in('lavoro@group')[0].summary, 'Kick-off 2');
+  }
+  const d = fakeDav(), uid = nuovo();
+  d.me = ['marco@example.com']; d.schedule = true; d.collections = { casa: '' };
+  cal._setFetch(d.fetch);
+  await cal.connectWithPassword(uid, 'caldav', { url: 'https://dav.example.com/', username: 'marco', password: 'app-pass' });
+  await cal.choose(uid, 'caldav', (await cal.available(uid, 'caldav')).filter((c) => !c.main).map((c) => c.id));
+  const casa = cal.calendarsOf(uid)[1].id, e = ev({ title: 'Cena', calendar: 'caldav', attendees: ANNA });
+  db.applyChanges(uid, { events: [e] });
+  await sync(uid);
+  cal._setFetch(lost(d, (url, o) => o?.method === 'MOVE'));
+  edit(uid, e.id, { calendar: casa });
+  for (let i = 0; i < 3; i++) await cal.syncUser(uid);
+  await sync(uid);
+  assert.deepEqual([row(e.id).deleted, row(e.id).calendar, [...d.objs.keys()]], [0, casa, [`/cal/marco/casa/${e.id}.ics`]]);
+});
+
+test('una riunione annullata là mentre qui la si sposta è annullata anche qui', async () => {
+  const { g, uid, lavoro } = await google(), e = ev({ title: 'Kick-off', calendar: 'google', attendees: ANNA });
+  db.applyChanges(uid, { events: [e] });
+  await sync(uid);
+  touch(g, g.in('primary')[0], { status: 'cancelled' });
+  writes(g);
+  edit(uid, e.id, { calendar: lavoro });
+  await sync(uid); await sync(uid);
+  assert.deepEqual([row(e.id).deleted, g.in('lavoro@group').length], [1, 0]);
+  assert.ok(!writes(g).some((l) => l.includes('sendUpdates=all')));
+});
+
+test('CalDAV: un server che non sa spostare non ferma il calendario', async () => {
+  for (const code of [501, 502]) {
+    const d = fakeDav(), uid = nuovo();
+    d.me = ['marco@example.com']; d.schedule = true; d.collections = { casa: '' };
+    cal._setFetch(async (url, o) => (o?.method === 'MOVE' ? res(code, 'Remote destination not supported.') : d.fetch(url, o)));
+    await cal.connectWithPassword(uid, 'caldav', { url: 'https://dav.example.com/', username: 'marco', password: 'app-pass' });
+    await cal.choose(uid, 'caldav', (await cal.available(uid, 'caldav')).filter((c) => !c.main).map((c) => c.id));
+    const casa = cal.calendarsOf(uid)[1].id, plain = ev({ title: 'Cena', calendar: 'caldav' }), meet = ev({ title: 'Riunione', calendar: 'caldav', attendees: ANNA });
+    db.applyChanges(uid, { events: [plain, meet] });
+    await sync(uid);
+    edit(uid, plain.id, { calendar: casa }); edit(uid, meet.id, { calendar: casa });
+    await cal.syncUser(uid); await cal.syncUser(uid); await sync(uid);
+    assert.deepEqual([row(plain.id).calendar, row(meet.id).calendar, [...d.objs.keys()].sort()], [casa, 'caldav', [`/cal/marco/casa/${plain.id}.ics`, `/cal/marco/lavoro/${meet.id}.ics`].sort()]);
+  }
+});
+
+test('una volta sola di una serie con invitati non si annulla per rifarla altrove', async () => {
+  const d = fakeDav(), uid = nuovo();
+  d.me = ['marco@example.com']; d.schedule = true; d.collections = { casa: '' };
+  cal._setFetch(d.fetch);
+  await cal.connectWithPassword(uid, 'caldav', { url: 'https://dav.example.com/', username: 'marco', password: 'app-pass' });
+  await cal.choose(uid, 'caldav', (await cal.available(uid, 'caldav')).filter((c) => !c.main).map((c) => c.id));
+  const casa = cal.calendarsOf(uid)[1].id;
+  d.put('/cal/marco/lavoro/s.ics', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:x', 'BEGIN:VEVENT', 'UID:s', 'DTSTAMP:20260101T000000Z', `DTSTART;TZID=Europe/Rome:${compact(day)}T090000`, `DTEND;TZID=Europe/Rome:${compact(day)}T100000`, 'RRULE:FREQ=WEEKLY;COUNT=3', 'SUMMARY:Serie', 'ORGANIZER:mailto:marco@example.com', 'ATTENDEE;PARTSTAT=ACCEPTED:mailto:anna@x.it', 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n'));
+  await sync(uid);
+  const one = rows(uid)[1];
+  d.log.length = 0;
+  edit(uid, one.id, { calendar: casa });
+  await cal.syncUser(uid);
+  assert.match(link(uid, casa).error, /serie con invitati/);
+  await sync(uid);
+  assert.deepEqual([d.log.filter((l) => /^(MOVE|PUT|DELETE)/.test(l)), row(one.id).calendar], [[], 'caldav']);
+});
+
+test('un invito eliminato e ripristinato resta un invito', async () => {
+  const { g, uid } = await google();
+  g.add('primary', { id: 'I1', summary: 'Colloquio', ...slot(), organizer: { email: 'capo@x.it' }, attendees: [{ email: 'capo@x.it', organizer: true, responseStatus: 'accepted' }, { email: 'marco@gmail.com', self: true, responseStatus: 'accepted' }] });
+  await sync(uid);
+  const { id } = named(uid, 'Colloquio');
+  edit(uid, id, { deleted: 1 });
+  edit(uid, id, { deleted: 0 });
+  assert.equal(M.eventLock(row(id), null), 'guest');
+  await sync(uid);
+  await cal.respond(uid, id, 'declined');
+  assert.equal(g.get('primary', 'I1').attendees[1].responseStatus, 'declined');
+});
+
+test('il cestino che si svuota da solo non annulla le riunioni', async () => {
+  const { g, uid } = await google(), id = project(uid, 'progetto-cestino');
+  db.applyChanges(uid, { events: [ev({ title: 'Settimanale', project_id: id, calendar: 'google', repeat: 'FREQ=WEEKLY', attendees: ANNA })] });
+  await sync(uid);
+  editProject(uid, id, { trashed_at: Date.now() });
+  await sync(uid); writes(g);
+  assert.ok(db.purgeTrash(Date.now() + 31 * 86400000));
+  await sync(uid); await sync(uid);
+  assert.deepEqual([writes(g), g.in('primary').length, rows(uid).length], [[], 1, 0]);
+});
+
+test('cambiato account, il calendario principale prende nome e colore del nuovo', async () => {
+  const { uid } = await google(), g2 = fakeGoogle('altra@gmail.com');
+  await sync(uid);
+  g2.calendars[0].backgroundColor = '#ff0000';
+  cal._setFetch(g2.fetch);
+  await connect(uid, 'google');
+  await sync(uid);
+  assert.deepEqual([link(uid, 'google').name, link(uid, 'google').color], ['altra@gmail.com', '#ff0000']);
 });
 
 test('un evento nato fuori si può mettere in un altro calendario, o rimettere, dopo averlo scollegato', async () => {
@@ -364,6 +495,6 @@ test('un .ics grande non ferma il server, e troppi eventi si rifiutano', async (
     assert.equal(rows(uid).length, 1500);
     assert.ok(gap < Math.max(1500, (Date.now() - t) / 2), `fermo per ${gap} ms`);
   } finally { clearInterval(clock); }
-  const many = FEED(Array.from({ length: 20 }, (_, i) => VE('s' + i, ['SUMMARY:serie', 'RRULE:FREQ=DAILY;COUNT=3000'])).flat());
+  const many = FEED(Array.from({ length: 40 }, (_, i) => VE('s' + i, ['SUMMARY:serie', 'RRULE:FREQ=DAILY;COUNT=3000'])).flat());
   await assert.rejects(importIcs(nuovo(), many), { status: 413 });
 });

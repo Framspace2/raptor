@@ -130,6 +130,7 @@ function makeCtx(link, draft = null) {
   const tokenKey = `${uid}:${holder.provider}`;
   const ctx = {
     link, p, uid,
+    late: new Set(), // eventi fermati in questo giro da un limite passeggero
     account: holder.account,
     sealed: holder.secret,
     // Durante un giro l'utente può scollegare o ricollegare: da lì in poi questo
@@ -310,7 +311,10 @@ function snapshotOf(e, series) {
 function removeLocal(ctx, m) {
   const cur = q.event.get(m.event_id);
   // Passato in un altro calendario: di qui se ne va la copia, non l'evento.
-  const away = cur?.calendar && cur.calendar !== ctx.p.id && q.byEvent.get(ctx.uid, cur.calendar, m.event_id);
+  const other = cur?.calendar && cur.calendar !== ctx.p.id ? cur.calendar : null, away = other && q.byEvent.get(ctx.uid, other, m.event_id);
+  // Sta passando in un altro calendario dell'account e là non è ancora abbinato: può
+  // essere lo spostamento di un giro interrotto. Decide moveHere, che va a vedere.
+  if (other && !away && !cur.deleted && ctx.p.move && serviceOf(other) === serviceOf(ctx.p.id) && q.link.get(ctx.uid, other)) return;
   if (cur && cur.user_id === ctx.uid && !cur.deleted && !away) saveRaptor(ctx.uid, m.event_id, { deleted: 1 });
   q.delMap.run(ctx.uid, ctx.p.id, m.event_id);
 }
@@ -590,7 +594,8 @@ async function pushOne(ctx, e) {
     if (M.EXTERNAL_ID.test(e.id) && e.user_id === uid && !moving && !ctx.state.parts?.includes(e.id) && !chosen) return;
     // Eventi vecchi già passati non si copiano al primo collegamento.
     if (lastDay(e) < M.addDays(M.today(), -PAST_DAYS)) return;
-    if (moving && await moveHere(ctx, e)) return pushOne(ctx, e);
+    const moved = moving && await moveHere(ctx, e);
+    if (moved) return moved === 'gone' ? undefined : pushOne(ctx, e);
     // Una ricerca rifiutata (non un servizio fermo) non deve impedire di creare.
     const found = await p.find(ctx, e.id, markOf(uid, e.id)).catch((err) => {
       if (!rejected(err)) throw err;
@@ -620,7 +625,7 @@ async function pushOne(ctx, e) {
     const series = M.isRepeat(e.repeat) ? 1 : 0;
     const r = await p.create(ctx, forLink(ctx, outward(e)), markOf(uid, e.id)).catch((err) => {
       // Spostato in un calendario che non lo vuole: torna in quello dov'è ancora.
-      const there = rejected(err) && moving ? q.elsewhere.all(uid, e.id, p.id) : [];
+      const there = rejected(err) && !err.later && moving ? q.elsewhere.all(uid, e.id, p.id) : [];
       if (there.length) saveRaptor(uid, e.id, { calendar: there.length === 1 ? there[0].provider : null });
       throw err;
     });
@@ -653,6 +658,7 @@ async function pushOne(ctx, e) {
       unsent = r?.unsent || [];
     } catch (err) {
       if (err.status === 404 || err.status === 410) return removeLocal(ctx, m); // non c'è più dall'altra parte
+      if (err.later) throw err; // passa da sé: resta com'è in Raptor, e si riprova
       // Modifica rifiutata (es. riunione di un altro): torna la versione esterna.
       if (rejected(err) && changed.includes('repeat') && M.isRepeat(e.repeat)) {
         // Forse è la ripetizione: resta in Raptor con l'avviso, e si prova col resto.
@@ -725,15 +731,24 @@ function staysThere(ctx, m, e) {
   return true;
 }
 // Passato qui da un altro calendario dello stesso account: se il servizio lo sa
-// spostare, restano risposte, link della riunione e volte modificate. Falso se va rifatto.
+// spostare, restano risposte, link della riunione e volte modificate. Falso se va rifatto,
+// «gone» se la riunione non c'è più.
 async function moveHere(ctx, e) {
   const { uid, p } = ctx;
-  const from = p.move && q.elsewhere.all(uid, e.id, p.id).filter((x) => serviceOf(x.provider) === serviceOf(p.id)).map((x) => q.byEvent.get(uid, x.provider, e.id)).find((m) => !m.remote_id.includes('#'));
-  if (!from) return false;
+  if (!p.move) return false;
+  const copies = q.elsewhere.all(uid, e.id, p.id).filter((x) => serviceOf(x.provider) === serviceOf(p.id)).map((x) => q.byEvent.get(uid, x.provider, e.id)), from = copies.find((m) => !m.remote_id.includes('#'));
+  if (!from) {
+    const part = copies.find(isMeeting);
+    if (!part) return false;
+    saveRaptor(uid, e.id, { calendar: part.provider });
+    throw new HttpError(409, 'è una volta di una serie con invitati, che si sposta solo dal suo calendario');
+  }
   let r;
   try { r = await p.move(ctx, from, makeCtx(q.link.get(uid, from.provider))); } catch (err) {
     if (!rejected(err)) throw err;
     if (!isMeeting(from)) return false;
+    // Non c'è più né di qua né di là: l'hanno annullata.
+    if (err.status === 404 || err.status === 410) { q.delMap.run(uid, from.provider, e.id); saveRaptor(uid, e.id, { deleted: 1 }); return 'gone'; }
     // Rifarla annullerebbe quella di prima: resta dov'è.
     saveRaptor(uid, e.id, { calendar: from.provider });
     throw err;
@@ -763,6 +778,8 @@ async function pushChanges(ctx) {
         if (!rejected(err)) throw err;
         console.warn(`[calendari] ${ctx.p.id}: evento non inviato`, e.id, err.message);
         ctx.pushError = `«${e.title}»: ${err.message}`;
+        // Un limite passeggero (gli inviti di Google): pushAgain ci riprova ai giri dopo.
+        if (err.later) { ctx.late.add(e.id); ctx.saveState({ later: [...new Set([...(ctx.state.later || []), e.id])] }); }
       }
       // Più eventi con lo stesso rev: si avanza quando sono passati tutti.
       if (rows[i + 1]?.rev === e.rev) continue;
@@ -775,6 +792,16 @@ async function pushChanges(ctx) {
 // Quello che fuori è diverso e deve tornare come in Raptor (raptor_updated 0:
 // scritto nel DB, così un giro interrotto non lo dimentica).
 async function pushAgain(ctx) {
+  for (const id of ctx.state.later || []) {
+    if (ctx.late.has(id)) continue; // appena provato
+    const e = q.event.get(id);
+    try { if (e) await pushOne(ctx, e); } catch (err) {
+      if (!rejected(err)) throw err;
+      ctx.pushError = `«${e.title}»: ${err.message}`;
+      if (err.later) break; // il limite c'è ancora: inutile provare gli altri
+    }
+    ctx.saveState({ later: ctx.state.later.filter((x) => x !== id) });
+  }
   for (const { event_id: id, raptor_updated: sent } of [...ctx.mapsOf('raptor'), ...ctx.mapsOf('remote')]) {
     if (sent !== 0) continue;
     const e = q.event.get(id);
@@ -827,6 +854,8 @@ function restart(ctx) {
   ctx.link.raptor_rev = 0;
   setLink(ctx.uid, ctx.p.id, { raptor_rev: 0 });
   ctx.saveState({ older: olderIn(ctx.uid, ctx.p.id) });
+  // Nome e colore erano dell'altro calendario: li rilegge learn.
+  if (isMain(ctx.p.id)) { Object.assign(ctx.link, { name: null, color: null }); setLink(ctx.uid, ctx.p.id, { name: null, color: null }); }
 }
 // Prima di ogni giro. Il calendario può essere cambiato nel .env: gli eventi
 // che lì non ci sono non vanno presi per eliminati. E le copie create prima

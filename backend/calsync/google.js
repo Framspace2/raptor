@@ -25,7 +25,10 @@ async function api(ctx, method, url, body, opts) {
   const res = await ctx.http(url, { ...opts, method, body: body ? JSON.stringify(body) : undefined, headers: body ? { 'Content-Type': 'application/json' } : {} });
   if (!res.ok) {
     let j = null; try { j = res.json(); } catch {}
-    throw new HttpError(res.status, `Google: ${j?.error?.message || 'HTTP ' + res.status}`, j?.error?.status);
+    const err = new HttpError(res.status, `Google: ${j?.error?.message || 'HTTP ' + res.status}`, j?.error?.status);
+    // Il limite di inviti passa da sé: l'evento si rimanda, non si dà per rifiutato.
+    err.later = !!opts?.guests && res.status === 403 && !!j?.error?.errors?.some((x) => x.reason === 'quotaExceeded');
+    throw err;
   }
   return res.status === 204 ? null : res.json();
 }
@@ -316,9 +319,10 @@ module.exports = {
     const u = new URL(evUrl(from, m.remote_id) + '/move');
     u.search = new URLSearchParams({ destination: await destination(ctx), sendUpdates: 'none' }).toString();
     try { await api(ctx, 'POST', u.toString(), null, { once: true }); } catch (err) {
-      // Già spostato da un giro interrotto prima di annotarlo?
-      const there = err.status === 404 || err.status === 410 ? await api(ctx, 'GET', evUrl(ctx, m.remote_id)).catch(() => null) : null;
-      if (!there || there.status === 'cancelled') throw err;
+      if (err.status !== 404 && err.status !== 410) throw err;
+      const isIn = (c) => api(ctx, 'GET', evUrl(c, m.remote_id)).then((o) => o.status !== 'cancelled', (x) => { if (x.status === 404 || x.status === 410) return false; throw x; });
+      // Già spostato da un giro interrotto prima di annotarlo? Se è ancora di là, è un rifiuto.
+      if (!await isIn(ctx)) throw await isIn(from) ? new HttpError(409, err.message) : err;
     }
     return { rid: m.remote_id };
   },
@@ -368,6 +372,7 @@ module.exports = {
     return { etag: others ? null : o?.etag || null, unsent };
   },
   async remove(ctx, m) {
-    try { await api(ctx, 'DELETE', telling(evUrl(ctx, gidOf(m.remote_id)), !!JSON.parse(m.snapshot || '{}').attendees)); } catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }
+    const guests = !!JSON.parse(m.snapshot || '{}').attendees;
+    try { await api(ctx, 'DELETE', telling(evUrl(ctx, gidOf(m.remote_id)), guests), null, { guests }); } catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }
   },
 };

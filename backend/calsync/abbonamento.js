@@ -79,23 +79,24 @@ async function readAll(ctx) {
   ctx.saveState({ etag: got.etag, modified: got.modified, day: today, refused: undefined });
 }
 async function readEvents(ctx, text, start, end) {
-  const seen = new Set(), { objects, left } = objectsOf(text);
+  const seen = new Set(), found = [], { objects, left } = objectsOf(text);
   let done = 0;
+  const pause = async (n) => { if ((done += n) >= 50) { done = 0; await breathe(); ctx.check(); } };
+  // Prima si legge tutto: un file che supera i limiti non cambia niente a metà.
   for (const o of objects) {
-    if (done >= 50) { done = 0; await breathe(); ctx.check(); }
     const base = sha(o.uid).slice(0, 27);
     let items;
     // Finito il tempo del file si smette: quello che c'è già in Raptor resta.
     try { items = parseObject(base, o.component(), o.tag, ctx, left); } catch (err) { if (err.status === 413) throw err; console.warn('[calendari] abbonamento: evento non letto', err.message); continue; }
-    if ((left.items -= items.length) < 0) throw new HttpError(413, `Il calendario ha più di ${MAX_EVENTS} eventi`);
-    done += 1 + items.length;
-    for (const it of items) {
-      const f = it.fields;
-      if (it.cancelled || (!it.series && (M.evEnd(f) < start || f.start_date > end))) continue;
-      // Gli invitati di un calendario pubblicato non sono affar di chi lo guarda.
-      ctx.upsertItem({ ...it, mark: null, fields: { ...f, attendees: [] } });
-      seen.add(it.rid);
-    }
+    if ((left.items -= items.length) < 0) throw new HttpError(413, 'Il calendario ha troppi eventi');
+    for (const it of items) if (!it.cancelled && (it.series || (M.evEnd(it.fields) >= start && it.fields.start_date <= end))) found.push(it);
+    await pause(1 + items.length);
+  }
+  for (const it of found) {
+    // Gli invitati di un calendario pubblicato non sono affar di chi lo guarda.
+    ctx.upsertItem({ ...it, mark: null, fields: { ...it.fields, attendees: [] } });
+    seen.add(it.rid);
+    await pause(1);
   }
   for (const m of ctx.mapsOf('remote')) if (!seen.has(m.remote_id)) ctx.removeMap(m);
 }

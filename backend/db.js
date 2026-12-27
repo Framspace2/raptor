@@ -1956,7 +1956,8 @@ function keepEventSource(userId, cur, row, bases) {
     const had = new Set(Model.attendeesOf(base).map(key)), now = new Set(asked.map(key)), there = Model.attendeesOf(cur);
     asked = [...there.filter((a) => now.has(key(a)) || !had.has(key(a))).map((a) => asked.find((x) => key(x) === key(a)) || a), ...asked.filter((a) => !had.has(key(a)) && !there.some((x) => key(x) === key(a)))];
   }
-  const want = packAttendees(Model.mergeAttendees(asked, cur?.attendees));
+  // Un invito ripristinato resta l'invito che era, anche se dentro c'è solo chi l'ha mandato.
+  const want = cur && Model.isGuest(cur) ? cur.attendees : packAttendees(Model.mergeAttendees(asked, cur?.attendees));
   for (const b of bases) b.attendees = cur ? cur.attendees : want;
   row.attendees = want;
   // In un calendario in sola lettura non si mette niente; un evento arrivato da fuori ne ha sempre uno.
@@ -3581,6 +3582,8 @@ function purgeTrash(now = Date.now()) {
         for (const x of sectionsOf.all(pid)) n += delSec.run({ at: now, rev: r, id: x.id }).changes;
         for (const x of tasksOf.all(pid)) dead.add(x.id);
         n += db.prepare('UPDATE tasks SET deleted = 1, updated_at = ?, rev = ? WHERE project_id = ? AND deleted = 0').run(now, r, pid).changes;
+        // Qui nessuno ha premuto niente: le riunioni e gli eventi nati in un calendario ci restano.
+        db.prepare("DELETE FROM cal_map WHERE event_id IN (SELECT id FROM events WHERE project_id = ? AND deleted = 0 AND (attendees IS NOT NULL OR origin = 'remote'))").run(pid);
         n += db.prepare('UPDATE events SET deleted = 1, updated_at = ?, rev = ? WHERE project_id = ? AND deleted = 0').run(now, r, pid).changes;
         n += db.prepare('UPDATE projects SET deleted = 1, updated_at = ?, rev = ? WHERE id = ? AND deleted = 0').run(now, r, pid).changes;
       }
