@@ -257,11 +257,14 @@ test('notifiche via mail: indirizzo solo dopo la conferma, preferenze', async ()
   r = await B('/api/me/notify', { method: 'PUT', body: { assign: true, comment: false } });
   assert.equal(r.json.assign, true);
   assert.equal(db.mailFor(bruno, 'assign'), null); // non ancora confermato
-  const res = await fetch(`${base}/email/conferma/${token}`, { redirect: 'manual' });
-  assert.equal(res.headers.get('location'), '/?email=ok');
+  const pagina = (method) => fetch(`${base}/email/conferma/${token}`, { method });
+  assert.match(await (await pagina('GET')).text(), /<form[^>]*method="post"/);
+  assert.equal(db.mailFor(bruno, 'assign'), null); // aprire il link non basta
+  const res = await pagina('POST');
+  assert.deepEqual([res.status, /Indirizzo confermato/.test(await res.text())], [200, true]);
   assert.equal(db.mailFor(bruno, 'assign'), 'bruno@example.com');
   assert.equal(db.mailFor(bruno, 'comment'), null);
-  assert.equal((await fetch(`${base}/email/conferma/${token}`, { redirect: 'manual' })).headers.get('location'), '/?email=scaduto');
+  assert.equal((await pagina('POST')).status, 410);
 });
 
 test('calendario: con l\'interruttore anche assegnati ed eventi condivisi', async () => {

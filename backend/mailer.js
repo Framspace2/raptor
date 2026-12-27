@@ -59,12 +59,14 @@ async function sendNotice(to, { subject, text, url, org }) {
     html: `<p>${esc(text).replace(/\n/g, '<br>')}</p>${url ? `<p><a href="${esc(url)}">Apri Raptor</a></p>` : ''}<p style="color:#777;font-size:12px">Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche via email.</p>`,
   });
 }
-async function sendVerify(to, { url, org }) {
+// by: chi vuole creare task con le mail di questo indirizzo; senza, è per ricevere le notifiche.
+async function sendVerify(to, { url, org, by }) {
   const where = org ? `Raptor di ${org}` : 'Raptor';
+  const why = by ? `Le mail che questo indirizzo manda a ${where} diventeranno task di ${by}.` : `A questo indirizzo arriveranno le notifiche di ${where}.`;
   await transporter().sendMail({
     from: cfg().from, to, subject: `Conferma l'indirizzo per ${where}`,
-    text: `Per ricevere le notifiche di ${where} a questo indirizzo apri il link (vale 24 ore):\n${url}\n\nSe non l'hai chiesto tu, ignora questa mail.`,
-    html: `<p>Per ricevere le notifiche di <b>${esc(where)}</b> a questo indirizzo <a href="${esc(url)}">conferma qui</a> (vale 24 ore).</p><p>Se non hai chiesto tu questa mail, ignorala.</p>`,
+    text: `${why}\nPer confermare apri il link e premi Conferma (vale 24 ore):\n${url}\n\nSe non l'hai chiesto tu, ignora questa mail.`,
+    html: `<p>${esc(why)}</p><p><a href="${esc(url)}">Conferma l'indirizzo</a> (il link vale 24 ore).</p><p>Se non hai chiesto tu questa mail, ignorala.</p>`,
   });
 }
 

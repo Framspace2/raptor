@@ -5765,12 +5765,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           : `<p class="hint warn">Non ancora attivo su questo server. ${ui.user?.isAdmin ? "Compila MAIL_IMAP_HOST, MAIL_IMAP_USER e MAIL_IMAP_PASS nel file .env (vedi .env.example) e riavvia." : "Chiedi all'amministratore di attivarlo."}</p>`}
         ${st.error ? `<p class="hint warn">Errore IMAP: ${esc(st.error)}</p>` : ''}
         <b>I tuoi indirizzi</b>
-        ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo: le mail non verranno accettate.</p>'}
+        ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo confermato: le mail non verranno accettate.</p>'}
+        ${(st.pending || []).map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b><small>In attesa di conferma: apri il link nella mail che hai ricevuto</small></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('')}
         <form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" placeholder="nome@azienda.it" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
       </div>`;
       $('#mailForm', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
-        try { await S.api('/api/mail/senders', { body: { address: $('#mailAddr', body).value } }); await draw(); } catch (err) { toast(err.message); }
+        const addr = $('#mailAddr', body).value.trim().toLowerCase();
+        try { const r = await S.api('/api/mail/senders', { body: { address: addr } }); if (r.pending?.includes(addr)) toast('Link di conferma inviato'); await draw(); } catch (err) { toast(err.message); }
       }));
     };
     body.onclick = async (e) => {
@@ -8439,11 +8441,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Nell'app: chi sono sul server collegato (per il saluto col nome e il
     // profilo). Senza rete resta lo username salvato al collegamento.
     if (S.isApp && S.hasServer()) S.api('/api/me').then(({ user }) => { if (user) ui.user = user; }).catch(() => {});
-    const em = new URLSearchParams(location.search).get('email');
-    if (em) {
-      history.replaceState(null, '', location.pathname);
-      setTimeout(() => toast(em === 'ok' ? 'Indirizzo email confermato' : 'Link di conferma scaduto o già usato'), 800);
-    }
     const cal = new URLSearchParams(location.search).get('calendar');
     if (cal) {
       history.replaceState(null, '', location.pathname);

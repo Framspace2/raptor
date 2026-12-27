@@ -394,17 +394,31 @@ app.get('/api/alarms', requireAuth, (req, res) => res.json({ alarms: db.userAlar
 
 // ── Task via email ───────────────────────────────────────────
 const mail = require('./mail');
+// Le mail di conferma vanno a un indirizzo scelto da chi le chiede: poche all'ora.
+const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, skip: () => !mailer.enabled() || !PUBLIC_URL, skipFailedRequests: true, keyGenerator: (req) => `u:${req.user.id}`, message: { error: 'Troppe richieste, riprova tra un\'ora' } });
+const mailSenders = (req) => ({ senders: mail.senders(req.user.id), pending: mail.pendingSenders(req.user.id) });
 app.get('/api/mail', requireAuth, (req, res) => {
   const st = mail.status();
-  res.json({ enabled: st.enabled, address: st.address, senders: mail.senders(req.user.id), error: req.user.is_admin ? st.lastError : null });
+  res.json({ enabled: st.enabled, address: st.address, ...mailSenders(req), error: req.user.is_admin ? st.lastError : null });
 });
-app.post('/api/mail/senders', requireAuth, or400((req, res) => {
-  mail.addSender(req.user.id, req.body?.address);
-  res.json({ senders: mail.senders(req.user.id) });
+app.post('/api/mail/senders', requireAuth, emailLimiter, later(async (req, res) => {
+  let ask = null;
+  try {
+    // Senza posta in uscita non c'è modo di chiedere conferma: l'indirizzo vale subito.
+    if (mailer.enabled() && PUBLIC_URL) ask = mail.requestSender(req.user.id, req.body?.address);
+    else mail.addSender(req.user.id, req.body?.address);
+  } catch (e) { return res.status(400).json({ error: userError(e) }); }
+  if (ask) try {
+    await mailer.sendVerify(ask.addr, { url: `${PUBLIC_URL}/email/conferma/${ask.token}`, org: ORG_NAME, by: req.user.display_name || req.user.username });
+  } catch (e) {
+    mail.removeSender(req.user.id, ask.addr);
+    return res.status(502).json({ error: 'Mail non partita: ' + e.message });
+  }
+  res.json(mailSenders(req));
 }));
 app.delete('/api/mail/senders/:addr', requireAuth, (req, res) => {
   mail.removeSender(req.user.id, req.params.addr);
-  res.json({ senders: mail.senders(req.user.id) });
+  res.json(mailSenders(req));
 });
 
 // ── Progetti condivisi (server e browser) ────────────────────
@@ -734,7 +748,6 @@ app.put('/api/me/notify', requireAuth, (req, res) => {
   if (p.calShared !== before) calendars.resetUser(req.user.id);
   res.json({ ...p, smtp: mailer.enabled() });
 });
-const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: (req) => `u:${req.user.id}`, message: { error: 'Troppe richieste, riprova tra un\'ora' } });
 app.post('/api/me/email', requireAuth, emailLimiter, later(async (req, res) => {
   if (!mailer.enabled()) return res.status(400).json({ error: 'Mail non configurata sul server (SMTP_HOST e SMTP_FROM nel file .env)' });
   if (!PUBLIC_URL) return res.status(400).json({ error: NO_PUBLIC_URL });
@@ -746,7 +759,20 @@ app.post('/api/me/email', requireAuth, emailLimiter, later(async (req, res) => {
   res.json({ ...db.notifyPrefs(req.user.id), smtp: true });
 }));
 app.delete('/api/me/email', requireAuth, (req, res) => { db.clearEmail(req.user.id); res.json({ ...db.notifyPrefs(req.user.id), smtp: mailer.enabled() }); });
-app.get('/email/conferma/:token', loginLimiter, (req, res) => res.redirect(db.confirmEmail(req.params.token) ? '/?email=ok' : '/?email=scaduto'));
+// Aprire il link non basta: i filtri antispam aprono da soli quelli delle mail, e
+// confermerebbero al posto della persona. Vale il pulsante. Chi conferma può non avere
+// un account qui, quindi la pagina dice da sola com'è andata.
+const confirmPage = (res, title, body) => res.set('Cache-Control', 'no-store').type('html').send(`<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Raptor</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/app.css"></head>
+<body><div class="loginWrap"><form class="loginBox" method="post"><h1>${title}</h1>${body}</form></div></body></html>`);
+app.get('/email/conferma/:token', (req, res) => confirmPage(res, 'Conferma l\'indirizzo',
+  '<p>Se non l\'hai chiesto tu, chiudi questa pagina.</p><button class="btn primary" type="submit">Conferma</button>'));
+app.post('/email/conferma/:token', loginLimiter, (req, res) => {
+  const ok = db.confirmEmail(req.params.token) || mail.confirmSender(req.params.token);
+  confirmPage(res.status(ok ? 200 : 410), ok ? 'Indirizzo confermato' : 'Link non valido',
+    `<p>${ok ? 'Puoi chiudere questa pagina.' : 'È scaduto o è già stato usato. Chiedine un altro dalle Impostazioni di Raptor.'}</p><a class="btn" href="/">Apri Raptor</a>`);
+});
 
 // ── Link di condivisione (senza account) ─────────────────────
 app.get('/api/projects/:id/links', manageProject, (req, res) => {

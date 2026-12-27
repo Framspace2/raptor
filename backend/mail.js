@@ -25,19 +25,50 @@ const cfg = () => ({
 const enabled = () => { const c = cfg(); return !!(c.host && c.user && c.pass); };
 
 // ── Mittenti autorizzati per utente (tabella settings: mail:<indirizzo>) ─
+// Chi registra l'indirizzo di un altro riceverebbe i task scritti da lui: se il server
+// può spedire, l'indirizzo vale solo dopo la conferma dal link (24 ore). In attesa sta
+// in mail-attesa:<hash del codice>.
+const WAIT = 'mail-attesa:', WAIT_FOR = 86400000;
 const norm = (a) => String(a || '').trim().toLowerCase();
+const hash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 const validAddr = (a) => db.EMAIL_RE.test(a) && a.length <= 200;
 function senders(userId) {
   return db.raw.prepare("SELECT key FROM settings WHERE key LIKE 'mail:%' AND value = ?").all(String(userId)).map((r) => r.key.slice(5));
 }
-function addSender(userId, addr) {
+function freeAddr(userId, addr) {
   addr = norm(addr);
   if (!validAddr(addr)) throw new Error('Indirizzo email non valido');
   const cur = db.getSetting('mail:' + addr);
   if (cur && cur !== String(userId)) throw new Error('Indirizzo già usato da un altro utente');
-  db.setSetting('mail:' + addr, String(userId));
+  return addr;
 }
-const removeSender = (userId, addr) => db.raw.prepare('DELETE FROM settings WHERE key = ? AND value = ?').run('mail:' + norm(addr), String(userId));
+function addSender(userId, addr) {
+  db.setSetting('mail:' + freeAddr(userId, addr), String(userId));
+}
+const waiting = () => db.raw.prepare('SELECT key, value FROM settings WHERE key LIKE ?').all(WAIT + '%').map((r) => ({ key: r.key, ...JSON.parse(r.value) }));
+const forget = (key) => db.raw.prepare('DELETE FROM settings WHERE key = ?').run(key);
+const pendingSenders = (userId) => waiting().filter((w) => w.user === userId && w.until > Date.now()).map((w) => w.addr);
+// Il codice da mandare all'indirizzo, o null se è già registrato.
+function requestSender(userId, addr) {
+  addr = freeAddr(userId, addr);
+  if (senders(userId).includes(addr)) return null;
+  for (const w of waiting()) if (w.until <= Date.now() || (w.user === userId && w.addr === addr)) forget(w.key);
+  const token = crypto.randomBytes(24).toString('base64url');
+  db.setSetting(WAIT + hash(token), JSON.stringify({ user: userId, addr, until: Date.now() + WAIT_FOR }));
+  return { token, addr };
+}
+function confirmSender(token) {
+  const w = waiting().find((x) => x.key === WAIT + hash(token));
+  if (!w) return false;
+  forget(w.key);
+  if (w.until <= Date.now() || !db.getUser(w.user)?.is_active) return false;
+  try { addSender(w.user, w.addr); return true; } catch { return false; } // preso intanto da un altro
+}
+function removeSender(userId, addr) {
+  addr = norm(addr);
+  db.raw.prepare('DELETE FROM settings WHERE key = ? AND value = ?').run('mail:' + addr, String(userId));
+  for (const w of waiting()) if (w.user === userId && w.addr === addr) forget(w.key);
+}
 const userForSender = (addr) => {
   const id = db.getSetting('mail:' + norm(addr));
   const u = id && db.getUser(Number(id));
@@ -193,4 +224,4 @@ function start() {
 }
 const status = () => ({ enabled: enabled(), address: cfg().address, lastError });
 
-module.exports = { start, poll, status, senders, addSender, removeSender, taskFromMail, cleanBody };
+module.exports = { start, poll, status, senders, pendingSenders, addSender, requestSender, confirmSender, removeSender, taskFromMail, cleanBody };
