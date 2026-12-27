@@ -3,14 +3,38 @@ set -e
 
 # Certificato HTTPS: se in ./certs ci sono già server.crt e server.key (ad
 # esempio della CA aziendale) si usano quelli, altrimenti self-signed.
-mkdir -p /app/certs
-if [ ! -f /app/certs/server.crt ] || [ ! -f /app/certs/server.key ]; then
-  SAN="IP:${SERVER_IP:-127.0.0.1},DNS:localhost"
+CERTS=${CERTS:-/app/certs}
+mkdir -p "$CERTS"
+if [ -f "$CERTS/server.crt" ] && [ ! -f "$CERTS/server.key" ]; then
+  # Può essere quello dell'azienda, con la chiave dimenticata: non si sovrascrive.
+  echo "ERRORE: in ./certs c'è server.crt ma manca server.key. Aggiungi la chiave, oppure togli server.crt per crearne uno self-signed." >&2
+  exit 1
+fi
+if [ ! -f "$CERTS/server.crt" ]; then
+  if [ -f "$CERTS/server.key" ]; then
+    echo "ERRORE: in ./certs c'è server.key ma manca server.crt. Aggiungi il certificato, oppure togli server.key per crearne uno self-signed." >&2
+    exit 1
+  fi
+  # In SERVER_IP può esserci un nome: nel certificato va scritto come DNS.
+  case "${SERVER_IP:=127.0.0.1}" in
+    *:*) SAN="IP:$SERVER_IP" ;;
+    *[!0-9.]*) SAN="DNS:$SERVER_IP" ;;
+    *) SAN="IP:$SERVER_IP" ;;
+  esac
+  SAN="$SAN,DNS:localhost"
   [ -n "$SERVER_NAME" ] && SAN="DNS:${SERVER_NAME},${SAN}"
   echo "Genero un certificato self-signed per ${SAN}"
-  openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
-    -keyout /app/certs/server.key -out /app/certs/server.crt \
-    -subj "/CN=${SERVER_NAME:-raptor}/O=Raptor" -addext "subjectAltName=${SAN}" 2>/dev/null
+  # A parte e poi al suo posto: un avvio interrotto non lascia un file a metà.
+  if ! ERRORE=$(openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+    -keyout "$CERTS/.server.key" -out "$CERTS/.server.crt" \
+    -subj "/CN=${SERVER_NAME:-raptor}/O=Raptor" -addext "subjectAltName=${SAN}" 2>&1); then
+    rm -f "$CERTS/.server.key" "$CERTS/.server.crt"
+    echo "ERRORE: certificato non creato. Controlla SERVER_IP e SERVER_NAME in .env." >&2
+    echo "$ERRORE" >&2
+    exit 1
+  fi
+  mv "$CERTS/.server.key" "$CERTS/server.key"
+  mv "$CERTS/.server.crt" "$CERTS/server.crt"
 fi
 
 # CA aggiuntive (es. provider SSO con certificato interno) da ./ca
