@@ -313,8 +313,8 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
           Per cambiare livello, nel progetto e in In arrivo, trascina la riga a destra o a sinistra, oppure sul PC usa <kbd>Ctrl</kbd>+<kbd>]</kbd> (rientra) e <kbd>Ctrl</kbd>+<kbd>[</kbd> (esce);
           dal menu del task, in ogni vista, ci sono «Sposta sotto un task…» e «Porta su di un livello».</li>
         <li><strong>Dipende da</strong>: i task da fare prima (vedi <a href="#gantt">Gantt</a>).</li>
-        <li><strong>Quando</strong>: data, ora, inizio (se dura più giorni), scadenza, ripetizione.</li>
-        <li><strong>Promemoria</strong>: notifica o sveglia, all’orario del task o prima (10, 30 minuti, un’ora, un giorno). Un task nuovo con un’ora ha già la notifica a quell’ora: per toglierla scegli «Nessuno». Dalla notifica: Fatto o Tra 10 minuti.</li>
+        <li><strong>Quando</strong>: data, ora, durata, inizio (se dura più giorni), scadenza, ripetizione. Sul telefono l’ora si sceglie con l’orologio o si scrive dalla tastiera; con il mouse si scrive o si prende da un elenco. La ✕ toglie l’ora.</li>
+        <li><strong>Promemoria</strong>: quanti ne vuoi, ognuno come notifica o sveglia, all’orario del task, prima (10, 30 minuti, un’ora, un giorno) o a una data e un’ora precise. Un task nuovo con un’ora ha già la notifica a quell’ora: se non la vuoi, toglila con la ✕. Togliendo l’ora al task si tolgono anche gli avvisi che la seguono; quelli a un’ora precisa restano. Dalla notifica: Fatto o Tra 10 minuti.</li>
         <li><strong>Progetto, etichette, assegnati, priorità, luogo</strong>, note, allegati (foto e file), pomodoro.</li>
         <li><strong>Commenti e storico</strong> nei progetti condivisi.</li>
       </ul>
@@ -388,7 +388,8 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   chi entra dopo nel team vede subito i progetti condivisi col team, chi esce li perde.</p>
   {fig("condividi", "Condividi: due persone con lettura e scrittura, e il link senza account.", 560)}
   <h3>Assegnare</h3>
-  <p>Nel task, o scrivendo <code>+nome</code> nella barra. Chi riceve il task ha una notifica e i suoi promemoria.
+  <p>Nel task, o scrivendo <code>+nome</code> nella barra. Chi riceve il task ha una notifica. I promemoria sono personali: se ne vuole uno se lo aggiunge.
+  Tutti nel progetto vedono i promemoria di un task e di chi sono; li cambia solo chi li riceve o chi li ha messi. Per i propri basta la sola lettura.
   Nella ricerca: <code>assegnata a: me</code>, <code>assegnata a: nome</code>, <code>assegnata</code>.</p>
   <h3>Commenti, menzioni e storico</h3>
   <p>Sotto gli allegati: i commenti arrivano a chi ha creato il task e a chi ci è assegnato; con <code>@nome</code> si cita un’altra persona del progetto.
