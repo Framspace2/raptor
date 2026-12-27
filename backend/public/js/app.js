@@ -8551,8 +8551,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       onRepeat: (next) => {
         repeat = M.settleRepeat(next);
         // Riscelta la stessa: resta la serie di prima, con i suoi giorni saltati.
-        const auto = M.moveEventRepeat(start, from, f.start_date.value || from);
-        chosen = ['repeat', 'repeat_step'].some((k) => (repeat[k] || null) !== (auto[k] || null));
+        // Se spostandosi non reggeva, vale come scelta anche quella proposta.
+        const to = f.start_date.value || from, auto = M.moveEventRepeat(start, from, to);
+        chosen = ['repeat', 'repeat_step'].some((k) => (repeat[k] || null) !== (auto[k] || null)) || (series && !M.shiftSeries(v, from, to));
         settle();
       },
       event: true, disabled: evRo || !!lock,

@@ -322,7 +322,12 @@ module.exports = {
       if (err.status !== 404 && err.status !== 410) throw err;
       const isIn = (c) => api(ctx, 'GET', evUrl(c, m.remote_id)).then((o) => o.status !== 'cancelled', (x) => { if (x.status === 404 || x.status === 410) return false; throw x; });
       // Già spostato da un giro interrotto prima di annotarlo? Se è ancora di là, è un rifiuto.
-      if (!await isIn(ctx)) throw await isIn(from) ? new HttpError(409, err.message) : err;
+      if (!await isIn(ctx)) {
+        if (await isIn(from)) throw new HttpError(409, err.message);
+        // Il 404 può essere del calendario di partenza, non più condiviso: l'evento c'è ancora.
+        await api(ctx, 'GET', evUrl(from) + '?maxResults=1').catch((x) => { throw x.status === 404 || x.status === 403 ? new HttpError(409, 'il calendario di prima non si apre più') : x; });
+        throw err;
+      }
     }
     return { rid: m.remote_id };
   },

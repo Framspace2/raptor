@@ -257,6 +257,7 @@ async function saveConnection(userId, p, secret, tokenResponse, state = {}) {
   else if (!prev) ctx.saveState({ older: olderIn(userId, p.id) });
   else if (prevState.marked) ctx.saveState({ calendar: before, marked: true, rules: prevState.rules });
   if (prevState.parts) ctx.saveState({ parts: prevState.parts });
+  if (prevState.later) ctx.saveState({ later: prevState.later });
   if (prevState.older && !ctx.state.older) ctx.saveState({ older: prevState.older });
   pauses.delete(`${userId}:${p.id}`);
   kick(userId, 0);
@@ -314,8 +315,8 @@ function removeLocal(ctx, m) {
   const other = cur?.calendar && cur.calendar !== ctx.p.id ? cur.calendar : null, away = other && q.byEvent.get(ctx.uid, other, m.event_id);
   // Sta passando in un altro calendario dell'account e là non è ancora abbinato: può
   // essere lo spostamento di un giro interrotto. Decide moveHere, che va a vedere.
-  if (other && !away && !cur.deleted && ctx.p.move && serviceOf(other) === serviceOf(ctx.p.id) && q.link.get(ctx.uid, other)) return;
-  if (cur && cur.user_id === ctx.uid && !cur.deleted && !away) saveRaptor(ctx.uid, m.event_id, { deleted: 1 });
+  if (other && !away && !cur.deleted && cur.user_id === ctx.uid && ctx.p.move && serviceOf(other) === serviceOf(ctx.p.id) && q.link.get(ctx.uid, other)) return;
+  if (cur && cur.user_id === ctx.uid && !cur.deleted && !other) saveRaptor(ctx.uid, m.event_id, { deleted: 1 });
   q.delMap.run(ctx.uid, ctx.p.id, m.event_id);
 }
 
@@ -374,6 +375,8 @@ function applyIncoming(ctx, eventId, item, m) {
     q.saveMap.run({ ...m, etag: item.etag || null, ...(known ? { raptor_updated: 0, snapshot: JSON.stringify(snapshotOf(item.fields, item.series)) } : {}) });
     return;
   }
+  // Eliminato qui, ma l'annullamento aspetta che passi il limite di inviti: l'abbinamento serve ancora.
+  if (cur?.deleted && ctx.state.later?.includes(eventId)) return;
   // Modificato in Raptor e non ancora inviato, e più recente: vince Raptor.
   if (m && cur && !cur.deleted && cur.updated_at !== m.raptor_updated && cur.updated_at > (item.modifiedAt || 0)) return;
   const origin = m?.origin || 'remote';
@@ -809,6 +812,7 @@ async function pushAgain(ctx) {
     try { await pushOne(ctx, e); } catch (err) {
       if (!rejected(err)) throw err;
       ctx.pushError = `«${e.title}»: ${err.message}`;
+      if (err.later) continue; // resta da mandare
     }
     // Rifiutato: non si riprova a ogni giro, solo quando cambia di nuovo.
     const m = ctx.mapByEvent(id);

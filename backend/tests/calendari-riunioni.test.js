@@ -320,6 +320,78 @@ test('Google: il limite di inviti ferma quell’evento, non tutto il calendario'
   assert.ok(!g.in('primary').some((o) => o.summary === 'Vecchia'));
 });
 
+test('col limite di inviti niente si dimentica: né annullamenti, né ricollegando', async () => {
+  const { g, uid } = await google();
+  let full = false;
+  cal._setFetch(async (url, o) => (full && /sendUpdates=all/.test(url) ? res(403, { error: { message: 'Calendar usage limits exceeded.', errors: [{ reason: 'quotaExceeded' }] } }) : g.fetch(url, o)));
+  const e = ev({ title: 'Annullata', calendar: 'google', attendees: ANNA }), fresh = ev({ title: 'Nuova', calendar: 'google', attendees: ANNA }), late = ev({ title: 'Prima', calendar: 'google', attendees: ANNA });
+  db.applyChanges(uid, { events: [e, late] });
+  await sync(uid);
+  full = true;
+  edit(uid, e.id, { deleted: 1 });
+  db.applyChanges(uid, { events: [fresh] });
+  await cal.syncUser(uid, 'google');
+  // Intanto un invitato risponde, e si ricollega lo stesso account.
+  await new Promise((r) => setTimeout(r, 10));
+  touch(g, g.in('primary').find((o) => o.summary === 'Annullata'), { attendees: [{ email: 'anna@x.it', responseStatus: 'accepted' }] });
+  await cal.syncUser(uid, 'google');
+  await connect(uid, 'google');
+  await cal.syncUser(uid, 'google');
+  assert.match(link(uid, 'google').error, /limits/);
+  full = false;
+  await sync(uid);
+  assert.deepEqual(g.in('primary').map((o) => o.summary).sort(), ['Nuova', 'Prima']);
+  // Cambiata da scollegati, ricollegata col limite: parte appena passa.
+  cal.disconnect(uid, 'google');
+  await new Promise((r) => setTimeout(r, 10));
+  edit(uid, late.id, { title: 'Dopo', updated_at: Date.now() });
+  full = true;
+  await connect(uid, 'google');
+  for (let i = 0; i < 2; i++) await cal.syncUser(uid, 'google');
+  assert.match(link(uid, 'google').error, /limits/);
+  full = false;
+  await sync(uid); await sync(uid);
+  assert.deepEqual(g.in('primary').map((o) => o.summary).sort(), ['Dopo', 'Nuova']);
+});
+
+test('se il calendario di partenza non si apre più, la riunione non si dà per annullata', async () => {
+  const { g, uid, lavoro } = await google(), e = ev({ title: 'Riunione', calendar: lavoro, attendees: ANNA });
+  db.applyChanges(uid, { events: [e] });
+  await sync(uid);
+  const gone = g.calendars.splice(1);
+  edit(uid, e.id, { calendar: 'google' });
+  await cal.syncUser(uid); await cal.syncUser(uid);
+  g.calendars.push(...gone);
+  assert.deepEqual([row(e.id).deleted, row(e.id).calendar, g.in('lavoro@group').length, g.in('primary').length], [0, lavoro, 1, 0]);
+  const d = fakeDav(), u = nuovo();
+  d.me = ['marco@example.com']; d.schedule = true; d.collections = { casa: '' };
+  let shut = false;
+  cal._setFetch(async (url, o) => (shut && url.includes('/casa/') ? res(404, '') : d.fetch(url, o)));
+  await cal.connectWithPassword(u, 'caldav', { url: 'https://dav.example.com/', username: 'marco', password: 'app-pass' });
+  await cal.choose(u, 'caldav', (await cal.available(u, 'caldav')).filter((c) => !c.main).map((c) => c.id));
+  const casa = cal.calendarsOf(u)[1].id, x = ev({ title: 'Cena', calendar: casa, attendees: ANNA });
+  db.applyChanges(u, { events: [x] });
+  await sync(u);
+  shut = true;
+  edit(u, x.id, { calendar: 'caldav' });
+  await cal.syncUser(u); await cal.syncUser(u);
+  assert.deepEqual([row(x.id).deleted, row(x.id).calendar, [...d.objs.keys()]], [0, casa, [`/cal/marco/casa/${x.id}.ics`]]);
+});
+
+test('la copia dell’evento di un collega, tolta dal calendario, torna quando il collega lo cambia', async () => {
+  const a = await google('anna@gmail.com'), b = await google('bruno@gmail.com'), id = project(a.uid, 'progetto-copie');
+  db.setNotifyPrefs(b.uid, { calShared: true });
+  db.shareProject(a.uid, id, b.uid, 'write');
+  const e = ev({ title: 'Cliente', project_id: id, calendar: a.lavoro });
+  db.applyChanges(a.uid, { events: [e] });
+  await sync(b.uid);
+  touch(b.g, b.g.in('primary')[0], { status: 'cancelled' });
+  await sync(b.uid);
+  edit(a.uid, e.id, { title: 'Cliente 2' });
+  await sync(b.uid);
+  assert.deepEqual([b.g.in('primary').map((o) => o.summary), row(e.id).deleted], [['Cliente 2'], 0]);
+});
+
 // Il servizio sposta, ma la risposta si perde prima che Raptor lo annoti.
 const lost = (fake, is) => { let cut = true; return async (url, o) => { const r = await fake.fetch(url, o); if (cut && is(url, o)) { cut = false; throw new Error('rete caduta'); } return r; }; };
 test('uno spostamento interrotto a metà si riprende, e l’evento non sparisce', async () => {
@@ -338,6 +410,19 @@ test('uno spostamento interrotto a metà si riprende, e l’evento non sparisce'
     edit(uid, e.id, { title: 'Kick-off 2' });
     await sync(uid);
     assert.equal(g.in('lavoro@group')[0].summary, 'Kick-off 2');
+  }
+  // Anche se intanto quel calendario viene tolto: l'evento è di Raptor e in Raptor resta.
+  {
+    const { g, uid, lavoro } = await google(), e = ev({ title: 'Mio', calendar: 'google' });
+    db.applyChanges(uid, { events: [e] });
+    await sync(uid);
+    cal._setFetch(lost(g, (url) => /\/move/.test(url)));
+    edit(uid, e.id, { calendar: lavoro });
+    await cal.syncUser(uid);
+    await cal.choose(uid, 'google', []);
+    edit(uid, e.id, { title: 'Mio 2' });
+    await sync(uid); await sync(uid);
+    assert.deepEqual([row(e.id).deleted, row(e.id).title], [0, 'Mio 2']);
   }
   const d = fakeDav(), uid = nuovo();
   d.me = ['marco@example.com']; d.schedule = true; d.collections = { casa: '' };

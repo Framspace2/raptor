@@ -443,7 +443,9 @@ module.exports = {
       // Già spostato da un giro interrotto prima di annotarlo?
       const there = await ctx.http(to.toString(), { method: 'GET' });
       if (there.ok) return { rid: to.pathname };
-      throw fail(there.status);
+      // Il 404 può essere del calendario di partenza, tolto o non più condiviso.
+      const home = await ctx.http(from.state.collection, { method: 'PROPFIND', headers: { Depth: '0', 'Content-Type': 'application/xml; charset=utf-8' }, body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' });
+      throw home.ok ? fail(there.status) : new HttpError(home.status >= 500 ? home.status : 409, 'il calendario di prima non si apre più');
     }
     // Il server risponde ma non sa spostare (501, o 502 dietro certi proxy): è un rifiuto,
     // non un guasto da aspettare.
