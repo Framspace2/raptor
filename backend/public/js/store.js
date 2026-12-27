@@ -289,6 +289,7 @@
     for (const k in data.viewSort) data.dirtyViewSort[k] = 1;
     // Il nuovo server deve ancora dire se conosce l'ordine manuale.
     data.order = 0;
+    data.calendars = [];
     data.filtersSupported = 0;
     // Si rimettono in attesa le viste che il server non aveva mai salvato.
     if (cfg) {
@@ -360,7 +361,8 @@
     checkOwner();
     const s = server();
     if (!s) throw new Error('Nessun server collegato');
-    const headers = { ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
+    // text: un file di testo mandato com'è (calendario .ics).
+    const headers = { ...(opts.text != null ? { 'Content-Type': 'text/calendar' } : opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
     if (s.token) headers.Authorization = 'Bearer ' + s.token;
     // Nel browser la sessione può essere passata a un altro prima che questa scheda lo
     // sappia: il server rifiuta. anyUser: la domanda è proprio chi c'è.
@@ -371,8 +373,8 @@
     let res, json;
     try {
       res = await fetch(s.url + path, {
-        method: opts.method || (opts.body ? 'POST' : 'GET'),
-        headers, body: opts.body ? JSON.stringify(opts.body) : undefined,
+        method: opts.method || (opts.body || opts.text != null ? 'POST' : 'GET'),
+        headers, body: opts.text ?? (opts.body ? JSON.stringify(opts.body) : undefined),
         credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal,
       });
       clearTimeout(timer);
@@ -1565,7 +1567,30 @@
   }
 
   // ── Eventi del calendario e sveglie ─────────────────────────
-  const events = () => Object.values(data.events).filter((e) => !e.deleted && !inHidden(e));
+  // I calendari collegati, dal server a ogni sync (ADR 0020). Quelli nascosti non si
+  // vedono da nessuna parte e non avvisano; gli eventi restano qui.
+  const calendars = () => data.calendars || [];
+  const calendar = (id) => (id ? calendars().find((c) => c.id === id) || null : null);
+  const eventLock = (e) => M.eventLock(e, calendar(e?.calendar));
+  const events = () => { const off = new Set(calendars().filter((c) => c.hidden).map((c) => c.id)); return Object.values(data.events).filter((e) => !e.deleted && !inHidden(e) && !off.has(e.calendar)); };
+  // Si vede subito; se il server non risponde torna com'era.
+  async function setCalendar(id, patch) {
+    const c = calendar(id), old = c && { ...c };
+    if (!c) return;
+    Object.assign(c, patch); persist(); emit();
+    try { await api('/api/calendars/' + encodeURIComponent(id), { method: 'PATCH', body: patch }); } catch (err) {
+      const now = calendar(id);
+      if (now) Object.assign(now, old);
+      persist(); emit();
+      throw err;
+    }
+  }
+  // Risposta a un invito: solo con la rete, perché chi risponde deve sapere se è partita.
+  async function rsvp(id, response, all = false) {
+    const r = await api('/api/events/' + encodeURIComponent(id) + '/rsvp', { body: { response, all }, timeout: 60000 });
+    await sync().catch(() => {});
+    return r;
+  }
   const event = (id) => data.events[id] || null;
   const alarms = () => Object.values(data.alarms).filter((a) => !a.deleted).sort((a, b) => a.time.localeCompare(b.time) || a.created_at - b.created_at);
   const alarm = (id) => data.alarms[id] || null;
@@ -1575,7 +1600,7 @@
     if (prev && !canEdit(prev.project_id)) return deny(prev);
     if (fields.project_id && !canEdit(fields.project_id)) { deny(); fields = { ...fields, project_id: prev ? prev.project_id || null : null }; }
     const e = { id: M.uuid(), title: '', notes: '', location: '', start_date: M.today(), start_time: null, end_date: null, end_time: null,
-      repeat: 'none', color: null, remind: 'none', remind_offset: 0, created_at: Date.now(), deleted: 0, ...(prev || {}), ...fields };
+      repeat: 'none', color: null, remind: 'none', remind_offset: 0, calendar: null, busy: 1, attendees: [], meeting_url: null, created_at: Date.now(), deleted: 0, ...(prev || {}), ...fields };
     if (e.end_date && e.end_date <= e.start_date) e.end_date = null;
     if (!e.start_time) e.end_time = null;
     if (e.remind === 'none') e.remind_offset = 0;
@@ -2351,6 +2376,7 @@
         }
         // Un server vecchio non manda order, task_order né view_sort: niente Manuale, e l'ordine resta locale e «sporco».
         data.order = res.order === 1 ? 1 : 0;
+        data.calendars = Array.isArray(res.calendars) ? res.calendars : [];
         data.rrule = res.rrule === 1 ? 1 : 0;
         // Ora si sa che il server le conosce: le righe trattenute partono subito.
         if (held.size && data.rrule) {
@@ -2589,7 +2615,7 @@
       }
       persist(); emit();
     },
-    events, event, saveEvent, deleteEvent, describeEvent, alarms, alarm, saveAlarm, deleteAlarm,
+    calendars, calendar, setCalendar, eventLock, rsvp, events, event, saveEvent, deleteEvent, describeEvent, alarms, alarm, saveAlarm, deleteAlarm,
     // Ricorrenti che aspettano un server aggiornato (0 se il server le conosce o non si sa ancora).
     heldByServer: () => (hasServer() && data.rrule === 0 ? heldRows().size : 0),
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,

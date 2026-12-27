@@ -94,7 +94,7 @@
   const emptyHtml = (pose, title, text) => `<div class="empty">${rap(pose, 'emptyRap')}<b>${title}</b>${text}</div>`;
 
   // ── Stato dell'interfaccia ──────────────────────────────────
-  const TABS = ['oggi', 'prossimi', 'sveglie', 'progetti', 'progetto', 'naviga'];
+  const TABS = ['oggi', 'prossimi', 'calendario', 'sveglie', 'progetti', 'progetto', 'naviga'];
   const ui = {
     showNoDate: localStorage.getItem('raptor.noDate') === '1',
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
@@ -1288,9 +1288,9 @@
       ? [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt'], ['calendar', 'Calendario']].map(([v, l]) => `<button data-projview="${v}" aria-current="${ui.projView === v ? 'page' : 'false'}">${l}</button>`).join('')
       : item('oggi', 'Oggi', d.late.length + d.todayAll.length)
         + item('prossimi', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)
-        + item('progetti', 'Progetti', 0) + item('filtri', 'Filtri ed etichette', 0)) + sortBtn('dsSort');
+        + item('calendario', 'Calendario', 0) + item('progetti', 'Progetti', 0) + item('filtri', 'Filtri ed etichette', 0)) + sortBtn('dsSort');
     const proj = ui.tab === 'progetto' && projectList().find((p) => p.id === ui.project);
-    $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti', filtri: 'Filtri ed etichette', filtro: filtroName() })[ui.tab] || '';
+    $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', calendario: 'Calendario', progetti: 'Progetti', filtri: 'Filtri ed etichette', filtro: filtroName() })[ui.tab] || '';
     // Dentro un progetto, accanto al nome: preferito e menu del progetto.
     $('#deskPageAct').innerHTML = proj && proj.id !== 'none' && !M.isInbox(proj)
       ? `<button class="hIco ${isFav(proj.id) ? 'on' : ''}" data-pfav="${esc(proj.id)}" aria-pressed="${isFav(proj.id)}" title="${isFav(proj.id) ? 'Togli dai preferiti' : 'Aggiungi ai preferiti'}" aria-label="Preferito">${ic(isFav(proj.id) ? 'starF' : 'star')}</button><button class="hIco" data-pmore="${esc(proj.id)}" title="Menu del progetto" aria-label="Menu del progetto">${ic('menu')}</button>` : '';
@@ -1315,6 +1315,7 @@
     const nArch = S.archivedRoots().length;
     const nTrash = S.trashedRoots().length;
     $('#rail').innerHTML = (box ? `<button class="railItem proj inbox" data-proj="${esc(box.id)}" data-drop="proj:${esc(box.id)}" aria-current="${ui.tab === 'progetto' && ui.project === box.id ? 'page' : 'false'}">${ic('inbox')}<span class="nm">${esc(box.name)}</span><span class="n">${open().filter((t) => t.project_id === box.id && !isSub(t)).length || ''}</span></button>` : '') + (loose ? `<button class="railItem proj inbox" data-proj="none" data-drop="proj:" aria-current="${ui.tab === 'progetto' && ui.project === 'none' ? 'page' : 'false'}">${ic('inbox')}<span class="nm">Senza progetto</span><span class="n">${loose}</span></button>` : '')
+      + (ui.tab === 'calendario' ? `<div class="railSec"><span>Calendari</span>${S.hasServer() ? `<button class="railAdd" data-act="calendars" aria-label="Aggiungi o togli calendari" title="Aggiungi o togli calendari">${ic('plus')}</button>` : ''}</div><div class="railCals">${calToggles().map((c) => `<label class="railItem" style="--c:${esc(c.color)}"${c.title ? ` title="${esc(c.title)}"` : ''}><input type="checkbox" data-cal-on="${esc(c.id)}" ${c.on ? 'checked' : ''}><span class="nm">${esc(c.name)}</span></label>`).join('')}</div>` : '')
       + (favs.length ? `<div class="railSec"><span>Preferiti</span></div><div class="railProj">${favs.map((p) => projItem(p, 0, true)).join('')}</div>` : '')
       + `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="newProject" aria-label="Nuovo progetto" title="Nuovo progetto">${ic('plus')}</button></div>
       <div class="railProj">${tree.filter((x) => !underClosed(x.p)).map((x) => projItem(x.p, x.depth, false)).join('') || '<p class="railHint">Nessun progetto</p>'}</div>`
@@ -1362,7 +1363,7 @@
       const alCut = Math.min(als.length, cut);
       const evCut = Math.min(evs.length, cut - alCut);
       const alHtml = als.slice(0, alCut).map((a) => `<button class="cpTask cpAl" data-open-alarm="${esc(a.id)}" data-al-day="${s}" title="${esc('Sveglia ' + a.time + (a.label ? ' · ' + a.label : ''))}">${ic('alarm')}<span class="tm">${esc(a.time)}</span>${esc(a.label || 'Sveglia')}</button>`).join('');
-      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${ic('cal')}${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
+      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${evState(e)} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${ic('cal')}${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
         <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
@@ -1390,7 +1391,10 @@
     // Cercando un testo i completati non si vedono: si aprono con il pulsante.
     if (query.literal) {
       const hits = hitsFor(query.predicate), done = hits.filter((t) => t.status === 'done');
-      return `<div class="list">${section(title, hits.filter((t) => t.status !== 'done')) || (ui.qDone && done.length ? '' : empty)}
+      // Anche gli eventi, con il giorno: prima i prossimi.
+      const found = ui.q ? M.findEvents(S.events(), ui.q).slice(0, 60) : [];
+      const evs = found.length ? `<section><h2 class="secTitle"><i class="ev"></i>Eventi</h2><div class="rows">${found.map(({ e, start }) => eventRowHtml({ e, o: M.occursOn(e, start) || { date: start, start, first: true, last: true }, dated: true })).join('')}</div></section>` : '';
+      return `<div class="list">${section(title, hits.filter((t) => t.status !== 'done')) || (evs || (ui.qDone && done.length) ? '' : empty)}${evs}
         ${!done.length ? '' : ui.qDone ? section('Completati', done) : '<button class="addCol" data-act="searchDone">Cerca nei completati</button>'}</div>`;
     }
     return `<div class="list">${query.groups.map((test, i) => section(query.groups.length > 1 ? `${title} ${i + 1}` : title, hitsFor(test))).join('') || empty}</div>`;
@@ -1607,9 +1611,20 @@
   // Calendario a ore: la stessa griglia nel browser e nella WebView offline.
   const hourView = { day: null, mode: null, future: false, undated: false, scroll: null };
   const hourDrag = { pending: null, active: false, swallow: false };
-  const hourContext = () => ['oggi', 'prossimi', 'filtro', 'progetto'].includes(ui.tab);
-  const hourOn = () => !ui.q && hourContext() && (ui.tab === 'progetto' ? ui.projView === 'calendar' : ui.tab === 'filtro' ? filterView() === 'calendar' : localStorage.getItem('raptor.hour.' + ui.tab) === '1');
+  // Sul PC è la scheda Calendario; sul telefono si apre dalla testata di Oggi e Prossimi.
+  const hourContext = () => ['calendario', 'oggi', 'prossimi', 'filtro', 'progetto'].includes(ui.tab);
+  const hourOn = () => !ui.q && hourContext() && (ui.tab === 'progetto' ? ui.projView === 'calendar' : ui.tab === 'filtro' ? filterView() === 'calendar' : ui.tab === 'calendario' || (!desk() && localStorage.getItem('raptor.hour.' + ui.tab) === '1'));
+  // I task nel calendario si possono nascondere: solo lì, e solo su questo dispositivo.
+  const calTasks = () => localStorage.getItem('raptor.cal.tasks') !== '0';
+  const calToggles = () => [{ id: 'task', name: 'Task', color: 'var(--accent)', on: calTasks() },
+    ...S.calendars().map((c) => ({ id: c.id, name: calName(c), color: c.color || EV_COLOR, on: !c.hidden, title: [c.account && c.account !== c.name ? c.account : '', c.readonly ? 'Sola lettura' : ''].filter(Boolean).join(' · ') }))];
+  const calName = (c) => c.name || { google: 'Google Calendar', outlook: 'Outlook', caldav: 'CalDAV' }[M.calendarService(c.id)] || 'Calendario';
+  function setCalOn(id, on) {
+    if (id === 'task') { save('raptor.cal.tasks', on ? '1' : '0'); return render(); }
+    S.setCalendar(id, { hidden: on ? 0 : 1 }).catch((e) => toast(`Non cambiato: ${e.message}`));
+  }
   const hourTasks = () => {
+    if (ui.tab === 'calendario' && !calTasks()) return [];
     if (ui.tab === 'filtro') return S.tasks().filter(filtroCompiled().predicate);
     return S.tasks().filter((t) => listed(t) && (ui.tab !== 'progetto' || inProject(t, ui.project)) && (t.status !== 'done' || ui.showDone));
   };
@@ -1619,20 +1634,19 @@
     if (ui.tab === 'oggi') return '1';
     if (hourView.mode === 'month' && !desk()) return hourWide() ? '7' : '3';
     if (hourView.mode === '7' && !hourWide()) return '3';
+    if (ui.tab === 'calendario') return localStorage.getItem('raptor.cal.mode') || '7';
     return hourView.mode || (hourWide() ? '7' : '3');
   };
   deskMq.addEventListener('change', () => { if (hourOn()) render(); });
   matchMedia('(orientation: landscape)').addEventListener('change', () => { if (!desk() && hourOn()) render(); });
   const hourDay = () => ui.tab === 'oggi' ? M.today() : hourView.day || ui.sel || M.today();
   const hourMayAdd = () => ui.tab !== 'progetto' || !readOnly(ui.project);
-  // Oggi e Prossimi: sul telefono si apre e si chiude dalla testata. Sul PC, che ha
-  // già il mese a destra, dalla barra comandi, e si chiude dalla sua barra.
-  const hourChoice = () => ui.tab === 'oggi' || ui.tab === 'prossimi';
-  const hourBack = () => ui.tab === 'prossimi' ? 'Agenda' : 'Elenco';
-  const hourSwitch = () => hourChoice() ? `<button class="iconBtn ${hourOn() ? 'on' : ''}" data-act="hourToggle" aria-pressed="${hourOn()}" aria-label="Calendario a ore">${ic('cal')}</button>` : '';
+  const hourSwitch = () => ui.tab === 'oggi' || ui.tab === 'prossimi' ? `<button class="iconBtn ${hourOn() ? 'on' : ''}" data-act="hourToggle" aria-pressed="${hourOn()}" aria-label="Calendario a ore">${ic('cal')}</button>` : '';
   const hourToggle = () => { save('raptor.hour.' + ui.tab, hourOn() ? '0' : '1'); render(); };
-  function hourOpen(day, minute) {
+  // Nella scheda Calendario un posto vuoto è un evento nuovo; altrove, un task.
+  function hourOpen(day, minute, length = null) {
     if (!hourMayAdd()) return;
+    if (ui.tab === 'calendario') return openEvent(null, minute === null ? { start_date: day } : { start_date: day, start_time: RC.timeAt(minute), ...evFine(day, RC.timeAt(minute), length) });
     const slot = { ...composeDefaults(), due_date: day, due_time: RC.timeAt(minute), duration: 30, duration_unit: 'minute' };
     // L'Aggiunta rapida è dell'app: nel browser il campo del titolo sta nel pannello.
     if (!appNav()) return openTask(null, slot);
@@ -1642,10 +1656,11 @@
     const { occ = day, text = '', span, locked = false, lane = 0, lanes = 1 } = opts;
     const accent = kind === 'event' ? evColor(row) : color(row);
     const title = row.title || (kind === 'event' ? 'Evento' : 'Senza titolo');
-    const editable = kind !== 'deadline' && !locked && !readOnly(row.project_id) && row.status !== 'done';
+    const editable = kind !== 'deadline' && !locked && !readOnly(row.project_id) && row.status !== 'done' && (kind !== 'event' || !S.eventLock(row));
+    const mark = kind === 'event' ? evState(row) : '';
     const target = locked && kind === 'event' ? 'disabled' : kind === 'event' ? `data-open-ev="${esc(row.id)}" data-ev-day="${occ}"` : `data-open="${esc(row.id)}"`;
     const geometry = span ? `;--start:${span.start};--length:${Math.max(1, span.end - span.start)};--lane:${lane};--lanes:${lanes}` : '';
-    return `<div class="hourItem ${span ? 'timed' : ''} ${span && span.end - span.start < 30 ? 'short' : ''} ${inkOn(accent)} ${row.status === 'done' ? 'done' : ''}" style="--c:${esc(accent)}${geometry}"
+    return `<div class="hourItem ${span ? 'timed' : ''} ${span && span.end - span.start < 30 ? 'short' : ''} ${inkOn(accent)} ${row.status === 'done' ? 'done' : ''} ${mark}" style="--c:${esc(accent)}${geometry}"
       ${editable ? `data-hour-item="${esc(row.id)}" data-hour-kind="${kind}" data-hour-occ="${occ}" data-hour-origin="${day}"` : ''}>
       <button type="button" class="hourOpen" ${target} title="${esc([text, title].filter(Boolean).join(' · '))}">${text ? `<small>${esc(text)}</small>` : ''}<span>${esc(title)}</span></button>
       ${editable && span ? '<span class="hourResize" data-hour-resize aria-hidden="true"></span>' : ''}</div>`;
@@ -1655,7 +1670,7 @@
     const from = mode === '7' ? RC.lunediDi(day) : mode === 'month' ? M.ymd(new Date(d.getFullYear(), d.getMonth(), 1)) : day;
     const count = mode === 'month' ? new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() : Number(mode);
     const days = Array.from({ length: count }, (_, i) => M.addDays(from, i));
-    const end = days[days.length - 1], now = M.today(), tasks = hourTasks(), events = hourEvents();
+    const end = days[days.length - 1], now = M.today(), tasks = hourTasks(), events = hourEvents(), future = ui.tab === 'calendario' || hourView.future;
     const slots = new Map(days.map((date) => [date, { all: [], timed: [] }]));
     for (const t of tasks) {
       if (slots.has(t.deadline) && t.status !== 'done') slots.get(t.deadline).all.push(hourItem(t, 'deadline', t.deadline, { text: 'Entro:' }));
@@ -1674,14 +1689,14 @@
         } else if (!span && slots.has(date)) {
           slots.get(date).all.push(hourItem(t, 'task', date, { occ: date, locked, text: M.durationLabel(t) }));
         }
-        if (!hourView.future || t.status === 'done' || t.repeat_from === 'completion') break;
+        if (!future || t.status === 'done' || t.repeat_from === 'completion') break;
         date = M.nextDue(date, t.repeat, M.stepOf(t));
       }
     }
     for (const e of events) {
       const lookback = Math.ceil(RC.eventLength(e) / 1440);
       const repeating = M.isRepeat(e.repeat);
-      const starts = repeating && !hourView.future
+      const starts = repeating && !future
         ? M.eventStarts(e, M.addDays(now, -lookback), end).filter((start) => M.ymd(new Date(M.eventSpan(e, start).end - 1)) >= now).slice(0, 1)
         : M.eventStarts(e, M.addDays(from, -lookback), end);
       for (const occ of starts) {
@@ -1694,35 +1709,67 @@
         }
       }
     }
-    const bar = `<div class="hourBar">${desk() && hourChoice() ? `<button class="btn sm" data-act="hourToggle">${ic('left')}${hourBack()}</button>` : ''}
+    const page = ui.tab === 'calendario', modes = [['1', 'Giorno'], ['3', '3 giorni'], ['7', 'Settimana'], ['month', 'Mese']];
+    const bar = `<div class="hourBar">
       <button class="btn sm" data-hour-nav="-1" aria-label="Periodo precedente" ${ui.tab === 'oggi' ? 'hidden' : ''}>${ic('left')}</button>
       <button class="btn sm" data-hour-nav="0">Oggi</button>
       <button class="btn sm" data-hour-nav="1" aria-label="Periodo successivo" ${ui.tab === 'oggi' ? 'hidden' : ''}>${ic('right')}</button>
-      <b>${esc(mode === 'month' ? MESI[d.getMonth()] + ' ' + d.getFullYear() : days.length === 1 ? cap(longDate(day)) : cap(longDate(from)) + ' – ' + longDate(end))}</b>
-      ${ui.tab === 'oggi' ? '' : `<label class="sr" for="hourMode">Periodo</label><select class="inp" id="hourMode">
-        ${[['1','Giorno'],['3','3 giorni'],['7','Settimana'],['month','Mese']].filter(([v]) => v === mode || (v === 'month' ? desk() : v !== '7' || desk() || matchMedia('(orientation: landscape)').matches)).map(([v, label]) => `<option value="${v}" ${v === mode ? 'selected' : ''}>${label}</option>`).join('')}</select>`}
-      <button class="btn sm" data-act="hourMenu">Visualizza</button>
+      <b>${esc(mode === 'month' ? cap(MESI[d.getMonth()]) + ' ' + d.getFullYear() : days.length === 1 ? cap(longDate(day)) : cap(longDate(from)) + ' – ' + longDate(end))}</b>
+      ${page ? `<div class="seg mini" role="group" aria-label="Periodo">${modes.map(([v, l]) => `<button data-hour-mode="${v}" aria-pressed="${v === mode}">${l}</button>`).join('')}</div>` : ui.tab === 'oggi' ? '' : `<label class="sr" for="hourMode">Periodo</label><select class="inp" id="hourMode">
+        ${modes.filter(([v]) => v === mode || (v === 'month' ? desk() : v !== '7' || desk() || matchMedia('(orientation: landscape)').matches)).map(([v, label]) => `<option value="${v}" ${v === mode ? 'selected' : ''}>${label}</option>`).join('')}</select>`}
+      ${page ? '' : '<button class="btn sm" data-act="hourMenu">Visualizza</button>'}
       ${desk() ? '' : `<button class="btn sm" data-act="hourUndated" aria-expanded="${hourView.undated}">Senza data</button>`}</div>`;
     const undated = hourView.undated && !desk() ? `<section class="hourUndated">${tasks.filter((t) => !t.due_date).map((t) => `<div>${hourItem(t, 'task', day, { locked: t.status === 'done' })}${!readOnly(t.project_id) && t.status !== 'done' ? `<button class="btn sm" data-hour-plan="${esc(t.id)}">Pianifica</button>` : ''}</div>`).join('') || '<p>Tutto ha una data</p>'}</section>` : '';
     const dayLabel = (date) => `<button class="hourDate ${date === now ? 'today' : ''}" data-hour-date="${date}">${esc(cap(longDate(date)))}</button>`;
     if (mode === 'month') {
-      return bar + undated + `<div class="hourMonth" style="--lead:${M.isoDow(M.parseYmd(from)) - 1}">${days.map((date) => {
+      // I giorni della settimana una volta sola, in cima; dentro, il numero e gli orari in ordine.
+      const dows = days.slice(0, 7).map((date) => M.parseYmd(date)).sort((a, b) => M.isoDow(a) - M.isoDow(b)).map((x) => `<span>${x.toLocaleDateString('it-IT', { weekday: 'short' })}</span>`).join('');
+      return bar + undated + `<div class="hourDows" aria-hidden="true">${dows}</div><div class="hourMonth" style="--lead:${M.isoDow(M.parseYmd(from)) - 1}">${days.map((date) => {
         const { all, timed } = slots.get(date);
-        return `<section>${dayLabel(date)}${all.join('')}${timed.map((v) => hourItem(v.row, v.kind, date, { ...v, locked: v.locked })).join('')}</section>`;
+        return `<section class="${date === now ? 'today' : ''}"${page ? ` data-month-day="${date}"` : ''}><button class="hourDate ${date === now ? 'today' : ''}" data-hour-date="${date}" aria-label="${esc(cap(longDate(date)))}">${Number(date.slice(8))}</button>${all.join('')}${timed.sort((a, b) => a.start - b.start).map((v) => hourItem(v.row, v.kind, date, { ...v, locked: v.locked })).join('')}</section>`;
       }).join('')}</div>`;
     }
     const headings = days.map((date) => `<section>${dayLabel(date)}<div class="hourAll" data-hour-day="${date}" data-hour-all>${slots.get(date).all.join('')}</div></section>`).join('');
     const cols = days.map((date) => {
-      const alarms = ui.tab === 'oggi' || ui.tab === 'prossimi' ? S.alarms().filter((a) => date >= now && a.enabled && a.time && M.alarmOn(a, date)) : [];
+      const alarms = ['calendario', 'oggi', 'prossimi'].includes(ui.tab) ? S.alarms().filter((a) => date >= now && a.enabled && a.time && M.alarmOn(a, date)) : [];
       return `<div class="hourCol" data-hour-day="${date}">${RC.overlap(slots.get(date).timed).map((v) => hourItem(v.row, v.kind, date, { ...v, span: v })).join('')}
         ${date === now ? `<span class="hourNow" style="--start:${RC.minutes(M.nowHm())}"></span>` : ''}
         ${alarms.map((a) => `<button type="button" class="hourAlarm" style="--start:${RC.minutes(a.time)}" data-open-alarm="${esc(a.id)}" data-al-day="${date}" title="${esc((a.label || 'Sveglia') + ' · ' + a.time)}" aria-label="${esc((a.label || 'Sveglia') + ' · ' + a.time)}"></button>`).join('')}
-        ${hourMayAdd() ? `<button class="sr" data-hour-new="${date}">Nuovo task per ${esc(longDate(date))}</button>` : ''}</div>`;
+        ${hourMayAdd() ? `<button class="sr" data-hour-new="${date}">${page ? 'Nuovo evento' : 'Nuovo task'} per ${esc(longDate(date))}</button>` : ''}</div>`;
     }).join('');
     return bar + undated + `<div class="hourScroll" style="--days:${days.length}"><div class="hourGrid"><div class="hourHead"><span>Tutto il giorno</span>${headings}</div>
       <div class="hourBody"><div class="hourScale" aria-hidden="true">${Array.from({ length: 24 }, (_, i) => `<span>${RC.timeAt(i * 60)}</span>`).join('')}</div>${cols}</div></div></div>`;
   }
 
+  // Con il mouse: si trascina su un posto vuoto e l'evento nuovo dura quanto si è tirato.
+  function hourDraw(col, ev) {
+    const first = hourTarget(ev.clientX, ev.clientY), y0 = ev.clientY;
+    if (!first) return;
+    let box = null, from = first.minute, to = from;
+    const move = (e) => {
+      if (e.pointerId !== ev.pointerId || (!box && Math.abs(e.clientY - y0) < 8)) return;
+      if (!box) { box = document.createElement('div'); box.className = 'hourNewBox'; col.append(box); hourDrag.active = true; }
+      const rect = col.getBoundingClientRect(), at = RC.slot((e.clientY - rect.top) / rect.height);
+      from = Math.min(first.minute, at); to = Math.max(from + 15, first.minute, at);
+      box.style.cssText = `--start:${from};--length:${to - from}`;
+      box.textContent = `${RC.timeAt(from)}–${to >= 1440 ? '24:00' : RC.timeAt(to)}`;
+    };
+    const stop = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      document.removeEventListener('pointermove', move);
+      for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, stop);
+      if (!box) return;
+      box.remove();
+      hourDrag.active = false;
+      // Il clic che segue il rilascio aprirebbe un secondo evento.
+      hourDrag.swallow = true;
+      setTimeout(() => { hourDrag.swallow = false; }, 400);
+      if (e.type === 'pointerup') hourOpen(first.day, from, to - from);
+      else if (renderLater) render();
+    };
+    document.addEventListener('pointermove', move);
+    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, stop);
+  }
   function hourTarget(x, y, offset = 0) {
     const col = document.elementFromPoint(x, y)?.closest('[data-hour-day]');
     if (!col) return null;
@@ -1748,7 +1795,7 @@
       return S.moveTaskOccurrence(id, occ, patch);
     }
     const e = S.event(id);
-    if (!e || readOnly(e.project_id)) return;
+    if (!e || readOnly(e.project_id) || S.eventLock(e)) return;
     const start = resize ? { day: occ, minute: RC.minutes(e.start_time) } : occ && origin ? RC.dropStart(e.start_time, occ, origin, day, minute) : { day, minute };
     const length = resize ? resizeLength(g, target) : RC.eventLength(e);
     if (!length) return;
@@ -1787,7 +1834,8 @@
   document.addEventListener('pointerdown', (ev) => {
     if (!hourOn() || !ev.isPrimary || ev.button !== 0 || ev.target.closest('.hourUndated, .hourMonth')) return;
     const el = ev.target.closest('[data-hour-item]'), col = ev.target.closest('.hourCol');
-    if (!el && (!col || ev.target.closest('button') || !hourMayAdd() || ev.pointerType === 'mouse')) return;
+    if (!el && (!col || ev.target.closest('button') || !hourMayAdd())) return;
+    if (!el && ev.pointerType === 'mouse') return ui.tab === 'calendario' ? hourDraw(col, ev) : undefined;
     const resize = !!ev.target.closest('[data-hour-resize]');
     const g = { el: el || col, id: el?.dataset.hourItem, kind: el?.dataset.hourKind, occ: el?.dataset.hourOcc,
       origin: el?.dataset.hourOrigin, resize, x: ev.clientX, y: ev.clientY, pointer: ev.pointerId,
@@ -1857,19 +1905,22 @@
     }
   });
   document.addEventListener('click', (ev) => {
-    if (hourDrag.swallow && (ev.target === qa || ev.target === sheet || ev.target.closest('.hourScroll, .cpTray'))) {
+    if (hourDrag.swallow && (ev.target === qa || ev.target === sheet || ev.target === side || ev.target.closest('.hourScroll, .cpTray'))) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       return;
     }
-    const t = ev.target.closest('[data-hour-nav], [data-hour-date], [data-hour-new], [data-hour-plan], .hourCol');
+    const t = ev.target.closest('[data-hour-nav], [data-hour-date], [data-hour-new], [data-hour-plan], [data-hour-mode], [data-month-day], .hourCol');
     if (!t || !hourOn()) return;
     if (t.dataset.hourNav !== undefined) {
       const sign = Number(t.dataset.hourNav), mode = hourMode(), d = M.parseYmd(hourDay());
       hourView.day = !sign ? M.today() : mode === 'month' ? M.ymd(new Date(d.getFullYear(), d.getMonth() + sign, 1)) : M.addDays(hourDay(), sign * Number(mode));
       return render();
     }
-    if (t.dataset.hourDate && ui.tab !== 'oggi') { hourView.day = t.dataset.hourDate; hourView.mode = '1'; return render(); }
+    const setMode = (v) => { if (ui.tab === 'calendario') save('raptor.cal.mode', v); else hourView.mode = v; };
+    if (t.dataset.hourMode) { setMode(t.dataset.hourMode); render(); return $(`[data-hour-mode="${t.dataset.hourMode}"]`)?.focus(); }
+    if (t.dataset.hourDate && ui.tab !== 'oggi') { hourView.day = t.dataset.hourDate; setMode('1'); return render(); }
+    if (t.dataset.monthDay) { if (ev.target === t) hourOpen(t.dataset.monthDay, null); return; }
     if (t.dataset.hourPlan) {
       const row = S.task(t.dataset.hourPlan);
       if (row && !readOnly(row.project_id)) {
@@ -1908,6 +1959,8 @@
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
     // Sul PC le sveglie stanno nella colonna a sinistra: niente scheda.
     if (ui.tab === 'sveglie' && desk()) ui.tab = 'oggi';
+    // La scheda Calendario è del PC largo: sotto i 1280px il calendario sta in Prossimi.
+    if (ui.tab === 'calendario' && !desk()) ui.tab = 'prossimi';
     // Naviga c'è solo nell'app sotto i 1280px: lì prende il posto di Progetti.
     if (!appNav() && ui.tab === 'naviga') ui.tab = 'progetti';
     if (ui.tab === 'filtro' && ui.savedFilter && !currentFilter()) ui.tab = 'filtri';
@@ -1960,7 +2013,8 @@
     // Nell'Aggiunta rapida un segnaposto breve, senza testo d'aiuto (#96).
     $('#quick').placeholder = appNav() ? 'Nome del task' : p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
     updateStatus();
-    document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && !['list', 'calendar'].includes(ui.projView));
+    document.body.classList.toggle('calPage', ui.tab === 'calendario');
+    document.body.classList.toggle('wideBoard', ui.tab === 'calendario' || (ui.tab === 'progetto' && !['list', 'calendar'].includes(ui.projView)));
     if (desk()) { renderRail(); renderPane(); }
     paintGantt();
     paintCalApp();
@@ -2125,7 +2179,9 @@
     if (a === 'hourMenu') return pickSheet('Visualizza', [
       { label: 'Occorrenze future', sub: hourView.future ? 'Mostrate' : 'Nascoste', run: () => { hourView.future = !hourView.future; render(); } },
       { label: 'Task completati', sub: ui.showDone ? 'Mostrati' : 'Nascosti', run: () => { ui.showDone = !ui.showDone; render(); } },
+      ...S.calendars().map((c) => ({ label: calName(c), dot: c.color || EV_COLOR, sub: c.hidden ? 'Nascosto' : 'Mostrato', run: () => setCalOn(c.id, !!c.hidden) })),
     ]);
+    if (a === 'calendars') openSettings('calProviders');
     if (a === 'sortMenu' && viewKey()) sortSheet(viewKey());
     if (a === 'settings') openSettings();
     if (a === 'search') toggleSearch();
@@ -5579,7 +5635,10 @@
     const items = [{ label: 'Apri', icon: 'cal', run: () => openEvent(S.event(ev.id), {}, day) }];
     if (ev.project_id && readOnly(ev.project_id)) return items;
     const del = () => { S.deleteEvent(ev.id); toast(`Evento eliminato: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id: ev.id, deleted: 0 })); };
-    if (M.isRepeat(ev.repeat) && day) {
+    // Di un calendario in sola lettura non si toglie niente; di una riunione di altri, tutta.
+    const lock = S.eventLock(ev);
+    if (lock === 'readonly') return items;
+    if (M.isRepeat(ev.repeat) && day && !lock) {
       const skip = () => { const old = ev.skip || null; S.saveEvent({ id: ev.id, skip: M.addSkip(old, day) }); toast(`Tolto ${relDate(day).toLowerCase()}: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id: ev.id, skip: old })); };
       return [...items, { sep: 1 }, { label: `Togli solo ${relDate(day).toLowerCase()}`, icon: 'close', run: skip }, { label: 'Elimina tutta la serie', icon: 'trash', danger: true, run: del }];
     }
@@ -6346,7 +6405,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   window.raptorUpdateStatus = updateStatus;
 
-  function openSettings() {
+  // show: la parte da mostrare subito (l'id del suo riquadro).
+  function openSettings(show) {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
     const theme = localStorage.getItem('raptor.theme') || 'auto';
@@ -6468,7 +6528,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
 
     if (!S.isApp && ui.user) loadDevices();
     if ($('#calBtns', body)) S.api('/api/calendar').then((r) => { if (r.active) $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>'; }).catch(() => {});
-    if ($('#calProviders', body)) loadCalendars(body);
+    if ($('#calProviders', body)) loadCalendars(body, show === 'calProviders');
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
@@ -6549,7 +6609,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (act === 'on') location.href = '/auth/cal/' + id;
           if (act === 'form') { const f = $('#calForm-' + id, body); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('input').focus(); }
           if (act === 'sync') { b.disabled = true; $('#calTxt-' + id, body).textContent = 'Sincronizzo…'; await S.api(`/api/calendars/${id}/sync`, { body: {} }); await S.sync(); loadCalendars(body); }
-          if (act === 'off' && confirm('Scollegare questo calendario? I suoi eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + id, { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast('Calendario scollegato'); }
+          if (act === 'pick') await pickCalendars(body, id);
+          // off: tutto l'account (o un abbonamento); drop: uno solo dei suoi calendari.
+          if ((act === 'off' || act === 'drop') && confirm(act === 'drop' ? 'Togliere questo calendario? I suoi eventi spariscono da Raptor e restano nel tuo account.' : id.startsWith('ics') ? 'Togliere questo abbonamento? I suoi eventi spariscono da Raptor.' : 'Scollegare questo account, con tutti i suoi calendari? I loro eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + encodeURIComponent(id), { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast(act === 'drop' || id.startsWith('ics') ? 'Calendario tolto' : 'Account scollegato'); }
         }
         if (s === 'users') openUsers();
         if (s === 'usage') openUsage();
@@ -6564,16 +6626,21 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   // Calendari esterni (Outlook, Google, CalDAV): solo quelli attivi sul server.
   // Outlook e Google si collegano dal browser (accesso al servizio), CalDAV con utente e password.
-  async function loadCalendars(body) {
+  // Di un account si scelgono i calendari; quelli .ics si seguono in sola lettura (ADR 0020).
+  async function loadCalendars(body, show = false) {
     let r;
     try { r = await S.api('/api/calendars'); } catch { return; }
     const box = $('#calProviders', body);
     if (!box) return;
+    const list = r.calendars || [];
+    const calRow = (c) => `<div class="setRow calRow"><input type="color" class="calDot" data-cal-color="${esc(c.id)}" value="${esc(c.color || EV_COLOR)}" aria-label="Colore di ${esc(calName(c))}">
+      <label class="chkRow"><input type="checkbox" data-cal-on="${esc(c.id)}" ${c.hidden ? '' : 'checked'}><span>${esc(calName(c))}<small>${c.readonly ? 'Sola lettura' : ''}</small></span></label>
+      ${c.main ? '' : `<button class="btn sm" data-s="cal:${c.service === 'ics' ? 'off' : 'drop'}:${esc(c.id)}">Togli</button>`}</div>${!c.main && (c.error || c.warning) ? `<p class="hint warn">${esc([c.error, c.warning].filter(Boolean).join(' '))}</p>` : ''}`;
     box.innerHTML = (r.providers || []).map((p) => {
       const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
       const txt = p.connected ? `${esc(p.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${p.error ? `<br><span class="warn">${esc(p.error)}</span>` : ''}${p.warning ? `<br><span class="warn">${esc(p.warning)}</span>` : ''}` : esc(p.hint);
       const btns = p.connected
-        ? `<button class="btn sm" data-s="cal:sync:${p.id}">Sincronizza</button><button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>`
+        ? `${r.calendars ? `<button class="btn sm" data-s="cal:pick:${p.id}">Calendari…</button>` : ''}<button class="btn sm" data-s="cal:sync:${p.id}">Sincronizza</button><button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>`
         : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Collega</button>`
         : S.isApp ? '<small>Collega dal browser</small>' : `<button class="btn sm primary" data-s="cal:on:${p.id}">Collega</button>`;
       const form = p.kind === 'password' && !p.connected ? `<form class="calForm" id="calForm-${p.id}" hidden>
@@ -6582,19 +6649,77 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <input class="inp" name="password" type="password" required placeholder="Password (per iCloud: specifica per app)" autocomplete="current-password">
         <input class="inp" name="calendar" placeholder="Nome del calendario (vuoto = il primo)">
         <div class="btns"><button class="btn sm primary">Collega</button></div><p class="hint" hidden></p></form>` : '';
-      return `<div class="setRow"><div class="txt"><b>${esc(p.label)}</b><small id="calTxt-${p.id}">${txt}</small></div><div class="btns">${btns}</div></div>${form}`;
-    }).join('');
+      return `<div class="setRow"><div class="txt"><b>${esc(p.label)}</b><small id="calTxt-${p.id}">${txt}</small></div><div class="btns">${btns}</div></div>${form}
+        ${p.connected ? `<div class="calList">${list.filter((c) => c.service === p.id).map(calRow).join('')}</div><form class="calPick" id="calPick-${p.id}" hidden></form>` : ''}`;
+    }).join('')
+      + (r.subscribe ? `<div class="setRow"><div class="txt"><b>Abbonamenti (.ics)</b><small>Un calendario pubblicato, da seguire in sola lettura: festività, turni, squadra.</small></div><div class="btns"><button class="btn sm primary" data-s="cal:form:ics">Aggiungi</button></div></div>
+        <form class="calForm" id="calForm-ics" hidden>
+          <input class="inp" name="url" inputmode="url" required placeholder="Indirizzo (https:// o webcal://)" aria-label="Indirizzo del calendario">
+          <input class="inp" name="name" maxlength="100" placeholder="Nome (vuoto = quello del calendario)" aria-label="Nome del calendario">
+          <div class="btns"><button class="btn sm primary">Aggiungi</button></div><p class="hint" hidden></p></form>
+        <div class="calList">${list.filter((c) => c.service === 'ics').map(calRow).join('')}</div>
+        <div class="setRow"><div class="txt"><b>Importa un file .ics</b><small>Gli eventi del file diventano tuoi. Gli invitati non si importano, così non partono inviti.</small></div>
+          <div class="btns">${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">Raptor</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
+          <label class="btn sm">Scegli il file<input type="file" id="icsFile" accept=".ics,text/calendar" hidden></label></div></div><p class="hint" id="icsMsg" role="status" hidden></p>` : '');
+    if (show) box.scrollIntoView({ block: 'start' });
     for (const f of $$('.calForm', box)) f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const id = f.id.slice(8), msg = f.querySelector('.hint'), btn = f.querySelector('button');
-      btn.disabled = true; msg.hidden = false; msg.className = 'hint'; msg.textContent = 'Collego…';
+      btn.disabled = true; msg.hidden = false; msg.className = 'hint'; msg.textContent = id === 'ics' ? 'Leggo il calendario…' : 'Collego…';
       try {
-        await S.api('/api/calendars/' + id, { body: Object.fromEntries(new FormData(f)) });
+        await S.api('/api/calendars/' + id, { body: Object.fromEntries(new FormData(f)), timeout: 60000 });
         toast('Calendario collegato: gli eventi arrivano tra poco');
-        loadCalendars(body);
+        calSettled(body);
       } catch (err) { msg.className = 'hint warn'; msg.textContent = err.message; btn.disabled = false; }
     });
+    const file = $('#icsFile', box);
+    if (file) file.onchange = async () => {
+      const msg = $('#icsMsg', box), src = file.files[0], to = $('#icsTo', box)?.value || '';
+      if (!src) return;
+      msg.hidden = false; msg.className = 'hint'; msg.textContent = `Importo «${src.name}»…`;
+      try {
+        const n = await S.api('/api/calendars/import' + (to ? '?calendar=' + encodeURIComponent(to) : ''), { text: await src.text(), timeout: 60000 });
+        const many = (x, one, more) => (x === 1 ? `1 ${one}` : `${x} ${more}`);
+        msg.textContent = [n.added ? many(n.added, 'evento importato', 'eventi importati') : 'Nessun evento nuovo', n.skipped && many(n.skipped, 'c’era già', 'c’erano già'), n.failed && many(n.failed, 'non si è potuto leggere', 'non si sono potuti leggere'),
+          n.single && `${many(n.single, 'serie ha', 'serie hanno')} una ripetizione che Raptor non conosce: ci sono le volte fino a poco più di un anno`].filter(Boolean).join(' · ') + '.';
+        S.sync().catch(() => {});
+      } catch (err) { msg.className = 'hint warn'; msg.textContent = err.message; }
+      file.value = '';
+    };
   }
+  // Collegato, tolto o scelto: il pannello si aggiorna, e gli eventi arrivano al sync.
+  async function calSettled(body) {
+    await loadCalendars(body);
+    await S.sync().catch(() => {});
+    setTimeout(() => S.sync().catch(() => {}), 6000);
+  }
+  // I calendari di un account: quali seguire oltre al principale. Al posto dell'elenco.
+  async function pickCalendars(body, id) {
+    const f = $('#calPick-' + id, body);
+    const list = f.previousElementSibling;
+    if (!f.hidden) { f.hidden = true; list.hidden = false; return; }
+    f.hidden = false; list.hidden = true;
+    f.innerHTML = '<p class="hint">Chiedo l’elenco…</p>';
+    try {
+      const { calendars } = await S.api(`/api/calendars/${id}/available`, { timeout: 60000 });
+      f.innerHTML = calendars.map((c) => `<label class="chkRow"><input type="checkbox" name="cal" value="${esc(c.id)}" ${c.linked ? 'checked' : ''} ${c.main ? 'disabled' : ''}><span>${esc(c.name)}<small>${c.main ? 'Principale: sempre collegato' : c.readonly ? 'Sola lettura' : ''}</small></span></label>`).join('')
+        + '<div class="btns"><button class="btn sm primary">Salva</button></div><p class="hint" hidden></p>';
+    } catch (err) { f.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`; return; }
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector('button'), msg = f.querySelector('.hint');
+      btn.disabled = true;
+      try {
+        await S.api(`/api/calendars/${id}/available`, { method: 'PUT', body: { ids: $$('[name="cal"]:checked:not(:disabled)', f).map((x) => x.value) }, timeout: 60000 });
+        calSettled(body);
+      } catch (err) { btn.disabled = false; msg.hidden = false; msg.className = 'hint warn'; msg.textContent = err.message; }
+    };
+  }
+  document.addEventListener('change', (e) => {
+    const { calOn, calColor } = e.target.dataset || {};
+    if (calOn) setCalOn(calOn, e.target.checked);
+    if (calColor) S.setCalendar(calColor, { color: e.target.value }).catch((err) => toast(`Non cambiato: ${err.message}`));
+  });
   function setSeg2(el, v) { for (const b of $$('button', el)) b.setAttribute('aria-pressed', String(b.dataset.themeV === v)); }
   const systemDark = () => (S.native?.isNight ? !!S.native.isNight() : matchMedia('(prefers-color-scheme: dark)').matches);
   window.raptorNight = () => { if ((localStorage.getItem('raptor.theme') || 'auto') === 'auto') setTheme('auto'); };
@@ -7949,7 +8074,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       a: showAlarms,
       '/': () => toggleSearch(),
       f: () => toggleSearch(),
-      1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => (appNav() ? go('naviga') : go('progetti', { sel: null })),
+      1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => (appNav() ? go('naviga') : go('progetti', { sel: null })), ...(desk() && { 4: () => go('calendario') }),
       s: openStats, '?': openKeys,
       t: () => openBulk({ tasks: sel.size ? [...sel].map((id) => S.task(id)) : visibleTasks() }),
       g: () => { const d = new Date(); go('prossimi', { cal: 'month', sel: M.today(), month: { y: d.getFullYear(), m: d.getMonth() } }); },
@@ -8072,13 +8197,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Vai a Oggi', hint: '1', icon: 'sun', run: () => go('oggi', { sel: null }) },
       { label: 'Vai a Prossimi', hint: '2', icon: 'cal', run: () => go('prossimi') },
       { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
+      ...(desk() ? [{ label: 'Vai al Calendario', hint: '4', icon: 'cal', run: () => go('calendario') }] : []),
       ...S.projects().map((p) => ({ label: `Apri ${p.name}`, dot: p.color, run: () => go('progetto', { project: p.id }) })),
       { label: 'Nuovo progetto', icon: 'folder', run: () => openProjectForm(null) },
       ...projectCmds(),
       { label: 'Progetti archiviati', icon: 'archive', run: () => openArchive() },
       { label: 'Cestino dei progetti', icon: 'trash', run: () => openTrash() },
       { label: 'Riordina i progetti', icon: 'grip', run: () => go('progetti', { reorder: true }) },
-      ...(hourChoice() ? [{ label: hourOn() ? `Chiudi il calendario a ore: torna a ${hourBack()}` : 'Calendario a ore', icon: 'cal', run: hourToggle }] : []),
       { label: 'Seleziona più task', icon: 'subs', run: selectMore },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => toggleSearch() },
       { label: 'La tua settimana', hint: 'S', icon: 'chart', run: openStats },
@@ -8242,7 +8367,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // ── Eventi del calendario ───────────────────────────────────
   // Un evento non si spunta: sta nel calendario con inizio, fine e luogo.
   const EV_COLOR = '#0f766e';
-  const evColor = (e) => e.color || EV_COLOR;
+  const evColor = (e) => e.color || S.calendar(e.calendar)?.color || EV_COLOR;
+  // Come si disegna: rifiutato, ancora da confermare (o forse), libero.
+  const evState = (e) => { const r = M.selfOf(e)?.response; return r === 'declined' ? 'evDeclined' : M.isGuest(e) && r && r !== 'accepted' ? 'evMaybe' : e.busy === 0 ? 'evFree' : ''; };
   // Prima quelli di tutto il giorno (o già iniziati ieri), poi per orario.
   const evKey = ({ e, o }) => (e.start_time && o.first ? e.start_time : '');
   // Cache per giorno: il calendario chiede gli stessi giorni più volte a ogni
@@ -8269,16 +8396,22 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     return e.start_time + (e.end_time ? '–' + e.end_time : '');
   }
   const evNow = (e, o) => { const sp = M.eventSpan(e, o.start); const n = Date.now(); return n >= sp.start && n < sp.end; };
-  function eventRowHtml({ e, o }) {
-    const parts = [`<span class="tm">${esc(evWhen(e, o))}</span>`];
+  // dated: fuori dalle liste per giorno serve anche la data.
+  function eventRowHtml({ e, o, dated = false }) {
+    const parts = [`<span class="tm">${esc(dated ? `${cap(relDate(o.start))}, ${evWhen(e, o).toLowerCase()}` : evWhen(e, o))}</span>`];
     if (e.location) parts.push(`<span class="loc">${ic('pin')}${esc(e.location)}</span>`);
     if (M.isRepeat(e.repeat)) parts.push(`<span title="${esc(M.repeatLabel(e.repeat))}">${ic('repeat')}<span class="sr">${esc(M.repeatLabel(e.repeat))}</span></span>`);
     if (e.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
     if (e.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
+    const reply = M.isGuest(e) ? { needsAction: 'Da confermare', tentative: 'Forse', declined: 'Rifiutato' }[M.selfOf(e)?.response] : '';
+    if (reply) parts.push(`<span>${reply}</span>`);
     const now = !!e.start_time && o.date === M.today() && evNow(e, o);
-    return `<div class="row evRow ${now ? 'now' : ''}" style="--c:${esc(evColor(e))}">
+    // Da dieci minuti prima si entra in riunione dalla riga.
+    const sp = M.eventSpan(e, o.start), url = Date.now() > sp.start - 600000 && Date.now() < sp.end && !M.declined(e) && M.meetingUrl(e);
+    return `<div class="row evRow ${now ? 'now' : ''} ${evState(e)}" style="--c:${esc(evColor(e))}">
       <span class="evMark ${inkOn(evColor(e))}" aria-hidden="true">${ic('cal')}</span>
       <button class="open" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}"><span class="ttl">${esc(e.title || 'Evento')}${now ? '<span class="nowPill">Adesso</span>' : ''}</span><span class="meta">${parts.join('')}</span></button>
+      ${url ? `<a class="btn sm evJoin" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Entra</a>` : ''}
     </div>`;
   }
   const eventsSection = (label, list, cls = '') => list.length ? `<section><h2 class="secTitle ${cls}"><i class="ev"></i>${label}</h2>
@@ -8311,30 +8444,66 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     return true;
   }
 
-  const evForm = { remind: 'none', offset: 0, color: null };
-  // occ: la volta della serie da cui lo si è aperto (per «elimina solo questo»).
+  const evForm = { remind: 'none', offset: 0, color: null, people: [] };
+  const REPLIES = [['accepted', 'Sì'], ['tentative', 'Forse'], ['declined', 'No']];
+  const REPLY_TEXT = { accepted: 'ha accettato', tentative: 'forse', declined: 'ha rifiutato', needsAction: 'non ha risposto' };
+  // Riunione di un altro: il calendario, il link e la risposta stanno in cima.
+  function evTopHtml(ev, lock) {
+    const c = S.calendar(ev.calendar), boss = M.attendeesOf(ev).find((a) => a.organizer && !a.self), url = M.meetingUrl(ev), mine = M.selfOf(ev)?.response;
+    const why = lock === 'readonly' ? `${c ? `«${calName(c)}»` : 'Questo calendario'} è in sola lettura: puoi cambiare colore, progetto e promemoria.`
+      : lock === 'guest' ? `La riunione è di ${boss?.name || boss?.email}: qui rispondi, e cambi colore, progetto e promemoria.` : '';
+    return (why ? `<p class="hint roNote">${esc(why)}</p>` : '')
+      + (url ? `<a class="btn primary evJoin" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Entra nella riunione</a>` : '')
+      + (lock === 'guest' && mine && c?.invites ? `<div class="field evReply"><span class="lbl" id="lblReply">Ci sarai?</span><div class="seg" role="group" aria-labelledby="lblReply">${REPLIES.map(([v, l]) => `<button type="button" data-reply="${v}" aria-pressed="${v === mine}">${l}</button>`).join('')}</div>
+        ${c.invites === 1 ? '<p class="hint">Questo calendario non spedisce le risposte: resta scritta lì, ma chi ti ha invitato non riceve un avviso.</p>' : ''}</div>` : '');
+  }
+  async function evReply(ev, b, response, all) {
+    const box = b?.closest('.seg'), here = sideHere();
+    if (box) for (const x of $$('button', box)) x.disabled = true;
+    try {
+      const r = await S.rsvp(ev.id, response, all);
+      const said = REPLIES.find(([v]) => v === response)[1].toLowerCase();
+      if (here()) side.close();
+      toast(`Risposta inviata${all ? ' per tutta la serie' : ''}: ${said}`, r.series ? 'Tutta la serie' : null, () => evReply(ev, null, response, true));
+    } catch (e) {
+      if (box) for (const x of $$('button', box)) x.disabled = false;
+      toast(e.network ? 'Per rispondere serve la rete' : e.message);
+    }
+  }
+  // occ: la volta della serie da cui lo si è aperto. Il modulo mostra il suo giorno.
   function openEvent(ev, defaults = {}, occ = null) {
-    if (ev && !occ && M.isRepeat(ev.repeat)) occ = M.eventStarts(ev, M.today(), M.addDays(M.today(), 800), 1)[0] || null;
+    const series = !!ev && M.isRepeat(ev.repeat);
+    if (series && !occ) occ = M.eventStarts(ev, M.today(), M.addDays(M.today(), 800), 1)[0] || null;
     const body = $('#sideBody');
-    body.onchange = null; body.onclick = null; body.oninput = null;
-    const v = ev || { title: '', project_id: composeDefaults().project_id, start_date: M.today(), start_time: null, end_date: null, end_time: null, location: '', repeat: 'none', remind: 'none', remind_offset: 0, color: null, notes: '', ...defaults };
-    Object.assign(evForm, { remind: v.remind || 'none', offset: v.remind_offset || 0, color: v.color || null });
+    body.onchange = null; body.onclick = null; body.oninput = null; body.onkeydown = null;
+    const lastCal = S.calendar(localStorage.getItem('raptor.cal.new'));
+    const v = ev || { title: '', project_id: composeDefaults().project_id, start_date: M.today(), start_time: null, end_date: null, end_time: null, location: '', repeat: 'none', remind: 'none', remind_offset: 0, color: null, notes: '',
+      busy: 1, attendees: [], calendar: lastCal && !lastCal.readonly ? lastCal.id : null, ...defaults };
+    Object.assign(evForm, { remind: v.remind || 'none', offset: v.remind_offset || 0, color: v.color || null, people: M.guestsOf(v).map((a) => ({ ...a })) });
     const allDay = !v.start_time && !defaults.timed;
     // Un evento in un progetto condiviso lo vedono tutti quelli del progetto.
-    const evRo = !!ev && readOnly(ev.project_id);
+    const evRo = !!ev && readOnly(ev.project_id), lock = ev ? S.eventLock(ev) : null;
     const evProjects = S.projects().filter((p) => !readOnly(p.id) || p.id === v.project_id);
-    body.innerHTML = head(ev ? 'Evento' : 'Nuovo evento') + `${evRo ? '<p class="hint roNote">Progetto condiviso in sola lettura: puoi guardare, non modificare.</p>' : ''}<form class="setList evForm ${allDay ? 'allDay' : ''}" id="evForm" novalidate>
+    // Un evento arrivato da un calendario ne ha sempre uno: si sposta in un altro, non si toglie.
+    const cals = S.calendars().filter((c) => !c.readonly || c.id === v.calendar), born = !!ev && !!ev.calendar && M.EXTERNAL_ID.test(ev.id);
+    const canInvite = cals.some((c) => c.invites === 2), from = (series && occ) || v.start_date || M.today();
+    const upTo = M.addDays(from, M.daysBetween(v.start_date || from, v.end_date ? M.evEnd(v) : v.start_date || from));
+    body.innerHTML = head(ev ? 'Evento' : 'Nuovo evento') + `${evRo ? '<p class="hint roNote">Progetto condiviso in sola lettura: puoi guardare, non modificare.</p>' : ''}${ev ? evTopHtml(ev, lock) : ''}<form class="setList evForm ${allDay ? 'allDay' : ''}" id="evForm" novalidate>
       <label class="sr" for="evTitle">Titolo</label>
       <input class="inp title" id="evTitle" name="title" placeholder="Es. Dentista, Riunione con Rossi" maxlength="500" autocomplete="off" value="${esc(v.title)}">
       <label class="chkRow"><input type="checkbox" name="allDay" ${allDay ? 'checked' : ''}> Tutto il giorno</label>
       <div class="evGrid">
-        <label class="field"><span>Inizio</span><input class="inp" type="date" name="start_date" value="${esc(v.start_date || M.today())}" required></label>
+        <label class="field"><span>Inizio</span><input class="inp" type="date" name="start_date" value="${esc(from)}" required></label>
         <div class="field evT"><span aria-hidden="true">Ora</span>${timeField('start_time', v.start_time, 'Ora di inizio', true)}</div>
-        <label class="field"><span>Fine</span><input class="inp" type="date" name="end_date" value="${esc(v.end_date || v.start_date || M.today())}"></label>
+        <label class="field"><span>Fine</span><input class="inp" type="date" name="end_date" value="${esc(upTo)}"></label>
         <div class="field evT"><span aria-hidden="true">Ora</span>${timeField('end_time', v.end_time, 'Ora di fine', true)}</div>
       </div>
-      ${evProjects.length ? `<label class="field"><span>Progetto</span><select class="inp" name="project_id"><option value="">Nessun progetto</option>${evProjects.map((p) => `<option value="${esc(p.id)}" ${p.id === v.project_id ? 'selected' : ''}>${esc(p.name)}${p.people?.length > 1 ? ' · ' + p.people.length + ' persone' : ''}</option>`).join('')}</select></label>` : ''}
+      ${cals.length ? `<label class="field"><span>Calendario</span><select class="inp" name="calendar">${born ? '' : `<option value="">Raptor</option>`}${cals.map((c) => `<option value="${esc(c.id)}" ${c.id === v.calendar ? 'selected' : ''}>${esc(calName(c))}</option>`).join('')}</select></label>` : ''}
+      ${evProjects.length ? `<label class="field"><span>Progetto</span><select class="inp" name="project_id"><option value="">Nessun progetto</option>${evProjects.map((p) => `<option value="${esc(p.id)}" ${p.id === v.project_id ? 'selected' : ''}>${esc(p.name)}${p.people?.length > 1 ? ' (condiviso)' : ''}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Luogo</span><input class="inp" name="location" maxlength="300" placeholder="Indirizzo, sala, link della call" value="${esc(v.location || '')}"></label>
+      ${canInvite || M.attendeesOf(v).length ? `<div class="field evPeople"><span class="lbl" id="lblPeople">Invitati</span><ul class="evGuests" aria-labelledby="lblPeople"></ul>
+        ${lock || !canInvite ? '' : '<div class="evAdd"><input class="inp" type="email" name="guest" placeholder="nome@esempio.it" autocomplete="off" aria-label="Email da invitare"><button type="button" class="btn" data-guest-add>Aggiungi</button></div>'}
+        <p class="hint" id="evInvite" hidden></p></div>` : ''}
       <div class="dateRepeat" data-event-repeat></div>
       <div class="field"><span class="lbl" id="lblEvRemind">Promemoria</span>
         <div class="seg" role="group" aria-labelledby="lblEvRemind" id="evRemind">
@@ -8342,28 +8511,60 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         </div>
         <div class="offs" id="evOffs"></div>
       </div>
+      ${cals.length ? `<label class="chkRow"><input type="checkbox" name="free" ${v.busy === 0 ? 'checked' : ''}> Segnami come libero: chi guarda il calendario può fissare altro</label>` : ''}
       <div class="field"><span class="lbl">Colore</span><div class="swatches" id="evColors"></div></div>
       <label class="field"><span>Note</span><textarea class="inp" name="notes" maxlength="20000">${esc(v.notes || '')}</textarea></label>
       <p class="hint warn" id="evErr" hidden></p>
-      <div class="btns" id="evBtns">${ev ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
+      <div class="btns" id="evBtns"></div>
     </form>`;
-    const f = $('#evForm', body);
-    let repeat = M.settleRepeat(v, v.start_date), repeatStart = f.start_date.value;
+    const f = $('#evForm', body), foot = $('#evBtns', body);
+    const start = M.settleRepeat(v, v.start_date);
+    let repeat = start, repeatStart = f.start_date.value;
     const updateRepeat = SD.mountRepeat($('[data-event-repeat]', f), {
       getDate: () => f.start_date.value, getRepeat: () => repeat,
       onRepeat: (next) => { repeat = M.settleRepeat(next); },
-      event: true, disabled: evRo,
+      event: true, disabled: evRo || !!lock,
     });
+    const footer = () => { foot.classList.remove('ask'); foot.innerHTML = `${ev && lock !== 'readonly' ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button>`; };
+    footer();
     if (evRo) for (const el of f.elements) el.disabled = true;
+    // Bloccato: restano i campi propri (LOCK_FIELDS in model.js).
+    else if (lock) for (const el of [f.title, f.allDay, f.start_date, f.end_date, f.calendar, f.location, f.notes, ...(lock === 'readonly' ? [f.free] : []), ...$$('[data-time-of]', f)]) if (el) el.disabled = true;
     paintTimes(f);
     const paint = () => {
       setSeg($('#evRemind', body), evForm.remind);
       const offs = $('#evOffs', body);
       offs.hidden = evForm.remind === 'none';
       offs.innerHTML = M.OFFSETS.map(([o, l]) => `<button type="button" class="chip" data-ev-off="${o}" aria-pressed="${o === evForm.offset}">${o ? l : "All'orario dell'evento"}</button>`).join('');
-      $('#evColors', body).innerHTML = [null, ...SWATCHES.filter((c) => c !== EV_COLOR)].map((c) => `<button type="button" class="swatch" data-ev-color="${c || ''}" style="--c:${c || EV_COLOR}" aria-pressed="${(c || null) === evForm.color}" aria-label="${c ? 'Colore ' + c : 'Colore predefinito'}"></button>`).join('');
+      const own = S.calendar(f.calendar?.value)?.color || EV_COLOR;
+      $('#evColors', body).innerHTML = [null, ...SWATCHES.filter((c) => c !== EV_COLOR)].map((c) => `<button type="button" class="swatch" data-ev-color="${c || ''}" style="--c:${c || own}" aria-pressed="${(c || null) === evForm.color}" aria-label="${c ? 'Colore ' + c : 'Colore di serie'}"></button>`).join('');
+      const list = $('.evGuests', body);
+      if (!list) return;
+      const fixed = M.attendeesOf(v).filter((a) => (a.organizer || a.self) && (lock || evForm.people.length));
+      list.innerHTML = [...fixed, ...evForm.people].map((a) => `<li><span class="who"><b>${esc(a.name || a.email)}</b><small>${esc([a.name ? a.email : '', a.organizer ? 'organizza' : REPLY_TEXT[a.response] || '', a.self ? 'tu' : '', a.optional ? 'facoltativo' : ''].filter(Boolean).join(' · '))}</small></span>${lock || a.organizer || a.self ? '' : `<button type="button" class="iconBtn" data-guest-off="${esc(a.email)}" aria-label="Togli ${esc(a.name || a.email)}">${ic('close')}</button>`}</li>`).join('');
+      const c = S.calendar(f.calendar?.value), say = $('#evInvite', body);
+      say.hidden = !!lock || !evForm.people.length;
+      say.className = c?.invites === 2 ? 'hint' : 'hint warn';
+      say.textContent = c?.invites === 2 ? `Gli inviti, e gli avvisi se cambi qualcosa, li spedisce «${calName(c)}».` : `Da «${c ? calName(c) : 'Raptor'}» non partono inviti: scegli un altro calendario.`;
     };
     paint();
+    const fail = (text) => { const err = $('#evErr', body); err.hidden = false; err.textContent = text; err.scrollIntoView({ block: 'nearest' }); };
+    // Quello scritto nella casella degli invitati. Falso se non è un indirizzo.
+    const addGuest = () => {
+      const email = f.guest?.value.trim();
+      if (!email) return true;
+      if (!M.ATTENDEE_EMAIL.test(email)) { fail(`«${email}» non è un indirizzo email.`); f.guest.focus(); return false; }
+      if (!M.attendeesOf({ attendees: [...evForm.people, ...M.attendeesOf(v).filter((a) => a.self || a.organizer)] }).some((a) => a.email.toLowerCase() === email.toLowerCase())) evForm.people.push({ email, response: 'needsAction' });
+      f.guest.value = '';
+      // Senza un calendario che spedisce inviti non partirebbe niente: si propone il primo.
+      if (S.calendar(f.calendar.value)?.invites !== 2 && !born) f.calendar.value = (cals.find((c) => c.invites === 2 && c.id === localStorage.getItem('raptor.cal.new')) || cals.find((c) => c.invites === 2)).id;
+      $('#evErr', body).hidden = true;
+      paint();
+      return true;
+    };
+    body.onkeydown = (e) => { if (e.key === 'Enter' && e.target === f.guest) { e.preventDefault(); addGuest(); } };
+    const ask = (html) => { foot.classList.add('ask'); foot.innerHTML = html + '<button type="button" class="btn" data-ev-del="no">Annulla</button>'; foot.querySelector('button').focus(); };
+    const WHICH = (attr, cls) => `<button type="button" class="btn ${cls}" ${attr}="one">Solo ${esc(relDate(occ).toLowerCase())}</button>${occ > ev.start_date ? `<button type="button" class="btn ${cls}" ${attr}="next">Da qui in poi</button>` : ''}<button type="button" class="btn ${cls}" ${attr}="all">Tutta la serie</button>`;
     body.onclick = (e) => {
       if (clickTime(e, f)) return;
       const r = e.target.closest('#evRemind button');
@@ -8372,28 +8573,34 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (o) { evForm.offset = Number(o.dataset.evOff); paint(); return; }
       const c = e.target.closest('[data-ev-color]');
       if (c) { evForm.color = c.dataset.evColor || null; paint(); return; }
+      const reply = e.target.closest('[data-reply]');
+      if (reply) return void evReply(ev, reply, reply.dataset.reply, false);
+      if (e.target.closest('[data-guest-add]')) { addGuest(); f.guest.focus(); return; }
+      const off = e.target.closest('[data-guest-off]');
+      if (off) { evForm.people = evForm.people.filter((a) => a.email !== off.dataset.guestOff); paint(); f.guest?.focus(); return; }
+      const which = e.target.closest('[data-ev-save]');
+      if (which) return commit(which.dataset.evSave);
       const del = e.target.closest('[data-ev-del]');
       if (!del) return;
-      const id = ev.id;
-      if (intoccabile(S.event(id))) return;
-      // Serie: prima si chiede se togliere solo questa volta o tutta la serie.
-      if (M.isRepeat(ev.repeat) && occ && !del.dataset.evDel) {
-        $('#evBtns', body).innerHTML = `<button type="button" class="btn danger" data-ev-del="one">Solo ${esc(relDate(occ).toLowerCase())}</button><button type="button" class="btn danger" data-ev-del="all">Tutta la serie</button><button type="button" class="btn" data-ev-del="no">Annulla</button>`;
-        return;
-      }
-      if (del.dataset.evDel === 'no') return openEvent(S.event(id), {}, occ);
+      if (del.dataset.evDel === 'no') return footer();
+      const id = ev.id, now = S.event(id);
+      if (intoccabile(now)) return;
+      // Serie: prima si chiede se togliere solo questa volta, le prossime o tutte.
+      if (series && occ && !lock && !del.dataset.evDel) return ask(WHICH('data-ev-del', 'danger'));
       side.close();
-      if (del.dataset.evDel === 'one') {
-        const old = ev.skip || null;
-        S.saveEvent({ id, skip: M.addSkip(old, occ) });
-        toast(`Tolto ${relDate(occ).toLowerCase()}: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id, skip: old }));
+      const name = ev.title || 'Evento';
+      if (del.dataset.evDel === 'one' || del.dataset.evDel === 'next') {
+        const { repeat: was, repeat_step, repeat_text, skip } = now, one = del.dataset.evDel === 'one';
+        S.saveEvent({ id, ...(one ? { skip: M.addSkip(skip, occ) } : M.splitSeries(now, occ).before) });
+        toast(`${one ? 'Tolto' : 'Finisce prima di'} ${relDate(occ).toLowerCase()}: ${name}`, 'Annulla', () => S.saveEvent({ id, repeat: was, repeat_step, repeat_text, skip }));
         return;
       }
       S.deleteEvent(id);
-      toast(`Evento eliminato: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id, deleted: 0 }));
+      toast(`Evento eliminato: ${name}`, 'Annulla', () => S.saveEvent({ id, deleted: 0 }));
     };
     body.onchange = (e) => {
       const n = e.target.name;
+      if (n === 'calendar') paint();
       if (n === 'allDay') { f.classList.toggle('allDay', e.target.checked); if (!e.target.checked && !f.start_time.value) { f.start_time.value = nextHour(); f.end_time.value = addHour(f.start_time.value); paintTimes(f); } }
       if (n === 'start_date') {
         if (!f.end_date.value || f.end_date.value < f.start_date.value) f.end_date.value = f.start_date.value;
@@ -8405,24 +8612,56 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       }
       if (n === 'start_time' && f.start_time.value && (!f.end_time.value || (f.end_date.value <= f.start_date.value && f.end_time.value <= f.start_time.value))) f.end_time.value = addHour(f.start_time.value);
     };
-    f.onsubmit = (e) => {
-      e.preventDefault();
-      const title = f.title.value.trim();
-      const err = $('#evErr', body);
-      if (!title) { f.title.focus(); return; }
-      if (!f.start_date.value) { err.hidden = false; err.textContent = 'Manca la data di inizio.'; return; }
+    // I campi del modulo; le date sono quelle della volta mostrata.
+    const read = () => {
+      const all = f.allDay.checked, end = f.end_date.value && f.end_date.value > f.start_date.value ? f.end_date.value : null;
+      return { title: f.title.value.trim(), start_date: f.start_date.value, end_date: end, start_time: all ? null : f.start_time.value || null, end_time: all ? null : f.end_time.value || null,
+        location: f.location.value.trim(), notes: f.notes.value, remind: evForm.remind, remind_offset: evForm.remind === 'none' ? 0 : evForm.offset, color: evForm.color, project_id: f.project_id ? f.project_id.value || null : v.project_id || null,
+        calendar: f.calendar ? f.calendar.value || null : v.calendar || null, busy: f.free?.checked ? 0 : f.free ? 1 : v.busy ?? 1,
+        attendees: evForm.people.length ? [...M.attendeesOf(v).filter((a) => a.organizer || a.self), ...evForm.people] : lock ? v.attendees : [] };
+    };
+    const rule = () => ({ repeat: repeat.repeat, repeat_step: repeat.repeat_step, repeat_text: repeat.repeat_text });
+    // which: di una serie, solo questa volta, da qui in poi, o tutta.
+    function commit(which) {
+      const now = ev && S.event(ev.id);
       // Il modulo resta aperto: quello che si è scritto si può ancora copiare.
-      if (ev && intoccabile(S.event(ev.id))) return;
-      const all = f.allDay.checked;
-      const end = f.end_date.value && f.end_date.value > f.start_date.value ? f.end_date.value : null;
-      if (!all && f.start_time.value && f.end_time.value && !end && f.end_time.value < f.start_time.value) { err.hidden = false; err.textContent = 'La fine viene prima dell\'inizio.'; return; }
-      const saved = S.saveEvent({ ...(ev ? { id: ev.id } : {}), title, start_date: f.start_date.value, end_date: end,
-        start_time: all ? null : f.start_time.value || null, end_time: all ? null : f.end_time.value || null,
-        location: f.location.value.trim(), repeat: repeat.repeat, repeat_step: repeat.repeat_step, repeat_text: repeat.repeat_text, notes: f.notes.value, remind: evForm.remind, remind_offset: evForm.offset, color: evForm.color,
-        project_id: f.project_id ? f.project_id.value || null : v.project_id || null });
+      if (ev && intoccabile(now)) return;
+      const g = read();
+      let saved, undo = null;
+      if (which === 'one' || which === 'next') {
+        const { id, created_at, updated_at, deleted, ...copy } = now, { repeat: was, repeat_step, repeat_text, skip } = now, cut = M.splitSeries(now, occ);
+        S.saveEvent({ id, ...(which === 'one' ? { skip: M.addSkip(skip, occ) } : cut.before) });
+        // «Da qui in poi» con la ripetizione di prima: la fine e i giorni saltati restano.
+        const kept = ['repeat', 'repeat_step'].every((k) => (repeat[k] || null) === (start[k] || null));
+        saved = S.saveEvent({ ...copy, ...g, ...(which === 'one' ? { repeat: 'none', repeat_step: null, repeat_text: null, skip: null } : kept && g.start_date === occ ? cut.after : { ...rule(), skip: null }) });
+        const born = saved.id;
+        undo = () => { S.deleteEvent(born); S.saveEvent({ id, repeat: was, repeat_step, repeat_text, skip }); };
+      } else {
+        // Tutta la serie: si sposta di quanto si è spostata questa volta.
+        const shift = series && occ ? M.daysBetween(occ, g.start_date) : 0;
+        const dates = series && occ ? { start_date: M.addDays(ev.start_date, shift), end_date: g.end_date && M.addDays(ev.start_date, shift + M.daysBetween(g.start_date, g.end_date)) } : {};
+        saved = S.saveEvent({ ...(ev ? { id: ev.id } : {}), ...g, ...dates, ...rule(), ...(shift && now.skip && (M.readRule(start.repeat)?.plain || repeat.repeat !== start.repeat) ? { skip: now.skip.split(',').map((d) => M.addDays(d, shift)).join(',') } : {}) });
+      }
+      if (!ev && f.calendar) localStorage.setItem('raptor.cal.new', saved.calendar || '');
       side.close();
       if (saved.remind !== 'none' && S.isApp) ensureNativePermissions(saved.remind === 'alarm');
-      toast(`${ev ? 'Evento salvato' : 'Evento aggiunto'}: ${relDate(saved.start_date).toLowerCase()}${saved.start_time ? ' ' + saved.start_time : ''}`);
+      toast(`${ev ? 'Evento salvato' : 'Evento aggiunto'}: ${relDate(g.start_date).toLowerCase()}${saved.start_time ? ' ' + saved.start_time : ''}`, undo ? 'Annulla' : null, undo);
+    }
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      if (!f.title.value.trim()) { f.title.focus(); return; }
+      if (!f.start_date.value) return fail('Manca la data di inizio.');
+      if (!addGuest()) return;
+      const g = read();
+      if (g.start_time && g.end_time && !g.end_date && g.end_time < g.start_time) return fail('La fine viene prima dell\'inizio.');
+      if (!lock && evForm.people.length && S.calendar(g.calendar)?.invites !== 2 && !(ev && ev.calendar === g.calendar)) return fail('Per invitare serve un calendario che spedisce gli inviti: sceglilo in «Calendario».');
+      // Serie: si chiede che cosa cambiare, se è cambiato qualcosa che non vale solo in Raptor per tutte.
+      const same = (k, a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) || (!a && !b && k !== 'busy');
+      const before = { ...v, start_date: from, end_date: upTo > from ? upTo : null };
+      const newRule = ['repeat', 'repeat_step'].some((k) => (repeat[k] || null) !== (start[k] || null)) && g.start_date === from;
+      if (!series || !occ || lock || !(newRule || Object.keys(g).some((k) => !same(k, k === 'attendees' ? evForm.people.map((a) => a.email) : g[k], k === 'attendees' ? M.guestsOf(v).map((a) => a.email) : before[k])))) return commit('all');
+      // Una ripetizione nuova non può valere per una volta sola.
+      ask(newRule ? WHICH('data-ev-save', 'primary').replace(/^<button.*?<\/button>/, '') : WHICH('data-ev-save', 'primary'));
     };
     if (!side.open) side.showModal();
     if (!ev) setTimeout(() => f.title.focus(), 50);
@@ -8481,6 +8720,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (ui.tab === 'sveglie' && !desk()) return openAlarm(null);
     if (piu.ingoia) { piu.ingoia = false; return; }
     if (appNav()) return apriAggiunta(composeDefaults());
+    if (ui.tab === 'calendario') return openEvent(null, { start_date: hourDay() });
     openTask(null, composeDefaults());
   }
   // Telefono: la scheda Sveglie. PC: il pannello laterale.

@@ -702,6 +702,31 @@
     else b.setDate(b.getDate() + 1);
     return { start: a.getTime(), end: Math.max(b.getTime(), a.getTime()) };
   }
+  // La serie divisa in due nel giorno di una sua volta: before finisce il giorno
+  // prima, after comincia da lì. Nessun calendario sa cambiare «da qui in poi» in
+  // una serie sola. occ non è la prima volta.
+  function splitSeries(e, occ) {
+    const rule = settleRepeat(e, e.start_date), skip = String(e.skip || '').split(',').filter(Boolean);
+    return {
+      before: { repeat: rule.repeat.replace(/;UNTIL=\d{8}/, '') + ';UNTIL=' + addDays(occ, -1).replace(/-/g, ''), repeat_step: rule.repeat_step, repeat_text: null, skip: skip.filter((d) => d < occ).join(',') || null },
+      after: { repeat: rule.repeat, repeat_step: rule.repeat_step, repeat_text: rule.repeat_text, skip: skip.filter((d) => d >= occ).join(',') || null },
+    };
+  }
+  // Eventi che contengono tutte le parole, con la volta da mostrare: la prossima, o
+  // l'ultima se sono finiti. Prima i prossimi, poi i passati dal più recente.
+  const plain = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function findEvents(events, text, day = today()) {
+    const words = plain(text).split(/\s+/).filter(Boolean), out = [];
+    if (!words.length) return out;
+    for (const e of events) {
+      const hay = plain([e.title, e.location, e.notes, ...attendeesOf(e).map((a) => `${a.name || ''} ${a.email}`)].join(' '));
+      if (!words.every((w) => hay.includes(w))) continue;
+      const long = daysBetween(e.start_date, evEnd(e)), next = eventStarts(e, addDays(day, -long), addDays(day, 3660), 1)[0];
+      const start = next || (isRepeat(e.repeat) ? eventStarts(e, e.start_date, day, 5000).slice(-1)[0] : null) || e.start_date;
+      out.push({ e, start, past: !next });
+    }
+    return out.sort((a, b) => a.past - b.past || (a.past ? -1 : 1) * (a.start.localeCompare(b.start) || (a.e.start_time || '').localeCompare(b.e.start_time || '')));
+  }
   // Promemoria delle prossime volte dopo «after» (ms), fino a «days» giorni.
   function eventReminders(e, after = Date.now(), days = 30, max = 20) {
     if (!e || !e.remind || e.remind === 'none' || e.deleted || declined(e)) return [];
@@ -1455,7 +1480,7 @@
   // da padre, come nel pannello del task. Restituisce l'id del padre o null.
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
-  return { RESPONSES, MAX_ATTENDEES, ATTENDEE_EMAIL, cleanAttendees, attendeesOf, selfOf, declined, isGuest, guestsOf, mergeAttendees, CALENDAR_KEY, calendarService, isMainCalendar, LOCK_FIELDS, eventLock, isWebUrl, meetingUrl,
+  return { RESPONSES, MAX_ATTENDEES, ATTENDEE_EMAIL, cleanAttendees, attendeesOf, selfOf, declined, isGuest, guestsOf, mergeAttendees, CALENDAR_KEY, calendarService, isMainCalendar, LOCK_FIELDS, eventLock, isWebUrl, meetingUrl, splitSeries, findEvents,
     DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone, isId, uniqueLabels, settleWhen,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,

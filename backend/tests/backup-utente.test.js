@@ -142,7 +142,8 @@ async function rewrite(blob, fn) {
 test('il formato comprende ogni colonna del database: una nuova va aggiunta a SCHEMA', () => {
   const system = new Set(['id', 'user_id', 'rev', 'deleted', 'updated_at', 'created_by', 'assigned_by']);
   // Le colonne di prima delle sezioni: restano nel database, nessuno le usa più.
-  const legacy = { projects: ['board'], tasks: ['col'] };
+  // calendar: un evento ripristinato rinasce senza, o ripartirebbero gli inviti (ADR 0020).
+  const legacy = { projects: ['board'], tasks: ['col'], events: ['calendar'] };
   for (const k of B.KINDS) {
     const cols = db.raw.prepare(`PRAGMA table_info(${k})`).all().map((c) => c.name).filter((c) => !system.has(c));
     assert.deepEqual(cols.filter((c) => !(c in B.SCHEMA[k]) && !legacy[k]?.includes(c)), [], `mancano in SCHEMA.${k}`);

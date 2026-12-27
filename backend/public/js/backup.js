@@ -102,7 +102,8 @@
       project_id: id, title: text(500), notes: text(20000), location: text(300), start_date: date, start_time: time, end_date: endDate, end_time: endTime,
       ...ruleFields('start_date', ['repeat', 'repeat_step', 'repeat_text']), color: color(null), remind: REMIND, remind_offset: int(0, 43200), skip: days(500), created_at: stamp,
       // Gli invitati senza le risposte: quelle le ridà il calendario collegato (ADR 0020).
-      calendar: (v) => (M.CALENDAR_KEY.test(v || '') ? v : null), busy: (v) => (v === false || v === 0 ? 0 : 1), meeting_url: (v) => (M.isWebUrl(v) ? v : null),
+      // Il calendario non c'è: rimesso, farebbe ripartire gli inviti.
+      busy: (v) => (v === false || v === 0 ? 0 : 1), meeting_url: (v) => (M.isWebUrl(v) ? v : null),
       attendees: (v) => M.guestsOf({ attendees: M.cleanAttendees(v) }).map(({ email, name, optional }) => ({ email, ...(name && { name }), ...(optional && { optional }) })),
     },
     filters: {
@@ -428,6 +429,8 @@
       if ((k !== 'sections' || raw.format > 1) && (k !== 'filters' || raw.format >= 5)) for (const r of list(k)) {
         if (!r || !isId(r.id) || (k === 'events' && !date(r.start_date))) throw fail(DAMAGED);
         const row = pick(k, r, true);
+        // Copia fatta prima di questi campi: valgono quelli che l'evento ha qui.
+        if (k === 'events' && !('busy' in r)) row.bare = true;
         // Era di altri, condiviso con chi ha fatto la copia: il nome utente del
         // proprietario, o 1 se il file non lo dice.
         if (k === 'projects' && (r.owner || (r.role && r.role !== 'owner'))) row.theirs = (typeof r.owner === 'string' && text(64)(r.owner)) || 1;
@@ -522,7 +525,7 @@
     }
     return { to, box, matched };
   }
-  function plan(doc, cur, { ids = {}, absent = {}, people = null, me = null, overwrite = false, now = Date.now(), peopleOf = null, lacks = () => false, ahead = () => false, only = () => false } = {}) {
+  function plan(doc, cur, { ids = {}, absent = {}, people = null, me = null, overwrite = false, now = Date.now(), peopleOf = null, calendar = () => null, lacks = () => false, ahead = () => false, only = () => false } = {}) {
     doc = { ...Object.fromEntries(KINDS.map((k) => [k, []])), ...doc };
     const { to, box, matched } = sameHere(doc, cur, ids);
     // Quello che manca sul server, con gli id di qui: gli elementi ritrovati sopra ci sono.
@@ -576,7 +579,7 @@
       if (people) row = { ...row, ...pick(kind, row) }; // i testi come li terrà il server
       const prev = live(kind, row.id), s = stats[kind];
       if (!prev && isLocked) { s.locked++; return; }
-      if (!prev) { s.add++; rows[kind].set(row.id, { ...row, ...alreadyRung(row, now), created_at: row.created_at || now, deleted: 0 }); return; }
+      if (!prev) { s.add++; rows[kind].set(row.id, { ...(kind === 'events' && { calendar: null }), ...row, ...alreadyRung(row, now), created_at: row.created_at || now, deleted: 0 }); return; }
       const was = current(kind, prev);
       if (!(overwrite && ahead(kind, row.id)) && Object.keys(SCHEMA[kind]).every((k) => quiet(kind, k) || canon(was[k]) === canon(row[k]))) { if (lacks(kind, row.id) && !isLocked) { s.add++; rows[kind].set(row.id, { ...prev }); } else s.same++; return; }
       if (isLocked) { s.locked++; return; }
@@ -690,9 +693,14 @@
       }
     }
 
-    for (const e of doc.events) {
+    for (const { bare, ...e } of doc.events) {
       if (blocked('events', e)) continue;
       const eid = to(e.id), prev = live('events', eid), pid = stays(prev, e) ? prev.project_id : ref('projects', e.project_id);
+      if (prev) {
+        // Di una riunione di altri, o di un calendario in sola lettura, tornano solo i campi propri.
+        const mine = current('events', prev), lock = M.eventLock(prev, calendar(prev.calendar));
+        for (const k of Object.keys(SCHEMA.events)) if ((bare && ['busy', 'meeting_url', 'attendees'].includes(k)) || (lock && !M.LOCK_FIELDS[lock].includes(k))) e[k] = mine[k];
+      }
       put('events', { ...e, id: eid, project_id: pid }, locked(pid) || (!!prev && locked(prev.project_id)));
     }
     for (const a of doc.alarms) if (!blocked('alarms', a)) put('alarms', { ...a, id: to(a.id) }, false);
@@ -919,7 +927,7 @@
           return r ? { ...pick(k, r), ...Object.fromEntries(links.map((f) => [f, c[f]])) } : c;
         }));
         const from = { ...doc, projects: newer('projects', ['id', 'parent_id', 'inbox_project', 'theirs']), sections: newer('sections', ['id', 'project_id', 'config']), tasks: newer('tasks', ['id', 'project_id', 'section_id', 'parent_id', 'deps', 'assignees']), events: newer('events', ['id', 'project_id']) };
-        p = plan(from, cur, { ...here, absent, overwrite, peopleOf, lacks, ahead: (k, x) => ahead[k].has(x), only: (k, x) => only[k].has(x) });
+        p = plan(from, cur, { ...here, absent, overwrite, peopleOf, calendar: S.calendar, lacks, ahead: (k, x) => ahead[k].has(x), only: (k, x) => only[k].has(x) });
         p.links = links;
         // Regole delle sezioni cambiate qui dopo la copia: tornano quelle della copia.
         p.configs = overwrite ? 0 : doc.sections.filter((c) => { const r = back.sections.get(c.id); return r && canon(pick('sections', r).config) !== canon(c.config); }).length;
@@ -929,7 +937,7 @@
         p.kept = kept;
         // Com'era al controllo, o come l'ha portata il sync: si può scriverci sopra.
         p.untouched = (k, r) => { const a = own(mine[k], r.id), b = own(S.snapshot()[k], r.id); return !a || [a, bases[k][r.id]].some((x) => x?.updated_at === b?.updated_at); };
-      } else p = { ...plan(doc, S.snapshot(), { ...here, overwrite }), resent: 0, kept: 0 };
+      } else p = { ...plan(doc, S.snapshot(), { ...here, overwrite, calendar: S.calendar }), resent: 0, kept: 0 };
       const missing = (key) => { const gone = new Set(here[key]); return doc[key].filter((x) => gone.has(x.id)); };
       const comments = missing('comments'), attachments = missing('attachments');
       const canWrite = (x) => p.writable(x.task_id);

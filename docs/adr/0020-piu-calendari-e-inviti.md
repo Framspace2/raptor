@@ -33,4 +33,4 @@ Le chiavi di `cal_map` e gli id degli eventi esterni vengono dal nome del serviz
 - La stessa riunione in due calendari collegati compare due volte, come nei servizi che non le uniscono.
 - Le date restano locali (principi di architettura): il fuso di partenza si converte ma non si conserva.
 - La documentazione di Google non dice se il permesso `calendar.events` copra i calendari non principali, e quella di Microsoft descrive le novità (`delta`) solo per il calendario predefinito. Se Outlook le rifiuta si rilegge la finestra intera.
-- La Copia dei propri dati (ADR 0005) tiene chi è invitato, non le risposte: quelle tornano dal calendario.
+- La Copia dei propri dati (ADR 0005) tiene chi è invitato, non le risposte (tornano dal calendario) né il calendario: un evento ripristinato rinasce senza, altrimenti ripartirebbero gli inviti. Di un evento bloccato si ripristinano solo i campi propri.
