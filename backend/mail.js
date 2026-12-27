@@ -26,7 +26,7 @@ const enabled = () => { const c = cfg(); return !!(c.host && c.user && c.pass); 
 
 // ── Mittenti autorizzati per utente (tabella settings: mail:<indirizzo>) ─
 const norm = (a) => String(a || '').trim().toLowerCase();
-const validAddr = (a) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a) && a.length <= 200;
+const validAddr = (a) => db.EMAIL_RE.test(a) && a.length <= 200;
 function senders(userId) {
   return db.raw.prepare("SELECT key FROM settings WHERE key LIKE 'mail:%' AND value = ?").all(String(userId)).map((r) => r.key.slice(5));
 }
@@ -105,7 +105,7 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   }
   const projects = db.raw.prepare(`SELECT id, name, inbox_project FROM projects WHERE deleted = 0 AND archived_at IS NULL
     AND trashed_at IS NULL AND id IN ${db.MINE_OR_SHARED}`).all({ u: user.id }).filter((p) => db.projectRight(user.id, p.id) >= 2);
-  const subject = String(mail.subject || '').replace(/^\s*((re|r|fw|fwd|i|inoltra)\s*:\s*)+/i, '').trim() || 'Task da email';
+  const subject = String(mail.subject || '').slice(0, 1000).replace(/^\s*((re|r|fw|fwd|i|inoltra)\s*:\s*)+/i, '').trim().slice(0, 500) || 'Task da email';
   const sections = db.visibleSections(user.id);
   const r = P.parse(subject, { now, projects, sections, newProjects: false, project_id: projects.find((p) => p.inbox_project)?.id,
     me: user.id, peopleForProject: (pid) => db.projectAudience(pid).map(db.personOf).filter(Boolean) });
@@ -126,17 +126,23 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   db.applyChanges(user.id, { tasks: [t], place: true }, [], [], 'email');
   after();
   let files = 0;
+  const inTx = db.raw.inTransaction;
   for (const a of mail.attachments || []) {
     if (!a.content || a.related || a.content.length > c.maxAttach) continue;
     try { db.addAttachment(user.id, t.id, { name: a.filename || 'allegato', mime: a.contentType, data: a.content }); files++; } catch (e) {
-      if (e.status !== 413) throw e;
-      console.warn('[mail] allegato saltato, spazio esaurito per', user.username);
+      // A disco pieno SQLite annulla da solo tutta la transazione: il task non c'è più, si riprova.
+      if (inTx && !db.raw.inTransaction) throw e;
+      // Il task vale più del suo allegato: si crea comunque.
+      console.warn(`[mail] allegato saltato per ${user.username}:`, e.status === 413 ? 'spazio esaurito' : e.message);
     }
   }
   return { task: db.getTask(user.id, t.id), user: user.username, files };
 }
 
-let running = false, timer = null, lastError = null, lastRun = 0;
+let running = false, timer = null, lastError = null;
+// Un task non creato (disco pieno, database occupato) si riprova ai giri dopo; una mail
+// che fallisce sempre non deve però ripresentarsi per sempre.
+const MAX_TRIES = 5, tries = new Map();
 async function poll() {
   if (running || !enabled()) return;
   running = true;
@@ -152,11 +158,19 @@ async function poll() {
       const uids = await client.search({ seen: false }, { uid: true });
       for (const uid of (uids || []).slice(0, 50)) {
         const msg = await client.fetchOne(uid, { source: true }, { uid: true });
-        try {
-          const r = taskFromMail(await simpleParser(msg.source));
+        let mail = null;
+        try { mail = await simpleParser(msg.source); } catch (e) { console.error('[mail] mail non letta:', e.message); }
+        if (mail) try {
+          const r = db.inTx(() => taskFromMail(mail));
           if (r.task) console.log(`[mail] task «${r.task.title}» per ${r.user}${r.files ? ` con ${r.files} allegati` : ''}`);
           else console.log('[mail] ignorata:', r.skipped);
-        } catch (e) { console.error('[mail] mail non letta:', e.message); }
+        } catch (e) {
+          const n = (tries.get(uid) || 0) + 1;
+          tries.set(uid, n);
+          console.error(`[mail] task non creato (tentativo ${n} di ${MAX_TRIES}):`, e.message);
+          if (n < MAX_TRIES) continue; // resta non letta
+        }
+        tries.delete(uid);
         await client.messageFlagsAdd(uid, ['\\Seen'], { uid: true });
       }
     } finally { lock.release(); }
@@ -168,7 +182,6 @@ async function poll() {
     try { client.close(); } catch {}
   } finally {
     running = false;
-    lastRun = Date.now();
   }
 }
 function start() {
@@ -178,6 +191,6 @@ function start() {
   timer = setInterval(poll, cfg().every);
   timer.unref();
 }
-const status = () => ({ enabled: enabled(), address: cfg().address, lastError, lastRun });
+const status = () => ({ enabled: enabled(), address: cfg().address, lastError });
 
 module.exports = { start, poll, status, senders, addSender, removeSender, taskFromMail, cleanBody };

@@ -5,11 +5,11 @@
 // volte modificate in Google arrivano come eventi a sé. Le serie che non sa
 // ripetere (dopo N volte, in un fuso con altre ore) arrivano una volta per volta.
 const M = require('../public/js/model.js');
-const { TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, HttpError } = require('./common');
+const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, HttpError } = require('./common');
 
 const API = 'https://www.googleapis.com/calendar/v3';
 const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly';
-const PAST_DAYS = 30, FUTURE_DAYS = 400, FULL_EVERY_DAYS = 7;
+const FULL_EVERY_DAYS = 7;
 const cfg = () => ({ clientId: (process.env.GOOGLE_CLIENT_ID || '').trim(), secret: process.env.GOOGLE_CLIENT_SECRET || '' });
 const calId = () => encodeURIComponent(process.env.GOOGLE_CALENDAR_ID || 'primary');
 const evUrl = (gid = '') => `${API}/calendars/${calId()}/events${gid ? '/' + encodeURIComponent(gid) : ''}`;
@@ -141,7 +141,7 @@ async function handle(ctx, o, seen) {
       ctx.upsertItem(itemOf(o, ctx));
     } else {
       // Serie complessa: si rilegge intera.
-      const m = await api(ctx, 'GET', evUrl(o.recurringEventId)).catch(() => null);
+      const m = await api(ctx, 'GET', evUrl(o.recurringEventId)).catch((err) => { if (err.status === 404 || err.status === 410) return null; throw err; });
       if (m) for (const r of await expand(ctx, m)) seen?.add(r);
     }
     return;
@@ -298,5 +298,4 @@ module.exports = {
   async remove(ctx, m) {
     try { await api(ctx, 'DELETE', evUrl(gidOf(m.remote_id))); } catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }
   },
-  _internal: { toGoogle, fieldsOf, skipFrom },
 };

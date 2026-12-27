@@ -2,11 +2,31 @@
 // Le date di Raptor sono locali (YYYY-MM-DD, HH:MM) nel fuso TZ del server.
 const M = require('../public/js/model.js');
 
+// Finestra sincronizzata: da un mese fa a poco più di un anno avanti.
+const PAST_DAYS = 30, FUTURE_DAYS = 400;
 const TZ = process.env.TZ || 'Europe/Rome';
 const pad = (n) => String(n).padStart(2, '0');
 const localParts = (ms) => { const d = new Date(ms); return { date: M.ymd(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}` }; };
 const localStamp = (ms) => { const p = localParts(ms); return `${p.date}T${p.time}:00`; };
 const localMs = (date, time = '00:00') => { const d = M.parseYmd(date); const [h, m] = time.split(':').map(Number); d.setHours(h, m, 0, 0); return d.getTime(); };
+
+// ── Testo iCalendar (link .ics e CalDAV) ─────────────────────
+const icalText = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n?|\n/g, '\\n');
+const icalDay = (date) => date.replace(/-/g, '');
+const icalUtc = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+// Ora locale di un istante, senza Z: vale con il TZID accanto.
+const icalLocal = (ms) => { const d = new Date(ms); return `${icalDay(M.ymd(d))}T${d.toTimeString().slice(0, 8).replace(/:/g, '')}`; };
+// Righe lunghe più di 75 byte: si spezzano (RFC 5545), mai a metà di un carattere.
+function icalFold(line) {
+  const out = [];
+  let cur = '';
+  for (const ch of line) {
+    if (Buffer.byteLength(cur + ch) > (out.length ? 74 : 75)) { out.push(cur); cur = ''; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
 
 // Inizio e fine in ms locali di un evento di Raptor (la prima volta).
 function span(e) {
@@ -74,8 +94,7 @@ function rruleOf(e) {
   const rule = ruleFor(e);
   if (!rule) return null;
   if (!rule.until) return rule.body;
-  const end = new Date(localMs(M.addDays(rule.until, 1)) - 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  return `${rule.body};UNTIL=${e.start_time ? end : rule.until.replace(/-/g, '')}`;
+  return `${rule.body};UNTIL=${e.start_time ? icalUtc(localMs(M.addDays(rule.until, 1)) - 1000) : icalDay(rule.until)}`;
 }
 
 // RRULE → ripetizione di Raptor, o null se Raptor non sa calcolare proprio
@@ -160,4 +179,4 @@ class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
-module.exports = { TZ, pad, localParts, localStamp, localMs, span, fieldsFromSpan, seriesKey, sameSeries, ruleFor, outward, moveTo, rruleOf, repeatFromRRule, otherClock, HttpError };
+module.exports = { icalText, icalDay, icalUtc, icalLocal, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, pad, localStamp, localMs, span, fieldsFromSpan, seriesKey, sameSeries, ruleFor, outward, moveTo, rruleOf, repeatFromRRule, otherClock, HttpError };

@@ -2,26 +2,8 @@
 // ogni utente può creare un link segreto /cal/<codice>.ics da aggiungere come
 // "calendario da Internet". Contiene i task aperti con una data e gli eventi.
 const M = require('./public/js/model.js');
-const { TZ } = require('./calsync/common');
+const { TZ, icalText: esc, icalUtc: stamp, icalDay: day, icalLocal: local, icalFold: fold } = require('./calsync/common');
 const { vtimezone } = require('./vtimezone');
-
-const esc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
-const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const day = (s) => s.replace(/-/g, '');
-// Ora locale di un istante, senza Z: vale con il TZID accanto.
-const local = (ms) => { const d = new Date(ms); return `${day(M.ymd(d))}T${d.toTimeString().slice(0, 8).replace(/:/g, '')}`; };
-
-// Righe lunghe più di 75 byte: si spezzano (RFC 5545).
-function fold(line) {
-  const out = [];
-  let cur = '';
-  for (const ch of line) {
-    if (Buffer.byteLength(cur + ch) > (out.length ? 74 : 75)) { out.push(cur); cur = ''; }
-    cur += ch;
-  }
-  out.push(cur);
-  return out.join('\r\n ');
-}
 
 // Con un passo dei giorni feriali (repeat_step) la RRULE non basta: si elencano
 // le volte (RDATE) per un anno e mezzo (C6, #110). Un anno coprirebbe appena la

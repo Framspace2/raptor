@@ -8,7 +8,8 @@
 const ICAL = require('ical.js');
 const M = require('../public/js/model.js');
 const { guard, safeFetch } = require('../reti');
-const { TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, HttpError, pad } = require('./common');
+const { icalText: esc, icalUtc: utcStamp, icalDay: compact, icalLocal: localCompact, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, HttpError, pad } = require('./common');
+const vm = require('vm');
 const { vtimezone } = require('../vtimezone');
 
 // L'indirizzo lo scrive l'utente, e il server risponde con altri indirizzi: si
@@ -18,16 +19,34 @@ const httpOk = () => process.env.CALDAV_ALLOW_HTTP === 'true';
 const rete = guard(() => process.env.CALDAV_ALLOW_PRIVATE === 'true', 'Il calendario è nella rete interna: chi gestisce Raptor può permetterlo con CALDAV_ALLOW_PRIVATE=true nel file .env');
 const protocol = (u) => { if (u.protocol !== 'https:' && !(u.protocol === 'http:' && httpOk())) throw new Error('Il server CalDAV rimanda a un indirizzo non https://'); };
 
-const PAST_DAYS = 30, FUTURE_DAYS = 400, FULL_EVERY_DAYS = 7;
+const FULL_EVERY_DAYS = 7;
 const NS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"';
+
+// Quello che arriva dal server CalDAV può essere scritto apposta (o solo sbagliato) per
+// non finire mai, e qui un ciclo lungo ferma Raptor per tutti: al massimo 5 secondi, che
+// bastano anche a un server lento per una serie di anni.
+const limited = (fn) => vm.runInNewContext('fn()', { fn }, { timeout: 5000 });
 
 // ── XML minimo (risposte multistatus di WebDAV) ──────────────
 const tagRe = (name) => new RegExp(`<(?:[\\w.-]+:)?${name}(?=[\\s/>])[^>]*?(?:/>|>([\\s\\S]*?)</(?:[\\w.-]+:)?${name}>)`, 'gi');
 const xall = (xml, name) => [...String(xml || '').matchAll(tagRe(name))].map((m) => m[1] ?? '');
 const xfirst = (xml, name) => xall(xml, name)[0];
-const xdecode = (s) => String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-  .replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&').trim();
-const responses = (xml) => xall(xml, 'response').map((r) => ({ raw: r, href: xdecode(xfirst(r, 'href')), ok: !/<(?:[\w.-]+:)?status>[^<]*\s(404|403|410)\s/i.test(r) || /\s200\s/.test(r) }));
+const char = (n) => (n <= 0x10ffff ? String.fromCodePoint(n) : '');
+const entities = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+  .replace(/&#(\d+);/g, (_, n) => char(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => char(parseInt(n, 16))).replace(/&amp;/g, '&');
+// Dentro <![CDATA[…]]> il testo è già quello vero: le entità valgono solo fuori.
+const xdecode = (s) => {
+  s = String(s || '');
+  let out = '', i = 0;
+  for (let a; (a = s.indexOf('<![CDATA[', i)) >= 0;) {
+    const b = s.indexOf(']]>', a);
+    if (b < 0) break;
+    out += entities(s.slice(i, a)) + s.slice(a + 9, b);
+    i = b + 3;
+  }
+  return (out + entities(s.slice(i))).trim();
+};
+const responses = (xml) => limited(() => xall(xml, 'response')).map((r) => ({ raw: r, href: xdecode(xfirst(r, 'href')), ok: !/<(?:[\w.-]+:)?status>[^<]*\s(404|403|410)\s/i.test(r) || /\s200\s/.test(r) }));
 const xesc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 async function dav(ctx, method, url, { body, depth, headers = {} } = {}) {
@@ -39,11 +58,17 @@ const propfind = (ctx, url, props, depth = 0) => dav(ctx, 'PROPFIND', url, { dep
 const abs = (base, href) => new URL(href, base).toString();
 
 // ── Ore ──────────────────────────────────────────────────────
+// Crearne uno costa molto più che usarlo, e una serie ne chiede uno per ogni volta.
+const formats = new Map();
+const formatIn = (tz) => {
+  if (!formats.has(tz)) formats.set(tz, new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+  return formats.get(tz);
+};
 // Ora «da orologio» in un fuso IANA → ms. Fuso sconosciuto: quello del server.
 function wallMs(y, mo, d, h, mi, s, tz) {
   if (!tz || tz === TZ) { const x = new Date(y, mo - 1, d, h, mi, s); return x.getTime(); }
   try {
-    const fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const fmt = formatIn(tz);
     const want = Date.UTC(y, mo - 1, d, h, mi, s);
     let ms = want;
     for (let i = 0; i < 3; i++) {
@@ -63,11 +88,7 @@ const tdate = (t) => (t.isDate ? `${t.year}-${pad(t.month)}-${pad(t.day)}` : M.y
 
 // Con il fuso scritto nel file una serie resta alla sua ora locale.
 const useTzid = !!vtimezone();
-const compact = (d) => d.replace(/-/g, '');
-const utcStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const localCompact = (ms) => { const d = new Date(ms); return `${compact(M.ymd(d))}T${pad(d.getHours())}${pad(d.getMinutes())}00`; };
 const timeProp = (name, ms, allDay, date) => (allDay ? `${name};VALUE=DATE:${compact(date)}` : useTzid ? `${name};TZID=${TZ}:${localCompact(ms)}` : `${name}:${utcStamp(ms)}`);
-const esc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 
 const exdateLines = (e, keepDates) => String(e.skip || '').split(',').filter((d) => d && !keepDates.has(d))
   .map((d) => (e.start_time ? timeProp('EXDATE', localMs(d, e.start_time), false) : `EXDATE;VALUE=DATE:${compact(d)}`));
@@ -128,8 +149,11 @@ function fieldsOf(ev, startT, endT) {
   let endMs;
   if (endT) endMs = tms(endT);
   else {
-    const dur = ev.getFirstPropertyValue('duration');
-    endMs = tms(startT) + (dur ? dur.toSeconds() * 1000 : allDay ? 86400000 : 0);
+    // I giorni di una durata sono di calendario: in quello dell'ora solare le ore sono 25.
+    const dur = ev.getFirstPropertyValue('duration') || (allDay ? ICAL.Duration.fromString('P1D') : null), end = startT.clone(), sign = dur?.isNegative ? -1 : 1;
+    end.timezone = startT.timezone;
+    if (dur) end.adjust(sign * (dur.weeks * 7 + dur.days), 0, 0, 0);
+    endMs = tms(end) + (dur ? sign * (dur.hours * 3600 + dur.minutes * 60 + dur.seconds) * 1000 : 0);
   }
   Object.assign(f, fieldsFromSpan(tms(startT), endMs, allDay));
   let min = null;
@@ -181,7 +205,8 @@ function parseObject(href, ics, etag, ctx = null) {
   for (const o of overrides) event.relateException(o);
   const from = localMs(M.addDays(M.today(), -PAST_DAYS)), to = localMs(M.addDays(M.today(), FUTURE_DAYS));
   const it = event.iterator();
-  for (let n = 0, next; (next = it.next()) && n < 20000; n++) {
+  // Anche una sola next() può non tornare: «ogni giorno, ma solo il 30 febbraio».
+  limited(() => { for (let n = 0, next; (next = it.next()) && n < 20000; n++) {
     const det = event.getOccurrenceDetails(next);
     // Senza un VTIMEZONE nel file le volte calcolate perdono il fuso dell'inizio.
     if (zone) for (const t of [det.startDate, det.endDate, det.recurrenceId]) if (!t.isDate && !t.timezone && (!t.zone || t.zone.tzid === 'floating')) t.timezone = zone;
@@ -192,26 +217,17 @@ function parseObject(href, ics, etag, ctx = null) {
     if (cancelledOf(ev)) continue;
     items.push({ rid: `${href}#${tdate(det.recurrenceId)}`, etag, modifiedAt: modOf(ev), cancelled: false, series: false,
       fields: { ...fieldsOf(ev, det.startDate, det.endDate) } });
-  }
+  } });
   return items;
 }
 
 // ── Scrittura ────────────────────────────────────────────────
 function newObject(e) {
-  const sp = span(e);
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ranzaWARE//Raptor//IT', 'CALSCALE:GREGORIAN', ...(useTzid && e.start_time ? vtimezone() : []),
-    'BEGIN:VEVENT', `UID:${e.id}@raptor`, `DTSTAMP:${utcStamp(Date.now())}`, timeProp('DTSTART', sp.start, !e.start_time, e.start_date), timeProp('DTEND', sp.end, !e.start_time, M.addDays(M.evEnd(e), 1)),
-    `SUMMARY:${esc(e.title || 'Evento')}`];
-  if (e.notes) lines.push(`DESCRIPTION:${esc(e.notes)}`);
-  if (e.location) lines.push(`LOCATION:${esc(e.location)}`);
-  const r = rruleOf(e);
-  if (r) {
-    lines.push(`RRULE:${r}`);
-    for (const d of String(e.skip || '').split(',').filter(Boolean)) lines.push(e.start_time ? timeProp('EXDATE', localMs(d, e.start_time), false) : `EXDATE;VALUE=DATE:${compact(d)}`);
-  }
-  if (e.remind && e.remind !== 'none') lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Promemoria', `TRIGGER:-PT${Number(e.remind_offset) || 0}M`, 'END:VALARM');
-  lines.push('END:VEVENT', 'END:VCALENDAR');
-  return lines.map((l) => (l.length > 74 ? l.match(/.{1,74}/g).join('\r\n ') : l)).join('\r\n') + '\r\n';
+  const p = eventLines(e, { series: true });
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ranzaWARE//Raptor//IT', 'CALSCALE:GREGORIAN', ...(useTzid && e.start_time ? vtimezone() : []),
+    'BEGIN:VEVENT', `UID:${e.id}@raptor`, `DTSTAMP:${utcStamp(Date.now())}`, ...p.dtstart, ...p.dtend, ...p.summary, ...p.description, ...p.location, ...(p.rrule || []), ...(p.exdate || []),
+    ...p.valarm.flatMap((min) => ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Promemoria', `TRIGGER:-PT${min}M`, 'END:VALARM']),
+    'END:VEVENT', 'END:VCALENDAR'].map(icalFold).join('\r\n') + '\r\n';
 }
 const ownHref = (ctx, eventId) => new URL(encodeURIComponent(eventId) + '.ics', ctx.state.collection).pathname;
 const hrefOf = (rid) => rid.split('#')[0];
@@ -293,18 +309,20 @@ module.exports = {
     let url;
     try { url = new URL(String(input?.url || '').trim()); } catch { throw new HttpError(400, 'Indirizzo del server non valido'); }
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && httpOk())) throw new HttpError(400, 'Serve un indirizzo https://');
+    // Utente e password scritti nell'indirizzo finirebbero in chiaro nel database.
+    url.username = url.password = '';
     const secret = { username: String(input.username || '').trim(), password: String(input.password || '') };
     if (!secret.username || !secret.password) throw new HttpError(400, 'Servono utente e password');
     const ctx = makeCtx({ user_id: 0, provider: 'caldav', secret: null, state: null });
     ctx.secret = secret;
     let cals;
     try { cals = await discover(ctx, url.toString()); } catch (err) {
-      throw new HttpError(400, err.status === 401 ? 'Utente o password non validi' : err.message === 'fetch failed' ? 'Server CalDAV non raggiungibile' : err.message);
+      throw new HttpError(400, err.status === 401 ? 'Utente o password non validi' : err.message);
     }
     const want = String(input.calendar || '').trim().toLowerCase();
     const cal = (want && cals.find((c) => c.name.toLowerCase() === want)) || cals[0];
     if (!cal) throw new HttpError(400, 'Nessun calendario di eventi su questo account');
-    return { secret, state: { collection: cal.url.endsWith('/') ? cal.url : cal.url + '/', calName: cal.name, calendars: cals.map((c) => c.name) } };
+    return { secret, state: { collection: cal.url.endsWith('/') ? cal.url : cal.url + '/', calName: cal.name } };
   },
   async account(ctx) { return `${ctx.secret.username} · ${ctx.state.calName}`; },
 
@@ -331,13 +349,15 @@ module.exports = {
       // L'elenco può essere incompleto: per un evento nato in Raptor si chiede proprio quello.
       for (const m of ctx.mapsUnder(href)) if (m.origin === 'raptor') await ctx.refresh(m); else ctx.removeMap(m);
     }
+    let missing = false;
     for (let i = 0; i < changed.length; i += 50) {
-      const batch = changed.slice(i, i + 50);
+      const batch = changed.slice(i, i + 50), got = new Set();
       const res = await dav(ctx, 'REPORT', coll, { depth: 1, body: `<?xml version="1.0" encoding="utf-8"?><c:calendar-multiget ${NS}><d:prop><d:getetag/><c:calendar-data/></d:prop>${batch.map((h) => `<d:href>${xesc(h)}</d:href>`).join('')}</c:calendar-multiget>` });
       for (const r of listing(res.text)) {
         const href = new URL(r.href, coll).pathname;
         const data = xdecode(xfirst(r.raw, 'calendar-data'));
         if (!data) continue;
+        got.add(href);
         let items;
         try { items = parseObject(href, data, xdecode(xfirst(r.raw, 'getetag')) || now[href], ctx); } catch (err) { console.warn('[calendari] caldav: oggetto non letto', href, err.message); continue; }
         const keep = new Set(items.map((x) => x.rid));
@@ -347,8 +367,10 @@ module.exports = {
         if (whole && !ctx.mapByRemote(href)) continue;
         for (const m of ctx.mapsUnder(href)) if (!keep.has(m.remote_id)) ctx.removeMap(m);
       }
+      // Saltato dal server (occupato, errore passeggero): non è letto, si richiede al prossimo giro.
+      for (const href of batch) if (!got.has(href)) { now[href] = old[href] ?? ''; missing = true; }
     }
-    ctx.saveState({ etags: now, tag, ...(full ? { fullAt: today } : {}) });
+    ctx.saveState({ etags: now, tag: missing ? '' : tag, ...(full ? { fullAt: today } : {}) });
   },
 
   async get(ctx, rid) {
@@ -422,5 +444,5 @@ module.exports = {
     if (!res.ok && res.status !== 404 && res.status !== 410) throw new HttpError(res.status, `CalDAV: DELETE → HTTP ${res.status}`);
     rememberEtag(ctx, href, undefined);
   },
-  _internal: { eventLines, parseObject, newObject, responses, xfirst, wallMs, discover },
+  _internal: { eventLines, parseObject, newObject, responses },
 };
