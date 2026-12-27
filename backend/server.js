@@ -523,24 +523,39 @@ app.post('/api/calendar', requireAuth, (req, res) => res.json({ url: calUrl(req,
 app.delete('/api/calendar', requireAuth, (req, res) => { db.deleteCalendarToken(req.user.id); res.json({ ok: true }); });
 
 // ── Calendari esterni (Outlook, Google, CalDAV), in tutte e due le direzioni ─
-// Facoltativi: compaiono solo quelli configurati sul server (.env).
+// Facoltativi: compaiono solo quelli configurati sul server (.env). Un servizio
+// può avere più calendari, ognuno con la sua chiave (ADR 0020).
 const PROVIDER = /^[a-z]{2,20}$/;
-app.get('/api/calendars', requireAuth, (req, res) => res.json({ providers: calendars.status(req.user.id) }));
+const { importIcs } = require('./calsync/importa');
+const calendarList = (req) => ({ providers: calendars.status(req.user.id), calendars: calendars.calendarsOf(req.user.id), subscribe: calendars.canSubscribe() });
+// Un 401 del servizio non è un 401 di Raptor: l'app crederebbe di doversi ricollegare.
+const calendarRoute = (fn) => later(async (req, res) => {
+  try { res.json(await fn(req)); } catch (e) { res.status([400, 404, 409, 413].includes(e.status) ? e.status : e.status && e.status < 500 ? 400 : 502).json({ error: e.message }); }
+});
+app.get('/api/calendars', requireAuth, (req, res) => res.json(calendarList(req)));
+app.post('/api/calendars/ics', requireAuth, calendarRoute(async (req) => { await calendars.subscribe(req.user.id, req.body || {}); return calendarList(req); }));
+app.post('/api/calendars/import', requireAuth, express.text({ type: () => true, limit: '5mb' }), calendarRoute(async (req) => {
+  const key = typeof req.query.calendar === 'string' && req.query.calendar ? req.query.calendar : null;
+  if (key && !calendars.calendarsOf(req.user.id).some((c) => c.id === key && !c.readonly)) throw Object.assign(new Error('In questo calendario non si può scrivere'), { status: 400 });
+  const done = importIcs(req.user.id, req.body, key);
+  calendars.kick(req.user.id, 0);
+  return done;
+}));
+// I calendari dell'account: quali ci sono, e quali seguire oltre al principale.
+app.get('/api/calendars/:provider/available', requireAuth, calendarRoute(async (req) => ({ calendars: await calendars.available(req.user.id, req.params.provider) })));
+app.put('/api/calendars/:provider/available', requireAuth, calendarRoute(async (req) => { await calendars.choose(req.user.id, req.params.provider, req.body?.ids); return calendarList(req); }));
 app.post('/api/calendars/:provider/sync', requireAuth, later(async (req, res) => {
-  await calendars.syncUser(req.user.id, req.params.provider);
-  res.json({ providers: calendars.status(req.user.id) });
+  await calendars.syncUser(req.user.id, req.params.provider === 'all' ? null : req.params.provider);
+  res.json(calendarList(req));
 }));
 // CalDAV: indirizzo, utente e password.
-app.post('/api/calendars/:provider', requireAuth, later(async (req, res) => {
-  try {
-    await calendars.connectWithPassword(req.user.id, req.params.provider, req.body || {});
-    res.json({ providers: calendars.status(req.user.id) });
-  } catch (e) { res.status(e.status && e.status < 500 ? 400 : 502).json({ error: e.message }); }
-}));
+app.post('/api/calendars/:provider', requireAuth, calendarRoute(async (req) => { await calendars.connectWithPassword(req.user.id, req.params.provider, req.body || {}); return calendarList(req); }));
+app.patch('/api/calendars/:provider', requireAuth, calendarRoute(async (req) => { calendars.updateCalendar(req.user.id, req.params.provider, req.body || {}); return calendarList(req); }));
 app.delete('/api/calendars/:provider', requireAuth, (req, res) => {
   calendars.disconnect(req.user.id, req.params.provider);
-  res.json({ providers: calendars.status(req.user.id) });
+  res.json(calendarList(req));
 });
+app.post('/api/events/:id/rsvp', requireAuth, calendarRoute((req) => calendars.respond(req.user.id, req.params.id, req.body?.response, !!req.body?.all)));
 // Outlook e Google: il collegamento parte dal browser (serve la sessione).
 app.get('/auth/cal/:provider', (req, res) => {
   const u = currentUser(req);

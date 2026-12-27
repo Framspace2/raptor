@@ -1,4 +1,6 @@
-// Un server CalDAV finto in memoria, per i test dei calendari.
+// Un server CalDAV finto in memoria, per i test dei calendari. d.collections: i
+// calendari oltre a «lavoro» (nome del percorso → XML in più); d.me: gli indirizzi
+// della persona; d.schedule: il server spedisce gli inviti da sé.
 const M = require('../public/js/model.js');
 const res = (status, body, headers = {}) => ({
   ok: status >= 200 && status < 300, status, headers: { get: (k) => headers[k.toLowerCase()] ?? null },
@@ -7,7 +9,7 @@ const res = (status, body, headers = {}) => ({
 });
 
 function fakeDav() {
-  const d = { objs: new Map(), log: [], seq: 0, ctag: 1 };
+  const d = { objs: new Map(), log: [], seq: 0, ctag: 1, collections: {}, me: [], schedule: false };
   const coll = '/cal/marco/lavoro/';
   const put = (href, ics) => { d.objs.set(href, { ics, etag: `"${++d.seq}"` }); d.ctag++; return d.objs.get(href).etag; };
   d.put = put;
@@ -20,12 +22,16 @@ function fakeDav() {
     const h = opts.headers || {};
     d.log.push(`${method} ${u.pathname}`);
     if (h.Authorization !== 'Basic ' + Buffer.from('marco:app-pass').toString('base64')) return res(401, '');
+    const isColl = u.pathname === coll || Object.keys(d.collections).some((k) => u.pathname === `/cal/marco/${k}/`);
+    if (method === 'OPTIONS') return res(200, '', { dav: '1, 2, access-control, calendar-access' + (d.schedule ? ', calendar-auto-schedule' : '') });
+    if (method === 'PROPFIND' && d.me.length && opts.body.includes('calendar-user-address-set')) return res(207, ms(r(u.pathname, `<cal:calendar-user-address-set>${d.me.map((m) => `<d:href>mailto:${m}</d:href>`).join('')}<d:href>/principals/marco/</d:href></cal:calendar-user-address-set>`)));
+    if (method === 'PROPFIND' && isColl && opts.body.includes('current-user-principal')) return res(207, ms(r(u.pathname, '<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><d:current-user-principal><d:href>/principals/marco/</d:href></d:current-user-principal>')));
     if (method === 'PROPFIND') {
       if (u.pathname === '/' || u.pathname === '/.well-known/caldav') return res(207, ms(r('/', '<d:resourcetype><d:collection/></d:resourcetype><d:current-user-principal><d:href>/principals/marco/</d:href></d:current-user-principal>')));
       if (u.pathname === '/principals/marco/') return res(207, ms(r('/principals/marco/', '<cal:calendar-home-set><d:href>/cal/marco/</d:href></cal:calendar-home-set>')));
-      if (u.pathname === '/cal/marco/') return res(207, ms(r('/cal/marco/', '<d:resourcetype><d:collection/></d:resourcetype>') + r('/cal/marco/compleanni/', '<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><d:displayname>Compleanni</d:displayname><cal:supported-calendar-component-set><cal:comp name="VTODO"/></cal:supported-calendar-component-set>') + r(coll, '<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><d:displayname>Lavoro</d:displayname>')));
-      if (u.pathname === coll && h.Depth === '0') return res(207, ms(r(coll, `<cs:getctag>c${d.ctag}</cs:getctag>`)));
-      if (u.pathname === coll) return res(207, ms(r(coll, '<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>') + [...d.objs].map(([href, o]) => r(href, `<d:getetag>${o.etag}</d:getetag><d:resourcetype/>`)).join('')));
+      if (u.pathname === '/cal/marco/') return res(207, ms(r('/cal/marco/', '<d:resourcetype><d:collection/></d:resourcetype>') + r('/cal/marco/compleanni/', '<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><d:displayname>Compleanni</d:displayname><cal:supported-calendar-component-set><cal:comp name="VTODO"/></cal:supported-calendar-component-set>') + r(coll, '<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><d:displayname>Lavoro</d:displayname>') + Object.entries(d.collections).map(([k, x]) => r(`/cal/marco/${k}/`, `<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><d:displayname>${k}</d:displayname>${x}`)).join('')));
+      if (isColl && h.Depth === '0') return res(207, ms(r(u.pathname, `<cs:getctag>c${d.ctag}</cs:getctag>`)));
+      if (isColl) return res(207, ms(r(u.pathname, '<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>') + [...d.objs].filter(([href]) => href.startsWith(u.pathname)).map(([href, o]) => r(href, `<d:getetag>${o.etag}</d:getetag><d:resourcetype/>`)).join('')));
     }
     if (method === 'REPORT') {
       const hrefs = [...opts.body.matchAll(/<d:href>([^<]+)<\/d:href>/g)].map((m) => m[1]);

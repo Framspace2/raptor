@@ -175,8 +175,11 @@ function otherClock(tz, ms) {
   return there < 0 || there >= 1440;
 }
 
+// Colore di un calendario esterno (#rrggbb, anche con la trasparenza in fondo), o null.
+const hexColor = (v) => (/^#[0-9a-f]{6}/i.exec(String(v || '').trim()) || [null])[0]?.toLowerCase() ?? null;
+
 class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
-module.exports = { icalText, icalDay, icalUtc, icalLocal, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, pad, localStamp, localMs, span, fieldsFromSpan, seriesKey, sameSeries, ruleFor, outward, moveTo, rruleOf, repeatFromRRule, otherClock, HttpError };
+module.exports = { icalText, icalDay, icalUtc, icalLocal, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, pad, localStamp, localMs, span, fieldsFromSpan, seriesKey, sameSeries, ruleFor, outward, moveTo, rruleOf, repeatFromRRule, otherClock, hexColor, HttpError };

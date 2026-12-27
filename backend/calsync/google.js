@@ -5,14 +5,17 @@
 // volte modificate in Google arrivano come eventi a sé. Le serie che non sa
 // ripetere (dopo N volte, in un fuso con altre ore) arrivano una volta per volta.
 const M = require('../public/js/model.js');
-const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, HttpError } = require('./common');
+const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, hexColor, HttpError } = require('./common');
 
 const API = 'https://www.googleapis.com/calendar/v3';
 const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly';
 const FULL_EVERY_DAYS = 7;
 const cfg = () => ({ clientId: (process.env.GOOGLE_CLIENT_ID || '').trim(), secret: process.env.GOOGLE_CLIENT_SECRET || '' });
-const calId = () => encodeURIComponent(process.env.GOOGLE_CALENDAR_ID || 'primary');
-const evUrl = (gid = '') => `${API}/calendars/${calId()}/events${gid ? '/' + encodeURIComponent(gid) : ''}`;
+const calendarOf = (ctx) => ctx.link?.calendar || process.env.GOOGLE_CALENDAR_ID || 'primary';
+const calId = (ctx) => encodeURIComponent(calendarOf(ctx));
+const evUrl = (ctx, gid = '') => `${API}/calendars/${calId(ctx)}/events${gid ? '/' + encodeURIComponent(gid) : ''}`;
+// Con invitati Google avvisa anche loro (altrimenti solo chi non usa Google Calendar).
+const telling = (url, tell) => (tell ? `${url}?sendUpdates=all` : url);
 // Una volta di una serie complessa: rid «master#istanza».
 const gidOf = (rid) => (rid.includes('#') ? rid.split('#')[1] : rid);
 
@@ -48,6 +51,7 @@ function toGoogle(e, { recurrence = true, keepDates = null } = {}) {
   }
   const on = !!e.remind && e.remind !== 'none';
   out.reminders = { useDefault: false, overrides: on ? [{ method: 'popup', minutes: Number(e.remind_offset) || 0 }] : [] };
+  out.transparency = e.busy === 0 ? 'transparent' : 'opaque';
   if (recurrence) { const r = rruleOf(e); out.recurrence = r ? [`RRULE:${r}`, ...exdates(e, keepDates)] : []; }
   return out;
 }
@@ -66,7 +70,24 @@ function fieldsOf(o, defaultMin) {
   const mins = r.useDefault ? defaultMin : (r.overrides || []).map((x) => Number(x.minutes)).filter(Number.isFinite).sort((a, b) => a - b)[0];
   f.remind = mins == null ? 'none' : 'notify';
   f.remind_offset = mins == null ? 0 : mins;
+  f.busy = o.transparency === 'transparent' ? 0 : 1;
+  f.attendees = attendeesFrom(o);
+  f.meeting_url = o.hangoutLink || (o.conferenceData?.entryPoints || []).find((x) => x.entryPointType === 'video')?.uri || null;
   return f;
+}
+// L'organizzatore può non essere fra gli invitati: si aggiunge.
+function attendeesFrom(o) {
+  const list = (o.attendees || []).map((a) => ({ email: a.email, name: a.displayName, response: a.responseStatus, optional: a.optional, organizer: a.organizer, self: a.self }));
+  if (!list.length) return [];
+  if (o.organizer?.email && !list.some((a) => a.organizer)) list.unshift({ email: o.organizer.email, name: o.organizer.displayName, response: 'accepted', organizer: true, self: o.organizer.self });
+  return list;
+}
+// Gli invitati da scrivere: chi c'era resta com'era là (risposta, commento, accompagnatori).
+function attendeesTo(e, there = []) {
+  const want = new Map(M.guestsOf(e).map((a) => [a.email.toLowerCase(), a]));
+  const kept = there.filter((a) => a.self || a.organizer || want.has(String(a.email).toLowerCase()));
+  for (const a of kept) want.delete(String(a.email).toLowerCase());
+  return [...kept, ...[...want.values()].map((a) => ({ email: a.email, ...(a.name && { displayName: a.name }), ...(a.optional && { optional: true }) }))];
 }
 // Date saltate dalle righe EXDATE (giorno locale).
 function skipFrom(lines) {
@@ -110,7 +131,7 @@ async function expand(ctx, o) {
   const keep = new Set();
   let page = null;
   for (let i = 0; i < 50; i++) {
-    const u = new URL(evUrl(o.id) + '/instances');
+    const u = new URL(evUrl(ctx, o.id) + '/instances');
     u.search = new URLSearchParams({ timeMin: new Date(Date.parse(M.addDays(today, -PAST_DAYS) + 'T00:00:00')).toISOString(), timeMax: new Date(Date.parse(M.addDays(today, FUTURE_DAYS) + 'T00:00:00')).toISOString(), maxResults: '250', ...(page ? { pageToken: page } : {}) }).toString();
     const j = await api(ctx, 'GET', u.toString());
     for (const x of j.items || []) {
@@ -141,7 +162,7 @@ async function handle(ctx, o, seen) {
       ctx.upsertItem(itemOf(o, ctx));
     } else {
       // Serie complessa: si rilegge intera.
-      const m = await api(ctx, 'GET', evUrl(o.recurringEventId)).catch((err) => { if (err.status === 404 || err.status === 410) return null; throw err; });
+      const m = await api(ctx, 'GET', evUrl(ctx, o.recurringEventId)).catch((err) => { if (err.status === 404 || err.status === 410) return null; throw err; });
       if (m) for (const r of await expand(ctx, m)) seen?.add(r);
     }
     return;
@@ -194,7 +215,7 @@ module.exports = {
     let email = '';
     try { email = JSON.parse(Buffer.from(String(tok?.id_token || '').split('.')[1] || '', 'base64url').toString('utf8')).email || ''; } catch {}
     // Promemoria predefinito del calendario (per gli eventi che usano quello).
-    const cal = await api(ctx, 'GET', `${API}/users/me/calendarList/${calId()}`).catch(() => null);
+    const cal = await api(ctx, 'GET', `${API}/users/me/calendarList/${calId(ctx)}`).catch(() => null);
     const def = (cal?.defaultReminders || []).map((x) => Number(x.minutes)).filter(Number.isFinite).sort((a, b) => a - b)[0];
     ctx.saveState({ defaultReminder: def ?? null });
     return email || cal?.id || '';
@@ -212,7 +233,7 @@ module.exports = {
       else params.syncToken = ctx.state.syncToken;
       if (page) params.pageToken = page;
       let j;
-      try { j = await api(ctx, 'GET', `${evUrl()}?${new URLSearchParams(params)}`); } catch (err) {
+      try { j = await api(ctx, 'GET', `${evUrl(ctx)}?${new URLSearchParams(params)}`); } catch (err) {
         if (!full && err.status === 410) { ctx.saveState({ syncToken: null }); return module.exports.pull(ctx); }
         throw err;
       }
@@ -230,21 +251,44 @@ module.exports = {
 
   async get(ctx, rid) {
     let o;
-    try { o = await api(ctx, 'GET', evUrl(gidOf(rid))); } catch (err) { if (err.status === 404 || err.status === 410) return null; throw err; }
+    try { o = await api(ctx, 'GET', evUrl(ctx, gidOf(rid))); } catch (err) { if (err.status === 404 || err.status === 410) return null; throw err; }
     return o.status === 'cancelled' ? null : readItem(o, ctx, rid);
   },
-  calendar: () => process.env.GOOGLE_CALENDAR_ID || 'primary',
+  calendar: calendarOf,
+  async list(ctx) {
+    const items = [];
+    for (let page = null, i = 0; i < 20; i++) {
+      const j = await api(ctx, 'GET', `${API}/users/me/calendarList?${new URLSearchParams({ maxResults: '250', minAccessRole: 'reader', ...(page ? { pageToken: page } : {}) })}`);
+      items.push(...(j?.items || []));
+      page = j?.nextPageToken;
+      if (!page) break;
+    }
+    const main = process.env.GOOGLE_CALENDAR_ID;
+    return items.filter((c) => !c.deleted).map((c) => ({ id: c.id, name: c.summaryOverride || c.summary || c.id, color: hexColor(c.backgroundColor), readonly: c.accessRole === 'reader',
+      invites: c.accessRole === 'owner' ? 2 : 0, main: main && main !== 'primary' ? c.id === main : !!c.primary }));
+  },
+  async respond(ctx, m, response, all) {
+    let o = await api(ctx, 'GET', evUrl(ctx, gidOf(m.remote_id)));
+    const series = !!o.recurringEventId;
+    if (all && series) o = await api(ctx, 'GET', evUrl(ctx, o.recurringEventId));
+    const me = (o.attendees || []).find((a) => a.self);
+    if (!me) throw new HttpError(409, 'Google: non risulti fra gli invitati');
+    // L'elenco si manda intero: quello che manca verrebbe tolto. Se è nascosto, solo sé stessi.
+    const attendees = o.attendeesOmitted ? [{ ...me, responseStatus: response }] : o.attendees.map((a) => (a.self ? { ...a, responseStatus: response } : a));
+    await api(ctx, 'PATCH', telling(evUrl(ctx, o.id), true), { attendees, ...(o.attendeesOmitted && { attendeesOmitted: true }) });
+    return { series };
+  },
   // Una volta di una serie non può a sua volta ripetersi.
   canRepeat: (rid) => !/#|_\d{8}(T\d{6}Z?)?$/.test(rid),
   // Google segnala i limiti di frequenza anche con 403.
   limited: (status, text) => status === 403 && /"(rateLimitExceeded|userRateLimitExceeded|quotaExceeded|dailyLimitExceeded)"/.test(text),
   async find(ctx, eventId, mark) {
-    const j = await api(ctx, 'GET', `${evUrl()}?${new URLSearchParams({ privateExtendedProperty: `${MARK}=${mark}`, singleEvents: 'false', maxResults: '50' })}`);
+    const j = await api(ctx, 'GET', `${evUrl(ctx)}?${new URLSearchParams({ privateExtendedProperty: `${MARK}=${mark}`, singleEvents: 'false', maxResults: '50' })}`);
     const o = (j.items || []).find((x) => x.status !== 'cancelled' && markOn(x));
     return o ? readItem(o, ctx) || itemOf(o, ctx) : null;
   },
   async mark(ctx, m, mark) {
-    const url = evUrl(gidOf(m.remote_id));
+    const url = evUrl(ctx, gidOf(m.remote_id));
     let o;
     try { o = await api(ctx, 'PATCH', url, { extendedProperties: { private: { [MARK]: mark } } }); } catch (err) {
       // Eliminato qui, o mai stato in questo calendario? Se Google lo conosce, è eliminato.
@@ -256,7 +300,10 @@ module.exports = {
   async create(ctx, e, mark) {
     const body = { ...toGoogle(e), extendedProperties: { private: { [MARK]: mark } } };
     if (!body.recurrence.length) delete body.recurrence;
-    const o = await api(ctx, 'POST', evUrl(), body, { once: true });
+    if (e.busy !== 0) delete body.transparency;
+    const guests = attendeesTo(e);
+    if (guests.length) body.attendees = guests;
+    const o = await api(ctx, 'POST', telling(evUrl(ctx), guests.length), body, { once: true });
     return { rid: o.id, etag: o.etag || null };
   },
   async update(ctx, m, e, changed, before = {}) {
@@ -280,10 +327,12 @@ module.exports = {
     if (has('location')) patch.location = want.location;
     if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end });
     if (has('remind', 'remind_offset')) patch.reminders = want.reminders;
+    if (has('busy')) patch.transparency = want.transparency;
+    if (has('attendees')) patch.attendees = attendeesTo(e, (await api(ctx, 'GET', evUrl(ctx, gidOf(m.remote_id)))).attendees);
     if (series && (has('repeat', 'skip') || patch.start)) {
       patch.recurrence = want.recurrence;
       if (m.keepRule) {
-        const mine = (await api(ctx, 'GET', evUrl(m.remote_id))).recurrence?.find((l) => /^RRULE:/i.test(l));
+        const mine = (await api(ctx, 'GET', evUrl(ctx, m.remote_id))).recurrence?.find((l) => /^RRULE:/i.test(l));
         if (mine) patch.recurrence = [m.keepRule(mine), ...exdates(e, keep)];
       }
       // Vuota toglierebbe la serie che c'è: solo se in Raptor non si ripete più.
@@ -292,10 +341,12 @@ module.exports = {
     // Un evento che comincia ora a ripetersi: Google vuole anche il fuso dell'inizio.
     if (patch.recurrence?.length && (before.repeat || 'none') === 'none') Object.assign(patch, { start: want.start, end: want.end });
     if (!Object.keys(patch).length) return { unsent };
-    const o = await api(ctx, 'PATCH', evUrl(gidOf(m.remote_id)), patch);
+    // Agli invitati non interessano il proprio promemoria e libero/occupato.
+    const tell = !M.isGuest(e) && (M.guestsOf(e).length > 0 || has('attendees')) && Object.keys(patch).some((k) => k !== 'reminders' && k !== 'transparency');
+    const o = await api(ctx, 'PATCH', telling(evUrl(ctx, gidOf(m.remote_id)), tell), patch);
     return { etag: o?.etag || null, unsent };
   },
   async remove(ctx, m) {
-    try { await api(ctx, 'DELETE', evUrl(gidOf(m.remote_id))); } catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }
+    try { await api(ctx, 'DELETE', telling(evUrl(ctx, gidOf(m.remote_id)), !!JSON.parse(m.snapshot || '{}').attendees)); } catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }
   },
 };

@@ -6,7 +6,7 @@
 // e ricorrenze complesse restano giuste. Le serie nate in Raptor restano serie
 // in Outlook e si rileggono intere quando cambiano.
 const M = require('../public/js/model.js');
-const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, HttpError, ruleFor, repeatFromRRule } = require('./common');
+const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, hexColor, HttpError, ruleFor, repeatFromRRule } = require('./common');
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const SCOPE = 'offline_access openid email Calendars.ReadWrite User.Read';
@@ -29,9 +29,12 @@ async function graph(ctx, method, path, body, prefer, opts) {
     let j = null; try { j = res.json(); } catch {}
     throw new HttpError(res.status, `Outlook: ${j?.error?.message || 'HTTP ' + res.status}`, j?.error?.code);
   }
-  return res.status === 204 ? null : res.json();
+  return res.status === 204 || !res.text ? null : res.json();
 }
-const calBase = () => (process.env.MS_CALENDAR_ID ? `/me/calendars/${encodeURIComponent(process.env.MS_CALENDAR_ID)}` : '/me');
+// I colori con un nome; quelli scelti a mano arrivano in hexColor.
+const COLORS = { lightBlue: '#4a90d9', lightGreen: '#4f9d69', lightOrange: '#d9822b', lightGray: '#7a8288', lightYellow: '#c9a227', lightTeal: '#2a9d8f', lightPink: '#d46a9f', lightBrown: '#8d6e63', lightRed: '#c94f4f' };
+const calendarOf = (ctx) => ctx.link?.calendar || process.env.MS_CALENDAR_ID || null;
+const calBase = (ctx) => (calendarOf(ctx) ? `/me/calendars/${encodeURIComponent(calendarOf(ctx))}` : '/me');
 const evPath = (id) => `/me/events/${encodeURIComponent(id)}`;
 
 // ── Conversioni ──────────────────────────────────────────────
@@ -88,9 +91,34 @@ function toGraph(e, { recurrence = true } = {}) {
   const on = !!e.remind && e.remind !== 'none';
   out.isReminderOn = on;
   if (on) out.reminderMinutesBeforeStart = Number(e.remind_offset) || 0;
+  out.showAs = e.busy === 0 ? 'free' : 'busy';
   if (recurrence) out.recurrence = recurrenceOf(e);
   return out;
 }
+const REPLY = { accepted: 'accepted', tentativelyAccepted: 'tentative', declined: 'declined', organizer: 'accepted' };
+// Graph non segna quale invitato è chi legge: lo si sa dall'account. Con un altro
+// indirizzo (un alias) non si trova, ma la sua risposta è sempre in responseStatus.
+function attendeesFrom(o, me) {
+  const boss = String(o.organizer?.emailAddress?.address || '').toLowerCase(), mine = String(me || '').toLowerCase();
+  const list = (o.attendees || []).map((a) => ({ email: a.emailAddress?.address, name: a.emailAddress?.name, response: REPLY[a.status?.response], optional: a.type === 'optional' }));
+  if (!list.length && o.isOrganizer !== false) return [];
+  if (!boss) return list;
+  const at = (email) => list.find((a) => String(a.email).toLowerCase() === email);
+  if (!at(boss)) list.unshift({ email: o.organizer.emailAddress.address, name: o.organizer.emailAddress.name });
+  Object.assign(at(boss), { organizer: true, response: 'accepted' });
+  if (o.isOrganizer) at(boss).self = true;
+  else if (mine) {
+    if (!at(mine)) list.push({ email: me });
+    Object.assign(at(mine), { self: true, response: REPLY[o.responseStatus?.response] || 'needsAction' });
+  }
+  return list;
+}
+const attendeesTo = (e, there = []) => {
+  const want = new Map(M.guestsOf(e).map((a) => [a.email.toLowerCase(), a])), key = (a) => String(a.emailAddress?.address).toLowerCase();
+  const kept = there.filter((a) => want.has(key(a)));
+  for (const a of kept) want.delete(key(a));
+  return [...kept.map(({ emailAddress, type }) => ({ emailAddress, type })), ...[...want.values()].map((a) => ({ emailAddress: { address: a.email, name: a.name || a.email }, type: a.optional ? 'optional' : 'required' }))];
+};
 
 // Ora locale da un dateTimeTimeZone (di solito già nel fuso chiesto; se arriva in UTC si converte).
 function msOf(dt) {
@@ -101,7 +129,7 @@ function msOf(dt) {
   const x = M.parseYmd(d); const [h, mi] = t.split(':').map(Number); x.setHours(h, mi, 0, 0);
   return x.getTime();
 }
-function fromGraph(o) {
+function fromGraph(o, me) {
   const f = { title: String(o.subject || '').trim() || '(senza titolo)', notes: String(o.body?.content || '').replace(/\r\n/g, '\n').trim(), location: o.location?.displayName || '' };
   if (o.isAllDay) {
     const sd = String(o.start?.dateTime || '').slice(0, 10), ed = String(o.end?.dateTime || '').slice(0, 10);
@@ -113,10 +141,13 @@ function fromGraph(o) {
   }
   f.remind = o.isReminderOn ? 'notify' : 'none';
   f.remind_offset = o.isReminderOn ? Number(o.reminderMinutesBeforeStart) || 0 : 0;
+  f.busy = o.showAs === 'free' ? 0 : 1;
+  f.attendees = attendeesFrom(o, me);
+  f.meeting_url = o.onlineMeeting?.joinUrl || o.onlineMeetingUrl || null;
   return f;
 }
-function itemOf(o, known) {
-  const fields = fromGraph(o);
+function itemOf(o, ctx, known) {
+  const fields = fromGraph(o, ctx.account);
   const series = o.type === 'seriesMaster';
   const rep = series ? repeatFrom(o.recurrence, fields.start_date, known) : null;
   if (rep) fields.repeat = rep;
@@ -169,7 +200,7 @@ module.exports = {
     let full = null;
     if (!url || !ctx.state.windowStart || ctx.state.windowStart < M.addDays(today, -PAST_DAYS - WINDOW_RESET_DAYS)) {
       full = { start: M.addDays(today, -PAST_DAYS), end: M.addDays(today, FUTURE_DAYS), seen: new Set() };
-      url = `${GRAPH}${calBase()}/calendarView/delta?startDateTime=${full.start}T00:00:00&endDateTime=${full.end}T00:00:00`;
+      url = `${GRAPH}${calBase(ctx)}/calendarView${ctx.state.noDelta ? '' : '/delta'}?startDateTime=${full.start}T00:00:00&endDateTime=${full.end}T00:00:00`;
     }
     const masters = new Set();
     let unknownRemoved = false;
@@ -178,6 +209,9 @@ module.exports = {
       try { j = await graph(ctx, 'GET', url, null, `odata.maxpagesize=100, ${PREFER}`); } catch (err) {
         // Delta scaduto o non valido: si riparte da capo.
         if (!full && (err.status === 410 || err.status === 400)) { ctx.saveState({ deltaLink: null }); return module.exports.pull(ctx); }
+        // Le novità sono documentate solo per il calendario predefinito: se per un
+        // altro non ci sono, si rilegge la finestra intera.
+        if (full && page === 0 && ctx.link.calendar && !ctx.state.noDelta && [400, 404, 405, 501].includes(err.status)) { ctx.saveState({ noDelta: true }); return module.exports.pull(ctx); }
         throw err;
       }
       for (const o of j.value || []) {
@@ -192,7 +226,7 @@ module.exports = {
           const mm = ctx.mapByRemote(o.seriesMasterId);
           if (mm && mm.origin === 'raptor') { masters.add(o.seriesMasterId); continue; }
         }
-        ctx.upsertItem(itemOf(o));
+        ctx.upsertItem(itemOf(o, ctx));
       }
       if (j['@odata.deltaLink']) { ctx.saveState({ deltaLink: j['@odata.deltaLink'], ...(full ? { windowStart: full.start } : {}) }); break; }
       url = j['@odata.nextLink'];
@@ -204,30 +238,49 @@ module.exports = {
   },
 
   async get(ctx, rid) {
-    try { return itemOf(await graph(ctx, 'GET', evPath(rid), null, PREFER), ctx.known(rid)); } catch (err) { if (err.status === 404) return null; throw err; }
+    try { return itemOf(await graph(ctx, 'GET', evPath(rid), null, PREFER), ctx, ctx.known(rid)); } catch (err) { if (err.status === 404) return null; throw err; }
   },
-  calendar: () => process.env.MS_CALENDAR_ID || 'me',
+  calendar: (ctx) => calendarOf(ctx) || 'me',
+  async list(ctx) {
+    const items = [];
+    for (let url = '/me/calendars?$top=100', i = 0; url && i < 20; i++) {
+      const j = await graph(ctx, 'GET', url);
+      items.push(...(j?.value || []));
+      url = j?.['@odata.nextLink'];
+    }
+    const main = process.env.MS_CALENDAR_ID, mine = (c) => !c.owner?.address || c.owner.address.toLowerCase() === String(ctx.account || '').toLowerCase();
+    return items.map((c) => ({ id: c.id, name: c.name || 'Calendario', color: hexColor(c.hexColor) || COLORS[c.color] || null, readonly: c.canEdit === false, invites: c.canEdit !== false && mine(c) ? 2 : 0,
+      main: main ? c.id === main : !!c.isDefaultCalendar }));
+  },
+  async respond(ctx, m, response, all) {
+    const o = await graph(ctx, 'GET', `${evPath(m.remote_id)}?$select=id,type,seriesMasterId`);
+    const series = !!o?.seriesMasterId, id = all && series ? o.seriesMasterId : m.remote_id;
+    await graph(ctx, 'POST', `${evPath(id)}/${{ accepted: 'accept', tentative: 'tentativelyAccept', declined: 'decline' }[response]}`, { sendResponse: true }, null, { once: true });
+    return { series };
+  },
   async find(ctx, eventId, mark) {
     const filter = `singleValueExtendedProperties/Any(ep: ep/id eq '${MARK}' and ep/value eq '${mark}')`;
     // Il filtro vale per tutta la casella, non per un calendario solo: una copia
     // può essere rimasta in quello che si usava prima.
     const found = (await graph(ctx, 'GET', `/me/events?$filter=${encodeURIComponent(filter)}&$top=10`, null, PREFER))?.value || [];
-    const want = process.env.MS_CALENDAR_ID;
+    const want = calendarOf(ctx);
     for (const o of found) {
       if (o.type === 'occurrence' || o.type === 'exception') continue;
       const c = await graph(ctx, 'GET', `${evPath(o.id)}/calendar?$select=id,isDefaultCalendar`);
-      if (want ? c?.id === want : c?.isDefaultCalendar !== false) return itemOf(o);
+      if (want ? c?.id === want : c?.isDefaultCalendar !== false) return itemOf(o, ctx);
     }
     return null;
   },
   async mark(ctx, m, mark) {
     // Gli id valgono in tutta la casella: se non c'è, è eliminato.
-    try { return itemOf(await graph(ctx, 'PATCH', evPath(m.remote_id), marked(mark), PREFER)); } catch (err) { throw err.status === 404 ? new HttpError(410, err.message) : err; }
+    try { return itemOf(await graph(ctx, 'PATCH', evPath(m.remote_id), marked(mark), PREFER), ctx); } catch (err) { throw err.status === 404 ? new HttpError(410, err.message) : err; }
   },
   async create(ctx, e, mark) {
     const body = { ...toGraph(e), ...marked(mark) };
     if (!body.recurrence) delete body.recurrence;
-    const o = await graph(ctx, 'POST', `${calBase()}/events`, body, PREFER, { once: true });
+    if (e.busy !== 0) delete body.showAs;
+    if (M.guestsOf(e).length) body.attendees = attendeesTo(e);
+    const o = await graph(ctx, 'POST', `${calBase(ctx)}/events`, body, PREFER, { once: true });
     if (body.recurrence && e.skip) await applySkips(ctx, o.id, e.skip);
     return { rid: o.id, etag: o.changeKey || null };
   },
@@ -241,6 +294,9 @@ module.exports = {
     if (has('location')) patch.location = want.location;
     if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end, isAllDay: want.isAllDay });
     if (has('remind', 'remind_offset')) { patch.isReminderOn = want.isReminderOn; if (want.isReminderOn) patch.reminderMinutesBeforeStart = want.reminderMinutesBeforeStart; }
+    if (has('busy')) patch.showAs = want.showAs;
+    // Chi c'era resta com'era: Outlook avvisa da sé chi entra, chi esce e chi resta.
+    if (has('attendees')) patch.attendees = attendeesTo(e, (await graph(ctx, 'GET', `${evPath(m.remote_id)}?$select=attendees`))?.attendees);
     // La ripetizione dipende dal giorno d'inizio (giorno della settimana, del mese).
     if (series && (has('repeat') || patch.start) && (want.recurrence || !M.isRepeat(e.repeat))) patch.recurrence = want.recurrence;
     let etag;

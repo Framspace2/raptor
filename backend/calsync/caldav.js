@@ -8,7 +8,7 @@
 const ICAL = require('ical.js');
 const M = require('../public/js/model.js');
 const { guard, safeFetch } = require('../reti');
-const { icalText: esc, icalUtc: utcStamp, icalDay: compact, icalLocal: localCompact, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, HttpError, pad } = require('./common');
+const { icalText: esc, icalUtc: utcStamp, icalDay: compact, icalLocal: localCompact, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, hexColor, HttpError, pad } = require('./common');
 const vm = require('vm');
 const { vtimezone } = require('../vtimezone');
 
@@ -64,6 +64,7 @@ const formatIn = (tz) => {
   if (!formats.has(tz)) formats.set(tz, new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
   return formats.get(tz);
 };
+const knownZone = (tz) => { try { return !!formatIn(tz); } catch { return false; } };
 // Ora «da orologio» in un fuso IANA → ms. Fuso sconosciuto: quello del server.
 function wallMs(y, mo, d, h, mi, s, tz) {
   if (!tz || tz === TZ) { const x = new Date(y, mo - 1, d, h, mi, s); return x.getTime(); }
@@ -82,6 +83,8 @@ function wallMs(y, mo, d, h, mi, s, tz) {
 function tms(t) {
   if (t.isDate) return localMs(`${t.year}-${pad(t.month)}-${pad(t.day)}`);
   if (t.zone && t.zone.tzid === 'UTC') return t.toUnixTime() * 1000;
+  // Un nome che qui non si conosce («Eastern Standard Time»): il file dice che ore sono.
+  if (t.zone?.component && !knownZone(t.zone.tzid)) return t.toUnixTime() * 1000;
   return wallMs(t.year, t.month, t.day, t.hour, t.minute, t.second, t.timezone || (t.zone && t.zone.tzid !== 'floating' ? t.zone.tzid : null));
 }
 const tdate = (t) => (t.isDate ? `${t.year}-${pad(t.month)}-${pad(t.day)}` : M.ymd(new Date(tms(t))));
@@ -99,6 +102,7 @@ function eventLines(e, { changed = null, series = false, keepDates = new Set() }
   if (want('title')) out.summary = [`SUMMARY:${esc(e.title || 'Evento')}`];
   if (want('notes')) out.description = e.notes ? [`DESCRIPTION:${esc(e.notes)}`] : [];
   if (want('location')) out.location = e.location ? [`LOCATION:${esc(e.location)}`] : [];
+  if (changed ? changed.includes('busy') : e.busy === 0) out.transp = [e.busy === 0 ? 'TRANSP:TRANSPARENT' : 'TRANSP:OPAQUE'];
   const timeChanged = want('start_date', 'start_time', 'end_date', 'end_time');
   if (timeChanged) {
     const sp = span(e);
@@ -133,6 +137,42 @@ function applyLines(vevent, lines) {
   const seq = Number(vevent.getFirstPropertyValue('sequence')) || 0;
   vevent.updatePropertyWithValue('sequence', seq + 1);
 }
+// ── Invitati (RFC 5545 §3.8.4.1, RFC 6638) ──────────────────
+const mailOf = (v) => (/^mailto:(.+)$/i.exec(String(v || '').trim()) || [])[1]?.trim() || null;
+const RESPONSE = { ACCEPTED: 'accepted', TENTATIVE: 'tentative', DECLINED: 'declined' };
+const PARTSTAT = { accepted: 'ACCEPTED', tentative: 'TENTATIVE', declined: 'DECLINED' };
+const isMe = (ctx, email) => !!email && (ctx?.state.me || []).includes(email.toLowerCase());
+function attendeesFrom(ev, ctx) {
+  const boss = ev.getFirstProperty('organizer'), bossMail = mailOf(boss?.getFirstValue());
+  const list = ev.getAllProperties('attendee').map((p) => ({ p, email: mailOf(p.getFirstValue()) || p.getParameter('email') })).filter((a) => a.email)
+    .map(({ p, email }) => ({ email, name: p.getParameter('cn'), response: RESPONSE[String(p.getParameter('partstat') || '').toUpperCase()], optional: String(p.getParameter('role') || '').toUpperCase() === 'OPT-PARTICIPANT', self: isMe(ctx, email) }));
+  if (!list.length || !bossMail) return list;
+  let o = list.find((a) => a.email.toLowerCase() === bossMail.toLowerCase());
+  if (!o) list.unshift(o = { email: bossMail, name: boss.getParameter('cn'), self: isMe(ctx, bossMail) });
+  Object.assign(o, { organizer: true, response: 'accepted' });
+  return list;
+}
+const person = (name, a, params) => {
+  const p = new ICAL.Property(name);
+  if (a.name) p.setParameter('cn', a.name.replace(/"/g, "'"));
+  for (const [k, v] of Object.entries(params)) p.setParameter(k, v);
+  p.setValue('mailto:' + a.email);
+  return p;
+};
+// Chi c'era resta com'era; tolti tutti, l'evento non è più una riunione.
+function setAttendees(vevent, e, ctx) {
+  const want = new Map(M.guestsOf(e).map((a) => [a.email.toLowerCase(), a])), me = ctx.state.me?.[0];
+  if (!me) return;
+  for (const p of vevent.getAllProperties('attendee')) {
+    const email = (mailOf(p.getFirstValue()) || '').toLowerCase();
+    if (want.size && (isMe(ctx, email) || want.delete(email))) continue;
+    vevent.removeProperty(p);
+  }
+  if (!M.guestsOf(e).length) { vevent.removeAllProperties('organizer'); return; }
+  if (!vevent.hasProperty('organizer')) vevent.addProperty(person('organizer', { email: me }, {}));
+  for (const a of want.values()) vevent.addProperty(person('attendee', a, { role: a.optional ? 'OPT-PARTICIPANT' : 'REQ-PARTICIPANT', partstat: 'NEEDS-ACTION', rsvp: 'TRUE' }));
+}
+const meetingOf = (ev) => ['conference', 'x-google-conference', 'x-microsoft-skypeteamsmeetingurl', 'x-microsoft-onlinemeetingexternallink'].map((k) => String(ev.getFirstPropertyValue(k) || '')).find((v) => /^https:/i.test(v)) || null;
 function ensureTimezone(cal) {
   if (!useTzid || cal.getAllSubcomponents('vtimezone').some((z) => z.getFirstPropertyValue('tzid') === TZ)) return;
   const vtz = new ICAL.Component(ICAL.parse(vtimezone().join('\r\n')));
@@ -143,7 +183,7 @@ function ensureTimezone(cal) {
 }
 
 // ── Lettura di un oggetto .ics → elementi per il motore ──────
-function fieldsOf(ev, startT, endT) {
+function fieldsOf(ev, startT, endT, ctx) {
   const f = { title: String(ev.getFirstPropertyValue('summary') || '').trim() || '(senza titolo)', notes: String(ev.getFirstPropertyValue('description') || '').trim(), location: String(ev.getFirstPropertyValue('location') || '') };
   const allDay = !!startT.isDate;
   let endMs;
@@ -163,6 +203,9 @@ function fieldsOf(ev, startT, endT) {
   }
   f.remind = min == null ? 'none' : 'notify';
   f.remind_offset = min ?? 0;
+  f.busy = String(ev.getFirstPropertyValue('transp') || '').toUpperCase() === 'TRANSPARENT' ? 0 : 1;
+  f.attendees = attendeesFrom(ev, ctx);
+  f.meeting_url = meetingOf(ev);
   return f;
 }
 const modOf = (ev) => { const t = ev.getFirstPropertyValue('last-modified') || ev.getFirstPropertyValue('dtstamp'); return t ? tms(t) : 0; };
@@ -170,12 +213,12 @@ const cancelledOf = (ev) => String(ev.getFirstPropertyValue('status') || '').toU
 
 // ctx: gli abbinamenti che ci sono già (known, keeps); senza, si legge e basta.
 function parseObject(href, ics, etag, ctx = null) {
-  const cal = new ICAL.Component(ICAL.parse(ics));
+  const cal = typeof ics === 'string' ? new ICAL.Component(ICAL.parse(ics)) : ics;
   const vevents = cal.getAllSubcomponents('vevent');
   const master = vevents.find((v) => !v.hasProperty('recurrence-id'));
   const overrides = vevents.filter((v) => v.hasProperty('recurrence-id'));
   const items = [];
-  const single = (ev, rid) => items.push({ rid, etag, modifiedAt: modOf(ev), cancelled: cancelledOf(ev), series: false, fields: fieldsOf(ev, ev.getFirstPropertyValue('dtstart'), ev.getFirstPropertyValue('dtend')) });
+  const single = (ev, rid) => items.push({ rid, etag, modifiedAt: modOf(ev), cancelled: cancelledOf(ev), series: false, fields: fieldsOf(ev, ev.getFirstPropertyValue('dtstart'), ev.getFirstPropertyValue('dtend'), ctx) });
   if (!master) { for (const o of overrides) single(o, `${href}#${tdate(o.getFirstPropertyValue('recurrence-id'))}`); return items; }
   const rrules = master.getAllProperties('rrule');
   // Le copie nate in Raptor hanno il suo id nell'UID (newObject).
@@ -183,7 +226,7 @@ function parseObject(href, ics, etag, ctx = null) {
   const mark = own ? ':' + own[1] : null;
   if (!rrules.length && !master.hasProperty('rdate')) { single(master, href); items[0].mark = mark; return items; }
   const startT = master.getFirstPropertyValue('dtstart');
-  const base = fieldsOf(master, startT, master.getFirstPropertyValue('dtend'));
+  const base = fieldsOf(master, startT, master.getFirstPropertyValue('dtend'), ctx);
   const known = ctx?.known(href, mark) || [];
   const zone = startT.timezone || startT.zone?.tzid;
   const rep = rrules.length === 1 && !master.hasProperty('rdate') && !master.hasProperty('exrule') && !(base.start_time && !known.length && otherClock(zone, tms(startT)))
@@ -216,18 +259,22 @@ function parseObject(href, ics, etag, ctx = null) {
     const ev = det.item.component;
     if (cancelledOf(ev)) continue;
     items.push({ rid: `${href}#${tdate(det.recurrenceId)}`, etag, modifiedAt: modOf(ev), cancelled: false, series: false,
-      fields: { ...fieldsOf(ev, det.startDate, det.endDate) } });
+      fields: fieldsOf(ev, det.startDate, det.endDate, ctx) });
   } });
   return items;
 }
 
 // ── Scrittura ────────────────────────────────────────────────
-function newObject(e) {
+function newObject(e, ctx = null) {
   const p = eventLines(e, { series: true });
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ranzaWARE//Raptor//IT', 'CALSCALE:GREGORIAN', ...(useTzid && e.start_time ? vtimezone() : []),
-    'BEGIN:VEVENT', `UID:${e.id}@raptor`, `DTSTAMP:${utcStamp(Date.now())}`, ...p.dtstart, ...p.dtend, ...p.summary, ...p.description, ...p.location, ...(p.rrule || []), ...(p.exdate || []),
+  const text = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ranzaWARE//Raptor//IT', 'CALSCALE:GREGORIAN', ...(useTzid && e.start_time ? vtimezone() : []),
+    'BEGIN:VEVENT', `UID:${e.id}@raptor`, `DTSTAMP:${utcStamp(Date.now())}`, ...p.dtstart, ...p.dtend, ...p.summary, ...p.description, ...p.location, ...(p.transp || []), ...(p.rrule || []), ...(p.exdate || []),
     ...p.valarm.flatMap((min) => ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Promemoria', `TRIGGER:-PT${min}M`, 'END:VALARM']),
     'END:VEVENT', 'END:VCALENDAR'].map(icalFold).join('\r\n') + '\r\n';
+  if (!ctx || !M.guestsOf(e).length) return text;
+  const cal = new ICAL.Component(ICAL.parse(text));
+  setAttendees(cal.getFirstSubcomponent('vevent'), e, ctx);
+  return cal.toString() + '\r\n';
 }
 const ownHref = (ctx, eventId) => new URL(encodeURIComponent(eventId) + '.ics', ctx.state.collection).pathname;
 const hrefOf = (rid) => rid.split('#')[0];
@@ -257,6 +304,25 @@ async function rewrite(ctx, href, change) {
 }
 const findOverride = (cal, date) => cal.getAllSubcomponents('vevent').find((v) => v.hasProperty('recurrence-id') && tdate(v.getFirstPropertyValue('recurrence-id')) === date);
 const masterOf = (cal) => cal.getAllSubcomponents('vevent').find((v) => !v.hasProperty('recurrence-id'));
+// L'eccezione di un giorno (RECURRENCE-ID), nata dalla serie se non c'è.
+function overrideOf(cal, date) {
+  const there = findOverride(cal, date), master = masterOf(cal);
+  if (there || !master) return { target: there || null, isNew: false };
+  const target = new ICAL.Component(ICAL.parse(master.toString()));
+  for (const k of ['rrule', 'rdate', 'exdate']) target.removeAllProperties(k);
+  const st = master.getFirstPropertyValue('dtstart'), end = master.getFirstPropertyValue('dtend'), tzid = master.getFirstProperty('dtstart').getParameter('tzid');
+  const at = (name, t) => ICAL.Property.fromString(t.isDate ? `${name};VALUE=DATE:${compact(date)}` : `${name}${tzid ? ';TZID=' + tzid : ''}:${compact(date)}T${pad(t.hour)}${pad(t.minute)}${pad(t.second)}${t.zone?.tzid === 'UTC' ? 'Z' : ''}`);
+  target.addProperty(at('RECURRENCE-ID', st));
+  // Inizio e fine di quel giorno, non della prima volta.
+  const days = M.daysBetween(`${st.year}-${pad(st.month)}-${pad(st.day)}`, date);
+  for (const [name, t] of [['dtstart', st], ['dtend', end]]) {
+    if (!t) continue;
+    const moved = t.clone(); moved.adjust(days, 0, 0, 0);
+    target.getFirstProperty(name).setValue(moved);
+  }
+  cal.addSubcomponent(target);
+  return { target, isNew: true };
+}
 function addExdate(master, date) {
   const st = master.getFirstPropertyValue('dtstart');
   if (st.isDate) { master.addProperty(ICAL.Property.fromString(`EXDATE;VALUE=DATE:${compact(date)}`)); return; }
@@ -267,7 +333,8 @@ function addExdate(master, date) {
 }
 
 // ── Collegamento ─────────────────────────────────────────────
-async function discover(ctx, url) {
+// L'elenco dei calendari; con `whole` si risale dal calendario alla persona.
+async function discover(ctx, url, whole = false) {
   const props = '<d:resourcetype/><d:displayname/><d:current-user-principal/><c:calendar-home-set/><c:supported-calendar-component-set/>';
   const isCal = (raw) => /<(?:[\w.-]+:)?calendar(?=[\s/>])/i.test(xfirst(raw, 'resourcetype') || '');
   const supportsEvents = (raw) => { const s = xfirst(raw, 'supported-calendar-component-set'); return !s || /name="VEVENT"/i.test(s); };
@@ -277,7 +344,7 @@ async function discover(ctx, url) {
     res = await propfind(ctx, abs(url, '/.well-known/caldav'), props, 0);
   }
   const me = responses(res.text)[0];
-  if (me && isCal(me.raw)) return [{ url, name: xdecode(xfirst(me.raw, 'displayname')) || 'Calendario' }];
+  if (me && isCal(me.raw) && !whole) return [{ url, name: xdecode(xfirst(me.raw, 'displayname')) || 'Calendario' }];
   let home = me && xdecode(xfirst(xfirst(me.raw, 'calendar-home-set') || '', 'href'));
   if (!home) {
     const principal = me && xdecode(xfirst(xfirst(me.raw, 'current-user-principal') || '', 'href'));
@@ -286,8 +353,25 @@ async function discover(ctx, url) {
     home = pr && xdecode(xfirst(xfirst(pr.raw, 'calendar-home-set') || '', 'href'));
   }
   if (!home) throw new HttpError(400, 'Calendari non trovati su questo server');
-  const list = responses((await propfind(ctx, abs(url, home), '<d:resourcetype/><d:displayname/><c:supported-calendar-component-set/>', 1)).text);
-  return list.filter((r) => isCal(r.raw) && supportsEvents(r.raw)).map((r) => ({ url: abs(abs(url, home), r.href), name: xdecode(xfirst(r.raw, 'displayname')) || r.href }));
+  const list = responses((await propfind(ctx, abs(url, home), '<d:resourcetype/><d:displayname/><c:supported-calendar-component-set/><d:current-user-privilege-set/><i:calendar-color xmlns:i="http://apple.com/ns/ical/"/>', 1)).text);
+  return list.filter((r) => isCal(r.raw) && supportsEvents(r.raw)).map((r) => ({ url: abs(abs(url, home), r.href), name: xdecode(xfirst(r.raw, 'displayname')) || r.href,
+    color: hexColor(xdecode(xfirst(r.raw, 'calendar-color'))), readonly: readOnly(r.raw) }));
+}
+// Senza l'elenco dei permessi si prova a scrivere, come prima.
+const readOnly = (raw) => { const set = xfirst(raw, 'current-user-privilege-set'); return !!set && !/<(?:[\w.-]+:)?(?:write|write-content|all|bind)(?=[\s/>])/i.test(set); };
+const slash = (u) => (u.endsWith('/') ? u : u + '/');
+// Gli indirizzi email della persona, e se il server spedisce gli inviti da sé.
+async function identity(ctx) {
+  const coll = ctx.state.collection;
+  const top = responses((await propfind(ctx, coll, '<d:current-user-principal/>', 0)).text)[0], principal = top && xdecode(xfirst(xfirst(top.raw, 'current-user-principal') || '', 'href'));
+  let me = [];
+  if (principal) {
+    const r = responses((await propfind(ctx, abs(coll, principal), '<c:calendar-user-address-set/>', 0)).text)[0];
+    me = r ? xall(xfirst(r.raw, 'calendar-user-address-set') || '', 'href').map((h) => mailOf(xdecode(h))?.toLowerCase()).filter((m) => m && M.ATTENDEE_EMAIL.test(m)) : [];
+  }
+  if (!me.length && M.ATTENDEE_EMAIL.test(ctx.secret.username)) me = [ctx.secret.username.toLowerCase()];
+  const res = await ctx.http(coll, { method: 'OPTIONS' });
+  return { me: [...new Set(me)].slice(0, 20), schedule: me.length > 0 && /calendar-auto-schedule/i.test(res.headers.get('dav') || '') };
 }
 
 // Un elenco vero, anche vuoto: una pagina qualunque con 200 (un proxy, una
@@ -322,7 +406,7 @@ module.exports = {
     const want = String(input.calendar || '').trim().toLowerCase();
     const cal = (want && cals.find((c) => c.name.toLowerCase() === want)) || cals[0];
     if (!cal) throw new HttpError(400, 'Nessun calendario di eventi su questo account');
-    return { secret, state: { collection: cal.url.endsWith('/') ? cal.url : cal.url + '/', calName: cal.name } };
+    return { secret, state: { collection: slash(cal.url), calName: cal.name } };
   },
   async account(ctx) { return `${ctx.secret.username} · ${ctx.state.calName}`; },
 
@@ -380,12 +464,36 @@ module.exports = {
     return parseObject(href, res.text, etagOf(res), ctx).find((x) => x.rid === rid) || null;
   },
   calendar: (ctx) => ctx.state.collection,
+  async list(ctx) {
+    return (await discover(ctx, ctx.state.collection, true)).map((c) => ({ id: slash(c.url), name: c.name, color: c.color, readonly: c.readonly, main: slash(c.url) === ctx.state.collection,
+      ...(slash(c.url) === ctx.state.collection && { invites: module.exports.invites(ctx) }) }));
+  },
+  stateFor: (c) => ({ collection: c.id, calName: c.name }),
+  async learn(ctx) { ctx.saveState(await identity(ctx)); },
+  invites: (ctx) => (!ctx.state.me?.length ? 0 : ctx.state.schedule ? 2 : 1),
+  async respond(ctx, m, response, all) {
+    const date = !all && m.remote_id.includes('#') ? m.remote_id.split('#')[1] : null;
+    let found = false;
+    await rewrite(ctx, hrefOf(m.remote_id), (cal) => {
+      for (const ev of date ? [overrideOf(cal, date).target].filter(Boolean) : cal.getAllSubcomponents('vevent')) {
+        for (const p of ev.getAllProperties('attendee')) {
+          if (!isMe(ctx, mailOf(p.getFirstValue()))) continue;
+          p.setParameter('partstat', PARTSTAT[response]);
+          p.removeParameter('rsvp');
+          found = true;
+        }
+      }
+      return found;
+    });
+    if (!found) throw new HttpError(409, 'CalDAV: non risulti fra gli invitati');
+    return { series: !!date };
+  },
   canRepeat: (rid) => !rid.includes('#'),
   // L'indirizzo della copia viene dall'id: basta guardare se c'è già.
   find: (ctx, eventId) => module.exports.get(ctx, ownHref(ctx, eventId)),
   async create(ctx, e) {
     const href = ownHref(ctx, e.id);
-    const res = await ctx.http(abs(ctx.state.collection, href), { once: true, method: 'PUT', body: newObject(e), headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'If-None-Match': '*' } });
+    const res = await ctx.http(abs(ctx.state.collection, href), { once: true, method: 'PUT', body: newObject(e, ctx), headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'If-None-Match': '*' } });
     if (!res.ok) throw new HttpError(res.status, `CalDAV: PUT → HTTP ${res.status}`);
     rememberEtag(ctx, href, etagOf(res) || undefined);
     return { rid: href, etag: etagOf(res) };
@@ -395,21 +503,10 @@ module.exports = {
     const date = m.remote_id.includes('#') ? m.remote_id.split('#')[1] : null;
     const series = !date && !!m.series;
     return rewrite(ctx, href, (cal) => {
-      const master = masterOf(cal);
-      let target = date ? findOverride(cal, date) : master;
-      if (date && !target) {
-        // Una volta di una serie complessa: diventa un'eccezione (RECURRENCE-ID).
-        if (!master) return false;
-        target = new ICAL.Component(ICAL.parse(master.toString()));
-        for (const k of ['rrule', 'rdate', 'exdate']) target.removeAllProperties(k);
-        const st = master.getFirstPropertyValue('dtstart');
-        const p = master.getFirstProperty('dtstart');
-        const tzid = p.getParameter('tzid');
-        target.addProperty(ICAL.Property.fromString(st.isDate ? `RECURRENCE-ID;VALUE=DATE:${compact(date)}` : `RECURRENCE-ID${tzid ? ';TZID=' + tzid : ''}:${compact(date)}T${pad(st.hour)}${pad(st.minute)}${pad(st.second)}${st.zone?.tzid === 'UTC' ? 'Z' : ''}`));
-        cal.addSubcomponent(target);
-        changed = null; // tutti i campi
-      }
+      // Una volta di una serie complessa: diventa un'eccezione, con tutti i campi.
+      const { target, isNew } = date ? overrideOf(cal, date) : { target: masterOf(cal) };
       if (!target) return false;
+      if (isNew) changed = null;
       // Comincia ora a ripetersi: l'inizio si riscrive col fuso, o in UTC si sposterebbe con l'ora legale.
       if (changed?.includes('repeat') && series && M.isRepeat(e.repeat) && !target.hasProperty('rrule')) changed = [...changed, 'start_date'];
       const keepDates = new Set(cal.getAllSubcomponents('vevent').filter((v) => v.hasProperty('recurrence-id')).map((v) => tdate(v.getFirstPropertyValue('recurrence-id'))));
@@ -420,6 +517,7 @@ module.exports = {
         lines.exdate = exdateLines(e, keepDates);
       }
       applyLines(target, lines);
+      if (changed?.includes('attendees')) setAttendees(target, e, ctx);
       ensureTimezone(cal);
       return true;
     });
@@ -444,5 +542,6 @@ module.exports = {
     if (!res.ok && res.status !== 404 && res.status !== 410) throw new HttpError(res.status, `CalDAV: DELETE → HTTP ${res.status}`);
     rememberEtag(ctx, href, undefined);
   },
+  rete, protocol, httpOk, timed: limited,
   _internal: { eventLines, parseObject, newObject, responses },
 };

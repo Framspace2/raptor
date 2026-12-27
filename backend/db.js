@@ -775,6 +775,21 @@ const MIGRATIONS = [
     }
     if (n) console.log(`[db] promemoria personali creati: ${n}`);
   },
+  // Più calendari per account, invitati e stato degli eventi (ADR 0020). Gli eventi
+  // arrivati da un calendario dicono quale; il rev nuovo li rimanda ai dispositivi,
+  // updated_at no: per il motore dei calendari non sono cambiati.
+  (db) => {
+    const add = (table, cols) => {
+      const has = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+      for (const [name, def] of cols) if (!has.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
+    };
+    add('events', [['calendar', 'TEXT'], ['busy', 'INTEGER NOT NULL DEFAULT 1'], ['attendees', 'TEXT'], ['meeting_url', 'TEXT']]);
+    add('cal_links', [['calendar', 'TEXT'], ['name', 'TEXT'], ['color', 'TEXT'], ['hidden', 'INTEGER NOT NULL DEFAULT 0'], ['readonly', 'INTEGER NOT NULL DEFAULT 0'], ['invites', 'INTEGER NOT NULL DEFAULT 0']]);
+    const rev = Math.max(Date.now(), ...['tasks', 'projects', 'events', 'alarms', 'sections', 'filters', 'reminders', 'task_collapsed', 'section_collapsed', 'task_order', 'view_sort', 'gone']
+      .map((t) => db.prepare(`SELECT COALESCE(MAX(rev), 0) AS r FROM ${t}`).get().r)) + 1;
+    db.prepare(`UPDATE events SET rev = ?, calendar = (SELECT m.provider FROM cal_map m WHERE m.user_id = events.user_id AND m.event_id = events.id AND m.origin = 'remote')
+      WHERE EXISTS (SELECT 1 FROM cal_map m WHERE m.user_id = events.user_id AND m.event_id = events.id AND m.origin = 'remote')`).run(rev);
+  },
 ];
 // Le migrazioni non tornano indietro: prima si mette da parte il DB com'è, in
 // <file>.schema-<versione di partenza>. Se la copia non riesce non si migra.
@@ -1207,11 +1222,17 @@ function cleanEvent(e) {
     remind,
     remind_offset: remind === 'none' ? 0 : Math.max(0, Math.min(60 * 24 * 30, intOrNull(e.remind_offset) || 0)),
     skip: [...new Set(String(e.skip || '').split(',').map(date).filter(Boolean))].sort().slice(-500).join(',') || null,
+    // undefined se chi manda la riga non li conosce (ADR 0020): decide keepEventSource.
+    calendar: e.calendar === undefined ? undefined : Model.CALENDAR_KEY.test(e.calendar || '') ? e.calendar : null,
+    busy: e.busy === undefined ? undefined : e.busy === false || e.busy === 0 ? 0 : 1,
+    attendees: e.attendees === undefined ? undefined : packAttendees(Model.cleanAttendees(e.attendees)),
+    meeting_url: e.meeting_url === undefined ? undefined : Model.isWebUrl(e.meeting_url) ? e.meeting_url : null,
     created_at: intOrNull(e.created_at) || Date.now(),
     updated_at: msOrNull(e.updated_at) || Date.now(),
     deleted: e.deleted ? 1 : 0,
   };
 }
+const packAttendees = (list) => (list.length ? JSON.stringify(list) : null);
 function eventRepeat(e, start) {
   const { repeat_from, ...r } = Model.settleRepeat({ ...e, repeat_from: null }, start);
   return r;
@@ -1315,7 +1336,7 @@ const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'posit
   'completed_at', 'last_done_at', 'created_at', 'created_by', 'assigned_by', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'description', 'status', 'target_date', 'view', 'archived_at', 'trashed_at', 'updated_at', 'deleted'];
 const SECTION_COLS = ['project_id', 'name', 'position', 'archived', 'archived_at', 'config', 'created_at', 'updated_at', 'deleted'];
-const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'repeat_step', 'repeat_text', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
+const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'repeat_step', 'repeat_text', 'color', 'remind', 'remind_offset', 'skip', 'calendar', 'busy', 'attendees', 'meeting_url', 'created_at', 'updated_at', 'deleted'];
 const FILTER_COLS = ['name', 'query', 'color', 'description', 'favorite', 'position', 'updated_at', 'deleted'];
 const REMINDER_COLS = ['task_id', 'created_by', 'type', ...Model.REMINDER_WHEN, 'notified_at', 'snoozed_to', 'updated_at', 'deleted'];
 const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
@@ -1710,6 +1731,8 @@ function audienceChanged(taskId, inherit) {
 // Quello che una persona ha creato in un progetto passa al proprietario: chi
 // esce dal progetto non se lo porta via (docs/adr/0012-chi-lascia-un-progetto.md).
 function handOver(pid, from, owner) {
+  // Il calendario collegato di un evento è di chi l'aveva, non di chi lo riceve.
+  db.prepare('UPDATE events SET calendar = NULL WHERE project_id = ? AND user_id = ?').run(pid, from);
   for (const t of ['tasks', 'events', 'sections']) db.prepare(`UPDATE ${t} SET user_id = ? WHERE project_id = ? AND user_id = ?`).run(owner, pid, from);
   db.prepare('UPDATE attachments SET user_id = ? WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE project_id = ?)').run(owner, from, pid);
 }
@@ -1892,6 +1915,38 @@ function merge3(table, cols, cur, row, bases, out) {
 }
 
 const ADMIN_COLS = new Set(['name', 'color', 'parent_id', 'position', 'description', 'status', 'target_date', 'archived_at']);
+// Calendario, invitati e campi bloccati di un evento (ADR 0020). La sincronizzazione
+// dei calendari (batch.external) scrive tutto; un dispositivo no. Vero se si è tolta
+// una modifica che non poteva fare.
+const EVENT_NEW = { calendar: null, busy: 1, attendees: null, meeting_url: null };
+const calLink = db.prepare('SELECT provider, readonly FROM cal_links WHERE user_id = ? AND provider = ?');
+const calRemote = db.prepare("SELECT 1 FROM cal_map WHERE user_id = ? AND event_id = ? AND origin = 'remote'");
+function keepEventSource(userId, cur, row, bases) {
+  const keep = (c, v) => { row[c] = v; for (const b of bases) b[c] = v; };
+  for (const [c, empty] of Object.entries(EVENT_NEW)) {
+    if (row[c] === undefined) keep(c, cur ? cur[c] : empty);
+    for (const b of bases) if (b[c] === undefined) b[c] = cur ? cur[c] : empty;
+  }
+  if (batch?.external) return false;
+  // Il calendario e gli invitati sono di chi possiede l'evento.
+  if (cur && cur.user_id !== userId) { keep('calendar', cur.calendar); keep('attendees', cur.attendees); return false; }
+  const link = (key) => (key ? calLink.get(userId, key) : null);
+  const lock = cur && !cur.deleted ? Model.eventLock(cur, link(cur.calendar)) : null;
+  if (lock) {
+    const free = [...Model.LOCK_FIELDS[lock], 'created_at', 'updated_at'];
+    const stuck = EVENT_COLS.filter((c) => !free.includes(c) && !same(row[c], cur[c]));
+    // Quello che il dispositivo non ha toccato non è una modifica rifiutata: era solo indietro.
+    const tried = stuck.some((c) => c !== 'attendees' && !bases.some((b) => same(row[c], b[c])));
+    for (const c of stuck) keep(c, cur[c]);
+    return tried;
+  }
+  const want = packAttendees(Model.mergeAttendees(row.attendees, cur?.attendees));
+  for (const b of bases) if (same(b.attendees, row.attendees)) b.attendees = want;
+  row.attendees = want;
+  // In un calendario in sola lettura non si mette niente; un evento arrivato da fuori ne ha sempre uno.
+  if (row.calendar !== (cur?.calendar ?? null) && (link(row.calendar)?.readonly || (!row.calendar && calRemote.get(userId, row.id)))) { keep('calendar', cur?.calendar ?? null); return true; }
+  return false;
+}
 // place (solo tasks): la posizione la decide la regola d'inserimento (keepOrPlace),
 // dopo i permessi e sulla riga già unita a quella salvata.
 // rejected (solo ripristino di una copia): le righe rifiutate si elencano qui
@@ -2023,6 +2078,10 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     if (!batch && hasParent(row)) row.section_id = null;
     else if (!batch && row.section_id) row.section_id = Model.settleSection(row, false, (sid) => sectionRow.get(sid));
     if (batch && !batch.prev.has(row.id)) batch.prev.set(row.id, cur ? cur.project_id : undefined);
+  }
+  if (table === 'events' && keepEventSource(userId, cur, row, bases)) {
+    resend = true;
+    if (!rejected) batch?.denied.push({ kind: table, id: row.id });
   }
   // Un'app che non conosce le RRULE (batch.oldRules) vede i ricorrenti come non
   // ripetuti: le sue modifiche alla ripetizione non contano (C2, #74).
@@ -2547,7 +2606,7 @@ function columnFor(t, col) {
 }
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
-  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), reminders: new Map(), precise: new Set(), spared: [] };
+  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), external: !!changes.external, oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), reminders: new Map(), precise: new Set(), spared: [] };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
@@ -2835,7 +2894,7 @@ function changesSince(userId, since = 0, reminders = false, sent = []) {
   }));
   const projects = projectsSince(userId, since);
   // Non più visibili: si mandano come cancellati (solo se davvero non li vede).
-  const events = db.prepare(`SELECT * FROM events WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map(stripUser);
+  const events = db.prepare(`SELECT * FROM events WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map((e) => eventFor(userId, e));
   // I progetti visibili si calcolano una volta: chi esce da un progetto grande ha una riga per ogni task.
   const visible = new Set(db.prepare(`SELECT id FROM ${MINE_OR_SHARED}`).all(q).map((p) => p.id));
   const stillSees = (kind, id) => { const x = db.prepare(`SELECT user_id, project_id FROM ${kind} WHERE id = ?`).get(id); return !!x && (x.user_id === userId || visible.has(x.project_id)); };
@@ -2861,7 +2920,7 @@ function changesSince(userId, since = 0, reminders = false, sent = []) {
   // order: 1 annuncia che il server conosce l'ordine manuale (F1): finché non
   // lo legge, l'app nuova con un server vecchio non offre Manuale.
   const filters = db.prepare('SELECT * FROM filters WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
-  return { tasks, projects, sections, events, alarms, filters, ...(reminders && { reminders: remindersSince(q, stillSees) }), collapsed, section_collapsed, task_order, view_sort, order: 1, rrule: 1, views: 1, rev: tellRev(), me: userId };
+  return { tasks, projects, sections, events, alarms, filters, ...(reminders && { reminders: remindersSince(q, stillSees) }), collapsed, section_collapsed, task_order, view_sort, calendars: calendarsOf(userId), order: 1, rrule: 1, views: 1, rev: tellRev(), me: userId };
 }
 // Quelli dei task che vede, di chiunque siano. Un task cambiato rimanda anche i suoi:
 // così li riceve chi lo vede da adesso, e chi li aveva tolti con un task che torna.
@@ -3117,8 +3176,17 @@ function stripUser(r) {
   if ('deps' in rest) rest.deps = Plan.clean(rest.deps, rest.id);
   if ('assignees' in rest) rest.assignees = cleanAssignees(rest.assignees);
   if ('labels' in rest) rest.labels = cleanLabels(rest.labels);
+  if ('attendees' in rest) rest.attendees = Model.cleanAttendees(rest.attendees);
   return rest;
 }
+// Un evento come lo riceve una persona: di quello di un altro non sa in quale
+// calendario sta, e fra gli invitati non è «sé stesso».
+function eventFor(userId, r) {
+  const e = stripUser(r);
+  if (r.user_id !== userId) { e.calendar = null; e.attendees = e.attendees.map(({ self, organizer, ...a }) => a); }
+  return e;
+}
+const calendarsOf = (userId) => db.prepare('SELECT provider AS id, account, name, color, hidden, readonly, invites FROM cal_links WHERE user_id = ? ORDER BY created_at, rowid').all(userId);
 // I task come li vede una persona: nei campi del vecchio promemoria c'è il suo (ADR 0019).
 function personalReminders(userId, rows = null) {
   const mine = new Map();
@@ -3395,7 +3463,9 @@ function snoozeReminders(userId, taskId, ids, until) {
 
 // Per le notifiche push dei promemoria degli eventi (push.js).
 const userAlarms = (userId) => db.prepare('SELECT * FROM alarms WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser);
-const liveEventsWithReminders = () => db.prepare(`SELECT * FROM events WHERE deleted = 0 AND remind != 'none' AND ${SHOWN}`).all();
+// Un calendario nascosto non avvisa (ADR 0020).
+const liveEventsWithReminders = () => db.prepare(`SELECT * FROM events WHERE deleted = 0 AND remind != 'none' AND ${SHOWN}
+  AND NOT EXISTS (SELECT 1 FROM cal_links l WHERE l.user_id = events.user_id AND l.provider = events.calendar AND l.hidden = 1)`).all();
 
 // ── Allegati ─────────────────────────────────────────────────
 const ATTACH_DIR = path.join(path.dirname(DB_PATH), 'attachments');
@@ -3557,7 +3627,7 @@ module.exports = {
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
   projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairMissing, repairLeft, visibleTaskCount, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
-  listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, eventHidden, canSeeEvent, calShared,
+  listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calendarsOf, calEventsAfter, eventHidden, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
   deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath, attachmentFilePresent, writeAttachmentFile,
 };

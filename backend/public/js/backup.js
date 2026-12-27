@@ -101,6 +101,9 @@
     events: {
       project_id: id, title: text(500), notes: text(20000), location: text(300), start_date: date, start_time: time, end_date: endDate, end_time: endTime,
       ...ruleFields('start_date', ['repeat', 'repeat_step', 'repeat_text']), color: color(null), remind: REMIND, remind_offset: int(0, 43200), skip: days(500), created_at: stamp,
+      // Gli invitati senza le risposte: quelle le ridà il calendario collegato (ADR 0020).
+      calendar: (v) => (M.CALENDAR_KEY.test(v || '') ? v : null), busy: (v) => (v === false || v === 0 ? 0 : 1), meeting_url: (v) => (M.isWebUrl(v) ? v : null),
+      attendees: (v) => M.guestsOf({ attendees: M.cleanAttendees(v) }).map(({ email, name, optional }) => ({ email, ...(name && { name }), ...(optional && { optional }) })),
     },
     filters: {
       name: text(120), query: text(1000), color: color('#2f6f9f'), description: text(1000),

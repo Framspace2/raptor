@@ -23,3 +23,4 @@ Una riga per ADR: il titolo e quando leggerlo. Che cosa è stato deciso sta solo
 | [0017 · Se il server rifiuta di eliminare un progetto, ne riporta i contenuti](0017-eliminazioni-rifiutate.md) | chi può eliminare un progetto, o che cosa torna quando il server rifiuta |
 | [0018 · Modifiche senza esito nel sync](0018-modifiche-senza-esito-nel-sync.md) | `/api/sync`, la coda delle modifiche, più schede aperte, il cambio di utente o il ritorno del server a un Backup |
 | [0019 · Promemoria personali in una tabella propria](0019-promemoria-personali.md) | i promemoria dei task: dati, permessi, sync, o quando avvisano |
+| [0020 · Più calendari per account, inviti e abbonamenti](0020-piu-calendari-e-inviti.md) | i calendari collegati, a quale va un evento, partecipanti e risposte, gli abbonamenti e i file `.ics` |

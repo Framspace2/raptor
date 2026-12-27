@@ -68,7 +68,7 @@ test('schema 13 → 14: persone, stati e valori', () => {
 
   assert.match(apri(), /schema-13/);
   const d = new Database(file, { readonly: true });
-  assert.equal(d.pragma('user_version', { simple: true }), 14);
+  assert.equal(d.pragma('user_version', { simple: true }), 15);
   assert.deepEqual(d.prepare('SELECT * FROM tasks ORDER BY id').all(), prima, 'i task non cambiano');
   righe = d.prepare('SELECT * FROM reminders ORDER BY task_id, user_id').all();
   d.close();

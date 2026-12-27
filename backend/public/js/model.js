@@ -704,7 +704,7 @@
   }
   // Promemoria delle prossime volte dopo «after» (ms), fino a «days» giorni.
   function eventReminders(e, after = Date.now(), days = 30, max = 20) {
-    if (!e || !e.remind || e.remind === 'none' || e.deleted) return [];
+    if (!e || !e.remind || e.remind === 'none' || e.deleted || declined(e)) return [];
     const off = (Number(e.remind_offset) || 0) * 60000;
     const from = ymd(new Date(after)), to = ymd(new Date(after + (days + 31) * 86400000));
     const out = [];
@@ -717,6 +717,63 @@
     }
     return out;
   }
+
+  // ── Invitati e calendari degli eventi (ADR 0020) ────────────
+  // attendees: [{ email, name, response, optional, organizer, self }]. «self» è chi
+  // usa Raptor, «organizer» chi ha creato la riunione; li scrive solo il server.
+  const RESPONSES = ['needsAction', 'accepted', 'tentative', 'declined'];
+  const MAX_ATTENDEES = 200;
+  const ATTENDEE_EMAIL = /^[^\s@<>"',;:]+@[^\s@<>"',;:]+$/;
+  function cleanAttendees(v) {
+    let list = v;
+    if (typeof v === 'string') { try { list = JSON.parse(v); } catch { list = []; } }
+    const out = [], seen = new Set();
+    for (const a of Array.isArray(list) ? list : []) {
+      const email = String(a?.email || '').trim().slice(0, 200), key = email.toLowerCase();
+      if (!ATTENDEE_EMAIL.test(email) || seen.has(key)) continue;
+      seen.add(key);
+      const name = String(a.name || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
+      out.push({ email, ...(name && name.toLowerCase() !== key && { name }), response: RESPONSES.includes(a.response) ? a.response : 'needsAction',
+        ...(a.optional && { optional: true }), ...(a.organizer && { organizer: true }), ...(a.self && { self: true }) });
+      if (out.length >= MAX_ATTENDEES) break;
+    }
+    return out;
+  }
+  const attendeesOf = (e) => (Array.isArray(e?.attendees) ? e.attendees : cleanAttendees(e?.attendees));
+  const selfOf = (e) => attendeesOf(e).find((a) => a.self) || null;
+  const declined = (e) => selfOf(e)?.response === 'declined';
+  // Una riunione di un altro: la cambia chi l'ha creata, qui si risponde.
+  const isGuest = (e) => attendeesOf(e).some((a) => a.organizer && !a.self);
+  // Gli altri, cioè chi riceve un invito quando l'evento è proprio.
+  const guestsOf = (e) => attendeesOf(e).filter((a) => !a.self && !a.organizer);
+  // Un dispositivo può solo aggiungere o togliere persone: quello che si sapeva
+  // di chi resta (risposta, organizzatore, sé stessi) lo dice prev.
+  function mergeAttendees(next, prev) {
+    const had = new Map(attendeesOf({ attendees: prev }).map((a) => [a.email.toLowerCase(), a]));
+    const asked = cleanAttendees(next);
+    if (!asked.some((a) => !had.get(a.email.toLowerCase())?.self && !had.get(a.email.toLowerCase())?.organizer)) return [];
+    const kept = [...had.values()].filter((a) => a.self || a.organizer);
+    return [...kept, ...asked.filter((a) => !kept.some((k) => k.email.toLowerCase() === a.email.toLowerCase())).map((a) => {
+      const old = had.get(a.email.toLowerCase());
+      const { email, name = old?.name, optional } = a;
+      return { email, ...(name && { name }), response: old?.response || 'needsAction', ...(optional && { optional: true }) };
+    })].slice(0, MAX_ATTENDEES);
+  }
+
+  // Chiave di un calendario collegato: il servizio, o «servizio~impronta».
+  const CALENDAR_KEY = /^[a-z]{2,20}(~[0-9a-f]{8})?$/;
+  const calendarService = (key) => String(key || '').split('~')[0];
+  const isMainCalendar = (key) => !String(key).includes('~');
+  // Che cosa si può cambiare: tutto (null), o solo questi campi. calendar: il
+  // calendario collegato dell'evento, o niente.
+  const LOCK_FIELDS = { readonly: ['project_id', 'color', 'remind', 'remind_offset'], guest: ['project_id', 'color', 'remind', 'remind_offset', 'busy', 'deleted'] };
+  const eventLock = (e, calendar) => (calendar?.readonly ? 'readonly' : isGuest(e) ? 'guest' : null);
+
+  // Il link per entrare in riunione: quello del calendario, o il primo che si
+  // riconosce nel luogo o nelle note.
+  const MEETING = /https:\/\/(?:[\w-]+\.)*(?:zoom\.us\/(?:j|my|w)\/|teams\.microsoft\.com\/(?:l\/meetup-join|meet)\/|teams\.live\.com\/meet\/|meet\.google\.com\/|webex\.com\/|whereby\.com\/|meet\.jit\.si\/)[^\s<>"')\]]*/i;
+  const isWebUrl = (v) => typeof v === 'string' && v.length <= 2000 && /^https?:\/\/[^\s<>"]+$/i.test(v);
+  const meetingUrl = (e) => (isWebUrl(e?.meeting_url) ? e.meeting_url : (MEETING.exec(`${e?.location || ''}\n${e?.notes || ''}`) || [null])[0]);
 
   // ── Sveglie ─────────────────────────────────────────────────
   // time HH:MM; days: i giorni della settimana come cifre (1 lunedì … 7
@@ -1398,7 +1455,8 @@
   // da padre, come nel pannello del task. Restituisce l'id del padre o null.
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
-  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone, isId, uniqueLabels, settleWhen,
+  return { RESPONSES, MAX_ATTENDEES, ATTENDEE_EMAIL, cleanAttendees, attendeesOf, selfOf, declined, isGuest, guestsOf, mergeAttendees, CALENDAR_KEY, calendarService, isMainCalendar, LOCK_FIELDS, eventLock, isWebUrl, meetingUrl,
+    DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone, isId, uniqueLabels, settleWhen,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
