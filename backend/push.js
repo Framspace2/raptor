@@ -108,17 +108,16 @@ async function tick() {
     const from = lastTick;
     lastTick = now;
     for (const x of dueOthers(from, now)) sending.push(sendToUser(x.user, x.payload));
-    for (const t of db.dueReminders(now)) {
-      db.markReminded(t.id, now);
-      if (now - t.remind_at > 24 * 60 * 60 * 1000) continue; // troppo vecchio
-      // Al creatore e a chi è assegnato, se vede ancora il progetto.
-      let to = [t.user_id];
-      try { to = [...new Set([t.user_id, ...JSON.parse(t.assignees || '[]')])].filter((u) => u === t.user_id || db.canAccessProject(u, t.project_id)); } catch {}
-      for (const u of to) {
-        const payload = { title: t.title || 'Task', body: describe(t), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm' };
-        sending.push(sendToUser(u, payload));
-        if (mailHook) try { mailHook(u, payload); } catch {}
-      }
+    for (const a of db.dueReminders(now)) {
+      db.markReminded(a);
+      if (now - a.at > 24 * 60 * 60 * 1000) continue; // troppo vecchio
+      const t = a.task, reminders = a.reminders.map((r) => r.id);
+      // Il tag è del promemoria: due avvisi dello stesso task restano tutti e due.
+      const payload = { title: t.title || 'Task', body: describe(t), tag: `task-${t.id}-${reminders[0]}`, taskId: t.id, reminders, alarm: a.type === 'alarm' };
+      // «Fatto» su un altro avviso chiude anche questo, ma non l'istante preciso di un ricorrente.
+      if (M.staysAfterDone(t, a.reminders)) payload.keep = true;
+      sending.push(sendToUser(a.user_id, payload));
+      if (mailHook) try { mailHook(a.user_id, payload); } catch {}
     }
   } catch (e) {
     console.error('[push] scheduler:', e.message);

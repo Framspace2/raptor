@@ -29,16 +29,17 @@
     return Object.keys(out).length ? { id: modulo.id ?? istantanea.id, ...out } : null;
   }
 
-  // Data, ora, inizio e avviso dipendono l'uno dall'altro: cambiato uno, valgono come
+  // Data, ora e inizio dipendono l'uno dall'altro: cambiato uno, o un promemoria che vuole
+  // un giorno (avviso: i promemoria non sono campi del modulo), valgono come
   // li corregge «sistema» (M.settleWhen). Se non se ne tocca nessuno restano com'erano,
   // anche se non in regola: chi cambia il titolo non deve cambiare la data.
-  const QUANDO = ['due_date', 'due_time', 'start_date', 'remind', 'remind_offset'];
-  function daSalvare(istantanea, modulo, sistema) {
+  const QUANDO = ['due_date', 'due_time', 'start_date'];
+  function daSalvare(istantanea, modulo, sistema, avviso = false) {
     const m = modifiche(istantanea, modulo);
-    if (!m || !QUANDO.some((k) => k in m)) return m;
+    if (!modulo || !avviso && (!m || !QUANDO.some((k) => k in m))) return m;
     const giusto = sistema(modulo);
     // «Rimanda» può lasciare l'inizio dopo la data: si toglie solo se è cambiato lui o la data.
-    if (!('start_date' in m) && uguali(giusto.due_date, istantanea.due_date)) giusto.start_date = modulo.start_date;
+    if (!(m && 'start_date' in m) && uguali(giusto.due_date, istantanea.due_date)) giusto.start_date = modulo.start_date;
     return modifiche(istantanea, giusto);
   }
 

@@ -22,7 +22,8 @@
   //   3  ricorrenze come RRULE, con dal completamento, passo e frase
   //   4  durata e unità
   //   5  filtri personali
-  const FORMAT = 5;
+  //   6  tutti i promemoria personali
+  const FORMAT = 6;
   // Nell'ordine in cui servono: una sezione sta in un progetto, un task in entrambi.
   const KINDS = ['projects', 'sections', 'tasks', 'events', 'alarms', 'filters'];
   const DAMAGED = 'Il file è rovinato o incompleto: non è stato cambiato nulla';
@@ -89,6 +90,13 @@
         .filter((x, i, all) => x && all.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i).slice(0, 20),
       ...ruleFields('due_date', M.REPEAT_FIELDS), priority: int(0, 3), time_spent: int(0, 10 ** 8), place,
       remind: REMIND, remind_offset: int(0, 43200), remind_at: stamp, reminded_at: stamp, completed_at: stamp, last_done_at: stamp, created_at: stamp,
+    },
+    reminders: {
+      task_id: id, type: one(['notify', 'alarm'], null),
+      offset_min: (v) => stamp(v) === null ? null : int(0, 43200)(v),
+      at: (v) => M.isLocalTime(v) ? v : null,
+      notified_at: (v) => M.isLocalTime(v) ? v : null,
+      snoozed_to: stamp,
     },
     events: {
       project_id: id, title: text(500), notes: text(20000), location: text(300), start_date: date, start_time: time, end_date: endDate, end_time: endTime,
@@ -301,6 +309,19 @@
     }
     if (legacy) fromBoards(rows, new Map(alive(data.projects).filter((p) => p.board).map((p) => [p.id, p.board])), new Map(alive(data.tasks).map((t) => [t.id, t.col])));
     settle(rows);
+    const taskIds = new Set(rows.tasks.map((t) => t.id));
+    rows.reminders = alive(data.reminders)
+      .filter((r) => (r.user_id == null || r.user_id === data.me) && taskIds.has(r.task_id))
+      .map((r) => pick('reminders', r));
+    if (legacy) {
+      const have = new Set(Object.values(data.reminders || {}).filter((r) => r.user_id == null || r.user_id === data.me).map((r) => r.task_id));
+      for (const t of rows.tasks) {
+        const original = data.tasks[t.id];
+        if (have.has(t.id) || !M.remindsMe(original, data.me ?? null, data.projects[original.project_id])) continue;
+        const r = M.fromLegacy(t);
+        if (r) rows.reminders.push(pick('reminders', { ...r, id: M.reminderId(t.id, data.me ?? 0), task_id: t.id, updated_at: t.updated_at }));
+      }
+    }
     return { rows, people, personal: exportPersonal(data, rows), prefs: JSON.parse(JSON.stringify(data.prefs || null)), rev: data.since || 0 };
   }
   // Molti allegati di fila superano le richieste al minuto ammesse: si aspetta.
@@ -325,8 +346,10 @@
         await S.syncAll();
         // Congela le righe prima di leggere commenti e allegati. Una modifica
         // mentre si scaricano i file non deve cambiare le righe già esportate.
-        const v = await view(S);
-        data = exportSnapshot({ ...S.snapshot(), ...newest(v, S.snapshot()), since: v.rev }, legacy());
+        const v = await view(S, true), local = S.snapshot();
+        const reminders = { ...local.reminders, ...v.reminders };
+        for (const [id, r] of Object.entries(local.reminders || {})) if (r.updated_at > (v.reminders[id]?.updated_at ?? 0)) reminders[id] = r;
+        data = exportSnapshot({ ...local, ...newest(v, local), reminders, since: v.rev }, legacy());
         ex = await S.api('/api/backup?format=' + FORMAT + '&seen=' + data.rev, { timeout: 120000 });
         if (!ex.changed) break;
         if (attempt === 2) throw fail('I dati sul server sono cambiati durante la copia: riprova');
@@ -428,6 +451,17 @@
     doc.view_sort = array(raw.view_sort).filter((x) => M.isViewKey(x?.key) && M.SORT_MODES.includes(x.mode)).map((x) => ({ key: x.key, mode: x.mode }));
     const taskIds = new Set(doc.tasks.map((t) => t.id));
     const child = (r) => { if (!r || !isId(r.id) || !taskIds.has(r.task_id)) throw fail(DAMAGED); return { id: r.id, task_id: r.task_id, created_at: stamp(r.created_at) || 0 }; };
+    doc.reminders = [];
+    if (raw.format >= 6) {
+      const rows = new Map();
+      for (const r of list('reminders')) {
+        if (!r || !isId(r.id) || !taskIds.has(r.task_id)) throw fail(DAMAGED);
+        const row = pick('reminders', r);
+        if (!row.type || (row.at === null) === (row.offset_min === null)) throw fail(DAMAGED);
+        rows.set(row.id, row);
+      }
+      doc.reminders = [...rows.values()];
+    }
     doc.comments = list('comments').map((c) => ({ ...child(c), user_id: stamp(c.user_id), author: text(100)(c.author), body: text(5000)(c.body), updated_at: stamp(c.updated_at) || 0 }));
     if (zip.has('registro.json')) await zip.get('registro.json')();
     // Il file si trova dal suo id: il nome dentro lo zip può essere accorciato.
@@ -615,7 +649,8 @@
       const parent_id = stay ? prev.parent_id || null : ref('tasks', t.parent_id);
       const section_id = stay ? keep('sections', pick('tasks', prev).section_id) : sectionFor(ref('sections', t.section_id), pid, parent_id);
       const assignees = !people ? pick('tasks', prev || { id: tid }).assignees : inBox(pid) ? [] : assigneesHere(pid, t.assignees);
-      put('tasks', { ...t, id: tid, project_id: pid, parent_id, section_id, deps: [...new Set([...t.deps.map((d) => ref('tasks', d)).filter(Boolean), ...(prev ? pick('tasks', prev).deps.filter((d) => unseen('tasks', d)) : [])])], assignees },
+      const legacy = doc.format >= 6 ? Object.fromEntries(M.LEGACY_REMIND.map((k) => [k, SCHEMA.tasks[k](prev?.[k])])) : {};
+      put('tasks', { ...t, ...legacy, id: tid, project_id: pid, parent_id, section_id, deps: [...new Set([...t.deps.map((d) => ref('tasks', d)).filter(Boolean), ...(prev ? pick('tasks', prev).deps.filter((d) => unseen('tasks', d)) : [])])], assignees },
         locked(pid) || (!!prev && locked(prev.project_id)));
     }
     // Le regole dell'albero valgono anche quando il padre, o i figli già
@@ -738,6 +773,7 @@
       sections: doc.sections.map((x) => [at(x.id), at(x.project_id)]),
       tasks: doc.tasks.map((t) => [at(t.id), at(t.project_id)]), events: doc.events.map((e) => [at(e.id), at(e.project_id)]),
       alarms: doc.alarms.map((a) => at(a.id)), filters: doc.filters.map((f) => at(f.id)),
+      reminders: (doc.reminders || []).map((r) => [r.id, at(r.task_id)]),
       comments: doc.comments.map((c) => [c.id, at(c.task_id), c.updated_at]), attachments: doc.attachments.map((a) => [a.id, at(a.task_id)]),
     } });
     here.ids = { ...here.ids, ...fixed };
@@ -748,7 +784,7 @@
     return here;
   }
   // Una riga vera: gli avvisi di «non più visibile» hanno solo l'id.
-  const isRow = (k, r) => !!r && (k === 'alarms' || !r.deleted || 'project_id' in r || 'color' in r);
+  const isRow = (k, r) => !!r && (k === 'alarms' || !r.deleted || 'project_id' in r || 'color' in r || 'task_id' in r);
   const same = (k, a, b) => { const x = pick(k, a), y = pick(k, b); return Object.keys(SCHEMA[k]).every((f) => quiet(k, f) || canon(x[f]) === canon(y[f])); };
   // La più recente fra server (v) e dispositivo (l): un server rimesso a una sua
   // copia più vecchia ha meno di quello che c'è qui. Ruolo, persone e
@@ -841,9 +877,9 @@
     return { cur, only, late, kept, back, ahead, links, here: l };
   }
   // Le righe come stanno sul server, a parte: i dati del dispositivo non si toccano.
-  async function view(S) {
-    const all = await S.api('/api/sync?since=0', { timeout: 120000 }), out = { rev: all.rev };
-    for (const k of KINDS) {
+  async function view(S, reminders = false) {
+    const all = await S.api('/api/sync?since=0' + (reminders ? '&reminders=1' : ''), { timeout: 120000 }), out = { rev: all.rev };
+    for (const k of [...KINDS, 'reminders']) {
       out[k] = Object.create(null);
       for (const r of all[k] || []) if (isRow(k, r)) out[k][r.id] = r;
     }
@@ -854,7 +890,8 @@
     if (S.hasServer()) {
       await S.syncAll();
       // Com'è il dispositivo adesso: quello che vi cambia da qui in poi è dell'utente.
-      phone = JSON.parse(JSON.stringify(Object.fromEntries(KINDS.map((k) => [k, S.snapshot()[k]]))));
+      const snapshot = S.snapshot();
+      phone = JSON.parse(JSON.stringify(Object.fromEntries([...KINDS, 'reminders'].map((k) => [k, snapshot[k]]))));
       // Prima le righe, poi il controllo degli id: letta dopo, la riga di un altro
       // arrivata nel mezzo sembrerebbe quella da cui sono partito.
       bases = await view(S);
@@ -899,6 +936,8 @@
       // Opzione di sovrascrittura anche se differiscono solo le viste di apertura o l'ordine.
       const personal = mergePersonal(S.snapshot(), doc, p, overwrite);
       const prefsOverwrite = !overwrite && (canon(prefs) !== canon(mergePrefs(S.prefs(), doc.prefs, p, true)) || canon(personal) !== canon(mergePersonal(S.snapshot(), doc, p, true)));
+      p.reminderIds = here.reminderIds;
+      p.stats.reminders = restoreReminders(doc, p, here.me, S.snapshot(), overwrite).stats;
       return { ...p, ...savedHere(doc, storage), prefs, personal, prefsOverwrite,
         comments: writableComments, attachments: writableAttachments,
         blockedComments: comments.length - writableComments.length, blockedAttachments: attachments.length - writableAttachments.length,
@@ -906,8 +945,31 @@
         // Senza server commenti, allegati e modelli non hanno dove stare.
         left: S.hasServer() ? 0 : doc.comments.length + doc.attachments.length + doc.templates.length };
     };
-    return { here, preview, bases, again };
+    return { here, preview, bases, again, initialReminders: phone?.reminders };
   }
+  // I riferimenti seguono i task dopo che il controllo della copia ha risolto gli id.
+  function restoreReminders(doc, plan, owner, snapshot, overwrite, refused = new Set()) {
+    const rows = [], me = owner ?? snapshot.me ?? null;
+    const stats = { add: 0, change: 0, same: 0, locked: 0 }, now = Date.now();
+    for (const r of doc.reminders || []) {
+      const task_id = plan.to(r.task_id);
+      const id = own(plan.reminderIds || {}, r.id) ?? r.id;
+      const t = task_id && plan.taskNow(task_id);
+      if (!t || refused.has(task_id) || plan.reminderIds?.[r.id] === null) { stats.locked++; continue; }
+      const prev = own(snapshot.reminders || {}, id);
+      if (prev && (prev.task_id !== task_id || (prev.user_id ?? null) !== me)) { stats.locked++; continue; }
+      const at = M.reminderAt({ ...t, status: 'todo' }, r);
+      const next = { ...r, ...(at != null && at <= now ? M.reminderFired(t, r) : {}), id, task_id, user_id: me, deleted: 0 };
+      if (prev && !prev.deleted) {
+        if (same('reminders', prev, next)) { stats.same++; continue; }
+        stats.change++;
+        if (!overwrite) continue;
+      } else stats.add++;
+      rows.push(next);
+    }
+    return { rows, stats };
+  }
+
   // Scrive. Se si interrompe a metà si ripete con lo stesso file: quello che
   // c'è già non si raddoppia.
   async function restore(S, doc, { overwrite = false, onStep = () => {}, storage, previewIds, wait } = {}) {
@@ -915,8 +977,9 @@
     // sull'account collegato dopo.
     const link = S.link();
     const sameLink = () => { if (S.link() !== link) throw fail('Il server è stato scollegato'); };
-    const { here, preview, bases, again } = await check(S, doc, { storage });
+    const { here, preview, bases, again, initialReminders } = await check(S, doc, { storage });
     if (previewIds && canon(previewIds) !== canon(here.ids)) throw early('I progetti accessibili sono cambiati. Riapri la copia per aggiornare l’anteprima');
+    const personalReminders = doc.format >= 6;
     const first = preview(overwrite), rejected = [], fixed = {}, skipped = new Set();
     let p = first, templates = 0;
     // Chi vede un progetto si sa davvero solo quando è tornato.
@@ -924,7 +987,7 @@
     // Un invio può cambiare degli id (S.putRows): il resto della copia, commenti
     // e allegati seguono quelli nuovi (p.to). I conteggi restano quelli del primo piano.
     const send = async (rows, opts) => {
-      const r = (await S.putRows(rows, { link, bases, ...opts })) || {};
+      const r = (await S.putRows(rows, { link, bases, personalReminders, ...opts })) || {};
       rejected.push(...(r.rejected || []));
       if (!Object.keys(r.moved || {}).length) return;
       for (const k of KINDS) for (const { id } of doc[k]) { const x = own(r.moved, p.to(id)); if (x) fixed[id] = x; }
@@ -948,8 +1011,20 @@
         p = preview(overwrite, peopleOf);
       }
       await send({ sections: free('sections'), tasks: free('tasks'), events: free('events'), alarms: free('alarms'), filters: free('filters') }, { prefs: p.prefs, personal: p.personal });
-    } else await S.putRows(p.rows, { prefs: p.prefs, prefsAt: doc.prefs?.updated_at, personal: p.personal, local: p.local, link });
+    }
+    sameLink();
+    const refused = new Set(rejected.filter((r) => r.kind === 'tasks').map((r) => r.id));
+    const reminders = restoreReminders(doc, p, here.me, S.snapshot(), overwrite, refused);
+    if (S.hasServer()) {
+      const current = S.snapshot().reminders;
+      const untouched = (r) => current[r.id]?.updated_at === initialReminders?.[r.id]?.updated_at;
+      const rows = reminders.rows.filter(untouched);
+      if (rows.length) await send({ reminders: rows }, { bases: { ...bases, reminders: initialReminders || {} } });
+    } else await S.putRows({ ...p.rows, reminders: reminders.rows }, { prefs: p.prefs, prefsAt: doc.prefs?.updated_at, personal: p.personal, local: p.local, link, personalReminders });
     const failed = [];
+    if (reminders.stats.locked) failed.push(`promemoria senza un task accessibile o un posto libero: ${reminders.stats.locked}`);
+    const refusedReminders = rejected.filter((r) => r.kind === 'reminders').length;
+    if (refusedReminders) failed.push(`promemoria non accettati dal server: ${refusedReminders}`);
     let files = 0, addedComments = 0, copied = 0;
     if (S.hasServer()) {
       const names = { projects: 'progetti', sections: 'sezioni', tasks: 'task', events: 'eventi', alarms: 'sveglie', filters: 'filtri' };
@@ -959,7 +1034,6 @@
         if (p.stats[k].blocked) failed.push(`${names[k]} senza un posto libero: ${p.stats[k].blocked}`);
       }
       // Quelli di un task appena rifiutato non partono: si contano con gli altri.
-      const refused = new Set(rejected.filter((r) => r.kind === 'tasks').map((r) => r.id));
       const canGo = (x) => !refused.has(p.to(x.task_id));
       const comments = p.comments.filter(canGo), attachments = p.attachments.filter(canGo);
       const heldComments = p.blockedComments + p.comments.length - comments.length, heldFiles = p.blockedAttachments + p.attachments.length - attachments.length;

@@ -46,9 +46,9 @@ test('preparazione', async () => {
     events: [{ id: 'la-event-1', title: 'Riunione', project_id: 'la-proj-1', start_date: '2027-01-10', updated_at: now }] });
 });
 
-test('sola lettura: anche il creatore riceve 403 da «Fatto» e «Tra 10 min»', async () => {
+test('sola lettura: anche il creatore riceve 403 da «Fatto»; «Tra 10 min» è solo suo e passa', async () => {
   ruolo('read');
-  for (const a of ['done', 'snooze']) assert.equal((await B(`/api/tasks/la-task-1/${a}`, { body: {} })).status, 403);
+  for (const [a, status] of [['done', 403], ['snooze', 200]]) assert.equal((await B(`/api/tasks/la-task-1/${a}`, { body: {} })).status, status);
   assert.equal(riga('tasks', 'la-task-1').status, 'todo');
   ruolo('write');
 });
@@ -116,7 +116,9 @@ test('l’assegnatario completa e posticipa un task creato da altri, sottotask c
     { id: 'la-task-5', title: 'Sotto', parent_id: 'la-task-4', project_id: 'la-proj-1', updated_at: now }] });
   let r = await B('/api/tasks/la-task-4/snooze', { body: { minutes: 10 } });
   assert.equal(r.status, 200);
-  assert.ok(r.json.task.remind_at > Date.now());
+  const [avviso] = db.raw.prepare('SELECT * FROM reminders WHERE task_id = ?').all('la-task-4');
+  assert.equal(avviso.user_id, bruno);
+  assert.ok(new Date(avviso.at).getTime() > Date.now());
   r = await B('/api/tasks/la-task-4/done', { body: {} });
   assert.deepEqual([r.status, r.json.task.status], [200, 'done']);
   assert.equal(riga('tasks', 'la-task-4').user_id, anna);

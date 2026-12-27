@@ -22,3 +22,4 @@ Una riga per ADR: il titolo e quando leggerlo. Che cosa è stato deciso sta solo
 | [0016 · Eliminare un utente non cancella i progetti che vedono altri](0016-eredita-dei-progetti.md) | l'eliminazione di un utente o chi eredita i suoi progetti |
 | [0017 · Se il server rifiuta di eliminare un progetto, ne riporta i contenuti](0017-eliminazioni-rifiutate.md) | chi può eliminare un progetto, o che cosa torna quando il server rifiuta |
 | [0018 · Modifiche senza esito nel sync](0018-modifiche-senza-esito-nel-sync.md) | `/api/sync`, la coda delle modifiche, più schede aperte, il cambio di utente o il ritorno del server a un Backup |
+| [0019 · Promemoria personali in una tabella propria](0019-promemoria-personali.md) | i promemoria dei task: dati, permessi, sync, o quando avvisano |

@@ -15,10 +15,11 @@ const tasks = [
   { ...base, id: 'cccccccc-4444', title: 'Ogni giorno alle 7', status: 'doing', due_date: '2026-12-10', due_time: '07:05', repeat: 'weekdays', priority: 3, remind: 'notify', remind_offset: 120 },
   { ...base, id: 'dddddddd-5555', title: 'Annuale', due_date: '2027-03-01', repeat: 'yearly', remind: 'notify' },
 ];
-const plan = (text, list = tasks) => B.plan(text, { tasks: list, projects, parse, now });
+const remindersOf = (list) => (id) => list.filter((t) => t.id === id && t.remind !== 'none').map((t) => ({ type: t.remind, offset_min: t.remind_offset }));
+const plan = (text, list = tasks) => B.plan(text, { tasks: list, projects, parse, now, reminders: remindersOf(list) });
 
 test('bulk: il testo dei task si rilegge uguale (nessuna modifica)', () => {
-  const text = B.format(tasks, { projects });
+  const text = B.format(tasks, { projects, reminders: remindersOf(tasks) });
   assert.match(text, /^\[ \] Chiama Mario domani \| 2026-12-11 alle 09:00 !30m prima p1 #Lavoro \{aaaaaaaa-111\}$/m);
   assert.match(text, /^ {2}\[ \] Sottotask \| \{bbbbbbbb\}$/m);
   const p = plan(text);
@@ -46,7 +47,7 @@ test('bulk: «il 15 di ogni mese» tiene il giorno nella regola', () => {
 });
 
 test('bulk: modifiche, campi tolti, righe tolte, errori', () => {
-  const text = B.format(tasks, { projects })
+  const text = B.format(tasks, { projects, reminders: remindersOf(tasks) })
     .replace(' p1 #Lavoro', '')                     // toglie priorità e progetto
     .replace('[x] Report', '[ ] Report')            // riapre
     .replace(/^ {2}.*\n/m, '')                      // toglie il sottotask
@@ -109,20 +110,53 @@ test('bulk legge i simboli nuovi e conserva fase, frase e passo di una serie', (
   const text = 'Acqua ogni! 3 giorni feriali ancora da fare alle 9 #Lavoro %casa +luca p4 !30m prima!';
   const [item] = B.plan(text, { projects, parse, now, peopleForProject: () => [{ id: 7, name: 'Luca' }] }).items;
   assert.equal(item.explicitPriority, true);
-  assert.deepStrictEqual([item.fields.title, item.fields.repeat_from, item.fields.repeat_step, item.fields.repeat_text, item.fields.labels, item.fields.assignees, item.fields.remind_offset],
-    ['Acqua ancora da fare', 'completion', 3, 'ogni! 3 giorni feriali', ['casa'], [7], 30]);
+  assert.deepStrictEqual([item.fields.title, item.fields.repeat_from, item.fields.repeat_step, item.fields.repeat_text, item.fields.labels, item.fields.assignees, item.written],
+    ['Acqua ancora da fare', 'completion', 3, 'ogni! 3 giorni feriali', ['casa'], [7], [{ type: 'alarm', offset_min: 30 }]]);
 });
 
 test('bulk: «!30m prima» senza ora resta nel titolo, dopo «|» si rilegge', () => {
   const [nuovo] = plan('Bolletta !30m prima').items;
-  assert.deepStrictEqual([nuovo.fields.title, nuovo.fields.remind], ['Bolletta !30m prima', 'none']);
+  assert.deepStrictEqual([nuovo.fields.title, nuovo.written], ['Bolletta !30m prima', []]);
   const t = { ...base, id: 'bb000002', title: 'Bolletta', due_date: '2026-12-12', remind: 'notify', remind_offset: 30 };
-  assert.equal(plan(B.format([t], { projects }), [t]).counts.same, 1);
+  assert.equal(plan(B.format([t], { projects, reminders: remindersOf([t]) }), [t]).counts.same, 1);
 });
 
 test('«!30m» su un task che ha già data e ora è un avviso, e non sposta il task', () => {
   const t = { ...base, id: 'bb000001', title: 'Dentista', due_date: '2026-12-12', due_time: '15:00' };
   const { items } = plan('[ ] Dentista !30m {bb000001}', [t]);
   const f = items[0].fields;
-  assert.deepStrictEqual([items[0].type, f.title, f.remind, f.remind_offset, 'due_date' in f], ['edit', 'Dentista', 'notify', 2 * 1440 + 270, false], JSON.stringify(items[0]));
+  assert.deepStrictEqual([items[0].type, f.title, items[0].reminderChanges.add, 'due_date' in f], ['edit', 'Dentista', [{ type: 'notify', at: '2026-12-10T10:30' }], false], JSON.stringify(items[0]));
+});
+
+test('bulk: «da» e un nome dopo la ripetizione (#252)', () => {
+  const p = plan('Lezione ogni lunedì da Mario\nAffitto il 15 di ogni mese da Mario\nLezione ogni lunedì da domani\n');
+  assert.deepStrictEqual(p.items.map(({ fields: f }) => [f.title, f.repeat]), [['Lezione da Mario', 'FREQ=WEEKLY;BYDAY=MO'],
+    ['Affitto da Mario', 'FREQ=MONTHLY;BYMONTHDAY=15'], ['Lezione', 'FREQ=WEEKLY;BYDAY=MO']]);
+});
+
+test('registro: i promemoria sono voci del task, anche a pari timestamp', () => {
+  const t = { id: 'x1234567', title: 'A', created_at: 1000 }, r = { task_id: t.id, type: 'notify', offset_min: 30, at: null, deleted: 0, updated_at: 1000 };
+  const preciso = { ...r, type: 'alarm', offset_min: null, at: '2026-12-10T09:05' };
+  const cambio = (a, b) => { const d = A.reminderDiff(a, b, t); return d && [d.kind, d.item_id, d.action, A.changeText(d.changes[0])]; };
+  assert.deepEqual(cambio(null, r), ['tasks', t.id, 'updated', 'promemoria: — → notifica 30 min prima']);
+  assert.deepEqual(cambio(r, preciso), ['tasks', t.id, 'updated', 'promemoria: notifica 30 min prima → sveglia il 10 dic 2026 alle 09:05']);
+  assert.deepEqual(cambio(r, { ...r, deleted: 1 }), ['tasks', t.id, 'updated', 'promemoria: notifica 30 min prima → —']);
+  assert.equal(cambio(r, { ...r, notified_at: '2026-12-10T09:00', snoozed_to: 5 }), null);
+  assert.equal(A.reminderDiff(null, r, undefined), null);
+});
+
+test('bulk confronta solo gli anticipi propri rappresentati nella riga', () => {
+  const t = { ...base, id: 'bb000003', title: 'Riunione', due_date: '2026-12-12', due_time: '15:00' };
+  const existing = [
+    { id: 'a', type: 'notify', offset_min: 0 },
+    { id: 'b', type: 'alarm', offset_min: 30, snoozed_to: 123 },
+    { id: 'c', type: 'notify', at: '2026-12-10T09:00' },
+  ];
+  const opts = { tasks: [t], now, parse, reminders: () => existing };
+  const text = B.format([t], opts);
+  assert.match(text, /!0m prima !30m prima!/);
+  assert.equal(B.plan(text, opts).items[0].type, 'same');
+  assert.equal(B.plan(text.replace('Riunione', 'Appuntamento'), opts).items[0].reminderChanges, undefined);
+  const [changed] = B.plan(text.replace('!30m prima!', '!15m prima!'), opts).items;
+  assert.deepStrictEqual(changed.reminderChanges, { remove: [existing[1]], add: [{ type: 'alarm', offset_min: 15 }] });
 });

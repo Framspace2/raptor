@@ -12,9 +12,11 @@ const context = {
     { id: 'f', name: 'Figlio', parent_id: 'm' },
   ],
   sections: [{ id: 's', name: 'Riunioni' }],
+  // I promemoria di chi guarda: basta uno, anche a un istante preciso.
+  reminders: (id) => (id === 'a' ? [{ at: '2026-12-20T09:00', offset_min: null }] : []),
 };
 const tasks = [
-  { id: 'a', title: 'Latte', notes: 'fresco @casa', due_date: '2026-12-19', deadline: '2026-12-20', priority: 1, labels: ['Casa mia'], project_id: 'm', section_id: 's', status: 'doing', assignees: [2], assigned_by: 1, created_by: 2, created_at: new Date(2026, 11, 19, 9).valueOf(), remind: 'notify' },
+  { id: 'a', title: 'Latte', notes: 'fresco @casa', due_date: '2026-12-19', deadline: '2026-12-20', priority: 1, labels: ['Casa mia'], project_id: 'm', section_id: 's', status: 'doing', assignees: [2], assigned_by: 1, created_by: 2, created_at: new Date(2026, 11, 19, 9).valueOf() },
   { id: 'b', title: 'fatti', project_id: 'f', due_date: '2026-12-20', created_at: new Date(2026, 11, 20, 9).valueOf(), status: 'todo', parent_id: 'a' },
   { id: 'c', title: 'Fresco latte', deadline: '2026-12-21', status: 'done' },
   { id: 'd', title: 'Latte', deadline: '2026-12-21', status: 'todo' },

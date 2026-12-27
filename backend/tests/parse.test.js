@@ -2,7 +2,7 @@
 // ripetizione e promemoria. Riferimento: sabato 5 dicembre 2026, ore 22:00.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { parse } = require('../public/js/parse.js');
+const { parse, dropTime } = require('../public/js/parse.js');
 const Ricorrenza = require('../public/js/ricorrenza.js');
 
 const now = new Date(2026, 11, 5, 22, 0);
@@ -219,9 +219,9 @@ test('promemoria e sveglia con ! (D2)', () => {
   check('riunione domani !30m!', { title: 'Riunione', due_date: '2026-12-06', due_time: null, remind: 'alarm' });
   check('riunione !30m', { title: 'Riunione', due_date: null, remind: 'notify' }, { due_date: '2026-12-08', due_time: '15:00' });
   check('riunione !30m', { title: 'Riunione', due_date: '2026-12-05', due_time: '22:30', remind: 'notify' }, { due_date: '2026-12-05' });
-  // Dopo il task non c'è niente da avvisare; su una serie varrebbe solo la prima volta.
+  // Dopo un task singolo resta testo. Su una serie l'istante suona una sola volta.
   check('riunione oggi alle 22:10 !30m', { title: 'Riunione !30m', due_time: '22:10', remind: 'none' });
-  check('pillola ogni giorno alle 9 !30m', { title: 'Pillola !30m', repeat: 'FREQ=DAILY', due_time: '09:00', remind: 'none' });
+  check('pillola ogni giorno alle 9 !30m', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '09:00', remind: 'none', reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] });
   // Il giorno del chip Data, o quello deciso a parte, vale più di quello che l'ora sottintende.
   const chip = { due_date: '2026-12-08', chip: true };
   check('riunione alle 22:10 !30m', { title: 'Riunione', remind: 'notify', remind_offset: 3 * 1440 - 20 }, chip);
@@ -229,14 +229,28 @@ test('promemoria e sveglia con ! (D2)', () => {
   check('riunione domani alle 15 !30m', { remind_offset: 16 * 60 + 30 }, chip);
   // Un giorno scritto toglie anche l'ora del chip: l'avviso si conta dalle 9 predefinite, e «prima» non ha un'ora.
   check('riunione domani !30m', { title: 'Riunione', remind_offset: 10 * 60 + 30 }, { ...chip, due_time: '18:00' });
-  check('riunione oggi !30m', { title: 'Riunione !30m', remind: 'none' }, { ...chip, due_time: '23:30' });
+  // Senza un'ora il task di oggi vale fino a sera: «!30m» funziona anche dopo le 9.
+  check('riunione oggi !30m', { title: 'Riunione', due_date: '2026-12-05', due_time: null, reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { ...chip, due_time: '23:30' });
+  check('riunione oggi !3h', { title: 'Riunione !3h', remind: 'none' });
+  // Tolta l'ora a mano, «prima» non ha più un'ora da cui contare; tolta anche la data, «!14:00» non ha un giorno.
+  check('riunione domani alle 15 !30m prima!', { title: 'Riunione !30m prima!', reminders: [] }, { decided: { due_time: null } });
+  check('riunione !14:00', { title: 'riunione !14:00', reminders: [] }, { decided: { due_date: null, due_time: null } });
+  // «!30m» da solo non fissa più l'ora del task se è stata tolta: resta l'avviso fra 30 minuti.
+  check('riunione !30m', { title: 'Riunione', due_time: null, reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { decided: { due_time: null } });
+  check('riunione !30m', { title: 'Riunione', due_time: null, reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { decided: { due_date: null, due_time: null } });
+  check('riunione 31 febbraio ogni lunedì alle 9', { due_date: '2026-12-07', due_time: '09:00', repeat: 'FREQ=WEEKLY;BYDAY=MO' });
   check('riunione domani !30m prima', { title: 'Riunione !30m prima', remind: 'none' }, { ...chip, due_time: '18:00' });
   check('riunione !30m', { remind_offset: 3 * 1440 - 4 * 60 - 30 }, { ...chip, due_time: '18:00' });
   check('riunione domani !30m', { remind_offset: 16 * 60 + 30 }, { chip: true, decided: { due_time: '15:00' } });
+  // Un'ora scelta apposta dal selettore resta anche con un giorno scritto; quella scritta prevale.
+  const scelta = { ...chip, due_time: '18:00', chipTime: true };
+  check('riunione domani !30m', { remind_offset: 19 * 60 + 30 }, scelta);
+  check('riunione domani !30m prima', { title: 'Riunione', remind_offset: 30 }, scelta);
+  check('riunione domani alle 15 !30m', { due_time: '15:00', remind_offset: 16 * 60 + 30 }, scelta);
   check('riunione domani alle 15 !30m', { remind_offset: 3 * 1440 - 7 * 60 - 30 }, { decided: { due_date: '2026-12-08' } });
-  check('riunione alle 23 !30m', { title: 'Riunione !30m', remind: 'none' }, { due_date: '2027-03-15', chip: true });
+  check('riunione alle 23 !30m', { title: 'Riunione', remind: 'none', reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { due_date: '2027-03-15', chip: true });
   check('pillola ogni giorno !30m', { title: 'Pillola', repeat: 'FREQ=DAILY', due_time: '22:30', remind: 'notify' });
-  check('pillola !30m', { title: 'pillola !30m', remind: 'none' }, { due_date: '2026-12-06', due_time: '09:00', repeat: 'FREQ=DAILY' });
+  check('pillola !30m', { title: 'Pillola', remind: 'none', reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { due_date: '2026-12-06', due_time: '09:00', repeat: 'FREQ=DAILY' });
   check('backup !ogni giorno alle 21!', { title: 'Backup', remind: 'alarm', repeat: 'FREQ=DAILY', due_date: '2026-12-06', due_time: '21:00' });
   check('metti la sveglia domani alle 6 treno', { title: 'Metti la sveglia treno', remind: 'none', due_time: '06:00' });
   check('domani alle 9 !il giorno prima', { remind: 'notify', remind_offset: 1440 });
@@ -548,4 +562,146 @@ test('D2, D5 e C3: nuovi simboli, date ambigue e una serie estesa condivisa', ()
   assert.deepEqual([rec.title, rec.due_date, rec.repeat, rec.repeat_from, rec.repeat_step, rec.repeat_text],
     ['Annaffia', '2026-12-21', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261231', 'completion', 3, 'ogni! 3 giorni feriali dal 20 al 31 dicembre']);
   for (const text of ['Test ogni! lunedì', 'Test ogni 14 gen, 14 apr']) assert.equal(d(text).title, text);
+});
+
+test('dopo la ripetizione «da» e un nome restano nel titolo (#252)', () => {
+  const lun = { title: 'Lezione da Mario', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_date: '2026-12-07' };
+  check('Lezione ogni lunedì da Mario', lun);
+  check('Affitto il 15 di ogni mese da Mario', { title: 'Affitto da Mario', repeat: 'FREQ=MONTHLY;BYMONTHDAY=15', due_date: '2026-12-15' });
+  check('Lezione ogni lunedì da domani', { title: 'Lezione', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_date: '2026-12-07' });
+  // Con un nome valgono i simboli e un'ora dopo.
+  check('Lezione ogni lunedì da Mario #casa', { ...lun, project_id: 'C' });
+  check('Lezione ogni lunedì da Mario Rossi alle 18:30 p2', { title: 'Lezione da Mario Rossi', repeat: 'FREQ=WEEKLY;BYDAY=MO', due_time: '18:30', priority: 2 });
+  check('Lezione ogni lunedì da Mario !30m prima alle 18 %scuola', { ...lun, due_time: '18:00', remind_offset: 30, labels: ['scuola'] });
+  check('Lezione ogni lunedì da Domenico', { title: 'Lezione da Domenico', repeat: 'FREQ=WEEKLY;BYDAY=MO' });
+  check('Lezione ogni lunedì fino al 3 marzo da Mario', { ...lun, repeat: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20270303' });
+});
+
+test('dopo la ripetizione, «da» con qualunque altra cosa resta tutto nel titolo, senza serie (#252)', () => {
+  for (const c of ['il 5', 'un mese', 'Mario sino al 3 marzo', 'Mario sino a marzo', 'Mario fino al 3 marzo', 'Mario fino a marzo', 'Mario dal 3 marzo', 'Mario a partire dall’1 maggio',
+    'Mario entro il 3 marzo', 'Mario non oltre il 3 marzo', 'Mario finché non torno', 'Mario al massimo 3 volte', 'Mario per altre 3', 'Mario per altri 3', 'Mario per i prossimi 3',
+    'Mario per 3 settimane', 'Mario per 3 sett.', 'Mario per 2 gg', 'Mario per tre volte', 'Mario 3 volte', 'Mario x3', 'Mario per 10 lezioni', 'Mario per un po\'', 'Mario a marzo',
+    'Mario nel 2027', 'Mario prima del 3 marzo', 'Mario dopo il 3 marzo', 'Mario solo d’estate', 'Mario, porta il libro', 'Mario Rossi Bianchi Verdi', 'Mario domani', 'Mario martedì', 'stasera', 'Natale', 'Pasqua', 'Epifania', 'Carnevale', 'Mario sinché torno', 'Mario fintantoché torno',
+    'Mario alle 18 fino al 3 marzo', 'Mario alle 18 per 10 lezioni']) {
+    const t = `Lezione ogni lunedì da ${c}`;
+    check(t, { title: t, repeat: 'none' });
+  }
+  // Dopo un simbolo vale la stessa prudenza: nessuna serie, come nella 0.6.1.
+  check('Lezione ogni lunedì da Mario #casa fino al 3 marzo', { repeat: 'none' });
+});
+
+test('«!14:00» con un’ora scelta apposta è solo l’avviso', () => {
+  const con = (due_time, x = {}) => p('Cose domani !14:00', { chip: true, due_time, ...x });
+  const r = con('16:00', { chipTime: true });
+  assert.deepEqual([r.title, r.due_time, r.remind, r.remind_offset], ['Cose', null, 'notify', 120]);
+  assert.equal(con(null, { chipTime: true }).due_time, '14:00');
+  assert.equal(con('13:00', { chipTime: true }).remind, 'none', 'dopo l’ora del task resta testo');
+});
+
+test('dropTime: escono solo le parole dell’ora, il giorno e la serie restano', () => {
+  const now = new Date(2026, 11, 14, 10, 0), casi = {
+    'Uno ogni lunedì sera': 'Uno ogni lunedì', 'Uno ogni sera': 'Uno ogni giorno', 'Uno ogni sera alle 9': 'Uno ogni giorno', 'Uno ogni giorno feriale mattina': 'Uno ogni giorno feriale',
+    'Uno ogni weekend sera': 'Uno ogni weekend', 'Uno ogni lunedì sera alle 9': 'Uno ogni lunedì', 'Uno domani sera': 'Uno domani', 'Uno domani alle 18:30 p1': 'Uno domani p1',
+    'Uno domani sera alle 9': 'Uno domani', 'Uno domani 9:30-10:00': 'Uno domani', 'Uno stasera': 'Uno stasera', 'Turno di notte domani': 'Turno di notte domani', 'Uno per 2 ore': 'Uno per 2 ore',
+  };
+  for (const [testo, atteso] of Object.entries(casi)) assert.equal(dropTime(testo, { now }).trim(), atteso, testo);
+});
+
+test('promemoria scritti e Avviso di serie (#251)', () => {
+  const M = require('../public/js/model.js');
+  const use = (text) => {
+    const r = p(text);
+    return M.newReminders({ ...r, id: 'task' }, 7, r.reminders, +now).map((w) => [w.type, M.reminderSlot(r, w)]);
+  };
+  assert.deepStrictEqual(use('Riunione domani alle 15 !30m prima'), [
+    ['notify', '2026-12-06T14:30'], ['notify', '2026-12-06T15:00'],
+  ]);
+  assert.deepStrictEqual(use('Riunione domani alle 15 !30m'), [
+    ['notify', '2026-12-05T22:30'], ['notify', '2026-12-06T15:00'],
+  ]);
+  assert.deepStrictEqual(use('Pillola ogni giorno alle 23:40 !30m'), [
+    ['notify', '2026-12-05T22:30'], ['notify', '2026-12-05T23:40'],
+  ]);
+  const r = check('Pillola ogni giorno alle 23:40 !30m !15m prima! !15m prima! !23:40', {
+    title: 'Pillola', repeat: 'FREQ=DAILY', reminders: [
+      { type: 'notify', at: '2026-12-05T22:30' }, { type: 'alarm', offset_min: 15 }, { type: 'notify', offset_min: 0 },
+    ],
+  });
+  assert.equal(M.newReminders(r, 7, r.reminders, +now).length, 3);
+  check('Bolletta !30m! !45m', { due_time: '22:30', reminders: [
+    { type: 'alarm', offset_min: 0 }, { type: 'notify', at: '2026-12-05T22:45' },
+  ] });
+  check('Cena !30m prima !20:00 !16:00', {
+    title: 'Cena', due_time: '20:00',
+    reminders: [{ type: 'notify', offset_min: 30 }, { type: 'notify', offset_min: 0 }, { type: 'notify', offset_min: 240 }],
+  });
+});
+
+test('scrivere un anticipo usa la data e l’ora già scelte', () => {
+  check('Cena !30m prima !14:00', {
+    due_date: null, due_time: null, reminders: [{ type: 'notify', offset_min: 30 }, { type: 'notify', offset_min: 60 }],
+  }, { due_date: '2026-12-10', decided: { due_time: '15:00' } });
+  check('Pillola ogni giorno alle 9 !30m', {
+    due_date: '2026-12-06', reminders: [{ type: 'notify', at: '2026-12-05T22:30' }],
+  });
+  check('Pillola ogni giorno alle 9 !30m', { title: 'Pillola !30m', reminders: [] }, { singleReminder: true });
+});
+
+test('!HH:mm conta i minuti reali nella notte del cambio d’ora', () => {
+  const M = require('../public/js/model.js');
+  const r = check('X 2026-03-29 alle 03:30 !01:30', {
+    reminders: [{ type: 'notify', offset_min: 60 }],
+  });
+  assert.equal(M.reminderSlot(r, r.reminders[0]), '2026-03-29T01:30');
+  check('X ogni domenica alle 03:30 !01:30', {
+    due_date: '2026-03-29', reminders: [{ type: 'notify', offset_min: 60 }],
+  }, { now: new Date(2026, 2, 23, 2) });
+});
+
+test('la serie scritta col solo istante preciso riceve il titolo di ripiego', () => {
+  check('ogni giorno alle 23:40 !30m', { title: 'Promemoria', repeat: 'FREQ=DAILY' });
+});
+
+test('!30m distingue il giorno scelto dal giorno predefinito della vista', () => {
+  const now = new Date(2026, 11, 5, 7);
+  const due_date = '2026-12-05';
+  check('X !30m', { due_time: null, reminders: [{ type: 'notify', at: due_date + 'T07:30' }] }, { now, due_date, chip: true });
+  check('X !30m', { due_time: '07:30', reminders: [{ type: 'notify', offset_min: 0 }] }, { now, due_date });
+});
+
+test('le forme ! rimaste nel titolo conservano la punteggiatura', () => {
+  for (const literal of ['!14::60', '!12:00:', '!14::60;']) {
+    check('X ' + literal + ' !20m', { title: 'X ' + literal, due_time: '22:20' });
+  }
+});
+
+test('!HH:mm si convalida sulla prima data della serie', () => {
+  const now = new Date(2026, 2, 29, 0, 1);
+  for (const [text, day] of [
+    ['X ogni lunedì alle 03:00 !02:30', '2026-03-30'],
+    ['X ogni martedì alle 03:00 !02:15', '2026-03-31'],
+    ['X ogni lunedì alle 03:00 !03:15', '2026-03-30'],
+  ]) {
+    const late = text.endsWith('!03:15');
+    check(text, {
+      title: late ? 'X !03:15' : 'X', due_date: day, due_time: '03:00',
+      reminders: late ? [] : [{ type: 'notify', offset_min: text.endsWith('!02:15') ? 45 : 30 }],
+    }, { now });
+  }
+});
+
+test('la pulizia lascia integre più forme di promemoria invalide', () => {
+  for (const text of ['(!14::60)', '!  999999m:', '[!12::00]; (!14:99),', '!  14::60;  (!  25:99):']) {
+    check('X ' + text + ' !20m', { title: 'X ' + text.replace(';  (', '; ('), due_time: '22:20' });
+  }
+});
+
+test('tolta l’ora a mano, nessun promemoria scritto la rimette', () => {
+  const decided = { due_time: null };
+  check('X domani !14:00 !30m', { title: 'X', due_time: null, reminders: [{ type: 'notify', at: '2026-12-06T14:00' }, { type: 'notify', at: '2026-12-05T22:30' }] }, { decided });
+  check('X !30m', { title: 'X', due_time: null }, { decided: { ...decided, due_date: '2026-12-06' } });
+});
+
+test('una data impossibile accanto a una serie non blocca la lettura', () => {
+  assert.doesNotThrow(() => p('X 31 febbraio ogni lunedì alle 9 !8:30'));
 });

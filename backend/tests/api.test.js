@@ -135,9 +135,9 @@ test('promemoria: lo scheduler segna inviato e non ripete; spostarlo lo riarma',
   const id = uid();
   const now = Date.now();
   await c('/api/sync', { body: { since: 0, tasks: [{ id, title: 'Sveglia test', remind: 'alarm', remind_at: now - 1000, updated_at: now }] } });
-  assert.ok(db.dueReminders(Date.now()).some((t) => t.id === id));
+  assert.ok(db.dueReminders(Date.now()).some((a) => a.task.id === id));
   await push.tick();
-  assert.ok(!db.dueReminders(Date.now()).some((t) => t.id === id));
+  assert.ok(!db.dueReminders(Date.now()).some((a) => a.task.id === id));
   // snooze dall'azione della notifica
   const r = await c(`/api/tasks/${id}/snooze`, { body: { minutes: 10 } });
   assert.equal(r.status, 200);
@@ -243,7 +243,7 @@ test('calendario ICS: link segreto, solo task aperti con data', async () => {
   assert.equal(res.status, 200);
   const txt = await res.text();
   assert.match(txt, /BEGIN:VCALENDAR/);
-  assert.match(txt, /SUMMARY:!1 Riunione\\, con virgola/);
+  assert.match(txt, /SUMMARY:p1 Riunione\\, con virgola/);
   assert.match(txt, /RRULE:FREQ=WEEKLY;INTERVAL=2/);
   assert.doesNotMatch(txt, /Senza data|Già fatto/);
   await c('/api/calendar', { method: 'DELETE' });
@@ -703,4 +703,12 @@ test('registro attività: creazioni, modifiche, fatti, eliminazioni e da dove ar
   assert.equal((await client()('/api/activity')).status, 401);
   const o = asUser('ospite');
   assert.ok(!(await o('/api/activity')).json.entries.some((e) => e.item_id === id));
+});
+
+test('posta: anticipi, istante preciso e Avviso di serie seguono la barra', () => {
+  const mail = require('../mail');
+  const { task } = mail.taskFromMail({ from: { value: [{ address: 'marco@azienda.it' }] },
+    subject: 'ogni giorno alle 15 chiama !30m prima !20m', text: '' });
+  const rows = db.raw.prepare('SELECT * FROM reminders WHERE task_id = ? AND deleted = 0').all(task.id);
+  assert.deepEqual(rows.map((r) => r.at ? 'istante' : r.offset_min).sort(), [0, 30, 'istante']);
 });

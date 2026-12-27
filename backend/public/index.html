@@ -99,7 +99,7 @@
       <h2 id="taskSheetTitle">Nuovo task</h2>
       <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
-    <p class="hint roNote" id="fReadOnly" hidden>Progetto condiviso in sola lettura: puoi guardare, non modificare.</p>
+    <p class="hint roNote" id="fReadOnly" hidden>Progetto condiviso in sola lettura: puoi guardare e metterti dei promemoria, non modificare.</p>
     <div class="seg kindSeg" id="fKind" role="group" aria-label="Cosa aggiungi">
       <button type="button" data-kind="task" aria-pressed="true">Task</button>
       <button type="button" data-kind="event">Evento</button>
@@ -198,12 +198,8 @@
     </div>
     <div class="field more-remind">
       <span class="lbl" id="lblRemind">Promemoria</span>
-      <div class="seg" role="group" aria-labelledby="lblRemind" id="fRemind">
-        <button type="button" data-v="none">Nessuno</button>
-        <button type="button" data-v="notify"><svg class="i" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>Notifica</button>
-        <button type="button" data-v="alarm"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 2M5 4 2.5 6.5M19 4l2.5 2.5"/></svg>Sveglia</button>
-      </div>
-      <div class="offs" id="fOffsets"></div>
+      <div class="files" role="group" aria-labelledby="lblRemind" id="fRems"></div>
+      <button type="button" class="btn sm" id="fRemAdd" aria-haspopup="dialog">+ Aggiungi promemoria</button>
       <p class="hint" id="fHint" hidden></p>
     </div>
     <label class="field more-notes"><span>Note</span><textarea class="inp" id="fNotes" maxlength="20000"></textarea></label>
@@ -290,6 +286,7 @@
 <script src="js/importer.js"></script>
 <script src="js/backup.js"></script>
 <script src="js/selettore-data.js"></script>
+<script src="js/selettore-ora.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

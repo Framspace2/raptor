@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,8 +26,6 @@ import java.util.Locale
  * spegni): i pulsanti chiudono la notifica e con lei il suono.
  */
 class AlarmActivity : ComponentActivity() {
-
-    private companion object { const val SCREEN_ON = 10 * 60_000L }
 
     private var item: Reminders.Item? = null
     private val letScreenOff = Runnable { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -43,6 +42,16 @@ class AlarmActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    companion object {
+        private const val SCREEN_ON = 10 * 60_000L
+        private var open: WeakReference<AlarmActivity>? = null
+
+        /** «Fatto» da un altro avviso: la sveglia a schermo dello stesso task si chiude, o si segnerebbe fatto due volte. */
+        fun close(gone: (Reminders.Item) -> Boolean) {
+            open?.get()?.let { if (it.item?.let(gone) == true) it.finish() }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -50,6 +59,7 @@ class AlarmActivity : ComponentActivity() {
         setTurnScreenOn(true)
         keepScreenOn()
         item = Reminders.Item.from(intent)
+        open = WeakReference(this)
         render()
     }
 

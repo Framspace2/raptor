@@ -181,14 +181,14 @@ test('promemoria già passato: ripristinando non parte un\'altra volta', async (
   const doc = await B.read(await copy(S));
   S.saveTask({ id: spostato.id, due_date: M.addDays(M.today(), 5) });
   await S.syncAll();
-  const due = () => db.dueReminders(Date.now()).map((t) => t.id);
+  const due = () => db.dueReminders(Date.now()).map((a) => a.task.id);
   assert.ok(due().includes(nuovo.id), 'prima del ripristino è da inviare');
   await B.restore(S, doc, { overwrite: true });
   assert.ok(!due().includes(spostato.id), 'tornato a un\'ora passata');
   const altra = user('dora2');
   await B.restore(device(altra), doc);
-  assert.deepEqual(db.dueReminders(Date.now()).filter((t) => t.user_id === altra), []);
-  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND remind_at > ? AND reminded_at IS NULL').get(altra, Date.now()).n, 1, futuro.title);
+  assert.deepEqual(db.dueReminders(Date.now()).filter((a) => a.user_id === altra), []);
+  assert.deepEqual(db.dueReminders(Date.now() + 4 * 86400000).filter((a) => a.user_id === altra).map((a) => a.task.title), [futuro.title]);
 });
 
 test('senza server: un ripristino grande non svuota il registro', async () => {
@@ -263,6 +263,7 @@ test('notifica di un id che ora è il task visibile di un altro: decide l\'ora, 
   await F.syncAll();
   await S.syncAll();
   db.shareProject(db.getUserByUsername('ugo').id, p.id, u, 'write');
+  db.applyChanges(u, { reminders: [{ id: 'prom-gina-1', task_id: old, type: 'notify', offset_min: 0 }] });
   await S.syncAll();
   const mio = S.allTasks().find((x) => x.title === 'Mio'), suo = S.task(old);
   assert.equal(suo.title, 'Di un altro');
@@ -289,10 +290,10 @@ test('orologio del dispositivo indietro: un promemoria rimandato suona di nuovo'
   await S.syncAll();
   // Inviato dal server un'ora avanti; il dispositivo lo riceve, poi manda un'ora più indietro.
   const sent = Date.now() + 3600000, at = sent - 1800000;
-  db.raw.prepare('UPDATE tasks SET reminded_at = ? WHERE id = ?').run(sent, t.id);
+  db.markReminded(db.dueReminders(sent).find((a) => a.task.id === t.id));
   const row = { ...S.task(t.id), remind_at: at, reminded_at: sent, updated_at: Date.now() + 1000 };
   await S.api('/api/sync', { body: { since: 0, tasks: [row], projects: [] } });
-  const now = db.raw.prepare('SELECT remind_at, reminded_at FROM tasks WHERE id = ?').get(t.id);
+  const now = db.visibleTask(u, t.id);
   assert.deepEqual([now.remind_at, now.reminded_at], [at, null]);
 });
 

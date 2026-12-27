@@ -142,20 +142,16 @@ function taskFromMail(mail, { now = new Date() } = {}) {
     me: user.id, peopleForProject: (pid) => db.projectAudience(pid).map(db.personOf).filter(Boolean) });
   const t = {
     id: crypto.randomUUID(), title: r.title || subject, notes: cleanBody(mail.text), status: 'todo', project_id: r.project_id,
-    due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority, remind: r.remind,
-    remind_offset: r.remind_offset, section_id: r.section_id || null, labels: r.labels, assignees: r.assignees, created_at: Date.now(), updated_at: Date.now(),
+    due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority,
+    section_id: r.section_id || null, labels: r.labels, assignees: r.assignees, created_at: Date.now(), updated_at: Date.now(),
   };
   // Una «/sezione» riconosciuta fa scattare le regole d'ingresso; quello che l'oggetto ha scritto prevale.
   if (t.section_id && !t.project_id) t.project_id = sections.find((s) => s.id === t.section_id)?.project_id || null;
   const explicit = M.explicitFields(t);
   if (r.tokens.some((token) => token.kind === 'priority')) explicit.push('priority');
-  if (t.remind === 'none') Object.assign(t, M.defaultRemindFields(t, now.getTime()));
-  const after = db.enterSection(user.id, t, null, explicit);
-  if (t.remind !== 'none' && !t.due_date) t.due_date = M.today();
-  t.remind_at = M.computeRemindAt(t);
-  // Il posto nel progetto lo dà la regola d'inserimento (F1), per data, ora e priorità.
-  db.applyChanges(user.id, { tasks: [t], place: true }, [], [], 'email');
-  after();
+  const denied = db.createTaskWithReminders(user.id, t, { written: r.reminders, explicit, now: now.getTime(), source: 'email' });
+  const missed = denied.filter((x) => x.limit).length;
+  if (missed) console.warn(`[mail] ${missed} promemoria saltati: una persona può averne al massimo ${M.MAX_REMINDERS}. Il task c'è lo stesso.`);
   let files = 0;
   const inTx = db.raw.inTransaction;
   for (const a of mail.attachments || []) {

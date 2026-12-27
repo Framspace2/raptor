@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.UserManager
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Scatta all'orario del promemoria. */
@@ -20,10 +21,12 @@ class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val item = Reminders.Item.from(intent) ?: return
         Reminders.cancelNotification(ctx, item.id)
+        val action = { type: String -> JSONObject().put("type", type).put("id", item.id).put("task", item.task).put("reminders", JSONArray(item.reminders)).put("rang", item.at) }
         when (intent.action) {
             Reminders.ACTION_DONE -> {
-                Reminders.remove(ctx, item.id)
-                Reminders.queueAction(ctx, JSONObject().put("type", "done").put("id", item.id).put("rang", item.at))
+                Reminders.done(ctx, item)
+                AlarmActivity.close { Rules.ends(item, it) }
+                Reminders.queueAction(ctx, action("done"))
             }
             Reminders.ACTION_SNOOZE -> {
                 val at = System.currentTimeMillis() + item.snooze * 60_000L
@@ -34,8 +37,8 @@ class ActionReceiver : BroadcastReceiver() {
                     Reminders.add(ctx, item.copy(id = id, at = at, local = ""))
                     return
                 }
-                Reminders.add(ctx, item.copy(at = at, local = ""))
-                Reminders.queueAction(ctx, JSONObject().put("type", "snooze").put("id", item.id).put("at", at).put("rang", item.at))
+                Reminders.snooze(ctx, item, at)
+                Reminders.queueAction(ctx, action("snooze").put("at", at))
             }
             else -> return
         }

@@ -28,7 +28,7 @@ async function crea(body, url = '/api/v1/tasks') {
   const r = await fetch(`http://127.0.0.1:${server.address().port}${url}`, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json();
   assert.equal(r.status, 201, JSON.stringify(j));
-  return url.endsWith('tasks') ? db.raw.prepare('SELECT * FROM tasks WHERE id = ?').get(j.task.id) : j;
+  return url.endsWith('tasks') ? db.visibleTask(user.id, j.task.id) : j;
 }
 
 test('vale solo con data e ora, e se l’ora non è passata', () => {
@@ -40,6 +40,18 @@ test('vale solo con data e ora, e se l’ora non è passata', () => {
   assert.equal(d('2026-12-11', null), 'none');
   assert.equal(d(null, '11:00'), 'none');
   for (const x of ['25:00', 'boh', 900]) assert.equal(d('2026-12-11', x), 'none');
+});
+
+test('senza una scelta, il promemoria di un task nuovo è quello della sezione, se ne ha uno (#255)', () => {
+  const now = new Date(2026, 11, 10, 8, 0).getTime();
+  const t = { due_date: '2026-12-10', due_time: '10:00' };
+  const sezione = (rules) => ({ config: { rules } });
+  assert.equal(M.newRemind(t, sezione({ remind: 'none' }), now), 'none');
+  assert.equal(M.newRemind(t, sezione({ remind: 'alarm' }), now), 'alarm');
+  assert.equal(M.newRemind({}, sezione({ remind: 'notify' }), now), 'notify');
+  assert.equal(M.newRemind(t, sezione({ priority: 3 }), now), 'notify');
+  assert.equal(M.newRemind(t, null, now), 'notify');
+  assert.equal(M.newRemind({}, null, now), 'none');
 });
 
 test('API: dal testo e dai campi; un avviso scritto vince', async () => {
@@ -69,6 +81,8 @@ test('API: «remind: none» rifiuta l’avviso, anche contro la sezione', async 
   const p = (await crea({ name: 'Casa' }, '/api/v1/projects')).project.id;
   const s = (await crea({ project_id: p, name: 'S', config: { rules: { remind: 'alarm' } } }, '/api/v1/sections')).section.id;
   assert.equal((await crea({ text: 'domani alle 10 cose', project_id: p, section_id: s, remind: 'none' })).remind, 'none');
+  const senza = await crea({ title: 'Senza data', project_id: p, section_id: s, remind: 'none' });
+  assert.deepEqual([senza.due_date, senza.remind], [null, 'none']);
 });
 
 test('ricorrente con la prima ora già passata: non avvisa subito, dalla volta dopo sì', async () => {
@@ -76,7 +90,7 @@ test('ricorrente con la prima ora già passata: non avvisa subito, dalla volta d
   const t = await crea({ title: 'Pillola', due_date: ieri, due_time: '08:00', repeat: 'FREQ=DAILY' });
   assert.equal(t.remind, 'notify');
   assert.ok(t.reminded_at);
-  assert.ok(!db.dueReminders(Date.now()).some((x) => x.id === t.id));
+  assert.ok(!db.dueReminders(Date.now()).some((x) => x.task.id === t.id));
   const dopo = M.nextAfterDone(t);
   assert.equal(dopo.reminded_at, null);
   assert.equal(dopo.remind_at, M.computeRemindAt({ ...t, ...dopo }));
@@ -100,8 +114,26 @@ test('Scrivi in blocco: solo le righe nuove', () => {
   const now = new Date(2026, 11, 10, 8, 0);
   const vecchio = { id: 'aaaaaaaa-1', title: 'Vecchio', status: 'todo', due_date: '2026-12-12', due_time: '09:00', remind: 'none', remind_offset: 0, priority: 0, repeat: 'none', project_id: null, parent_id: null };
   const { items } = B.plan('domani alle 10 cose\ndomani cose\ndomani alle 10 cose !30m prima\n[ ] Vecchio | 2026-12-12 alle 09:00 {aaaaaaaa}', { parse, now, tasks: [vecchio] });
-  assert.deepEqual(items.slice(0, 3).map((i) => [i.fields.remind, i.fields.remind_offset, i.explicitRemind]), [['notify', 0, false], ['none', 0, false], ['notify', 30, true]]);
+  assert.deepEqual(items.slice(0, 3).map((i) => M.newReminders(i.fields, 7, i.written, +now).map((r) => [r.type, r.offset_min])), [[['notify', 0]], [], [['notify', 30], ['notify', 0]]]);
   assert.equal(items[3].type, 'same');
   const [mod] = B.plan('Vecchio alle 11 {aaaaaaaa}', { parse, now, tasks: [vecchio] }).items;
   assert.ok(mod.type === 'edit' && !mod.changes.some((c) => c.f === 'remind'));
+});
+
+test('rifiutare l’avviso della sezione lascia il task senza data implicita', () => {
+  const oggi = '2026-12-10', t = { due_date: null };
+  const entra = (rules, explicit = []) => M.enterSection(t, { config: { rules } }, oggi, { explicit }).patch;
+  assert.deepEqual(entra({ remind: 'alarm' }, ['remind']), {});
+  assert.deepEqual(entra({ remind: 'alarm' }), { remind: 'alarm', due_date: oggi });
+  assert.deepEqual(entra({ remind: 'alarm', due: 'tomorrow' }, ['remind']), { due_date: '2026-12-11' });
+});
+
+test('un avviso scritto all’ora prevale sulla regola della sezione', () => {
+  const now = +new Date(2026, 11, 10, 8), t = { due_date: '2026-12-11', due_time: '15:00' };
+  const rows = (type, offset_min, rule) => M.newReminders(t, 7, [{ type, offset_min }], now, rule).map((r) => [r.type, r.offset_min]);
+  assert.deepEqual(rows('notify', 0, 'alarm'), [['notify', 0]]);
+  assert.deepEqual(rows('alarm', 0, 'notify'), [['alarm', 0]]);
+  assert.deepEqual(rows('notify', 30, 'alarm'), [['notify', 30], ['alarm', 0]]);
+  assert.deepEqual(rows('notify', 30, 'none'), [['notify', 30]]);
+  assert.deepEqual(rows('alarm', 0), [['alarm', 0], ['notify', 0]]);
 });

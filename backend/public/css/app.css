@@ -321,6 +321,63 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .dateRepeatDays{ display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; border: 0; padding: 0; }
 .dateRepeatDays legend{ font-weight: 600; }
 .dateRepeatDays .chkRow{ min-height: 36px; gap: 2px; }
+/* Selettore dell'ora (#259): finestra al centro, sopra il foglio. Le misure del
+   quadrante sono in percentuale: --angolo e --braccio li scrive selettore-ora.js. */
+.ora{ width: 320px; max-width: calc(100% - 32px); max-height: calc(100% - 16px); padding: 0; overflow: auto; border: 1px solid var(--border); border-radius: 18px; background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow-lg); }
+.ora::backdrop{ background: var(--surface-overlay); }
+.ora form{ display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px 20px 20px; }
+.ora .tglRow{ border-top: 0; }
+.ora .btns{ flex-wrap: wrap; }
+.ora .btns .btn{ flex: 1; padding-left: 10px; padding-right: 10px; }
+.ora .btns .iconBtn{ flex: none; }
+.ora h2{ margin: 8px 0 0; font-size: 18px; }
+.ora .tglRow small:empty{ display: none; }
+.oraCorpo{ display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.oraCifre{ display: flex; justify-content: center; font-size: 40px; line-height: 64px; font-variant-numeric: tabular-nums; }
+/* Per esteso, e con i margini: la WebView di Android 11 non conosce :is() né gap nei flex. */
+.oraCifre > * + *{ margin-left: 8px; }
+.oraCifre button, .oraCifre input{ width: 88px; height: 64px; padding: 0; border: 2px solid transparent; border-radius: var(--auror-r); background: var(--surface-sunken); font-size: 40px; text-align: center; }
+.oraCifre [aria-pressed="true"], .oraCifre input:focus{ border-color: var(--accent); background: var(--accent-soft); }
+.oraCifre label{ display: grid; gap: 4px; }
+.oraCifre small{ font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
+.oraFaccia{ position: relative; width: 264px; max-width: 100%; margin: 0 auto; border-radius: 50%; background: var(--surface-sunken); touch-action: none; user-select: none; }
+.oraFaccia::before{ content: ''; display: block; padding-top: 100%; }
+.oraFaccia button{ position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; padding: 0; border: 0; border-radius: 50%; background: transparent; font-size: 16px; font-variant-numeric: tabular-nums; }
+.oraFaccia button.dentro{ font-size: 14px; color: var(--text-secondary); }
+.oraFaccia button[aria-pressed="true"]{ background: var(--accent); color: var(--text-on-accent); font-weight: 700; }
+.oraLancetta{ position: absolute; left: 50%; bottom: 50%; width: 2px; height: var(--braccio); margin-left: -1px; background: var(--accent); transform: rotate(var(--angolo)); transform-origin: 50% 100%; }
+.oraLancetta::before{ content: ''; position: absolute; left: -3px; bottom: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+/* Un minuto fra due segni: il cerchio in punta alla lancetta, senza numero. */
+.oraFaccia.tra .oraLancetta::after{ content: ''; position: absolute; left: -8px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); }
+.oraEstremi{ display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.oraEstremi b{ font-variant-numeric: tabular-nums; }
+/* I due rulli della durata: al centro, nella fascia, il valore scelto. */
+.oraRulli{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-gap: 12px; }
+.oraRullo{ position: relative; text-align: center; }
+.oraRullo > small{ display: block; margin-bottom: 4px; font-size: 13px; color: var(--text-secondary); }
+.oraLista{ position: relative; height: 200px; padding: 80px 0; box-sizing: border-box; overflow-y: scroll; overscroll-behavior: contain; scrollbar-width: none; border: 0; border-radius: var(--auror-r); background: linear-gradient(var(--accent-soft), var(--accent-soft)) center / 100% 40px no-repeat var(--surface-sunken); font-variant-numeric: tabular-nums; }
+.oraLista::-webkit-scrollbar{ display: none; }
+.oraLista span{ display: block; height: 40px; line-height: 40px; font-size: 18px; color: var(--text-secondary); }
+.oraLista span.scelto{ font-size: 24px; font-weight: 700; color: var(--text); }
+.oraRullo input:focus-visible + .oraLista{ outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Con il mouse: i campi con il loro elenco, che esce dal riquadro. */
+.ora.campi{ margin-top: 12vh; overflow: visible; }
+.ora.campi form{ padding-top: 20px; }
+.oraCampo{ position: relative; }
+.oraElenco{ position: absolute; z-index: 1; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 4px; overflow-y: auto; list-style: none; border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); box-shadow: var(--shadow-lg); font-variant-numeric: tabular-nums; }
+.oraElenco li{ padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.oraElenco li:hover{ background: var(--surface-sunken); }
+.oraElenco li[aria-selected="true"]{ background: var(--state-bg); color: var(--state-text); }
+/* In alto, per lasciare posto alla tastiera del telefono. */
+.ora.tasti{ margin-top: 8vh; }
+/* Telefono in orizzontale: il quadrante accanto alle cifre, così Conferma resta in vista. */
+@media (max-height: 560px) and (min-width: 600px){
+  .ora.conQuadrante{ width: 580px; }
+  .ora.conQuadrante form{ grid-template-columns: minmax(0, 1fr) 264px; column-gap: 24px; }
+  .ora.conQuadrante .oraCorpo{ display: contents; }
+  .ora.conQuadrante .oraFaccia{ grid-area: 1 / 2 / span 5; }
+  .ora.conQuadrante .tglRow, .ora.conQuadrante .oraCifre, .ora.conQuadrante .hint, .ora.conQuadrante .btns{ grid-column: 1; }
+}
 .sheet.isEdit .quick, .sheet.isEdit .help{ display: none; }
 .sheet.isEdit .btns .btn.grow{ flex: 1; }
 
@@ -453,6 +510,18 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .file .fname{ flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 0; display: flex; flex-direction: column; }
 .file .fname b{ font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file .fname small{ color: var(--text-muted); font-size: 12px; }
+/* Promemoria del task: una riga come gli allegati, con l'icona del tipo. */
+.file.rem{ min-height: 48px; padding: 2px 6px 2px 12px; gap: 0; }
+.file.rem > * + *{ margin-left: 10px; }
+.file.rem > svg.i{ width: 20px; height: 20px; flex: none; color: var(--text-muted); }
+.file.rem .fname{ min-height: 44px; justify-content: center; color: var(--text); }
+#fRems, .field.more-remind, #remForm, #remAt, #remForm .field, #remType button, #remOffs{ gap: 0; }
+#fRems > * + *{ margin-top: 6px; }
+.field.more-remind > :not([hidden]) ~ :not([hidden]), #remForm .field > * + *{ margin-top: 6px; }
+#remForm > :not([hidden]) ~ :not([hidden]), #remAt > * + *{ margin-top: 10px; }
+#remType button > svg{ margin-right: 6px; }
+#remOffs{ margin: 0 -8px -8px 0; }
+#remOffs > .chip{ margin: 0 8px 8px 0; }
 .fileBtn:focus-within{ box-shadow: var(--focus-ring); }
 .fileBtn{ cursor: pointer; display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; }
 .viewer{ position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; }
@@ -943,7 +1012,11 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .alTxt{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .alTxt small{ color: var(--text-muted); font-size: 13px; }
 .alRow.off .alTime, .alRow.off .alTxt b{ color: var(--text-muted); }
-.alBig{ font-size: 44px; height: auto; min-height: 72px; text-align: center; font-variant-numeric: var(--auror-num); }
+/* L'ora di Eventi e Sveglie: il pulsante che apre il selettore, con la ✕ quando si può togliere. */
+.timeField{ display: flex; }
+.timeField .inp{ flex: 1; min-width: 0; text-align: left; font-variant-numeric: var(--auror-num); }
+.timeField .iconBtn{ flex: none; width: 36px; height: 46px; margin-left: 6px; }
+.alBig .inp{ font-size: 44px; min-height: 72px; text-align: center; }
 .days{ display: flex; gap: 6px; justify-content: space-between; margin-bottom: 10px; }
 .days button{ flex: 1; max-width: 46px; aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-raised); color: var(--text-secondary); font-weight: 700; font-size: 14px; padding: 0; }
 .days button[aria-pressed="true"]{ background: var(--accent); border-color: var(--accent); color: #111827; }

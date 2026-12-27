@@ -33,8 +33,8 @@ const anna = utente('anna'), bruno = utente('bruno');
 
 test('le migrazioni trovano tutte le tabelle e le colonne', () => {
   const dopo = db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name);
-  // Queste le creano le migrazioni stesse (3, 6, 7, 8 e 11).
-  const nuove = ['task_collapsed', 'sections', 'section_collapsed', 'task_order', 'view_sort', 'filters'];
+  // Queste le creano le migrazioni stesse (3, 6, 7, 8, 11 e 14).
+  const nuove = ['task_collapsed', 'sections', 'section_collapsed', 'task_order', 'view_sort', 'filters', 'reminders'];
   for (const t of dopo.filter((x) => !x.startsWith('sqlite_') && !nuove.includes(x))) assert.ok(prima[t], t);
   for (const c of ['archived_at', 'trashed_at', 'description', 'status', 'target_date']) assert.ok(prima.projects.includes(c), c);
   assert.ok(prima.users.includes('project_prefs'));
@@ -47,11 +47,11 @@ function dueDispositivi(a, b, { bPrima = false } = {}) {
   const conta = (t) => ({ ...t, remind_at: M.computeRemindAt(t) });
   const start = { id, title: 'Tornio', due_date: '2027-03-10', due_time: '09:00', remind: 'notify', remind_offset: 0, status: 'todo', updated_at: t0 };
   db.applyChanges(anna, { tasks: [conta(start)] });
-  const base = riga(id);
+  const base = db.visibleTask(anna, id);
   const manda = (x, at) => db.applyChanges(anna, { tasks: [{ ...('remind_at' in x ? { ...base, ...x } : conta({ ...base, ...x })), updated_at: at, _base: base }] });
   manda(a, t0 + (bPrima ? 2000 : 1000));
   manda(b, t0 + (bPrima ? 1000 : 2000));
-  return riga(id);
+  return db.visibleTask(anna, id);
 }
 const quando = (d, t) => new Date(`${d}T${t}:00+01:00`).getTime();
 

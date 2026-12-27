@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.UserManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -41,6 +42,7 @@ object Reminders {
     private const val KEY_CLOCKS_AT = "clocksAt"
     private const val KEY_MOVED = "moved"
     private const val STORE = "promemoria"
+    private const val EXTRA_ITEM = "raptor.item"
 
     /**
      * kind: "task" (promemoria di un task), "event" (evento del calendario) o
@@ -49,11 +51,16 @@ object Reminders {
      * la successiva si programma qui, anche se l'interfaccia resta chiusa.
      * local: l'ora locale di «at» («2026-12-10T09:00»), da rileggere se cambia il
      * fuso; vuota se conta l'istante (posticipati, pomodoro).
+     * task: il task dell'avviso, che può averne più d'uno; reminders: i suoi promemoria
+     * che suonano insieme, e id è uno di loro. Fino alla 0.6.1 l'id era quello del task,
+     * e lo è ancora negli avvisi per luogo.
+     * stays: «Fatto» su un altro avviso del task non lo spegne (istante preciso di un
+     * ricorrente, task in sola lettura).
      */
     data class Item(
         val id: String, val at: Long, val title: String, val body: String, val alarm: Boolean,
         val kind: String = "task", val time: String = "", val days: String = "", val skip: String = "", val snooze: Int = SNOOZE_MIN,
-        val local: String = "",
+        val local: String = "", val task: String = if (kind == "task") id else "", val reminders: List<String> = emptyList(), val stays: Boolean = false,
     ) {
         val isTask get() = kind == "task"
         val isSnoozed get() = id.endsWith(SNOOZED)
@@ -63,19 +70,26 @@ object Reminders {
 
         fun toJson(): JSONObject = JSONObject().put("id", id).put("at", at).put("title", title).put("body", body).put("alarm", alarm)
             .put("kind", kind).put("time", time).put("days", days).put("skip", skip).put("snooze", snooze).put("local", local)
+            .put("task", task).put("reminders", JSONArray(reminders)).put("stays", stays)
         fun putInto(i: Intent): Intent = i.putExtra("id", id).putExtra("at", at).putExtra("title", title).putExtra("body", body).putExtra("alarm", alarm)
             .putExtra("kind", kind).putExtra("time", time).putExtra("days", days).putExtra("skip", skip).putExtra("snooze", snooze).putExtra("local", local)
+            .putExtra("task", task).putExtra("reminders", reminders.toTypedArray()).putExtra("stays", stays)
 
         companion object {
             fun from(o: JSONObject) = Item(o.getString("id"), o.getLong("at"), o.optString("title", "Task"), o.optString("body", ""), o.optBoolean("alarm"),
                 o.optString("kind", "task").ifEmpty { "task" }, o.optString("time", ""), o.optString("days", ""), o.optString("skip", ""),
-                o.optInt("snooze", SNOOZE_MIN).coerceIn(1, 60), o.optString("local", ""))
+                o.optInt("snooze", SNOOZE_MIN).coerceIn(1, 60), o.optString("local", "")).withTask(o.optString("task", ""),
+                o.optJSONArray("reminders")?.let { a -> (0 until a.length()).map { a.getString(it) } }, o.optBoolean("stays"))
             fun from(i: Intent): Item? {
                 val id = i.getStringExtra("id") ?: return null
                 return Item(id, i.getLongExtra("at", 0L), i.getStringExtra("title") ?: "Task", i.getStringExtra("body") ?: "", i.getBooleanExtra("alarm", false),
                     i.getStringExtra("kind") ?: "task", i.getStringExtra("time") ?: "", i.getStringExtra("days") ?: "", i.getStringExtra("skip") ?: "",
-                    i.getIntExtra("snooze", SNOOZE_MIN), i.getStringExtra("local") ?: "")
+                    i.getIntExtra("snooze", SNOOZE_MIN), i.getStringExtra("local") ?: "").withTask(i.getStringExtra("task") ?: "",
+                    i.getStringArrayExtra("reminders")?.toList(), i.getBooleanExtra("stays", false))
             }
+            /** Senza task (salvato dalla 0.6.1) resta quello ricavato dall'id. */
+            private fun Item.withTask(task: String, reminders: List<String>?, stays: Boolean) =
+                copy(task = task.ifEmpty { this.task }, reminders = reminders ?: emptyList(), stays = stays)
         }
     }
 
@@ -204,9 +218,22 @@ object Reminders {
         schedule(ctx, item)
     }
 
+    /** «Posticipa» sull'avviso di un task. */
     @Synchronized
-    fun remove(ctx: Context, id: String) {
-        save(ctx, load(ctx).filter { it.id != id })
+    fun snooze(ctx: Context, item: Item, at: Long) = add(ctx, Rules.snoozed(load(ctx), item, at))
+
+    /** «Fatto»: con lui tacciono gli altri avvisi del task, in attesa o già a schermo. */
+    @Synchronized
+    fun done(ctx: Context, item: Item) {
+        val (off, rest) = load(ctx).partition { Rules.ends(item, it) }
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        for (o in off) pending(ctx, o, PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it); it.cancel() }
+        save(ctx, rest)
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        for (n in nm.activeNotifications) {
+            val shown = n.notification.extras.getString(EXTRA_ITEM)?.let { Item.from(JSONObject(it)) } ?: continue
+            if (Rules.ends(item, shown)) nm.cancel(n.id)
+        }
     }
 
     fun canExact(ctx: Context): Boolean {
@@ -288,6 +315,7 @@ object Reminders {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
+            .addExtras(Bundle().apply { putString(EXTRA_ITEM, item.toJson().toString()) })
         // La fine di un pomodoro non è un task: niente Fatto / Posticipa.
         // Eventi e sveglie non si spuntano: solo Posticipa.
         if (item.id != "pomodoro") {

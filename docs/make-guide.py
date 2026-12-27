@@ -279,7 +279,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   Il menu sta in alto nella vista (nell’app: ⋯ in Oggi e Prossimi, il tasto Vista nel progetto, ⋯ nel task per i sottotask). Con un server non ancora aggiornato c’è solo Automatico.
   Un progetto importato da Todoist (anche uno che c’era già, o In arrivo) si apre in Manuale: i task che c’erano tengono l’ordine che avevi dato a mano o, se non l’avevi dato, quello in cui li vedevi; quelli importati vengono dopo, con l’ordine del file.</p>
   <h3>Sul telefono</h3>
-  <p>Le schede sono in basso (Oggi, Prossimi, Sveglie, Progetti) e il <strong>+</strong> scrive un task.
+  <p>Le schede sono in basso: Oggi, Prossimi, Sveglie e, nell’app, <strong>Naviga</strong> (progetti, ricerca, filtri, report e guida) o, nel browser, Progetti. Il <strong>+</strong> scrive un task.
   <strong>Swipe a destra</strong> segna fatto, <strong>swipe a sinistra</strong> rimanda; con la <strong>pressione lunga</strong> si trascina o si selezionano più task.
   Tenendo premuto il <strong>+</strong> lo porti nel punto della lista dove deve nascere il task: in quel giorno, in quella sezione o sotto quel task.</p>
   <div class="phones">
@@ -291,7 +291,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 
 <section id="scrivere">
   <h2>Scrivere come parli</h2>
-  <p>Dalla barra in basso (telefono), con <kbd>N</kbd> o il <strong>+</strong> arancione (PC) si scrive il task in una riga.
+  <p>Con il <strong>+</strong>, o con <kbd>N</kbd> sul PC, si scrive il task in una riga.
   Mentre scrivi, Raptor mostra sotto cosa ha capito: tocca un pezzo per lasciarlo nel titolo. <strong>Invio</strong> e il task c’è.</p>
   {fig("barra", "Anteprima del testo riconosciuto nella barra: data, progetto, assegnato, etichette e promemoria.", 640)}
   <table><tr><th>Scrivi</th><th>Cosa fa</th></tr>{syntax_rows}</table>
@@ -313,8 +313,8 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
           Per cambiare livello, nel progetto e in In arrivo, trascina la riga a destra o a sinistra, oppure sul PC usa <kbd>Ctrl</kbd>+<kbd>]</kbd> (rientra) e <kbd>Ctrl</kbd>+<kbd>[</kbd> (esce);
           dal menu del task, in ogni vista, ci sono «Sposta sotto un task…» e «Porta su di un livello».</li>
         <li><strong>Dipende da</strong>: i task da fare prima (vedi <a href="#gantt">Gantt</a>).</li>
-        <li><strong>Quando</strong>: data, ora, inizio (se dura più giorni), scadenza, ripetizione.</li>
-        <li><strong>Promemoria</strong>: notifica o sveglia, all’orario del task o prima (10, 30 minuti, un’ora, un giorno). Un task nuovo con un’ora ha già la notifica a quell’ora: per toglierla scegli «Nessuno». Dalla notifica: Fatto o Tra 10 minuti.</li>
+        <li><strong>Quando</strong>: data, ora, durata, inizio (se dura più giorni), scadenza, ripetizione. Sul telefono l’ora si sceglie con l’orologio o si scrive dalla tastiera; con il mouse si scrive o si prende da un elenco. La ✕ toglie l’ora.</li>
+        <li><strong>Promemoria</strong>: quanti ne vuoi, ognuno come notifica o sveglia, all’orario del task, prima (10, 30 minuti, un’ora, un giorno) o a una data e un’ora precise. Un task nuovo con un’ora ha già la notifica a quell’ora: se non la vuoi, toglila con la ✕. Togliendo l’ora al task si tolgono anche gli avvisi che la seguono; quelli a un’ora precisa restano. Dalla notifica: Fatto o Tra 10 minuti.</li>
         <li><strong>Progetto, etichette, assegnati, priorità, luogo</strong>, note, allegati (foto e file), pomodoro.</li>
         <li><strong>Commenti e storico</strong> nei progetti condivisi.</li>
       </ul>
@@ -326,8 +326,8 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 
 <section id="progetti">
   <h2>Progetti, sottoprogetti, sezioni e Kanban</h2>
-  <p>I progetti raggruppano e colorano i task. Si creano da Progetti › Nuovo progetto, dalla barra (<code>#nome</code>) o da un <strong>modello</strong>
-  (evento, trasloco, sprint, inserimento di una persona, lancio di un prodotto; un progetto qualsiasi si salva come modello).</p>
+  <p>I progetti raggruppano e colorano i task. Si creano da Progetti (nell’app Naviga) › Nuovo progetto, dalla barra (<code>#nome</code>) o da un <strong>modello</strong>
+  (evento, trasloco, sprint, inserimento di una persona, lancio di un prodotto; con un server collegato, un progetto qualsiasi si salva come modello).</p>
   <h3>Sottoprogetti</h3>
   <p>Un progetto può stare dentro un altro, fino a 5 livelli. Nella barra <code>#bagno</code> trova il progetto per nome.
   Chi vede il progetto madre vede anche i figli; nella ricerca <code>##casa</code> trova anche i task dei sottoprogetti.
@@ -388,23 +388,24 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   chi entra dopo nel team vede subito i progetti condivisi col team, chi esce li perde.</p>
   {fig("condividi", "Condividi: due persone con lettura e scrittura, e il link senza account.", 560)}
   <h3>Assegnare</h3>
-  <p>Nel task, o scrivendo <code>+nome</code> nella barra. Chi riceve il task ha una notifica e i suoi promemoria.
+  <p>Nel task, o scrivendo <code>+nome</code> nella barra. Chi riceve il task ha una notifica. I promemoria sono personali: se ne vuole uno se lo aggiunge.
+  Tutti nel progetto vedono i promemoria di un task e di chi sono; li cambia solo chi li riceve o chi li ha messi. Per i propri basta la sola lettura.
   Nella ricerca: <code>assegnata a: me</code>, <code>assegnata a: nome</code>, <code>assegnata</code>.</p>
   <h3>Commenti, menzioni e storico</h3>
   <p>Sotto gli allegati: i commenti arrivano a chi ha creato il task e a chi ci è assegnato; con <code>@nome</code> si cita un’altra persona del progetto.
   Lo storico dice chi ha cambiato cosa.</p>
   <h3>Carico di lavoro</h3>
-  <p>Dalle iniziali in testa a un progetto condiviso o da Impostazioni: quanti task aperti ha ognuno, divisi in ritardo, oggi, entro 7 giorni e più avanti.</p>
+  <p>Dalle iniziali in testa a un progetto condiviso o da Impostazioni (nell’app: Naviga): quanti task aperti ha ognuno, divisi in ritardo, oggi, entro 7 giorni e più avanti.</p>
   <h3>Link senza account e notifiche via email</h3>
   <p><strong>Link senza account</strong> (Condividi): per chi non ha un utente, in sola lettura o con scrittura, con password e scadenza facoltative; si revoca quando vuoi.
-  <strong>Notifiche via email</strong> (Impostazioni): task assegnati, commenti, menzioni, promemoria e riepilogo del mattino.</p>
+  <strong>Notifiche via email</strong> (Impostazioni › Notifiche via email e calendari): task assegnati, commenti, menzioni, promemoria e riepilogo del mattino.</p>
 </section>
 
 <section id="blocco">
   <h2>Scrivi in blocco</h2>
   <p>Tanti task in una volta, uno per riga, scritti come nella barra; le righe rientrate sono sottotask.
-  Si apre da Impostazioni › Organizza, dalla barra comandi, incollando più righe nella barra, oppure con <kbd>T</kbd>
-  (o «Testo» nella selezione multipla): allora i task <strong>esistenti</strong> diventano righe da modificare a mano, tutti insieme.</p>
+  Nel browser si apre da Impostazioni › Organizza o dalla barra comandi, nell’app dal menu [+] dell’Aggiunta rapida; ovunque incollando più righe nella barra.
+  Con <kbd>T</kbd>, con «Testo» nella selezione multipla o, nell’app, con ⋯ › Modifica come testo i task <strong>esistenti</strong> diventano righe da modificare a mano, tutti insieme.</p>
   <pre><code>[ ] Testi delle pagine prodotto | 2026-12-14 #Sito_web {{t-…}}
   [x] Raccogliere le foto       ← sottotask fatto
 [~] Bozza della home page        ← in corso</code></pre>
@@ -416,7 +417,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 
 <section id="registro">
   <h2>Registro attività</h2>
-  <p>Impostazioni › Organizza › Registro attività: ogni task, progetto, evento e sveglia creato, modificato (con il prima e il dopo), completato o eliminato,
+  <p>Nel browser Impostazioni › Organizza › Registro attività, nell’app Naviga › Registro attività: ogni task, progetto, evento e sveglia creato, modificato (con il prima e il dopo), completato o eliminato,
   con l’ora e da dove (browser, telefono, email, notifica, calendario). Filtri per tipo; si scarica in CSV (Excel) o in testo.
   Il server lo tiene un anno; l’app senza server lo tiene sul telefono.</p>
   {fig("registro", "Registro attività: cosa è successo e quando.", 560)}
@@ -428,7 +429,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <code>fatti</code> trova i task completati, <code>cerca: fatti</code> cerca la parola. <code>@casa</code> è testo.</p>
   <ul>
     <li>Date: <code>oggi</code>, <code>domani</code>, <code>ieri</code>, <code>scaduta</code>, <code>7 giorni</code>, <code>-3 giorni</code>, <code>data: 2026-12-19</code>, <code>data prima: oggi</code>, <code>data dopo: ieri</code>, <code>nessuna data</code>, <code>nessun orario</code>.
-      <code>da fare: domani</code> e <code>da fare prima di: domani</code> usano la deadline se manca la data; puoi filtrarla direttamente con <code>scadenza:</code> e <code>nessuna scadenza</code>.</li>
+      <code>da fare: domani</code> e <code>da fare prima di: domani</code> usano la Scadenza se manca la data; puoi filtrarla direttamente con <code>scadenza:</code> e <code>nessuna scadenza</code>.</li>
     <li>Organizzazione: <code>#Lavoro</code>, <code>##Lavoro</code> con i sottoprogetti, <code>/Riunioni</code>, <code>!/*</code> senza sezione, <code>%casa</code>, <code>nessuna etichetta</code>,
       da <code>p1</code> a <code>p4</code>, <code>nessuna priorità</code>, <code>sotto-attività</code>, <code>ricorrente</code>.</li>
     <li>Persone: <code>assegnata</code>, <code>!assegnata</code>, <code>assegnata a: Luca</code> (anche <code>me</code> o <code>altri</code>), <code>assegnata da: Luca</code>, <code>aggiunta da: Luca</code>,
@@ -439,7 +440,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <p>In <strong>Filtri ed etichette</strong> trovi i filtri rapidi e quelli personali, sincronizzati con il tuo account.
   Puoi cambiare nome, query, colore, descrizione, ordine e preferito, e scegliere Elenco, Bacheca o Calendario.
   Le vecchie ricerche salvate sul dispositivo vengono rimosse all’aggiornamento.</p>
-  <p><kbd>Ctrl</kbd> <kbd>K</kbd> apre la barra comandi per cercare task e progetti ed eseguire azioni.</p>
+  <p><kbd>Ctrl</kbd> <kbd>K</kbd> apre, nel browser, la barra comandi per cercare task e progetti ed eseguire azioni.</p>
 </section>
 
 <section id="android">
@@ -455,7 +456,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 <section id="copia">
   <h2>Copia dei tuoi dati</h2>
   <p>Impostazioni › <strong>Esporta i miei dati</strong> scarica un file <code>.zip</code> con tutto quello che vedi: task (anche fatti), progetti, sezioni, eventi, sveglie,
-  commenti, allegati e i progetti che altri condividono con te. Funziona nel browser e nell’app Android, anche senza server. Password, chiavi e collegamenti ad altri servizi
+  i tuoi promemoria (anche quelli dei Task condivisi) e, con il server, commenti e allegati. Funziona nel browser e nell’app Android, anche senza server. Password, chiavi e collegamenti ad altri servizi
   non ci sono, ma i dati sono leggibili da chi apre il file: conservalo in un posto sicuro.</p>
   <p>Impostazioni › <strong>Ripristina da una copia</strong> rilegge quel file e mostra cosa cambierà prima di farlo. Aggiunge quello che manca; gli elementi cambiati nel frattempo,
   anche dagli altri nei progetti condivisi, tornano come nella copia solo se lo scegli. Non elimina nulla, e se si interrompe si può ripetere con lo stesso file. I progetti che vedi in sola lettura non si toccano;
@@ -464,7 +465,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <li><strong>Copie nuove</strong>: se un elemento della copia sul server ora è di un’altra persona, il suo resta com’è e a te ne torna uno nuovo. Alla fine Raptor dice quanti sono.</li>
     <li><strong>Commenti</strong>: tornano quelli che mancano. Un commento modificato dopo la copia resta com’è adesso: il testo di prima non torna, e alla fine Raptor dice quanti sono. Quelli tornati hanno «(dal backup)» dopo il nome, anche i tuoi.</li>
   </ul>
-  <p>Vale anche per le copie fatte prima delle sezioni: le colonne del Kanban diventano sezioni e i task senza progetto vanno in <strong>In arrivo</strong>.</p>
+  <p>La copia è in formato 6 e conserva anticipi, istanti precisi, avvisi già dati e posticipi. Raptor rilegge i formati da 1 a 5 e converte i promemoria di allora. Nelle copie prima delle sezioni, le colonne del Kanban diventano sezioni e i Task senza progetto vanno in <strong>In arrivo</strong>.</p>
   <p>Nell’app senza server commenti, allegati e modelli restano nel file: collegato un server, ripeti il ripristino.</p>
   <h3>Se ripristini senza server e poi ne colleghi uno</h3>
   <p>Vince il lavoro più recente. Quello che sul server non c’è ancora arriva tutto. Quello che c’è già resta com’è sul server, e dal telefono arriva solo ciò che hai modificato
@@ -502,7 +503,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <p>Nell’app, Impostazioni › Notifiche: «Sveglie e promemoria esatti» e «Sveglia a schermo intero» devono essere attivi. Il pulsante Prova la fa suonare tra 10 secondi.
     Le sveglie suonano solo sul telefono, non nel browser.</p></details>
   <details><summary>Non vedo un progetto che un collega dice di avermi condiviso</summary>
-    <p>Sincronizza (barra comandi › Sincronizza ora, o riapri la pagina). Se manca ancora, chiedi a chi l’ha condiviso di controllare il tuo nome utente nel progetto.</p></details>
+    <p>Sincronizza: nel browser barra comandi › Sincronizza ora, o riapri la pagina; nell’app tira giù l’elenco. Se manca ancora, chiedi a chi l’ha condiviso di controllare il tuo nome utente nel progetto.</p></details>
   <details><summary>«+nome» resta nel titolo invece di assegnare</summary>
     <p>La persona deve vedere il progetto del task. Senza progetto condiviso, o con un nome che non corrisponde a nessuno, il testo resta nel titolo.</p></details>
   <details><summary>Ho sbagliato una modifica in blocco</summary>
@@ -552,7 +553,7 @@ cd raptor</code></pre></li>
     <li><strong>SSO</strong>: compila <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code>, <code>OIDC_CLIENT_SECRET</code> e registra sul provider il redirect
       <code>https://&lt;server&gt;:8443/auth/oidc/callback</code>. Il pulsante compare da solo nella pagina di accesso.
       <code>OIDC_AUTO_CREATE=false</code> fa entrare solo chi ha già un account.</li>
-    <li><strong>Chiavi API</strong> e <strong>webhook</strong>: ogni utente crea le sue chiavi per <code>/api/v1</code>; i webhook li gestisce chi è admin del progetto.</li>
+    <li><strong>Chiavi API</strong> e <strong>webhook</strong>: ogni utente crea le sue chiavi per <code>/api/v1</code>; i webhook li gestisce chi è admin del progetto. L’API legge e modifica il primo anticipo personale nei campi <code>remind</code> e <code>remind_offset</code>. Il campo <code>text</code> e l’oggetto di una mail creano i promemoria come la barra.</li>
   </ul>
 </section>
 

@@ -69,6 +69,14 @@ la durata e la frase con `per` resta nel titolo. Un termine precedente
 all’inizio ricade il giorno dopo. Gli orari con inizio e fine uguali
 restano testo. Togliere la data o l’ora preserva la durata.
 
+Nell’app e sugli schermi touch la durata si sceglie nel selettore dell’ora,
+con due rulli fino a 23 ore e 59 minuti (#236, #260). Con il mouse la si
+scrive o la si sceglie in un elenco, accanto all’ora (#261). Cambiare l’Inizio
+la conserva, cambiare la Fine la ricalcola. Una durata in giorni, o da
+24 ore in su, lì si legge come testo e cambia solo scegliendone un’altra.
+La ✕ accanto all’intervallo toglie l’ora e la durata; se la durata è di quelle
+lunghe toglie solo l’ora, e la durata si toglie a parte.
+
 Nelle liste e nel calendario, un task con ora e durata mostra l’intervallo,
 con `+N g` quando la fine ricade in un giorno successivo. Senza ora
 si mostra la durata, per esempio «75 min» o «3 giorni». Il feed `.ics`
