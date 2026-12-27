@@ -81,7 +81,13 @@ class MainActivity : ComponentActivity() {
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val callback = fileCallback
         fileCallback = null
-        if (!pageClosing) callback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        if (!pageClosing) callback?.onReceiveValue(chosen(r.resultCode, r.data))
+    }
+
+    /** I file scelti: parseResult legge solo il primo, gli altri stanno in clipData. */
+    private fun chosen(code: Int, data: Intent?): Array<Uri>? {
+        val clip = data?.clipData?.takeIf { code == RESULT_OK && it.itemCount > 0 } ?: return WebChromeClient.FileChooserParams.parseResult(code, data)
+        return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }.toTypedArray()
     }
 
     // Salvataggio di un file creato dalla pagina (copia dei dati): si sceglie
@@ -208,8 +214,10 @@ class MainActivity : ComponentActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (pageClosing) return true
-                if (request.url.host == "appassets.androidplatform.net") return false
-                try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (e: ActivityNotFoundException) {}
+                // Solo la pagina dell'app: lo stesso nome in http o su un'altra porta non lo serve l'app, e qui avrebbe RaptorNative.
+                if ("${request.url.scheme}://${request.url.encodedAuthority}" == ORIGIN) return false
+                // Un indirizzo che nessuno apre, o che Android rifiuta (file://), non deve chiudere l'app.
+                try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (e: Exception) { android.util.Log.w("Raptor", "link", e) }
                 return true
             }
 
@@ -250,7 +258,7 @@ class MainActivity : ComponentActivity() {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
                 return try {
-                    pickFiles.launch(params.createIntent())
+                    pickFiles.launch(params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE))
                     true
                 } catch (e: ActivityNotFoundException) {
                     fileCallback = null
@@ -260,7 +268,9 @@ class MainActivity : ComponentActivity() {
         }
         web.addJavascriptInterface(Bridge(this), "RaptorNative")
 
-        pendingCompose = intent?.action == Widget.ACTION_COMPOSE
+        // Riaperta dai recenti o ricreata dal sistema, l'activity ha ancora l'intent del + di allora.
+        pendingCompose = savedInstanceState == null && intent?.action == Widget.ACTION_COMPOSE &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl("$ORIGIN/index.html")
 
         onBackPressedDispatcher.addCallback(this) {
@@ -281,7 +291,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == Widget.ACTION_COMPOSE) js("window.raptorCompose ? raptorCompose() : (window.raptorPendingCompose = true)")
+        if (intent.action != Widget.ACTION_COMPOSE) return
+        // Se la pagina non è ancora caricata lo chiede lei quando è pronta (takeCompose).
+        pendingCompose = true
+        evaluate("window.raptorCompose ? (raptorCompose(), true) : false") { if (it == "true") pendingCompose = false }
     }
 
     fun listen() {

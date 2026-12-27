@@ -26,14 +26,29 @@ import java.util.Locale
  */
 class AlarmActivity : ComponentActivity() {
 
+    private companion object { const val SCREEN_ON = 10 * 60_000L }
+
     private var item: Reminders.Item? = null
+    private val letScreenOff = Runnable { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+
+    /** Acceso per 10 minuti: se nessuno risponde la sveglia continua a suonare, ma lo schermo può spegnersi. */
+    private fun keepScreenOn() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.decorView.removeCallbacks(letScreenOff)
+        window.decorView.postDelayed(letScreenOff, SCREEN_ON)
+    }
+
+    override fun onDestroy() {
+        window.decorView.removeCallbacks(letScreenOff)
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)
         setTurnScreenOn(true)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        keepScreenOn()
         item = Reminders.Item.from(intent)
         render()
     }
@@ -41,6 +56,7 @@ class AlarmActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        keepScreenOn()
         item = Reminders.Item.from(intent)
         render()
     }

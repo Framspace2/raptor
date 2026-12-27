@@ -31,7 +31,6 @@ object Updater {
     private const val EVERY = 6 * 3600_000L
     private const val WAIT_INSTALL = 10 * 60_000L
     const val ACTION_STATUS = "it.ranzaware.raptor.UPDATE_STATUS"
-    const val EXTRA_VERSION = "version"
 
     data class ReleaseNotes(val version: String, val text: String)
     data class Release(
@@ -271,18 +270,23 @@ object Updater {
         params.setAppPackageName(ctx.packageName)
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = installer.createSession(params)
-        installer.openSession(id).use { s ->
+        // Una sessione lasciata a metà resta sul telefono con la sua copia dell'APK.
+        try { installer.openSession(id).use { s ->
             s.openWrite(APK, 0, apk.length()).use { out ->
                 apk.inputStream().use { it.copyTo(out) }
                 s.fsync(out)
             }
-            val intent = Intent(ctx, UpdateReceiver::class.java).setAction(ACTION_STATUS).putExtra(EXTRA_VERSION, version)
+            val intent = Intent(ctx, UpdateReceiver::class.java).setAction(ACTION_STATUS)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
             prefs(ctx).edit()
                 .putLong("installAt", System.currentTimeMillis())
                 .putString("installVersion", version)
                 .apply()
             s.commit(PendingIntent.getBroadcast(ctx, id, intent, flags).intentSender)
+        } } catch (e: Exception) {
+            prefs(ctx).edit().remove("installAt").remove("installVersion").apply()
+            try { installer.abandonSession(id) } catch (_: Exception) {}
+            throw e
         }
     }
 
