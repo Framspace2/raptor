@@ -191,6 +191,7 @@ aggiorna() {
   fi
   export RAPTOR_VERSIONE=$versione
   # Fin qui gira ancora la versione di prima: se la build fallisce si ritenta.
+  docker pull -q "$(sed -n 's/^FROM //p' backend/Dockerfile | head -1)" >/dev/null 2>&1 || true # le correzioni di Node e Alpine
   if ! docker compose build; then
     git reset -q --keep "$prima"
     rm -f "$IN_CORSO"
@@ -215,7 +216,7 @@ After=network-online.target docker.service
 
 [Service]
 Type=oneshot
-ExecStart=$DIR/aggiorna.sh
+ExecStart="$DIR/aggiorna.sh"
 EOF
     cat >"$UNIT.timer" <<EOF
 [Unit]
@@ -234,7 +235,7 @@ EOF
     echo "Aggiornamenti automatici attivi: ogni ora (journalctl -u $NOME)."
   elif command -v crontab >/dev/null; then
     if ! crontab -l 2>/dev/null | grep -q "# $NOME\$"; then
-      { crontab -l 2>/dev/null || true; echo "$((RANDOM % 60)) * * * * $DIR/aggiorna.sh >>$DIR/aggiorna.log 2>&1 # $NOME"; } | crontab -
+      { crontab -l 2>/dev/null || true; echo "$((RANDOM % 60)) * * * * \"$DIR/aggiorna.sh\" >>\"$DIR/aggiorna.log\" 2>&1 # $NOME"; } | crontab -
     fi
     echo "Aggiornamenti automatici attivi: ogni ora (log in aggiorna.log)."
   else

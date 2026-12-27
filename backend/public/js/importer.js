@@ -93,9 +93,9 @@
     return declared || EN_RECURRING.test(original) || IT_RECURRING.test(original) ? { repeat: 'none', unsupported: full } : null;
   }
 
-  function importFields(notes, dates, recurrence) {
+  function importFields(notes, dates, recurrence, lost = '') {
     const { unsupported, time, ...rule } = recurrence || { repeat: 'none' };
-    return { ...dates, ...rule, notes: [notes, unsupported && 'Ricorrenza originale: ' + unsupported].filter(Boolean).join('\n\n') };
+    return { ...dates, ...rule, notes: [notes, unsupported && 'Ricorrenza originale: ' + unsupported, lost && 'Data originale: ' + lost].filter(Boolean).join('\n\n') };
   }
 
   // Data Todoist dell'API: "2026-12-15", "2026-12-15T09:00:00" o con Z (UTC).
@@ -191,14 +191,18 @@
     const f = s.toLowerCase();
     let d = null;
     const iso = /(\d{4})-(\d{2})-(\d{2})/.exec(f);
-    const md = new RegExp(`(?:(\\d{1,2})\\s+)?(${EN_M.join('|')})[a-z]*\\.?(?:\\s+(\\d{1,2}))?(?:,?\\s+(\\d{4}))?`).exec(f);
+    const md = new RegExp(`(?:(\\d{1,2})\\s+)?\\b(${EN_M.join('|')})[a-z]*\\.?(?:\\s+(\\d{1,2}))?(?:,?\\s+(\\d{4}))?`).exec(f);
     const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    if (iso) d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+    // Un giorno che non esiste (31 febbraio) non diventa un altro.
+    const day = (y, m, n) => { const x = new Date(y, m, n); return x.getMonth() === m && x.getDate() === n ? x : null; };
+    if (iso) d = day(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
     else if (/\btoday\b/.test(f)) d = base;
     else if (/\btomorrow\b/.test(f)) { d = new Date(base); d.setDate(d.getDate() + 1); }
     else if (md && (md[1] || md[3])) {
-      d = new Date(md[4] ? Number(md[4]) : now.getFullYear(), EN_M.indexOf(md[2]), Number(md[1] || md[3]));
-      if (!md[4] && d < base) d.setFullYear(d.getFullYear() + 1);
+      const of = (y) => day(y, EN_M.indexOf(md[2]), Number(md[1] || md[3]));
+      // Senza l'anno è il prossimo; il 29 febbraio può essere lontano otto anni.
+      if (md[4]) d = of(Number(md[4]));
+      else for (let y = now.getFullYear(); (!d || d < base) && y <= now.getFullYear() + 8; y++) d = of(y);
     }
     let time = null;
     const t = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b/.exec(f);
@@ -208,7 +212,8 @@
       if (t[3] === 'am' && h === 12) h = 0;
       if (h < 24 && mi < 60) time = `${pad(h)}:${pad(mi)}`;
     }
-    if (!d && time) d = base;
+    // Solo l'ora: è oggi. Con altro testo accanto il giorno c'è, ma non si è capito.
+    if (!d && time && !f.replace(t[0], '').replace(/\bat\b|[\s,@]/g, '')) d = base;
     return { due_date: d && !isNaN(d) ? ymd(d) : null, due_time: d ? time : null };
   }
 
@@ -253,7 +258,8 @@
       // order: il posto nel file, che chi salva conserva come ordine manuale (F1).
       tasks.push({
         key, order: tasks.length, parent, project: pkey, section: !parent ? section : null, title: title.slice(0, 500), labels, priority: prioCsv(col(r, 'PRIORITY')),
-        ...importFields(col(r, 'DESCRIPTION'), due, recurrence),
+        // Una data che non si sa leggere resta scritta nelle note.
+        ...importFields(col(r, 'DESCRIPTION'), due, recurrence, !due.due_date && !recurrence ? date : ''),
         ...importedDuration(col(r, 'DURATION'), col(r, 'DURATION_UNIT').toLowerCase()),
         deadline: dateFromText(col(r, 'DEADLINE'), col(r, 'DEADLINE_LANG'), now, parse).due_date,
       });
@@ -262,5 +268,5 @@
     return { projects: inbox ? [] : [{ key: pkey, name: String(projectName || 'Todoist').slice(0, 120), color: '#2f6f9f', ...(view === 'board' ? { view: 'kanban' } : {}) }], sections, tasks };
   }
 
-  return { fromApi, fromCsv, csvRows, dateFromText, COLORS };
+  return { fromApi, fromCsv };
 });

@@ -8,7 +8,10 @@ const path = require('path');
 
 const src = process.env.DB_PATH || '/app/data/raptor.db';
 const dir = process.env.BACKUP_DIR || '/app/backups';
-const keep = Number(process.env.BACKUP_KEEP || 30);
+// Con un valore non valido («30gg», 0) si tengono le 30 di sempre: con NaN o zero si
+// cancellerebbero tutte, compresa quella appena fatta.
+let keep = Number(process.env.BACKUP_KEEP || 30);
+if (!Number.isInteger(keep) || keep < 1) { console.error(`[backup] BACKUP_KEEP non valido («${process.env.BACKUP_KEEP}»): tengo le ultime 30 copie`); keep = 30; }
 fs.mkdirSync(dir, { recursive: true });
 // «docker exec» gira come root, il backup notturno come node: a mano si scrive
 // con l'utente dei dati, o di notte node non potrebbe più toccare questi file.

@@ -13,6 +13,7 @@ const util = require('util');
 const { monitorEventLoopDelay } = require('perf_hooks');
 const db = require('./db');
 const zip = require('./zip');
+const { csvCell } = require('./public/js/activity.js');
 
 const raw = db.raw;
 const DB_PATH = raw.name;
@@ -121,14 +122,13 @@ function captureConsole() {
   }
 }
 
-let timers = [];
-function start({ flushMs = 60000, sampleMs = 5 * 60000 } = {}) {
+function start() {
   captureConsole();
   loop.enable();
   last = { at: Date.now(), cpu: process.cpuUsage(), reqs };
-  timers = [
-    setInterval(flush, flushMs),
-    setInterval(() => { try { sample(); } catch (e) { origConsole.error('[statistiche]', e.message); } }, sampleMs),
+  const timers = [
+    setInterval(flush, 60000),
+    setInterval(() => { try { sample(); } catch (e) { origConsole.error('[statistiche]', e.message); } }, 5 * 60000),
     setInterval(() => { try { prune(); } catch (e) { origConsole.error('[statistiche]', e.message); } }, 24 * 3600000),
   ];
   for (const t of timers) t.unref();
@@ -165,6 +165,10 @@ function period(q = {}) {
   let from = isDay(q.from) ? q.from : first && first > dayOf(Date.now() - 30 * 86400000) ? first : dayOf(Date.now() - 29 * 86400000);
   let to = isDay(q.to) ? q.to : today;
   if (from > to) [from, to] = [to, from];
+  // I giorni si scorrono uno a uno: niente futuro, e al massimo quanti se ne conservano.
+  [from, to] = [from, to].map((d) => (d > today ? today : d));
+  const oldest = dayOf(dayStart(to) - KEEP_DAYS * 86400000);
+  if (from < oldest) from = oldest;
   return { from, to, fromTs: dayStart(from), toTs: dayStart(nextDay(to)) };
 }
 
@@ -284,16 +288,10 @@ function recentLog({ level = null, limit = 200 } = {}) {
 }
 
 // ── Esportazione ─────────────────────────────────────────────
-const cell = (v) => {
-  if (v == null) return '';
-  let s = typeof v === 'number' ? String(v).replace('.', ',') : String(v);
-  // Un testo che comincia così per Excel è una formula: con l'apostrofo resta testo.
-  if (typeof v !== 'number' && /^\s*[=+\-@]|^[\t\r]/.test(s)) s = "'" + s;
-  return /[";\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-};
+const cell = (v) => (typeof v === 'number' ? String(v).replace('.', ',') : csvCell(v));
 // CSV col punto e virgola e la virgola decimale: si apre direttamente in Excel italiano.
 const csv = (head, rows) => '﻿' + [head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n') + '\r\n';
-const iso = (t) => (t ? new Date(t).toLocaleString('sv-SE').replace(' ', ' ') : '');
+const iso = (t) => (t ? new Date(t).toLocaleString('sv-SE') : '');
 
 async function exportZip(q = {}) {
   const s = summary(q);
@@ -301,13 +299,25 @@ async function exportZip(q = {}) {
   const ids = s.users.map((u) => u.id).sort((a, b) => a - b);
   const alias = new Map(ids.map((id, i) => [id, `utente ${i + 1}`]));
   const who = (id) => (!id ? '' : anon ? alias.get(id) || `utente ${id}` : s.users.find((u) => u.id === id)?.username || `id ${id}`);
-  const users = db.listUsers();
+  // Tutti i nomi con cui una persona può comparire nel log, dai più lunghi: «mario»
+  // non deve lasciare a metà «mario.rossi».
+  const names = new Map(), written = new Set();
+  for (const u of anon ? db.listUsers() : [])
+    for (const n of [u.username, u.display_name, [u.first_name, u.last_name].filter(Boolean).join(' '), u.first_name, u.last_name])
+      if (n && n.length > 2) {
+        written.add(n);
+        if (!names.has(n.toLowerCase())) names.set(n.toLowerCase(), alias.get(u.id) || '[utente]');
+      }
+  // Si cercano come sono scritti: «İpek» in minuscolo ha una lettera in più e non si troverebbe.
+  const anyName = names.size && new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...written].sort((a, b) => b.length - a.length)
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
   const scrub = (text) => {
     if (!anon) return text;
-    let t = String(text).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]');
-    for (const u of users) if (u.username.length > 2) t = t.split(u.username).join(alias.get(u.id) || '[utente]');
-    return t;
+    const t = String(text).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]');
+    return anyName ? t.replace(anyName, (n) => names.get(n.toLowerCase()) || '[utente]') : t;
   };
+  // Per un dispositivo collegato l'origine è il nome che gli ha dato la persona.
+  const origin = (x) => (!x || !anon || ['browser', 'email', 'notifica', 'calendario'].includes(x) ? x || '' : 'dispositivo');
   const { fromTs, toTs, from, to } = period(q);
   const files = [];
   files.push({ name: 'LEGGIMI.txt', data: [
@@ -347,10 +357,10 @@ async function exportZip(q = {}) {
   for (const r of raw.prepare('SELECT at, user_id, owner_id, kind, action, title, source, changes FROM activity_log WHERE at >= ? AND at < ? ORDER BY id').iterate(fromTs, toTs)) {
     let fields = '';
     if (r.changes) { try { fields = JSON.parse(r.changes).map((c) => c.f).join(', '); } catch { /* vuoto */ } }
-    actRows.push([iso(r.at), who(r.user_id), r.owner_id && r.owner_id !== r.user_id ? who(r.owner_id) : '', r.kind, r.action, anon ? '' : r.title, r.source || '', fields]);
+    actRows.push([iso(r.at), who(r.user_id), r.owner_id && r.owner_id !== r.user_id ? who(r.owner_id) : '', r.kind, r.action, anon ? '' : r.title, origin(r.source), fields]);
   }
   files.push({ name: 'registro-attivita.csv', data: csv(['data e ora', 'utente', 'per conto di', 'tipo', 'azione', 'titolo', 'origine', 'campi cambiati'], actRows) });
   return { name: `raptor-statistiche-${from}_${to}${anon ? '-anonime' : ''}.zip`, data: await zip.build(files) };
 }
 
-module.exports = { middleware, start, flush, sample, prune, summary, capacity, recentLog, exportZip, logLine, dayOf, BUCKETS, pctFrom, cell };
+module.exports = { middleware, start, flush, sample, summary, capacity, recentLog, exportZip, logLine, dayOf, cell };

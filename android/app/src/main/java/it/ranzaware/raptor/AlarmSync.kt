@@ -21,6 +21,7 @@ import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
@@ -121,20 +122,21 @@ object AlarmSync {
         val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(null as KeyStore?) }
         val system = tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
         val sha = { cert: X509Certificate -> MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02X".format(it) } }
-        var pinnedOk = false
         val tm = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = system.checkClientTrusted(chain, authType)
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
                 try { system.checkServerTrusted(chain, authType) } catch (e: CertificateException) {
                     if (chain.isEmpty() || sha(chain[0]) != fp) throw e
-                    pinnedOk = true
                 }
             }
             override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
         }
         val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
         val default = HttpsURLConnection.getDefaultHostnameVerifier()
-        // Il certificato accettato a mano vale anche se il nome non coincide (es. IP).
-        return ssl.socketFactory to javax.net.ssl.HostnameVerifier { h, s -> pinnedOk || default.verify(h, s) }
+        // Il certificato accettato a mano vale anche se il nome non coincide (es. IP), pure quando
+        // il telefono ne riconosce la CA: conta l'impronta, non come è andato il controllo sopra.
+        return ssl.socketFactory to javax.net.ssl.HostnameVerifier { h, s ->
+            default.verify(h, s) || (try { s.peerCertificates.firstOrNull() as? X509Certificate } catch (e: SSLPeerUnverifiedException) { null })?.let(sha) == fp
+        }
     }
 }

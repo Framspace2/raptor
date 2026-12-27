@@ -20,9 +20,8 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db');
 const M = require('../public/js/model.js');
-const { HttpError, seriesKey, sameSeries, outward, moveTo, rruleOf } = require('./common');
+const { HttpError, seriesKey, sameSeries, outward, moveTo, rruleOf, PAST_DAYS } = require('./common');
 
-const PAST_DAYS = 30;
 const providers = new Map();
 const register = (p) => providers.set(p.id, p);
 const enabledProviders = () => [...providers.values()].filter((p) => p.enabled());
@@ -38,7 +37,9 @@ const q = {
   delLink: db.raw.prepare('DELETE FROM cal_links WHERE user_id = ? AND provider = ?'),
   byEvent: db.raw.prepare('SELECT * FROM cal_map WHERE user_id = ? AND provider = ? AND event_id = ?'),
   byRemote: db.raw.prepare('SELECT * FROM cal_map WHERE user_id = ? AND provider = ? AND remote_id = ?'),
-  remotePrefix: db.raw.prepare("SELECT * FROM cal_map WHERE user_id = ? AND provider = ? AND (remote_id = ? OR substr(remote_id, 1, length(?) + 1) = ? || '#')"),
+  // Due ricerche unite, e non un OR: così si usa l'indice. «$» viene subito dopo «#».
+  remotePrefix: db.raw.prepare(`SELECT * FROM cal_map WHERE user_id = @u AND provider = @p AND remote_id = @r
+    UNION ALL SELECT * FROM cal_map WHERE user_id = @u AND provider = @p AND remote_id >= @r || '#' AND remote_id < @r || '$'`),
   ofOrigin: db.raw.prepare('SELECT * FROM cal_map WHERE user_id = ? AND provider = ? AND origin = ?'),
   isCopy: db.raw.prepare("SELECT 1 FROM cal_map WHERE user_id = ? AND event_id = ? AND origin = 'remote'"),
   saveMap: db.raw.prepare(`INSERT INTO cal_map (user_id, provider, event_id, remote_id, origin, etag, raptor_updated, snapshot, series)
@@ -148,10 +149,9 @@ function makeCtx(link, draft = null) {
     mapByRemote: (rid) => q.byRemote.get(uid, p.id, rid),
     mapByEvent: (eid) => q.byEvent.get(uid, p.id, eid),
     mapsOf: (origin) => q.ofOrigin.all(uid, p.id, origin),
-    mapsUnder: (rid) => q.remotePrefix.all(uid, p.id, rid, rid, rid),
-    event: (eid) => q.event.get(eid),
+    mapsUnder: (rid) => q.remotePrefix.all({ u: uid, p: p.id, r: rid }),
     upsertItem: (item) => upsertItem(ctx, item),
-    removeRemote: (rid) => { const m = q.byRemote.get(uid, p.id, rid); if (m) removeLocal(ctx, m); return !!m; },
+    removeRemote: (rid) => { const m = q.byRemote.get(uid, p.id, rid); if (m) removeLocal(ctx, m); },
     removeMap: (m) => removeLocal(ctx, m),
     addSkip: (masterRid, date) => addSkip(ctx, masterRid, date),
     refresh: (m) => refresh(ctx, m),
@@ -196,7 +196,7 @@ async function finishOAuth(userId, pending, code) {
 async function connectWithPassword(userId, providerId, input) {
   const p = providers.get(providerId);
   if (!p?.connect || !p.enabled()) throw new Error('Calendario non attivo sul server');
-  const { secret, state } = await p.connect(input, (link) => makeCtx(link), fetchFn);
+  const { secret, state } = await p.connect(input, (link) => makeCtx(link));
   return saveConnection(userId, p, secret, null, state);
 }
 async function saveConnection(userId, p, secret, tokenResponse, state = {}) {
@@ -458,11 +458,12 @@ async function refresh(ctx, m) {
 }
 
 // Rilettura completa: quello che non c'è più dall'altra parte sparisce anche qui.
+// Una serie finita prima della finestra no: non arriva più solo perché è passata.
 async function reconcile(ctx, seen, start, end) {
   for (const m of ctx.mapsOf('remote')) {
     if (seen.has(m.remote_id)) continue;
     const e = q.event.get(m.event_id);
-    if (!e || (e.start_date >= start && e.start_date < end) || M.isRepeat(e.repeat)) removeLocal(ctx, m);
+    if (!e || (e.start_date >= start && e.start_date < end) || (M.isRepeat(e.repeat) && goesOn(e, start))) removeLocal(ctx, m);
   }
   for (const m of ctx.mapsOf('raptor')) {
     if (seen.has(m.remote_id)) continue;
@@ -474,6 +475,8 @@ async function reconcile(ctx, seen, start, end) {
 // ── Raptor → esterno ─────────────────────────────────────────
 // L'ultimo giorno in cui l'evento accade; una serie senza fine non ne ha.
 const lastDay = (e) => { const rule = M.readRule(e.repeat); return !rule ? M.evEnd(e) : rule.until ? (rule.until > M.evEnd(e) ? rule.until : M.evEnd(e)) : '9999-12-31'; };
+// Una serie che dal giorno «day» in poi accade ancora: la fine scritta può essere più in là dell'ultima volta.
+const goesOn = (e, day) => { const last = lastDay(e); return last >= day && (last === '9999-12-31' || M.eventDays(e, day, last).length > 0); };
 async function pushOne(ctx, e) {
   const { uid, p } = ctx;
   let m = ctx.mapByEvent(e.id);
@@ -567,7 +570,7 @@ async function pushOne(ctx, e) {
 // calendario esterno.
 async function dropUnseen(ctx) {
   // Le volte cambiate fuori, che in Raptor sono eventi a sé, se ne vanno con la
-  // serie: prima si staccano, così in Raptor restano e poi tornano fuori da sole.
+  // serie: si staccano, così in Raptor restano e poi tornano fuori da sole.
   // Si annotano in `parts`: fuori non ci sono più, quindi pushOne le può creare.
   const keepParts = (m) => {
     for (const x of ctx.mapsOf('remote')) {
@@ -582,8 +585,15 @@ async function dropUnseen(ctx) {
   for (const m of ctx.mapsOf('raptor')) {
     const e = q.event.get(m.event_id);
     if (e && !e.deleted && (db.eventHidden(e) || !db.canSeeEvent(ctx.uid, e))) {
+      try { await ctx.p.remove(ctx, m); } catch (err) {
+        if (!(err.status === 404 || err.status === 410)) {
+          if (!rejected(err)) throw err;
+          // Rifiutata: la copia resta abbinata e si riprova, ma il resto del calendario va avanti.
+          ctx.pushError = `«${e.title}»: ${err.message}`;
+          continue;
+        }
+      }
       if (db.eventHidden(e) && m.series) keepParts(m);
-      try { await ctx.p.remove(ctx, m); } catch (err) { if (!(err.status === 404 || err.status === 410)) throw err; }
       q.delMap.run(ctx.uid, ctx.p.id, m.event_id);
     }
   }
@@ -705,7 +715,8 @@ function syncLink(userId, providerId) {
   const run = (async () => {
     const link = q.link.get(userId, providerId);
     const p = providers.get(providerId);
-    if (!link || !p || !p.enabled() || stopped(link)) return;
+    // Chi è disattivato non riceve più niente; se torna attivo il collegamento riprende.
+    if (!link || !p || !p.enabled() || stopped(link) || !db.getUser(userId)?.is_active) return;
     let ctx = null;
     try {
       // Dentro il try: credenziali non leggibili (chiave persa) o stato
@@ -741,7 +752,16 @@ const syncUser = (userId, providerId = null, { auto = false } = {}) => Promise.a
 function kick(userId, delay = 3000) {
   if (!q.linksOf.all(userId).length) return;
   clearTimeout(timers.get(userId));
-  const t = setTimeout(() => { timers.delete(userId); syncUser(userId, null, { auto: true }); }, delay);
+  const t = setTimeout(() => {
+    timers.delete(userId);
+    for (const { provider } of q.linksOf.all(userId)) {
+      const go = () => syncUser(userId, provider, { auto: true });
+      // Un giro già in corso può aver passato questa modifica: quando finisce se ne fa
+      // un altro. Gli altri calendari non aspettano.
+      const now = running.get(`${userId}:${provider}`);
+      if (now) now.then(go); else go();
+    }
+  }, delay);
   t.unref?.();
   timers.set(userId, t);
 }
@@ -812,4 +832,4 @@ function resetUser(userId) {
   db.raw.prepare('UPDATE cal_links SET raptor_rev = 0 WHERE user_id = ?').run(userId);
   kick(userId, 0);
 }
-module.exports = { resetUser, register, providers, enabledProviders, startOAuth, finishOAuth, connectWithPassword, syncUser, kick, start, status, disconnect, _setFetch, _internal: { seal, unseal, snapshotOf } };
+module.exports = { resetUser, register, startOAuth, finishOAuth, connectWithPassword, syncUser, kick, start, status, disconnect, _setFetch, _internal: { seal, unseal } };

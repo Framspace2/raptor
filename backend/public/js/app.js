@@ -220,11 +220,15 @@
   const people = (pid) => S.project(pid)?.people || [];
   const shared = () => S.projects().some((p) => p.people?.length > 1);
   const peopleNames = (pid) => Object.fromEntries(people(pid).map((x) => [x.id, x.name.split(/\s+/)[0]]));
+  // Per un progetto nuovo: il primo colore che nessun altro usa.
+  function freeColor() {
+    const used = S.allProjects().map((p) => p.color);
+    return SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0];
+  }
   // Il simbolo # crea un solo progetto.
   function createProjectFromText(r) {
     const name = cap(r.project_name);
-    const used = S.projects().map((p) => p.color);
-    return S.saveProject({ name, color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
+    return S.saveProject({ name, color: freeColor() }).id;
   }
   // Progetti in ordine ad albero, con la profondità e il percorso «Madre › Figlio».
   function projTree() {
@@ -341,11 +345,10 @@
     parts.push(labs, who);
     return `<span class="meta">${parts.join('')}</span>`;
   }
-  // Classi della riga, della card e del Foglio: «prioN» per la priorità di un
-  // task aperto (oggi nessuna regola CSS la disegna) e «blocked» se aspetta un
-  // task da cui dipende, ancora aperto (titolo grigio, spunta tratteggiata).
+  // «blocked» sulla riga e sulla card di un task che aspetta un altro task ancora
+  // aperto (titolo grigio, spunta tratteggiata).
   const blockedBy = (t) => (t.status === 'done' ? [] : PL.blockers(t, S.task));
-  const prioCls = (t) => (t.priority && t.status !== 'done' ? 'prio' + t.priority : '') + (blockedBy(t).length ? ' blocked' : '');
+  const blockedCls = (t) => (blockedBy(t).length ? 'blocked' : '');
   // Nella vista Oggi: un tocco per rimandare a domani (o per fare oggi un task senza data).
   function quickBtn(t, opts) {
     const k = opts && opts.quick;
@@ -387,7 +390,7 @@
     const aperti = kids.length && !chiuso ? S.sorted('task:' + t.id, kids) : [];
     for (const k of aperti) nested.add(k.id);
     const path = new Set(seen).add(t.id);
-    return `<div class="row ${done ? 'done' : ''} ${prioCls(t)}${tw ? ' hasTwisty' : ''}" style="--c:${esc(color(t))}${lvl ? `;--lvl:${lvl}` : ''}">
+    return `<div class="row ${done ? 'done' : ''} ${blockedCls(t)}${tw ? ' hasTwisty' : ''}" style="--c:${esc(color(t))}${lvl ? `;--lvl:${lvl}` : ''}">
       ${tw}${spunta(t)}
       <button class="open" data-open="${t.id}" data-drag="${t.id}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { ...opts, riga: appNav() })}</button>${quickBtn(t, opts)}
     </div>` + (aperti.length ? `<div class="subtree" role="group" aria-label="Sottotask di ${esc(t.title || 'Senza titolo')}">${aperti.map((k) => rowHtml(k, { ...opts, project: false, quick: null, date: true, lvl: lvl + 1, seen: path })).join('')}</div>` : '');
@@ -397,7 +400,7 @@
       <div class="rows"${opts.order ? ` data-order="${opts.order}" data-day="${opts.day}"${opts.lead ? ` data-lead="${opts.lead}"` : ''}` : ''}>${items.map((t) => rowHtml(t, typeof opts.meta === 'function' ? opts.meta(t) : opts.meta)).join('')}</div></section>` : '';
   function doneSection(items) {
     if (!items.length) return '';
-    return `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">${'Fatti oggi'} · ${items.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2>
+    return `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">Fatti oggi · ${items.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2>
       ${ui.showDone ? `<div class="rows">${items.map((t) => rowHtml(t)).join('')}</div>` : ''}</section>`;
   }
 
@@ -412,7 +415,7 @@
     if (d.next) {
       const t = d.next;
       html += `<section><h2 class="secTitle"><i class="amber"></i>Adesso</h2>
-        <div class="hero ${prioCls(t)}" style="--c:${esc(color(t))}">
+        <div class="hero ${blockedCls(t)}" style="--c:${esc(color(t))}">
           <button class="open" data-open="${t.id}">
             <span class="when"><span class="hm ${t.duration ? 'durata' : ''}">${esc(M.taskTimeLabel(t))}</span><span class="in">${esc(until(t.due_time))}</span></span>
             <span class="txt"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { date: false, time: false })}</span>
@@ -848,8 +851,8 @@
     const favs = S.prefs().fav.filter((id) => live.has(id)).map((id) => S.project(id));
     const rows = tree.filter((x) => reo || !underClosed(x.p)).map((x) => projRowHtml(x.p, { depth: x.depth, kids: kidsN(x.p.id), reorder: reo })).join('');
     const loose = open().filter((t) => !S.project(t.project_id) && !isSub(t)).length;
-    const nArch = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at).length;
-    const nTrash = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at).length;
+    const nArch = S.archivedRoots().length;
+    const nTrash = S.trashedRoots().length;
     const box = S.inbox();
     let html = '<div class="list projList">';
     if (box && !reo) html += `<section><div class="pcardList"><div class="prow inbox" data-prow="none"><span class="ptw" aria-hidden="true"></span><button class="pmain" data-proj="${esc(box.id)}">${ic('inbox', 'pin')}<span class="ptxt"><b>${esc(box.name)}</b><small>I task appena scritti, da smistare</small></span><span class="pnum">${open().filter((t) => t.project_id === box.id && !isSub(t)).length}</span></button><span class="pmore" aria-hidden="true"></span></div></div></section>`;
@@ -886,7 +889,7 @@
       const cols = [...(by.get(NO_SEC).length || !list.length ? [{ id: NO_SEC, name: 'Senza sezione', config: { limit: 0, pull: '', rules: {} } }] : []), ...list];
       const st = (c) => c.config.rules.status || 'todo';
       // Task di un sottoprogetto (madre con i sottoprogetti): col suo nome.
-      const card = (t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${t.id}" data-drag="${t.id}">
+      const card = (t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${blockedCls(t)}" data-open="${t.id}" data-drag="${t.id}">
             <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: t.project_id !== p.id })}</button>`;
       const itemsOf = (all, max) => [...S.sorted(projKey(p.id), all.filter((t) => t.status !== 'done')), ...all.filter((t) => t.status === 'done').sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, max)];
       const nOf = (c, all) => (st(c) === 'done' ? all.length : all.filter((t) => t.status !== 'done').length);
@@ -1312,8 +1315,8 @@
     const live = new Set(tree.map((x) => x.p.id));
     const favs = S.prefs().fav.filter((id) => live.has(id)).map((id) => S.project(id));
     const loose = open().filter((t) => !S.project(t.project_id) && !isSub(t)).length;
-    const nArch = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at).length;
-    const nTrash = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at).length;
+    const nArch = S.archivedRoots().length;
+    const nTrash = S.trashedRoots().length;
     $('#rail').innerHTML = (box ? `<button class="railItem proj inbox" data-proj="${esc(box.id)}" data-drop="proj:${esc(box.id)}" aria-current="${ui.tab === 'progetto' && ui.project === box.id ? 'page' : 'false'}">${ic('inbox')}<span class="nm">${esc(box.name)}</span><span class="n">${open().filter((t) => t.project_id === box.id && !isSub(t)).length || ''}</span></button>` : '') + (loose ? `<button class="railItem proj inbox" data-proj="none" data-drop="proj:" aria-current="${ui.tab === 'progetto' && ui.project === 'none' ? 'page' : 'false'}">${ic('inbox')}<span class="nm">Senza progetto</span><span class="n">${loose}</span></button>` : '')
       + (favs.length ? `<div class="railSec"><span>Preferiti</span></div><div class="railProj">${favs.map((p) => projItem(p, 0, true)).join('')}</div>` : '')
       + `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="newProject" aria-label="Nuovo progetto" title="Nuovo progetto">${ic('plus')}</button></div>
@@ -1349,11 +1352,11 @@
     }
     // Sveglie accese, da oggi in poi: nel giorno in cui suonano.
     const alarms = S.alarms().filter((a) => a.enabled && /^\d\d:\d\d$/.test(a.time || '')).sort((a, b) => a.time.localeCompare(b.time));
-    const alarmsOn = (d, s) => s < t0 ? [] : alarms.filter((a) => (a.days ? String(a.days).includes(String(M.isoDow(d))) && !M.skipList(a.skip).includes(s) : (a.date || M.onceDate(a.time)) === s));
+    const alarmsOn = (s) => s < t0 ? [] : alarms.filter((a) => M.alarmOn(a, s));
     let cells = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = new Date(y, m, 1 - lead + i), s = M.ymd(d);
-      const als = alarmsOn(d, s);
+      const als = alarmsOn(s);
       const evs = hourOn() && (ui.tab === 'progetto' || ui.tab === 'filtro') ? eventsOn(s).filter(({ e }) => ui.tab === 'progetto' && inProject(e, ui.project)) : eventsOn(s);
       const all = (byDay.get(s) || []).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b));
       const dls = dlByDay.get(s) || [];
@@ -1404,7 +1407,7 @@
   const navItem = (icon, label, attrs, n = '') => `<button class="navItem" ${attrs}>${icon}<span class="grow">${esc(label)}</span>${n !== '' ? `<span class="n">${n}</span>` : ''}</button>`;
   function renderNaviga() {
     const inbox = open().filter((t) => inProject(t, inboxKey()) && !isSub(t)).length;
-    const nArch = S.archivedProjects().length, nTrash = S.trashedProjects().length;
+    const nArch = S.archivedRoots().length, nTrash = S.trashedRoots().length;
     const favs = S.prefs().fav.map((id) => S.project(id)).filter(Boolean).map((p) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name, `data-proj="${esc(p.id)}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
     const projs = projTree().map(({ p, depth }) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name,
       `data-proj="${esc(p.id)}" style="--d:${depth}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
@@ -1442,7 +1445,7 @@
       return `<div class="board filterBoard">${query.groups.map((test, i) => {
         const cards = hitsFor(test), title = query.groups.length > 1 ? query.clauses[i] : filtroName() || 'Task';
         return `<section class="col" aria-label="${esc(title)}"><div class="colHead"><h2><span class="cn">${esc(title)}</span></h2><span class="count">${cards.length}</span></div>
-          ${cards.map((t) => `<button type="button" class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${esc(t.id)}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: true })}</button>`).join('')}</section>`;
+          ${cards.map((t) => `<button type="button" class="card ${t.status === 'done' ? 'done' : ''} ${blockedCls(t)}" data-open="${esc(t.id)}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: true })}</button>`).join('')}</section>`;
       }).join('')}</div>`;
     }
     return renderSearch(query, 'Task', emptyHtml('aspetta', 'Niente qui', 'Quando un task corrisponde a questa lista, compare qui.'));
@@ -1730,8 +1733,7 @@
     }
     const headings = days.map((date) => `<section>${dayLabel(date)}<div class="hourAll" data-hour-day="${date}" data-hour-all>${slots.get(date).all.join('')}</div></section>`).join('');
     const cols = days.map((date) => {
-      const alarms = ui.tab === 'oggi' || ui.tab === 'prossimi' ? S.alarms().filter((a) => date >= now && a.enabled && a.time &&
-        (a.days ? String(a.days).includes(String(M.isoDow(M.parseYmd(date)))) && !M.skipList(a.skip).includes(date) : (a.date || M.onceDate(a.time)) === date)) : [];
+      const alarms = ui.tab === 'oggi' || ui.tab === 'prossimi' ? S.alarms().filter((a) => date >= now && a.enabled && a.time && M.alarmOn(a, date)) : [];
       return `<div class="hourCol" data-hour-day="${date}">${RC.overlap(slots.get(date).timed).map((v) => hourItem(v.row, v.kind, date, { ...v, span: v })).join('')}
         ${date === now ? `<span class="hourNow" style="--start:${RC.minutes(M.nowHm())}"></span>` : ''}
         ${alarms.map((a) => `<button type="button" class="hourAlarm" style="--start:${RC.minutes(a.time)}" data-open-alarm="${esc(a.id)}" data-al-day="${date}" title="${esc((a.label || 'Sveglia') + ' · ' + a.time)}" aria-label="${esc((a.label || 'Sveglia') + ' · ' + a.time)}"></button>`).join('')}
@@ -1775,7 +1777,7 @@
     if (!M.isRepeat(e.repeat)) return S.saveEvent({ id, ...patch });
     if (!occ || occ < M.today()) return;
     const { id: _id, created_at, updated_at, user_id, ...copy } = e;
-    S.saveEvent({ id, skip: [...new Set([...M.skipList(e.skip), occ])].sort().join(',') });
+    S.saveEvent({ id, skip: M.addSkip(e.skip, occ) });
     return S.saveEvent({ ...copy, ...patch, repeat: 'none', skip: null, repeat_text: null });
   }
   function resizeLength(g, { day, minute }) {
@@ -2027,7 +2029,7 @@
   function toggle(id) {
     const before = S.task(id);
     buzz(8);
-    if (before && before.status !== 'done') roar();
+    if (before && before.status !== 'done' && !readOnly(before.project_id)) roar();
     // Annulla rimette com'erano discendenti (chiusi o riaperti con lui) e antenati (riaperti).
     const kids = [...S.descendants(id), ...S.ancestors(id)].map((k) => ({ id: k.id, status: k.status }));
     const r = S.toggleDone(id);
@@ -2186,28 +2188,20 @@
     return {};
   }
   // ── Scrittura veloce nella barra in basso ───────────────────
-  // Si scrive lì: sopra compaiono i pezzi capiti (tocca per lasciarli nel
-  // titolo), Invio aggiunge. Il pulsante dei dettagli apre il pannello.
-  let qKeep = [];
+  // Si scrive lì e Invio aggiunge. Il pulsante dei dettagli apre il pannello.
   // «/sezione»: del progetto scritto con #, o di quello da cui si aggiunge (o l'In arrivo); non per i sottotask.
   const qContesto = () => (qa.open ? qaScelte : composeDefaults());
   const qOpzioni = (extra) => {
     const d = qContesto(), sec = qa.open ? qaScelte.secMenu : null;
-    return { projects: S.projects(), ignore: qKeep, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
+    return { projects: S.projects(), newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
       sections: d.parent_id ? [] : S.allSections(), project_id: d.project_id || S.inbox()?.id || null, ...(d.dataDalChip ? { due_date: d.due_date, due_time: d.due_time, chip: true, chipTime: d.oraDalChip } : {}), ...extra, createSections: sec?.nuovo ? [sec.nuovo] : [] };
   };
   const qParse = (extra) => P.parse($('#quick').value, qOpzioni(extra));
   function paintQuick() {
     const text = $('#quick').value;
-    const box = $('#qParsed');
     const r = text.trim() ? qParse() : null;
-    const kind = /^\s*(sveglia|evento|appuntamento)\b/i.exec(text);
     $('#qAdd').disabled = !!r && !r.title;
     if (qa.open) paintQa(r);   // l'Aggiunta rapida aperta si ridisegna con la barra
-    box.hidden = !r || (!r.tokens.length && !kind);
-    if (box.hidden) { box.innerHTML = ''; return; }
-    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
-      `<span class="ptitle">${esc(r.title)}</span>`;
   }
   // Il punto dove è stato lasciato il + (d.place, F1) vale ancora per il task
   // scritto (f: giorno, padre, progetto e sezione finali)? Data, #progetto o padre
@@ -2304,7 +2298,7 @@
     if (qa.open && 'after' in qaInizio) qaInizio.after = saved.id;
     if (qa.open && pl && qaInizio.place) qaInizio.place = { ...pl, ids: [...pl.ids.slice(0, pl.index), saved.id, ...pl.ids.slice(pl.index)], index: pl.index + 1 };
     if (qa.open) { qaScelte = { ...qaInizio }; $('#qaNotes').value = ''; qaStato('meta'); }
-    $('#quick').value = ''; qKeep = []; paintQuick();
+    $('#quick').value = ''; paintQuick();
     const mine = S.myReminders(saved.id), desc = descriviAvvisi(mine, saved);
     const msg = `Aggiunto${par ? ` sotto «${par.title}»` : saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}${desc ? ' · ' + desc : ''}: ${saved.title}`;
     if (qa.open) { $('#quick').focus(); toast(msg, 'Mostra', () => qaMostra(saved.id)); }
@@ -2323,17 +2317,16 @@
     if (text.split(/\r?\n/).filter((l) => l.trim()).length < 2) return;
     e.preventDefault();
     const before = $('#quick').value.trim();
-    $('#quick').value = ''; qKeep = []; paintQuick();
+    $('#quick').value = ''; paintQuick();
     openBulk({ text: (before ? before + '\n' : '') + text });
   });
-  $('#quick').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !qa.open) { $('#quick').value = ''; qKeep = []; paintQuick(); $('#quick').blur(); } });
+  $('#quick').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !qa.open) { $('#quick').value = ''; paintQuick(); $('#quick').blur(); } });
   $('#composer').addEventListener('submit', (e) => { e.preventDefault(); quickSave(); });
-  $('#qParsed').addEventListener('click', (e) => { const b = e.target.closest('[data-qkeep]'); if (b) { qKeep.push(b.dataset.qkeep); paintQuick(); $('#quick').focus(); } });
   // Dettagli: il pannello completo con quello che hai già scritto.
   $('#qMore').addEventListener('click', () => {
     const text = $('#quick').value;
     openTask(null, composeDefaults());
-    if (text.trim()) { $('#fTitle').value = text; keepText = [...qKeep]; liveParse(); $('#quick').value = ''; qKeep = []; paintQuick(); }
+    if (text.trim()) { $('#fTitle').value = text; keepText = []; liveParse(); $('#quick').value = ''; paintQuick(); }
   });
 
   // ── Aggiunta rapida (app sotto i 1280px, #96, T8 #46) ───────
@@ -2649,7 +2642,7 @@
   qa.addEventListener('close', () => {
     document.body.classList.remove('qaOpen');
     $('.dock').append($('#composer'));
-    $('#quick').value = ''; qKeep = []; paintQuick();
+    $('#quick').value = ''; paintQuick();
     $('#qaNotes').value = '';
     qaStato('meta');
     $('#qaMenu').hidden = true;
@@ -3967,6 +3960,7 @@
     fWho = new Set(v.assignees || []);
     paintWho();
     fLabels = [...(v.labels || [])];
+    $('#fLabelIn').value = ''; // rimasto a metà nel task aperto prima
     paintLabels();
     // Progetto condiviso in sola lettura: si guarda soltanto.
     const ro = !!t && readOnly(t.project_id);
@@ -4000,8 +3994,8 @@
     saveLabel();
     paintSubs();
     paintDeps();
+    fg.ist = t ? readForm() : null;
     if (t && appNav()) fgEntra();
-    else if (t) fg.ist = formFields();
     // Sempre in sovraimpressione, centrato sopra a tutto (come gli eventi).
     if (!sheet.open) sheet.showModal();
     if (fg.on && document.activeElement === $('#fgCrumb')) $('#fgCrumb').blur();
@@ -4041,12 +4035,12 @@
   // Prima di passare dal padre a un sottotask (o indietro) si tengono le modifiche.
   function keepForm() {
     if (fg.on) return fgSalva();
-    if (!editing) return;
-    const f = RF.modifiche(fg.ist, formFields());
-    const cur = S.task(editing.id);
-    const promemoria = remDaSalvare();
-    if (f && cur) S.saveTask(f);
-    promemoria(editing.id);
+    const row = editing && S.task(editing.id);
+    if (!row) return;
+    const m = cambiati(), promemoria = remDaSalvare();
+    if (m) S.saveTask(m);
+    promemoria(row.id);
+    if (m) ripartiDaQui();
   }
   // «domani alle 9» e «!30m prima» funzionano anche qui; il progetto è quello del padre.
   const subParse = (text) => (P && text ? P.parse(text, { projects: [], newProjects: false, labels: allLabels() }) : null);
@@ -4356,8 +4350,9 @@
     const k = e.target.closest('[data-del]')?.dataset.del;
     if (!k || !editing) return;
     if (k === 'no') { $('#fDelAsk').hidden = true; return; }
-    const t = editing;
-    if (intoccabile(S.task(t.id))) return sheet.close();
+    if (intoccabile(S.task(editing.id))) return sheet.close();
+    // Com'è adesso, non com'era all'apertura: intanto può essere cambiato altrove.
+    const t = S.task(editing.id) || editing;
     sheet.close();
     if (k === 'all') return deleteWithUndo(t.id);
     // Solo questa volta: passa alla prossima data, senza contarla come fatta.
@@ -4365,8 +4360,8 @@
     // Era l'ultima volta della serie: non ne resta nessuna.
     if (status === 'done') return deleteWithUndo(t.id);
     const old = { due_date: t.due_date, repeat: t.repeat, repeat_text: t.repeat_text, remind_at: t.remind_at, reminded_at: t.reminded_at };
-    S.saveTask({ ...t, ...next });
-    toast(`Saltato ${relDate(old.due_date).toLowerCase()}: ora ${relDate(next.due_date).toLowerCase()}`, 'Annulla', () => { const x = S.task(t.id); if (x) S.saveTask({ ...x, ...old }); });
+    S.saveTask({ id: t.id, ...next });
+    toast(`Saltato ${relDate(old.due_date).toLowerCase()}: ora ${relDate(next.due_date).toLowerCase()}`, 'Annulla', () => { if (S.task(t.id)) S.saveTask({ id: t.id, ...old }); });
   });
   // «#spesa» senza un progetto con quel nome: lo crea.
   function newProjectFromText() {
@@ -4418,18 +4413,14 @@
     addLabel(e.target.value); e.target.value = '';
   });
   $('#fLabelIn').addEventListener('change', (e) => { if (allLabels().includes(e.target.value)) { addLabel(e.target.value); e.target.value = ''; } });
-  function formFields() {
+  // Quello che c'è scritto nei campi, così com'è (vedi cambiati), e corretto (formFields).
+  function readForm() {
     const typed = $('#fTitle').value.trim();
     if (!typed) return null;
     const title = !editing && parsed ? parsed.title : typed;
     if (!title) return null;
-    let due = $('#fDate').value || null;
-    if (remVuoleData()) due = M.today();
-    // Inizio dopo la scadenza o uguale: non serve.
-    let start = $('#fStart').value || null;
-    if (start && due && start >= due) start = null;
     const fields = {
-      title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null, start_date: start, deadline: $('#fDeadline').value || null, ...fDuration,
+      title, notes: $('#fNotes').value, due_date: $('#fDate').value || null, due_time: $('#fTime').value || null, start_date: $('#fStart').value || null, deadline: $('#fDeadline').value || null, ...fDuration,
       project_id: (!$('#fProject').value || $('#fProject').value === S.inbox()?.id ? newProjectFromText() : null) || $('#fProject').value, ...fRepeat, status: fStatus, priority: fPriority,
       place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
     };
@@ -4443,6 +4434,27 @@
       if (section && S.section(section)?.project_id === fields.project_id) fields.section_id = section;
     }
     return fields;
+  }
+  function formFields() { const f = readForm(); return f && M.settleWhen(f, remVuoleData()); }
+  // Di un task che c'è già si salva solo quello che è cambiato nel modulo da
+  // quando si è aperto (fg.ist): il resto può essere arrivato intanto da un altro
+  // dispositivo, e rimandarlo com'era lo cancellerebbe senza dirlo. Si confrontano
+  // i campi come sono scritti: quelli corretti il task poteva non averli.
+  function cambiati() {
+    const oggi = remVuoleData(), avviso = oggi && [...fRem.values()].some((r) => !r.deleted);
+    return fg.ist ? RF.daSalvare(fg.ist, readForm(), (f) => M.settleWhen(f, oggi), avviso) : formFields();
+  }
+  // Salvato a pannello aperto: data e avviso tornano nei campi come sono nel task (un
+  // avviso senza giorno prende oggi), e il confronto riparte da qui.
+  function ripartiDaQui() {
+    const t = S.task(editing.id);
+    $('#fDate').value = t.due_date || '';
+    $('#fTime').value = t.due_time || '';
+    $('#fStart').value = t.start_date || '';
+    paintRemind();
+    saveLabel();
+    if (fg.on && sheet.open) { fgDisegna(); fgValori(); }
+    fg.ist = readForm();
   }
   // ── Foglio del task (app sotto i 1280px, #97, T9 #47) ────────
   // Il pannello di un task esistente diventa il Foglio: maniglia, percorso del
@@ -4555,7 +4567,7 @@
     // Un task senza titolo: il titolo vuoto non si salva, quindi lo si scrive.
     if (!$('#fTitle').value.trim()) $('#fTitle').value = 'Senza titolo';
     fgDisegna();
-    fg.ist = formFields();
+    fg.ist = readForm();
   }
   function fgEsci() {
     if (!fg.on) return;
@@ -4577,13 +4589,13 @@
     if (!fg.on || fg.salta) return;
     if (!editing) return;
     if (!$('#fTitle').value.trim()) $('#fTitle').value = fg.ist.title;
-    const m = RF.modifiche(fg.ist, formFields());
+    const m = cambiati();
     const row = S.task(editing.id);
     // Con la sola lettura si salvano i propri promemoria, se il task c'è ancora.
     if (!m && !fRem.size || (m || !row || row.deleted) && intoccabile(row)) return;
     const promemoria = remDaSalvare(), scritto = m && S.saveTask(m);
     const annulla = promemoria(row.id);
-    fg.ist = formFields();
+    ripartiDaQui();
     if (!muto) toast('Modifiche salvate', 'Annulla', () => {
       const attuale = S.task(row.id);
       if (scritto && attuale && !attuale.deleted) {
@@ -4638,7 +4650,7 @@
     });
     if (!side.open) side.showModal();
   }
-  // Duplica: una copia del task (e dei sottotask) subito dopo, senza
+  // Duplica: una copia del task (con tutti i suoi sottotask) subito dopo, senza
   // allegati, commenti, dipendenze e tempo lavorato. Annulla la toglie.
   // Le modifiche si salvano senza snackbar: la copia parte da loro, e uno
   // snackbar proprio sparirebbe subito sotto «Task duplicato».
@@ -4648,14 +4660,11 @@
     fgSalva(true);
     const t = S.task(editing.id);
     if (!t) return;
-    const CAMPI = ['title', 'notes', 'status', 'project_id', 'due_date', 'due_time', 'start_date', 'deadline', ...M.DURATION_FIELDS, 'priority', 'labels', 'assignees', 'repeat', 'place', 'col'];
-    // Dei promemoria la copia riceve solo l'avviso di serie (#251).
-    const copia = (x, extra) => { const f = {}; for (const k of CAMPI) if (x[k] !== undefined) f[k] = x[k]; return S.saveTask({ ...f, ...M.defaultRemindFields(f), ...extra }); };
-    const nuovo = copia(t, { parent_id: t.parent_id || null, position: t.position + 1e-3 });
-    const figli = S.children(t.id).map((k) => copia(k, { parent_id: nuovo.id, position: k.position }));
+    const { copia, ids } = S.duplicateTask(t.id);
+    if (!copia) return;
     fg.salta = true;
     sheet.close();
-    toast('Task duplicato', 'Annulla', () => { for (const x of [...figli, nuovo]) S.deleteTask(x.id); });
+    toast('Task duplicato', 'Annulla', () => { for (const id of ids) S.deleteTask(id); });
   }
   function fgMenu() {
     const t = S.task(editing.id) || editing, ro = readOnly(t.project_id);
@@ -4725,7 +4734,7 @@
     const explicitPriority = parsed?.tokens.some((t) => t.kind === 'priority') || byHand.has('priority');
     const nuovo = !editing, scelto = avvisoScelto(), scritto = !!parsed?.reminders.length;
     const promemoria = remDaSalvare();
-    const patch = nuovo ? fields : RF.modifiche(fg.ist, fields);
+    const patch = nuovo ? fields : cambiati();
     const options = nuovo ? { ...scelti(fields, explicitPriority, scelto), ...(!scelto && { written: parsed?.reminders || [] }) } : undefined;
     const saved = ro || !patch ? row : S.saveTask(patch, options);
     if (!nuovo || scelto) promemoria(saved.id);
@@ -4769,6 +4778,17 @@
     if (t) (qa.open ? qa : fg.on && sheet.open ? sheet : document.body).append(t);
     setTimeout(() => { if (qa.open && !side.open && document.activeElement !== $('#qaNotes')) $('#quick').focus(); });
   });
+  // Copia il testo di un campo; dove gli appunti non si possono usare lo seleziona.
+  async function copyField(el, done) {
+    try { await navigator.clipboard.writeText(el.value); toast(done); } catch { el.select(); }
+  }
+  // Una risposta lenta non deve disegnare sopra un altro pannello aperto intanto.
+  // Si chiama dopo aver messo body.onclick, che ogni pannello ha suo: la funzione
+  // che torna dice se quello di adesso è ancora lui.
+  const sideHere = () => {
+    const el = $('#sideBody'), mine = el.onclick;
+    return () => side.open && el.onclick === mine;
+  };
   function sideBack() {
     if (sideParent) sideParent();
     else side.close();
@@ -5003,10 +5023,9 @@
     const isNew = !p;
     const can = isNew || S.manages(p);
     const mom = isNew && parent ? S.project(parent) : null;
-    const used = S.allProjects().map((x) => x.color);
     const v = {
       name: p ? p.name : '', parent: p ? p.parent_id || '' : mom ? mom.id : '',
-      color: (p ? p.color : mom ? mom.color : SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0]).toLowerCase(),
+      color: (p ? p.color : mom ? mom.color : freeColor()).toLowerCase(),
       view: isNew ? 'list' : S.projectView(p.id),
       target: p?.target_date || '', status: p?.status || '', desc: p?.description || '',
       fav: p ? isFav(p.id) : false, subs: p ? withSubs(p.id) : true,
@@ -5153,7 +5172,7 @@
     const fam = new Set(S.doomed(pid));
     const nT = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
     const nK = fam.size - 1;
-    const what = [`${nT} ${nT === 1 ? 'task' : 'task'}`, nK ? `${nK} ${nK === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''].filter(Boolean).join(' e ');
+    const what = [`${nT} task`, nK ? `${nK} ${nK === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''].filter(Boolean).join(' e ');
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
     body.innerHTML = head(`Eliminare «${esc(p.name)}»?`) + `<div class="setList delChoice">
@@ -5193,7 +5212,7 @@
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
     const draw = () => {
-      const list = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at);
+      const list = S.archivedRoots();
       body.innerHTML = head('Progetti archiviati', back) + `<div class="setList">
         <p class="hint">Nascosti da barra, elenchi, ricerca e promemoria, con i loro task. Ripristinati tornano come prima.</p>
         ${list.map((p) => { const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id && t.status !== 'done').length;
@@ -5213,7 +5232,7 @@
     body.oninput = null; body.onchange = null;
     let sure = null;
     const draw = () => {
-      const list = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at);
+      const list = S.trashedRoots();
       body.innerHTML = head('Cestino', back) + `<div class="setList">
         <p class="hint">I progetti eliminati restano qui ${S.TRASH_DAYS} giorni con i loro task, poi spariscono per sempre.</p>
         ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.doomed(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
@@ -5536,7 +5555,7 @@
     if (ev.project_id && readOnly(ev.project_id)) return items;
     const del = () => { S.deleteEvent(ev.id); toast(`Evento eliminato: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id: ev.id, deleted: 0 })); };
     if (M.isRepeat(ev.repeat) && day) {
-      const skip = () => { const old = ev.skip || null; S.saveEvent({ id: ev.id, skip: [...String(old || '').split(',').filter(Boolean), day].join(',') }); toast(`Tolto ${relDate(day).toLowerCase()}: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id: ev.id, skip: old })); };
+      const skip = () => { const old = ev.skip || null; S.saveEvent({ id: ev.id, skip: M.addSkip(old, day) }); toast(`Tolto ${relDate(day).toLowerCase()}: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id: ev.id, skip: old })); };
       return [...items, { sep: 1 }, { label: `Togli solo ${relDate(day).toLowerCase()}`, icon: 'close', run: skip }, { label: 'Elimina tutta la serie', icon: 'trash', danger: true, run: del }];
     }
     return [...items, { sep: 1 }, { label: 'Elimina', icon: 'trash', danger: true, run: del }];
@@ -5546,7 +5565,7 @@
     return [
       { label: 'Modifica', icon: 'alarm', run: () => openAlarm(S.alarm(a.id), {}, day) },
       { label: a.enabled ? 'Spegni' : 'Accendi', icon: 'bell', run: () => { S.saveAlarm({ id: a.id, enabled: !a.enabled }); toast(`Sveglia delle ${a.time} ${a.enabled ? 'spenta' : 'accesa'}`); } },
-      ...(a.days && day && day >= M.today() ? [{ label: `Salta ${relDate(day).toLowerCase()}`, icon: 'later', run: () => { const old = a.skip || null; S.saveAlarm({ id: a.id, skip: [...M.skipList(old), day].join(',') }); toast(`Sveglia delle ${a.time} tolta ${relDate(day).toLowerCase()}`, 'Annulla', () => S.saveAlarm({ id: a.id, skip: old })); } }] : []),
+      ...(a.days && day && day >= M.today() ? [{ label: `Salta ${relDate(day).toLowerCase()}`, icon: 'later', run: () => { const old = a.skip || null; S.saveAlarm({ id: a.id, skip: M.addSkip(old, day) }); toast(`Sveglia delle ${a.time} tolta ${relDate(day).toLowerCase()}`, 'Annulla', () => S.saveAlarm({ id: a.id, skip: old })); } }] : []),
       { sep: 1 },
       { label: 'Elimina', icon: 'trash', danger: true, run: () => { S.deleteAlarm(a.id); toast(`Sveglia delle ${a.time} eliminata`, 'Annulla', () => S.saveAlarm({ id: a.id, deleted: 0 })); } },
     ];
@@ -5627,8 +5646,9 @@
     body.oninput = null; body.onchange = null;
     const when = (ms) => (ms ? relDate(M.ymd(new Date(ms))).toLowerCase() : 'mai');
     const draw = async (keys, token) => {
-      if (!keys) { try { keys = (await S.api('/api/keys')).keys; } catch (err) { body.innerHTML = head('Chiavi API', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
-      const url = location.origin + '/api/v1';
+      if (!keys) { try { keys = (await S.api('/api/keys')).keys; } catch (err) { if (here()) body.innerHTML = head('Chiavi API', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!here()) return;
+      const url = (S.server()?.url || location.origin) + '/api/v1';
       body.innerHTML = head('Chiavi API', openSettings) + `<div class="setList">
         ${token ? `<p class="hint">Chiave creata. Copiala ora: non si potrà rivedere.</p><div class="projRow"><input class="inp" readonly id="keyTok" value="${esc(token)}"><button type="button" class="btn sm" data-kcopy="1">Copia</button></div>` : ''}
         ${keys.map((k) => `<div class="setRow"><div class="txt"><b>${esc(k.name)}</b><small>${k.scope === 'write' ? 'Lettura e scrittura' : 'Sola lettura'} · usata ${esc(when(k.last_used))}${k.expires_at ? ' · scade ' + esc(when(k.expires_at)) : ''}</small></div><button class="btn sm danger" data-kdel="${k.id}">Revoca</button></div>`).join('') || '<p class="hint">Nessuna chiave.</p>'}
@@ -5669,10 +5689,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onclick = async (e) => {
       if (e.target.closest('[data-back]')) return sideBack();
-      if (e.target.closest('[data-kcopy]')) { try { await navigator.clipboard.writeText($('#keyTok', body).value); toast('Chiave copiata'); } catch { $('#keyTok', body).select(); } return; }
+      if (e.target.closest('[data-kcopy]')) return copyField($('#keyTok', body), 'Chiave copiata');
       const d = e.target.closest('[data-kdel]');
       if (d && confirm('Revocare la chiave? Gli script che la usano smettono subito di funzionare.')) { try { await draw((await S.api(`/api/keys/${d.dataset.kdel}`, { method: 'DELETE' })).keys); } catch (err) { toast(err.message); } }
     };
+    const here = sideHere();
     body.innerHTML = head('Chiavi API', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
@@ -5686,7 +5707,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.oninput = null;
     let saved = [], pick = null, err = '';
-    if (S.hasServer()) { try { saved = (await S.api('/api/templates')).templates; } catch (e) { err = e.message; } }
     const all = () => [...T.BUILTIN.map((t) => ({ key: 'b:' + t.id, data: T.clean(t), kind: 'Pronto' })),
       ...saved.map((t) => ({ key: 's:' + t.id, id: t.id, data: t.data, mine: t.mine, kind: t.mine ? (t.shared ? 'Tuo, visibile a tutti' : 'Tuo') : `Di ${t.by || 'un collega'}` }))];
     const draw = () => {
@@ -5725,11 +5745,16 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (pk) { pick = pk.dataset.tpick; return draw(); }
       const dl = e.target.closest('[data-tdel]');
       if (dl && confirm('Eliminare questo modello? I progetti già creati restano.')) {
-        try { saved = (await S.api(`/api/templates/${encodeURIComponent(dl.dataset.tdel)}`, { method: 'DELETE' })).templates; draw(); } catch (err2) { toast(err2.message); }
+        try { saved = (await S.api(`/api/templates/${encodeURIComponent(dl.dataset.tdel)}`, { method: 'DELETE' })).templates; if (here()) draw(); } catch (err2) { toast(err2.message); }
       }
     };
+    const here = sideHere();
     draw();
     if (!side.open) side.showModal();
+    if (!S.hasServer()) return;
+    // I modelli pronti ci sono subito; quelli salvati arrivano dal server.
+    try { saved = (await S.api('/api/templates')).templates; } catch (e) { err = e.message; }
+    if (here() && !pick) draw();
   }
   async function saveAsTemplate(pid) {
     const p = S.project(pid);
@@ -5765,7 +5790,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (tab === 'links') links = (await S.api(`/api/projects/${enc}/links`)).links;
           if (tab === 'hooks') hooks = (await S.api(`/api/projects/${enc}/webhooks`)).webhooks;
         }
-      } catch (err) { body.innerHTML = projSheetHead(p, tab) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      } catch (err) { if (here()) body.innerHTML = projSheetHead(p, tab) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      if (!here()) return;
       const inside = new Set([info.owner.id, ...info.members.map((m) => m.id)]);
       const tIn = new Set(info.teams.map((t) => t.id));
       const name = (u) => esc(u.display_name || u.username);
@@ -5806,6 +5832,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         try {
           const r = await S.api(`/api/projects/${enc}/webhooks`, { body: { url: f.url.value.trim(), events: [...f.querySelectorAll('[name=ev]:checked')].map((x) => x.value) } });
           await draw();
+          if (!here()) return;
           $('#hookOut', body).innerHTML = `<p class="hint">Segreto per verificare la firma. Copialo ora: non si potrà rivedere.</p><input class="inp" readonly id="hookSecret" value="${esc(r.secret)}">`;
           $('#hookSecret', body).select();
         } catch (err) { toast(err.message); }
@@ -5816,6 +5843,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         try {
           const r = await S.api(`/api/projects/${enc}/links`, { body: { name: f.name.value.trim(), role: f.role.value, password: f.password.value, days: Number(f.days.value) } });
           await draw();
+          if (!here()) return;
           $('#linkOut', body).innerHTML = `<p class="hint">Link creato. Copialo ora: per sicurezza non si potrà rivedere.</p><input class="inp" readonly id="linkUrl" value="${esc(r.url)}"><button type="button" class="btn sm" data-copylink="1">Copia</button>`;
           $('#linkUrl', body).select();
         } catch (err) { toast(err.message); }
@@ -5841,7 +5869,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onclick = async (e) => {
       const pt = e.target.closest('[data-ptab]');
       if (pt) { if (pt.dataset.ptab === 'general') return openProjectForm(p.id); tab = pt.dataset.ptab; return draw(); }
-      if (e.target.closest('[data-copylink]')) { try { await navigator.clipboard.writeText($('#linkUrl', body).value); toast('Link copiato'); } catch { $('#linkUrl', body).select(); } return; }
+      if (e.target.closest('[data-copylink]')) return copyField($('#linkUrl', body), 'Link copiato');
       const hp = e.target.closest('[data-hping]'), ho = e.target.closest('[data-hon]'), hd = e.target.closest('[data-hdel]');
       try {
         if (hp) { const r = await S.api(`/api/projects/${enc}/webhooks/${hp.dataset.hping}/ping`, { body: {} }); toast(r.ok ? `Risposto: ${r.status}` : `Non riuscito: ${r.status}`); await draw(); return; }
@@ -5857,6 +5885,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (Number(u.dataset.unshare) === (S.me() || ui.user?.id)) return leaveProject(p.id);
       try { await S.api(`/api/projects/${enc}/members/${u.dataset.unshare}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); }
     };
+    const here = sideHere();
     body.innerHTML = projSheetHead(p, tab) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
@@ -5869,7 +5898,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null;
     const draw = async (p) => {
-      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { body.innerHTML = head('Notifiche via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { if (here()) body.innerHTML = head('Notifiche via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!here()) return;
       const chk = (k, l, d) => `<label class="chkRow"><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''} ${p.email ? '' : 'disabled'}> <span><b>${l}</b><br><small>${d}</small></span></label>`;
       body.innerHTML = head('Notifiche via email', openSettings) + `<div class="setList">
         ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
@@ -5900,6 +5930,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (e.target.closest('[data-back]')) return sideBack();
       if (e.target.closest('[data-mailoff]')) { try { await draw(await S.api('/api/me/email', { method: 'DELETE' })); } catch (err) { toast(err.message); } }
     };
+    const here = sideHere();
     body.innerHTML = head('Notifiche via email', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
@@ -5937,7 +5968,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.oninput = null;
     const draw = async () => {
       let teams;
-      try { teams = (await S.api('/api/teams')).teams; } catch (err) { body.innerHTML = head('Team', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      try { teams = (await S.api('/api/teams')).teams; } catch (err) { if (here()) body.innerHTML = head('Team', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      if (!here()) return;
       body.innerHTML = head('Team', openSettings) + `<div class="setList">
         <p class="hint spieg">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
         ${teams.map((t) => `<div class="setRow"><div class="txt"><b>${esc(t.name)}</b><small>${t.size} ${t.size === 1 ? 'persona' : 'persone'}${t.admin ? ' · sei admin' : t.member ? '' : ' · non ne fai parte'}${t.description ? ' · ' + esc(t.description) : ''}</small></div>
@@ -5946,7 +5978,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <button class="btn" data-back="1">Indietro</button></div>`;
       $('#newTeam', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
-        try { const r = await S.api('/api/teams', { body: { name: $('#nt', body).value } }); openTeam(r.team.id); } catch (err) { toast(err.message); }
+        try { const r = await S.api('/api/teams', { body: { name: $('#nt', body).value } }); if (here()) openTeam(r.team.id); } catch (err) { toast(err.message); }
       }));
     };
     body.onclick = (e) => {
@@ -5954,6 +5986,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const t = e.target.closest('[data-team]');
       if (t) openTeam(Number(t.dataset.team));
     };
+    const here = sideHere();
     body.innerHTML = head('Team', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
@@ -5967,11 +6000,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       try {
         info = await S.api(`/api/teams/${id}`);
         if (info.team.admin) users = (await S.api('/api/users')).users;
-      } catch (err) { body.innerHTML = head('Team', openTeams) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      } catch (err) { if (here()) body.innerHTML = head('Team', openTeams) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       const t = info.team, adm = t.admin;
       const inside = new Set(info.members.map((m) => m.id));
       const me = S.me() || ui.user?.id;
       const name = (u) => esc(u.display_name || u.username);
+      if (!here()) return;
       body.innerHTML = head(esc(t.name), openTeams) + `<div class="setList">
         ${adm ? `<form class="setList" id="teamEdit"><label class="field"><span>Nome</span><input class="inp" name="name" maxlength="80" required value="${esc(t.name)}"></label>
           <label class="field"><span>Descrizione</span><input class="inp" name="description" maxlength="500" value="${esc(t.description || '')}"></label>
@@ -6007,10 +6041,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           await draw();
         }
         if (del && confirm(`Eliminare il team «${info.team.name}»? Chi era nel team perde i progetti condivisi col team.`)) {
-          await S.api(`/api/teams/${id}`, { method: 'DELETE' }); await S.sync(); toast('Team eliminato'); openTeams();
+          await S.api(`/api/teams/${id}`, { method: 'DELETE' }); await S.sync(); toast('Team eliminato'); if (here()) openTeams();
         }
       } catch (err) { toast(err.message); }
     };
+    const here = sideHere();
     body.innerHTML = head('Team', openTeams) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
@@ -6022,24 +6057,29 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null;
     const draw = async () => {
       let st;
-      try { st = await S.api('/api/mail'); } catch (err) { body.innerHTML = head('Task via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      try { st = await S.api('/api/mail'); } catch (err) { if (here()) body.innerHTML = head('Task via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      if (!here()) return;
       body.innerHTML = head('Task via email', openSettings) + `<div class="setList">
         ${st.enabled ? `<p class="hint">Scrivi o inoltra a <b>${esc(st.address)}</b> da uno degli indirizzi qui sotto. L'oggetto si legge come la barra: «domani alle 9 chiama Mario #lavoro p1». Il testo va nelle note, gli allegati restano sul task.</p>`
           : `<p class="hint warn">Non ancora attivo su questo server. ${ui.user?.isAdmin ? "Compila MAIL_IMAP_HOST, MAIL_IMAP_USER e MAIL_IMAP_PASS nel file .env (vedi .env.example) e riavvia." : "Chiedi all'amministratore di attivarlo."}</p>`}
         ${st.error ? `<p class="hint warn">Errore IMAP: ${esc(st.error)}</p>` : ''}
         <b>I tuoi indirizzi</b>
-        ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo: le mail non verranno accettate.</p>'}
+        ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo confermato: le mail non verranno accettate.</p>'}
+        ${(st.pending || []).map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b><small>In attesa di conferma: apri il link nella mail che hai ricevuto</small></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('')}
         <form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" placeholder="nome@azienda.it" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
       </div>`;
       $('#mailForm', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
-        try { await S.api('/api/mail/senders', { body: { address: $('#mailAddr', body).value } }); await draw(); } catch (err) { toast(err.message); }
+        const addr = $('#mailAddr', body).value.trim().toLowerCase();
+        try { const r = await S.api('/api/mail/senders', { body: { address: addr } }); if (r.pending?.includes(addr)) toast('Link di conferma inviato'); await draw(); } catch (err) { toast(err.message); }
       }));
     };
     body.onclick = async (e) => {
       const u = e.target.closest('[data-unsend]');
       if (u) { await S.api('/api/mail/senders/' + encodeURIComponent(u.dataset.unsend), { method: 'DELETE' }).catch((err) => toast(err.message)); draw(); }
     };
+    const here = sideHere();
+    body.innerHTML = head('Task via email', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -6049,8 +6089,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   async function refreshPush() {
     if (!pushState.supported) return;
     try {
-      // Non ready: senza un service worker registrato non risponde mai, e le
-      // Impostazioni, che aspettano qui, non si aprirebbero.
+      // Non ready: senza un service worker registrato non risponde mai.
       const reg = await navigator.serviceWorker.getRegistration();
       if (!reg) { pushState.subscribed = false; return; }
       const sub = await reg.pushManager.getSubscription();
@@ -6281,10 +6320,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   window.raptorUpdateStatus = updateStatus;
 
-  async function openSettings() {
+  function openSettings() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
-    await refreshPush();
     const theme = localStorage.getItem('raptor.theme') || 'auto';
     const grp = (t) => `<h3 class="setGroup">${t}</h3>`;
     // Aperte a pannello chiuso iniziano il percorso delle Impostazioni (pagina
@@ -6355,7 +6393,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-hap-v="${v}" aria-pressed="${(localStorage.getItem('raptor.haptics') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
     html += grp('Organizza');
-    { const na = S.archivedProjects().length, nt = S.trashedProjects().length;
+    { const na = S.archivedRoots().length, nt = S.trashedRoots().length;
       html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${projTree().length} ${projTree().length === 1 ? 'progetto' : 'progetti'}${na ? ` · ${na} archiviati` : ''}${nt ? ` · ${nt} nel cestino` : ''}</small></div><button class="btn sm" data-s="projects">Apri</button>${na ? '<button class="btn sm" data-s="archive">Archiviati</button>' : ''}${nt ? '<button class="btn sm" data-s="trash">Cestino</button>' : ''}</div>`; }
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b>${appNav() ? '' : '<small>Gruppi di persone con cui condividere i progetti.</small>'}</div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
     // Nell'app sotto i 1280px Report, Scrivi in blocco e Guida stanno in Naviga (#92).
@@ -6423,7 +6461,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const iv = e.target.closest('[data-intro-v]');
       if (iv) { localStorage.setItem('raptor.intro', iv.dataset.introV); for (const x of $$('[data-intro-v]', body)) x.setAttribute('aria-pressed', String(x === iv)); return; }
       const rd = e.target.closest('[data-revoke]');
-      if (rd) { await S.api('/api/devices/' + rd.dataset.revoke, { method: 'DELETE' }); loadDevices(); return; }
+      if (rd) { try { await S.api('/api/devices/' + rd.dataset.revoke, { method: 'DELETE' }); loadDevices(); } catch (err) { toast(err.message); } return; }
       const b = e.target.closest('[data-s]');
       if (!b) return;
       const s = b.dataset.s;
@@ -6494,6 +6532,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'profile') openProfile();
       } catch (err) { toast(err.message); }
     };
+    // Il pannello non aspetta la rete: si ridisegna solo se l'iscrizione alle notifiche è cambiata.
+    const here = sideHere(), was = pushState.subscribed;
+    refreshPush().then(() => { if (pushState.subscribed !== was && here()) openSettings(); });
   }
   // Calendari esterni (Outlook, Google, CalDAV): solo quelli attivi sul server.
   // Outlook e Google si collegano dal browser (accesso al servizio), CalDAV con utente e password.
@@ -6589,12 +6630,20 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // di CSV per Excel, anche anonimizzato.
   async function openUsage(range = {}) {
     const body = $('#sideBody');
-    body.onchange = null; body.onclick = null;
+    body.onchange = null;
+    body.onclick = (e) => {
+      const d = e.target.closest('[data-u-days]');
+      if (d) return openUsage({ from: M.addDays(M.today(), 1 - Number(d.dataset.uDays)), to: M.today() });
+      const l = e.target.closest('[data-u-log]');
+      if (l) return openServerLog(l.dataset.uLog, range);
+    };
+    const here = sideHere();
     const title = head('Statistiche e log');
     if (!body.querySelector('.usage')) body.innerHTML = title + '<p class="hint">Carico le statistiche…</p>';
     if (!side.open) side.showModal();
     let s;
-    try { s = await S.api('/api/admin/usage?' + new URLSearchParams(range)); } catch (e) { body.innerHTML = title + `<p class="hint warn">${esc(e.message)}</p>`; return; }
+    try { s = await S.api('/api/admin/usage?' + new URLSearchParams(range)); } catch (e) { if (here()) body.innerHTML = title + `<p class="hint warn">${esc(e.message)}</p>`; return; }
+    if (!here()) return;
     const n = (x) => (x == null ? '–' : Number(x).toLocaleString('it-IT'));
     const ms = (x) => (x == null ? '–' : `${n(x)} ms`);
     const dd = (d) => (d ? cap(longDate(d)) : '–');
@@ -6656,27 +6705,23 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const per = $('#usagePeriod', body);
     per.addEventListener('submit', (e) => e.preventDefault());
     per.addEventListener('change', () => { if (per.from.value && per.to.value) openUsage({ from: per.from.value, to: per.to.value }); });
-    body.onclick = (e) => {
-      const d = e.target.closest('[data-u-days]');
-      if (d) return openUsage({ from: M.addDays(M.today(), 1 - Number(d.dataset.uDays)), to: M.today() });
-      const l = e.target.closest('[data-u-log]');
-      if (l) return openServerLog(l.dataset.uLog, range);
-    };
   }
   async function openServerLog(level = '', back = {}) {
     const body = $('#sideBody');
-    body.onchange = null; body.onclick = null;
-    let r;
-    try { r = await S.api('/api/admin/log?' + new URLSearchParams({ limit: 500, ...(level ? { level } : {}) })); } catch (e) { toast(e.message); return; }
-    body.innerHTML = head(level === 'error' ? 'Errori del server' : 'Log del server') + `<div class="stats">
-      <p class="hint">${r.entries.length === 1 ? "L'ultima riga" : `Le ultime ${r.entries.length} righe, le più recenti in alto`}. Le stesse di «docker logs raptor», tenute 180 giorni.</p>
-      <div class="usageLog">${r.entries.map((x) => `<div class="${x.level}">${esc(new Date(x.at).toLocaleString('it-IT'))}  ${esc(x.message)}</div>`).join('') || 'Vuoto'}</div>
-      <div class="btns"><button class="btn sm" data-u-back="1">Statistiche</button>${level ? '<button class="btn sm" data-u-lv="">Tutto</button>' : '<button class="btn sm" data-u-lv="error">Solo errori</button>'}</div></div>`;
+    body.onchange = null;
     body.onclick = (e) => {
       if (e.target.closest('[data-u-back]')) return openUsage(back);
       const b = e.target.closest('[data-u-lv]');
       if (b) openServerLog(b.dataset.uLv, back);
     };
+    const here = sideHere();
+    let r;
+    try { r = await S.api('/api/admin/log?' + new URLSearchParams({ limit: 500, ...(level ? { level } : {}) })); } catch (e) { toast(e.message); return; }
+    if (!here()) return;
+    body.innerHTML = head(level === 'error' ? 'Errori del server' : 'Log del server') + `<div class="stats">
+      <p class="hint">${r.entries.length === 1 ? "L'ultima riga" : `Le ultime ${r.entries.length} righe, le più recenti in alto`}. Le stesse di «docker logs raptor», tenute 180 giorni.</p>
+      <div class="usageLog">${r.entries.map((x) => `<div class="${x.level}">${esc(new Date(x.at).toLocaleString('it-IT'))}  ${esc(x.message)}</div>`).join('') || 'Vuoto'}</div>
+      <div class="btns"><button class="btn sm" data-u-back="1">Statistiche</button>${level ? '<button class="btn sm" data-u-lv="">Tutto</button>' : '<button class="btn sm" data-u-lv="error">Solo errori</button>'}</div></div>`;
   }
 
   async function openUsers() {
@@ -6706,7 +6751,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       }));
     };
     const draw = async () => {
-      const [lu, inv] = await Promise.all([S.api('/api/admin/users'), S.api('/api/admin/invites')]);
+      let lu, inv;
+      try { [lu, inv] = await Promise.all([S.api('/api/admin/users'), S.api('/api/admin/invites')]); }
+      catch (err) { if (here()) body.innerHTML = head('Utenti', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      if (!here()) return;
       users = lu.users;
       body.innerHTML = head('Utenti', openSettings) + `<div class="setList">
         ${users.map((u) => `<div class="setRow"><div class="txt"><b>${esc(u.display_name || u.username)}${u.is_admin ? ' · admin' : ''}</b><small>${esc(u.username)}${u.first_name || u.last_name ? ' · ' + esc([u.first_name, u.last_name].filter(Boolean).join(' ')) : ''}${u.email ? ' · ' + esc(u.email) : ''} · ${u.source === 'oidc' ? 'SSO' : 'locale'}${u.is_active ? '' : ' · disattivato'}</small></div>
@@ -6735,6 +6783,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         try {
           const r = await S.api('/api/admin/invites', { body: { email: f.email.value.trim(), isAdmin: f.isAdmin.checked } });
           await draw();
+          if (!here()) return;
           $('#inviteOut', body).innerHTML = `<p class="hint">${r.sent ? 'Mail inviata. ' : r.error ? `Mail non partita (${esc(r.error)}). ` : ''}Link dell'invito:</p><input class="inp" readonly value="${esc(r.url)}" id="invUrl"><button type="button" class="btn sm" data-copyinv="1">Copia</button>`;
           $('#invUrl', body).select();
         } catch (err) { toast(err.message); }
@@ -6749,7 +6798,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       try {
         if (ed) editUser(users.find((x) => x.id === Number(ed.dataset.uedit)));
         if (e.target.closest('[data-ueback]')) draw();
-        if (e.target.closest('[data-copyinv]')) { await navigator.clipboard.writeText($('#invUrl', body).value); toast('Link copiato'); }
+        if (e.target.closest('[data-copyinv]')) return await copyField($('#invUrl', body), 'Link copiato');
         if (pw) { const p = prompt('Nuova password (almeno 8 caratteri). Browser, app, chiavi API e link del calendario di questo account smettono di funzionare.'); if (p) { await S.api(`/api/admin/users/${pw.dataset.pw}/password`, { body: { password: p } }); toast('Password cambiata, accessi chiusi'); } }
         if (ac) { await S.api(`/api/admin/users/${ac.dataset.active}/active`, { body: { active: ac.dataset.on === '1' } }); draw(); }
         if (inv) { await S.api(`/api/admin/invites/${inv.dataset.invdel}`, { method: 'DELETE' }); draw(); }
@@ -6759,6 +6808,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       } catch (err) { toast(err.message); }
     };
     body.onchange = null;
+    const here = sideHere();
+    if (!side.open) side.showModal();
     await draw();
   }
 
@@ -6890,6 +6941,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (S.isApp && S.native?.locate) {
         const st = nativeStatus() || {};
         if (!st.location) { S.native.requestLocation(); return resolve(null); }
+        if (locateCb) locateCb(null);
         locateCb = resolve; S.native.locate(); return;
       }
       if (!navigator.geolocation) return resolve(null);
@@ -6904,7 +6956,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (k === 'none') fPlace = null;
     else if (k === 'here') {
       toast('Cerco la posizione…');
-      const pos = await locateHere();
+      const di = editing, pos = await locateHere();
+      if (editing !== di || !sheet.open) return; // intanto si è aperto altro
       if (!pos) return toast(S.isApp ? 'Consenti la posizione e riprova' : 'Posizione non disponibile (serve HTTPS e il permesso)');
       const name = (fPlace && !Number.isFinite(fPlace.lat) ? fPlace.name : '') || (prompt('Nome del luogo (es. Casa, Ufficio)') || '').trim();
       if (!name) return;
@@ -6983,12 +7036,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!editing || $('#fTalkBox').hidden) { box.innerHTML = ''; return; }
     for (const b of $$('[data-talk]', $('#fTalkSeg'))) b.setAttribute('aria-pressed', String(b.dataset.talk === talkTab));
     $('#fCommentAdd').hidden = talkTab !== 'comments' || readOnly(editing.project_id);
-    const id = editing.id;
+    const id = editing.id, tab = talkTab;
+    // Quelli di un altro task non restano a video, coi loro pulsanti, mentre si aspetta.
+    if (box.dataset.di !== id + tab) { box.innerHTML = ''; box.dataset.di = id + tab; }
+    const altro = () => !editing || editing.id !== id || talkTab !== tab;
     talkErr = false;
     try {
       if (talkTab === 'comments') {
         const { comments } = await S.api(`/api/tasks/${encodeURIComponent(id)}/comments`);
-        if (!editing || editing.id !== id) return;
+        if (altro()) return;
         const me = S.me() || ui.user?.id;
         const role = S.project(editing.project_id)?.role;
         const manage = !editing.project_id || role === 'owner' || role === 'admin';
@@ -6998,13 +7054,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         box._comments = comments;
       } else {
         const { activity } = await S.api(`/api/tasks/${encodeURIComponent(id)}/activity`);
-        if (!editing || editing.id !== id) return;
+        if (altro()) return;
         box.innerHTML = activity.map((a) => `<div class="act"><small>${esc(when(a.at))}</small><span><b>${esc(a.who)}</b> ${a.action === 'edited'
           ? 'ha cambiato ' + (a.detail || []).map((d) => esc(ACT_FIELD[d.f] || d.f) + ('v' in d ? ` (${esc(actValue(d.f, d.v))})` : '')).join(', ')
           : esc(ACT_DO[a.action] || a.action)}</span></div>`).join('') || '<p class="hint">Lo storico parte quando il progetto è condiviso.</p>';
       }
     } catch (err) {
-      if (!editing || editing.id !== id) return;
+      if (altro()) return;
       talkErr = true;
       box.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`;
     }
@@ -7112,12 +7168,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       keepForm();
       const { moved } = await S.syncAll();
       id = moved[id] || id;
+      let n = 0;
       for (const f of files) {
         if (f.size > 25 * 1048576) { toast(`${f.name}: troppo grande (max 25 MB)`); continue; }
         await S.fetchRaw(`/api/tasks/${encodeURIComponent(id)}/attachments`, { method: 'POST', body: f,
           headers: { 'Content-Type': 'application/octet-stream', 'X-Mime': f.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name) } });
+        n++;
       }
-      toast(files.length === 1 ? 'File allegato' : `${files.length} file allegati`);
+      if (n) toast(n === 1 ? 'File allegato' : `${n} file allegati`);
     } catch (err) { toast(err.message); }
     paintFiles();
   });
@@ -7439,7 +7497,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <div class="btns"><button type="button" class="btn sm" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn sm" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
       <div class="actList" id="actList" aria-live="polite"></div>
       <button type="button" class="btn sm" id="actMore" hidden>Carica le precedenti</button></div>`;
-    const out = $('#actList', body);
+    const out = $('#actList', body), next = $('#actMore', body);
     const dayLabel = (ms) => { const d = M.ymd(new Date(ms)); return d === M.today() ? 'Oggi' : d === M.addDays(M.today(), -1) ? 'Ieri' : cap(longDate(d)); };
     const draw = () => {
       if (!list.length) { out.innerHTML = `<p class="hint">${busy ? 'Carico…' : 'Ancora niente da mostrare.'}</p>`; return; }
@@ -7466,7 +7524,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       } catch (err) { toast(err.message); done = true; }
       busy = false;
       draw();
-      $('#actMore', body).hidden = done;
+      next.hidden = done;
     };
     body.onclick = async (e) => {
       const k = e.target.closest('[data-act-kind]');
@@ -7575,7 +7633,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ta.value = ta.value.replace(/\n*$/, ta.value.trim() ? '\n' : '') + fmt(add);
         return paint();
       }
-      if (e.target.closest('#bkApply')) { paint(); applyBulk(plan, $('#bkDel', body).checked); }
+      // Il piano si rifà poco dopo l'ultimo tasto: qui serve quello del testo di adesso.
+      if (e.target.closest('#bkApply')) { clearTimeout(timer); paint(); applyBulk(plan, $('#bkDel', body).checked); }
     };
     if (!side.open) side.showModal();
     paint();
@@ -7590,8 +7649,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const projectFor = (name) => {
       const k = name.toLowerCase();
       if (!made.has(k)) {
-        const used = S.projects().map((p) => p.color);
-        made.set(k, S.saveProject({ name, color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id);
+        made.set(k, S.saveProject({ name, color: freeColor() }).id);
       }
       return made.get(k);
     };
@@ -7616,7 +7674,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           title: f.title, status: f.status || 'todo', parent_id: parent || null, project_id,
           due_date: due, due_time: due ? f.due_time || null : null, deadline: f.deadline || null, ...M.settleDuration(f), ...M.settleRepeat(f), priority: f.priority || 0,
           labels: f.labels || [], assignees: (f.assignees || []).filter((id) => allowed.includes(id)),
-          place: f.place && Number.isFinite(f.place.lat) ? f.place : null,
           // Posizione esplicita: i task scritti come testo vanno in fondo, nell'ordine del testo, come in Todoist.
           position: Date.now() + n, ...(!parent && f.section_id ? { section_id: f.section_id } : {}),
         };
@@ -7764,28 +7821,37 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // ── Conflitti di sincronizzazione ───────────────────────────
   // Stesso campo cambiato su due dispositivi: il server tiene il più recente,
   // qui si vede cosa è rimasto e si può scegliere l'altro valore.
-  const FIELD = { title: 'Titolo', notes: 'Note', status: 'Stato', due_date: 'Data', due_time: 'Ora', deadline: 'Scadenza', duration: 'Durata', start_date: 'Inizio', project_id: 'Progetto', parent_id: 'Task padre',
-    priority: 'Priorità', repeat: 'Ripeti', place: 'Luogo', deps: 'Dipende da', remind: 'Promemoria', remind_offset: 'Anticipo promemoria', offset_min: 'Quando avvisa', type: 'Tipo di avviso', col: 'Colonna', time_spent: 'Tempo',
-    deleted: 'Cancellato', name: 'Nome', color: 'Colore', board: 'Colonne' };
   function conflictBarHtml() {
     const n = S.conflicts().length;
     return n ? `<button class="conflictBar" data-act="conflicts">${ic('alert')}<span>${n === 1 ? '1 modifica in conflitto' : `${n} modifiche in conflitto`}: cambiata qui e su un altro dispositivo</span><b>Rivedi</b></button>` : '';
   }
+  // Nomi e valori dei campi sono quelli del Registro (activity.js). È testo
+  // semplice, scritto anche da altre persone: l'escape lo fa chi lo disegna.
+  const CF_LABEL = { labels: 'etichette', assignees: 'assegnati', deleted: 'eliminazione', description: 'descrizione', target_date: 'obiettivo', view: 'vista', query: 'filtro', config: 'regole', offset_min: 'quando avvisa', type: 'tipo di avviso' };
+  const cfRow = (c) => ({ tasks: S.task, projects: S.project, sections: S.section, events: S.event, alarms: S.alarm, filters: S.filter,
+    reminders: (id) => S.task(S.snapshot().reminders[id]?.task_id) }[c.kind]?.(c.id));
   function conflictVal(c, v) {
+    if (c.kind === 'projects' && c.field === 'parent_id') return v ? S.project(v)?.name || 'Progetto eliminato' : '—';
+    if (c.field === 'config') {
+      const config = M.cleanSectionConfig(v);
+      return [config.limit && `limite ${config.limit}`, ...M.describeRules({ config }, peopleNames(cfRow(c)?.project_id))].filter(Boolean).join(', ') || 'nessuna regola';
+    }
     if (c.field === 'project_id') return S.project(v)?.name || noProjectName(v ? 'Nessun progetto' : '—');
     if (v === null || v === undefined || v === '') return '—';
     if (c.field === 'deleted') return v ? 'Cancellato' : 'Presente';
-    if (c.field === 'status') return v === 'done' ? 'Fatto' : 'Da fare';
-    if (c.field === 'parent_id') return S.task(v)?.title || '—';
-    if (/_date$/.test(c.field)) return cap(longDate(v));
-    if (c.field === 'deps') { try { const l = typeof v === 'string' ? JSON.parse(v) : v; return l.map((id) => S.task(id)?.title || '?').join(', ') || '—'; } catch { return '—'; } }
-    if (c.field === 'color') return `<i class="pdot" style="background:${esc(v)}"></i>${esc(v)}`;
+    if (c.field === 'status') return (c.kind === 'projects' ? PSTATUS : STATUS)[v] || String(v);
     if (c.field === 'duration') return M.durationLabel(M.settleDuration(v)) || '—';
     if (c.field === 'type') return v === 'alarm' ? 'Sveglia' : 'Notifica';
     if (c.field === 'offset_min') return v.at ? cap(longDate(v.at.slice(0, 10))) + ' alle ' + v.at.slice(11) : v.offset_min ? cap(qaPrima(v.offset_min).trim()) : 'All\'orario del task';
-    if (typeof v === 'object') return 'modificate';
-    return esc(String(v));
+    if (c.field === 'assignees' || c.field === 'labels') {
+      const l = Array.isArray(v) ? v : [], names = c.field === 'assignees' ? peopleNames(cfRow(c)?.project_id) : {};
+      return l.map((x) => names[x] || (c.field === 'labels' ? x : '?')).join(', ') || '—';
+    }
+    if (['title', 'name', 'label', 'location', 'notes', 'description', 'query'].includes(c.field)) return String(v); // come è stato scritto
+    if (typeof v === 'object' && !['deps', 'place'].includes(c.field)) return 'modificate';
+    return cap(window.RaptorActivity.value(c.field, v, actCtx));
   }
+  const cfHtml = (c, v) => (c.field === 'color' && v ? `<i class="pdot" style="background:${esc(v)}"></i>` : '') + esc(conflictVal(c, v));
   function openConflicts() {
     const list = S.conflicts();
     if (!list.length) { if (side.open) side.close(); return; }
@@ -7793,12 +7859,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null;
     body.innerHTML = head('Modifiche in conflitto') + `<p class="hint">Lo stesso campo è stato cambiato qui e su un altro dispositivo prima che si sincronizzassero. È rimasta la modifica più recente: puoi tenerla o mettere l'altra.</p>
       <div class="cfList">${list.map((c, i) => {
-        const row = c.kind === 'tasks' ? S.task(c.id) : c.kind === 'reminders' ? S.task(S.snapshot().reminders[c.id].task_id) : S.project(c.id);
+        const row = cfRow(c);
         const kept = c.kept === 'mine' ? c.mine : c.theirs, other = c.kept === 'mine' ? c.theirs : c.mine;
         const where = (k) => (k === 'mine' ? 'questo dispositivo' : 'altro dispositivo');
-        return `<div class="cfItem"><div class="cfHead"><b>${esc(row?.title || row?.name || 'Senza titolo')}</b><span>${FIELD[c.field] || esc(c.field)}</span></div>
-          <div class="cfVals"><div class="cfVal on"><small>Rimasta · ${where(c.kept)}</small><span>${conflictVal(c, kept)}</span></div>
-          <div class="cfVal"><small>Altra · ${where(c.kept === 'mine' ? 'theirs' : 'mine')}</small><span>${conflictVal(c, other)}</span></div></div>
+        return `<div class="cfItem"><div class="cfHead"><b>${esc(row?.title || row?.name || row?.label || row?.time || 'Senza titolo')}</b><span>${esc(cap((c.kind === 'projects' && c.field === 'parent_id' && 'progetto che lo contiene') || CF_LABEL[c.field] || window.RaptorActivity.LABEL[c.field] || c.field))}</span></div>
+          <div class="cfVals"><div class="cfVal on"><small>Rimasta · ${where(c.kept)}</small><span>${cfHtml(c, kept)}</span></div>
+          <div class="cfVal"><small>Altra · ${where(c.kept === 'mine' ? 'theirs' : 'mine')}</small><span>${cfHtml(c, other)}</span></div></div>
           <div class="cfAct"><button class="btn sm" data-cf="${i}" data-use="0">Tieni questa</button><button class="btn sm" data-cf="${i}" data-use="1">Metti l'altra</button></div></div>`;
       }).join('')}</div>`;
     body.onclick = (e) => {
@@ -7918,7 +7984,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const t of list) fn(t);
     clearSel();
     buzz(12);
-    toast(`${list.length === 1 ? '1 task' : list.length + ' task'}: ${label}`, 'Annulla', () => { for (const t of snap) S.saveTask(t); });
+    toast(`${list.length} task: ${label}`, 'Annulla', () => { for (const t of snap) S.saveTask(t); });
   }
   function pickSheet(title, opts, onDate) {
     const body = $('#sideBody');
@@ -7997,7 +8063,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Tema scuro', icon: 'moon', run: () => setTheme('dark') },
       { label: 'Tema chiaro', icon: 'sun', run: () => setTheme('light') },
       { label: 'Tema automatico', icon: 'moon', run: () => setTheme('auto') },
-      { label: 'Gesti e scorciatoie', hint: '?', icon: 'hand', run: () => openTips() },
+      { label: 'Gesti e scorciatoie', icon: 'hand', run: () => openTips() },
       { label: 'Guida', icon: 'notes', run: openGuide },
       ...(S.hasServer() ? [{ label: 'Sincronizza ora', icon: 'repeat', run: () => S.sync().then(() => toast('Sincronizzato')).catch((e) => toast(e.message)) }] : []),
     ].map((c) => ({ ...c, group: 'Comandi' }));
@@ -8045,7 +8111,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         return { label: t.title || 'Senza titolo', sub, icon: t.status === 'done' ? 'check' : 'notes', task: t.id, group: q ? 'Task' : 'Oggi' };
       });
       const cmds = cmdCommands().filter((c) => !f || fold(c.label).includes(f)).slice(0, q ? 6 : 8);
-      const create = q ? [{ label: `Crea «${q}»`, sub: 'Nuovo task: data, ora, #progetto e priorità (p1, p2, p3) si leggono dal testo', icon: 'plus', group: 'Nuovo', run: () => { $('#quick').value = q; qKeep = []; quickSave(); } }] : [];
+      const create = q ? [{ label: `Crea «${q}»`, sub: 'Nuovo task: data, ora, #progetto e priorità (p1, p2, p3) si leggono dal testo', icon: 'plus', group: 'Nuovo', run: () => { $('#quick').value = q; quickSave(); } }] : [];
       items = tasks.length || cmds.length ? [...tasks, ...cmds, ...create] : create;
     }
     cmdItems = items;
@@ -8293,7 +8359,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       side.close();
       if (del.dataset.evDel === 'one') {
         const old = ev.skip || null;
-        S.saveEvent({ id, skip: [...String(old || '').split(',').filter(Boolean), occ].join(',') });
+        S.saveEvent({ id, skip: M.addSkip(old, occ) });
         toast(`Tolto ${relDate(occ).toLowerCase()}: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id, skip: old }));
         return;
       }
@@ -8498,7 +8564,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (del.dataset.alDel === 'no') return openAlarm(S.alarm(id), {}, occ);
       if (del.dataset.alDel === 'one') {
         const old = al.skip || null;
-        S.saveAlarm({ id, skip: [...M.skipList(old), occ].join(',') });
+        S.saveAlarm({ id, skip: M.addSkip(old, occ) });
         side.close();
         toast(`Sveglia delle ${al.time} tolta ${relDate(occ).toLowerCase()}`, 'Annulla', () => S.saveAlarm({ id, skip: old }));
         return;
@@ -8566,7 +8632,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       $('#qaNotes').value = '';
       toast(`Evento ${relDate(e.start_date).toLowerCase()}${e.start_time ? ' ' + e.start_time : ''}: ${e.title}`, 'Apri', () => openEvent(S.event(e.id)));
     }
-    $('#quick').value = ''; qKeep = []; paintQuick();
+    $('#quick').value = ''; paintQuick();
     // La sveglia non ha una descrizione: quella scritta resta in vista, così non finisce di nascosto sul task dopo.
     if (qa.open) { qaScelte = { ...qaInizio }; paintQuick(); qaStato(kind === 'alarm' && notes ? 'tutto' : 'meta'); }
     return true;
@@ -8759,11 +8825,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Nell'app: chi sono sul server collegato (per il saluto col nome e il
     // profilo). Senza rete resta lo username salvato al collegamento.
     if (S.isApp && S.hasServer()) S.api('/api/me').then(({ user }) => { if (user) ui.user = user; }).catch(() => {});
-    const em = new URLSearchParams(location.search).get('email');
-    if (em) {
-      history.replaceState(null, '', location.pathname);
-      setTimeout(() => toast(em === 'ok' ? 'Indirizzo email confermato' : 'Link di conferma scaduto o già usato'), 800);
-    }
     const cal = new URLSearchParams(location.search).get('calendar');
     if (cal) {
       history.replaceState(null, '', location.pathname);
@@ -8809,7 +8870,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       permTornato();
       if (side.open && sideTitle === 'Impostazioni') {
         const top = side.scrollTop;
-        openSettings().then(() => { side.scrollTop = top; });
+        openSettings();
+        side.scrollTop = top;
       }
     };
     // Tasto indietro di Android: chiude prima pannelli e ricerca

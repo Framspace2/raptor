@@ -24,6 +24,8 @@ module.exports = function (session) {
         touch: this.db.prepare('UPDATE sessions SET expired = ? WHERE sid = ? AND ? <= expired'),
         // CASE: una riga rovinata si salta invece di fermare tutto.
         user:  this.db.prepare("DELETE FROM sessions WHERE CASE WHEN json_valid(sess) THEN json_extract(sess, '$.userId') END = ?"),
+        missing: this.db.prepare(`DELETE FROM sessions WHERE CASE WHEN json_valid(sess) THEN json_extract(sess, '$.userId') END
+          NOT IN (SELECT value FROM json_each(?))`),
         clean: this.db.prepare('DELETE FROM sessions WHERE ? > expired'),
       };
       this.timer = setInterval(() => { try { this.q.clean.run(Date.now()); } catch {} }, cleanupMs);
@@ -51,8 +53,10 @@ module.exports = function (session) {
       try { this.q.del.run(sid); cb(null); } catch (e) { cb(e); }
     }
 
-    // Chiude tutte le sessioni di un utente (password cambiata).
+    // Chiude tutte le sessioni di un utente (password cambiata, utente eliminato).
     destroyUser(userId) { return this.q.user.run(userId).changes; }
+    // Chiude quelle di chi non è più fra gli utenti. Senza userId (accesso SSO a metà) restano.
+    destroyMissing(userIds) { return this.q.missing.run(JSON.stringify(userIds)).changes; }
 
     touch(sid, sess, cb = () => {}) {
       try { this.q.touch.run(this.expiry(sess), sid, Date.now()); cb(null); }

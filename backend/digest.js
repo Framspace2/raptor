@@ -7,16 +7,18 @@ function build(db, userId, day) {
   const rows = db.calendarRows(userId, true);
   const projects = new Map(rows.projects.map((p) => [p.id, p.name]));
   // I miei senza assegnati, e quelli assegnati a me (anche se li ha creati un altro).
-  const mineOrMe = (t) => { let who = t.assignees; if (!Array.isArray(who)) { try { who = JSON.parse(who || '[]') || []; } catch { who = []; } } return !who.length || who.includes(userId); };
-  const open = rows.tasks.filter((t) => t.status !== 'done' && !t.deleted && mineOrMe(t));
+  const mineOrMe = (t) => !t.assignees?.length || t.assignees.includes(userId);
+  const open = rows.tasks.filter((t) => t.status !== 'done' && mineOrMe(t));
   const label = (t) => `${t.title || 'Senza titolo'}${t.due_time ? ` (${t.due_time})` : ''}${t.project_id && projects.get(t.project_id) ? ` · ${projects.get(t.project_id)}` : ''}`;
-  const late = open.filter((t) => (t.due_date && t.due_date < day) || (t.deadline && t.deadline < day)).sort((a, b) => (a.due_date || a.deadline).localeCompare(b.due_date || b.deadline));
+  // La data passata: quella prevista o, se è ancora avanti, la scadenza.
+  const passed = (t) => [t.due_date, t.deadline].find((d) => d && d < day);
+  const late = open.filter(passed).sort((a, b) => passed(a).localeCompare(passed(b)));
   const lateIds = new Set(late.map((t) => t.id));
   const today = open.filter((t) => !lateIds.has(t.id) && (t.due_date === day || t.deadline === day)).sort((a, b) => (a.due_time || '99').localeCompare(b.due_time || '99'));
-  const events = rows.events.filter((e) => !e.deleted && M.occursOn(e, day))
+  const events = rows.events.filter((e) => M.occursOn(e, day))
     .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''))
     .map((e) => `${e.start_time ? e.start_time + ' ' : ''}${e.title || 'Evento'}${e.location ? ` · ${e.location}` : ''}`);
-  return { late: late.map((t) => `${label(t)} — era per il ${t.due_date || t.deadline}`), today: today.map(label), events };
+  return { late: late.map((t) => `${label(t)} — era per il ${passed(t)}`), today: today.map(label), events };
 }
 
 function text(d) {
@@ -33,9 +35,9 @@ async function run(db, mailer, base, now = new Date()) {
   let sent = 0;
   for (const u of db.digestUsers(day)) {
     db.markDigest(u.id, day); // prima di inviare: un errore SMTP non deve far ripartire mail a raffica
-    const d = build(db, u.id, day);
-    if (!d.late.length && !d.today.length && !d.events.length) continue;
     try {
+      const d = build(db, u.id, day);
+      if (!d.late.length && !d.today.length && !d.events.length) continue;
       await mailer.sendNotice(u.email, { subject: `La tua giornata: ${d.today.length + d.events.length} per oggi${d.late.length ? `, ${d.late.length} in ritardo` : ''}`, text: text(d), url: base ? base + '/' : '', org: process.env.ORG_NAME || '' });
       sent++;
     } catch (e) { console.warn('[mail] riepilogo non inviato:', e.message); }

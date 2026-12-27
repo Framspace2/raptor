@@ -202,5 +202,5 @@
     }
   }
 
-  return { compile, escape, fold };
+  return { compile, escape };
 });

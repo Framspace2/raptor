@@ -44,7 +44,8 @@
   'use strict';
   const app = document.getElementById('app');
   // Il codice sta dopo il # : non arriva al server nei log né ad altri siti.
-  const token = decodeURIComponent(location.hash.slice(1));
+  let token = location.hash.slice(1);
+  try { token = decodeURIComponent(token); } catch { /* link copiato male: lo dice il server */ }
   const PW = 'raptor.link.' + token.slice(0, 8);
   let pw = sessionStorage.getItem(PW) || '';
   let view = null, open = null;

@@ -36,5 +36,5 @@
   const puoAggiungere = (b) => b.pulsanti.length < MAX;
   const mancanti = (b) => SCELTI.filter((p) => !b.pulsanti.includes(p));
 
-  return { barra, puoTogliere, puoAggiungere, mancanti, diSerie, NOMI, SCELTI, POSIZIONI, MIN, MAX };
+  return { barra, puoTogliere, puoAggiungere, mancanti, diSerie, NOMI, POSIZIONI, MIN, MAX };
 });

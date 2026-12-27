@@ -6,11 +6,11 @@
 // e ricorrenze complesse restano giuste. Le serie nate in Raptor restano serie
 // in Outlook e si rileggono intere quando cambiano.
 const M = require('../public/js/model.js');
-const { TZ, localStamp, span, fieldsFromSpan, HttpError, ruleFor, repeatFromRRule } = require('./common');
+const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, HttpError, ruleFor, repeatFromRRule } = require('./common');
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const SCOPE = 'offline_access openid email Calendars.ReadWrite User.Read';
-const PAST_DAYS = 30, FUTURE_DAYS = 400, WINDOW_RESET_DAYS = 7;
+const WINDOW_RESET_DAYS = 7;
 const PREFER = `outlook.timezone="${TZ}", outlook.body-content-type="text"`;
 
 const cfg = () => ({ tenant: (process.env.MS_TENANT_ID || '').trim(), clientId: (process.env.MS_CLIENT_ID || '').trim(), secret: process.env.MS_CLIENT_SECRET || '' });

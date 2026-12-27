@@ -117,7 +117,7 @@ function syncOidcUser(cfg, { iss, sub, username, displayName, nameTrusted = true
       if (!cfg.autoCreate) throw new Error('Utente non abilitato');
       let name = clean;
       for (let n = 2; db.getUserByUsername(name); n++) name = `${clean.slice(0, 60)}-${n}`;
-      u = db.createUser({ username: name, displayName, source: 'oidc', isAdmin: db.countUsers() === 0 });
+      u = db.createUser({ username: name, displayName: String(displayName || '').replace(/[<>]/g, ''), source: 'oidc', isAdmin: db.countUsers() === 0 });
     }
     db.linkOidc(u.id, iss, sub);
   }
@@ -126,9 +126,13 @@ function syncOidcUser(cfg, { iss, sub, username, displayName, nameTrusted = true
   return u;
 }
 
+// Anche per un nome che non esiste (o SSO, o disattivato) si calcola una
+// password: altrimenti il tempo di risposta direbbe quali nomi ci sono.
+const NOBODY = db.hashPassword(crypto.randomBytes(16).toString('hex'));
 function localLogin(username, password) {
   const u = db.getUserByUsername(username);
-  if (!u || u.source !== 'local' || !u.is_active || !db.checkPassword(password, u.password_hash)) throw new Error('Credenziali non valide');
+  const local = !!u && u.source === 'local' && !!u.is_active && !!u.password_hash;
+  if (!db.checkPassword(password, local ? u.password_hash : NOBODY) || !local) throw new Error('Credenziali non valide');
   db.touchLogin(u.id);
   return u;
 }

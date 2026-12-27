@@ -102,3 +102,21 @@ test('POST /tasks: «da» e un nome dopo la ripetizione, nel campo text (#252)',
     assert.deepEqual([r.json.task.title, r.json.task.repeat], [title, repeat], text);
   }
 });
+
+test('una richiesta che scrive più righe le scrive tutte o nessuna, e gli avvisi partono solo se è andata', async () => {
+  const padre = (await api('anna', '/tasks', 'POST', { title: 'Padre' })).task;
+  const figlio = (await api('anna', '/tasks', 'POST', { title: 'Figlio', parent_id: padre.id })).task;
+  const stati = () => [padre.id, figlio.id].map((id) => { const t = db.raw.prepare('SELECT status, deleted FROM tasks WHERE id = ?').get(id); return `${t.status}/${t.deleted}`; });
+  const vera = db.applyChanges, errori = console.error;
+  console.error = () => {};
+  try {
+    for (const [p, method, body] of [['/done', 'POST', {}], ['', 'PATCH', { status: 'done' }], ['', 'DELETE']]) {
+      let n = 0;
+      db.applyChanges = (...a) => { if (++n === 2) throw new Error('disco pieno'); return vera(...a); };
+      assert.equal((await call('anna', `/api/v1/tasks/${padre.id}${p}`, method, body)).status, 500);
+      assert.deepEqual([method, n, ...stati()], [method, 2, 'todo/0', 'todo/0']);
+    }
+  } finally { db.applyChanges = vera; console.error = errori; }
+  await api('anna', `/tasks/${padre.id}/done`, 'POST', {});
+  assert.deepEqual(stati(), ['done/0', 'done/0']);
+});

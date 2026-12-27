@@ -90,6 +90,7 @@ services:
       ATTACHMENTS_QUOTA_MB: ${ATTACHMENTS_QUOTA_MB:-5000}
       LOGIN_FAILS_PER_IP: ${LOGIN_FAILS_PER_IP:-200}
       API_RATE_PER_MIN: ${API_RATE_PER_MIN:-600}
+      FULL_SYNC_MAX: ${FULL_SYNC_MAX:-2}
 
 volumes:
   raptor_data:   # DB con task, utenti e impostazioni: è il dato da proteggere

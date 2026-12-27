@@ -1,5 +1,6 @@
 // Password cambiata: sessioni, dispositivi, chiavi API e push di prima non
-// valgono più (#162). Uscire dall'app revoca il suo token (#192).
+// valgono più (#162). Uscire dall'app revoca il suo token (#192). Un utente
+// eliminato non lascia accessi aperti, e chi non è entrato non pesa sul server.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -107,4 +108,68 @@ test('il link .ics smette di funzionare; disattivare e riattivare non riapre gli
   assert.deepEqual([await stato({ cookie }), await stato({ token })], [401, 401]);
   assert.notEqual((await fetch(`${base}/cal/${ics}.ics`)).status, 200);
   assert.equal(await stato({ cookie: await entra('bruno', NUOVA) }), 200);
+});
+
+test('utente eliminato: la sua sessione non diventa quella del prossimo utente creato', async () => {
+  const carla = db.createUser({ username: 'carla', password: VECCHIA }).id;
+  const cookie = await entra('carla', VECCHIA), admin = await entra('anna', VECCHIA);
+  assert.equal(await stato({ cookie }), 200);
+  assert.equal((await chiama(`/api/admin/users/${carla}`, { method: 'DELETE', cookie: admin })).status, 200);
+  const dario = db.createUser({ username: 'dario', password: VECCHIA }).id;
+  assert.equal(await stato({ cookie }), 401);
+  assert.notEqual(dario, carla, 'un id già usato non torna');
+});
+
+test('le sessioni di utenti che non ci sono più si chiudono, le altre restano', async () => {
+  const cookie = await entra('anna', VECCHIA);
+  const s = new (require('better-sqlite3'))(path.join(dir, 'sessions.db'));
+  const metti = s.prepare('INSERT INTO sessions (sid, expired, sess) VALUES (?, ?, ?)');
+  metti.run('orfana', Date.now() + 1e6, JSON.stringify({ userId: 9999 }));
+  metti.run('sso-a-meta', Date.now() + 1e6, JSON.stringify({ oidc: { state: 'x' } }));
+  metti.run('rovinata', Date.now() + 1e6, '{');
+  const Store = require('../session-store')(require('express-session'));
+  assert.equal(new Store({ dir }).destroyMissing(db.listUsers().map((u) => u.id)), 1);
+  const ci = s.prepare('SELECT 1 FROM sessions WHERE sid = ?');
+  assert.deepEqual(['orfana', 'sso-a-meta', 'rovinata'].map((x) => !!ci.get(x)), [false, true, true]);
+  s.close();
+  assert.equal(await stato({ cookie }), 200);
+});
+
+test('accesso con un nome che non esiste, disattivato o SSO: stesso lavoro e stessa risposta', async (t) => {
+  db.setUserActive(db.createUser({ username: 'spento', password: VECCHIA }).id, false);
+  db.createUser({ username: 'sso', source: 'oidc' });
+  const conta = t.mock.method(db, 'checkPassword');
+  for (const username of ['nessuno', 'spento', 'sso', 'anna']) {
+    const prima = conta.mock.callCount();
+    const r = await chiama('/api/login', { body: { username, password: 'sbagliata' } });
+    assert.deepEqual([username, r.status, r.json.error, conta.mock.callCount() - prima], [username, 401, 'Credenziali non valide', 1]);
+    assert.match(conta.mock.calls.at(-1).arguments[1], /^scrypt\$/, username);
+  }
+  assert.equal((await chiama('/api/login', { body: { username: 'spento', password: VECCHIA } })).status, 401);
+});
+
+test('chi non è entrato non può mandare corpi enormi, e gli si chiede di entrare; chi è entrato sì', async () => {
+  const body = { since: 1, tasks: [], nota: 'x'.repeat(300 * 1024) };
+  // 401 come per ogni sessione scaduta: con 413 l'app non tornerebbe alla pagina di accesso.
+  assert.equal((await chiama('/api/sync', { body })).status, 401);
+  assert.equal((await chiama('/api/login', { body: { username: 'anna', password: 'x'.repeat(300 * 1024) } })).status, 413);
+  assert.equal((await chiama('/api/sync', { body, cookie: await entra('anna', VECCHIA) })).status, 200);
+  assert.equal((await chiama('/api/sync', { body, token: db.createDevice(anna, 'Telefono') })).status, 200);
+});
+
+test('le pagine fanno girare solo gli script di Raptor', async () => {
+  const cookie = await entra('anna', VECCHIA);
+  const pub = path.join(__dirname, '../public');
+  for (const f of fs.readdirSync(pub).filter((x) => x.endsWith('.html'))) {
+    const res = await fetch(`${base}/${f}`, { headers: { Cookie: cookie } });
+    const csp = res.headers.get('content-security-policy'), html = await res.text();
+    const scritti = /script-src ([^;]+)/.exec(csp)[1];
+    assert.doesNotMatch(scritti, /unsafe|\*|https?:/, f);
+    for (const [, attr, code] of html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)) {
+      if (attr) assert.match(attr, /^ src="js\/[\w-]+\.js"$/, f);
+      else assert.ok(scritti.includes(`'sha256-${require('crypto').createHash('sha256').update(code).digest('base64')}'`), `${f}: script senza impronta`);
+    }
+    assert.doesNotMatch(html, /<[^>]+\son[a-z]+\s*=/i, `${f}: gestore scritto nell'HTML, la CSP lo blocca`);
+  }
+  assert.match((await fetch(`${base}/healthz`)).headers.get('content-security-policy'), /^script-src 'self';/);
 });

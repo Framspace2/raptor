@@ -62,9 +62,9 @@ Ogni task può avere quanti **promemoria** vuoi: una notifica sul telefono e nel
   <tr><td>📨 <b>Notifiche via email</b></td><td>Impostazioni › Notifiche via email e calendari: indirizzo confermato con un link, poi scegli cosa ricevere (task assegnati, commenti, menzioni, promemoria) e il riepilogo del mattino con ritardi, task ed eventi del giorno (dopo <code>DIGEST_HOUR</code>, alle 7 se non specificato). Serve <code>SMTP_*</code> in <code>.env</code>. Lì c'è anche l'interruttore per vedere nel link .ics e nei calendari collegati i task assegnati a te e gli eventi dei progetti condivisi (in sola lettura).</td></tr>
   <tr><td>🧨 <b>Esplodi un task</b></td><td>Nel task con sottotask: «Rendi i sottotask task singoli». Prendono dal padre data, priorità, assegnati e sezione se non li hanno; il padre lo tieni o lo elimini.</td></tr>
   <tr><td>📅 <b>Eventi condivisi</b></td><td>Nell'evento, «Condividi con» un progetto condiviso: lo vedono tutti quelli del progetto. Le sveglie restano personali.</td></tr>
-  <tr><td>✉️ <b>Task via email</b></td><td>Una casella dedicata letta via IMAP (<code>MAIL_IMAP_*</code> in <code>.env</code>). Dai tuoi indirizzi registrati scrivi o inoltra: l'oggetto diventa il task («domani alle 9 chiama Mario #lavoro p1»), il testo le note, gli allegati restano sul task.</td></tr>
+  <tr><td>✉️ <b>Task via email</b></td><td>Una casella dedicata letta via IMAP (<code>MAIL_IMAP_*</code> in <code>.env</code>). Dai tuoi indirizzi registrati scrivi o inoltra: l'oggetto diventa il task («domani alle 9 chiama Mario #lavoro p1»), il testo le note, gli allegati restano sul task. Se il server può spedire mail (<code>SMTP_*</code> e <code>PUBLIC_URL</code>), ogni indirizzo vale dopo la conferma da un link.</td></tr>
   <tr><td>🔑 <b>Chiavi API</b></td><td>Impostazioni › Chiavi API: chiavi personali in sola lettura o in scrittura, con scadenza, per script e automazioni su <code>/api/v1</code> (task, progetti con la loro vista, etichette, commenti; nuovi task anche scritti come nella barra). Valgono solo lì, con gli stessi permessi dell'utente, e si vedono una volta sola.</td></tr>
-  <tr><td>🪝 <b>Webhook</b></td><td>Menu del progetto › Condividi › Webhook, per chi gestisce il progetto: Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando un task è creato, modificato, fatto, eliminato o commentato. Ogni chiamata è firmata (<code>X-Raptor-Signature</code>, HMAC-SHA256 del corpo); gli indirizzi interni (localhost, metadati del cloud) sono vietati, le reti private solo con <code>WEBHOOK_ALLOW_PRIVATE=true</code>. Dopo 10 errori di fila il webhook si spegne.</td></tr>
+  <tr><td>🪝 <b>Webhook</b></td><td>Menu del progetto › Condividi › Webhook, per chi gestisce il progetto: Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando un task è creato, modificato, fatto, eliminato o commentato. Ogni chiamata è firmata (<code>X-Raptor-Signature</code>, HMAC-SHA256 del corpo); gli indirizzi interni (localhost, metadati del cloud) sono vietati, le reti private solo con <code>WEBHOOK_ALLOW_PRIVATE=true</code>. Dopo 10 errori di fila il webhook si spegne. Le chiamate non finite quando il server si ferma ripartono al riavvio: se una arriva due volte, <code>X-Raptor-Delivery</code> è lo stesso.</td></tr>
   <tr><td>📥 <b>Import da Todoist</b></td><td>Impostazioni › Importa da Todoist: file CSV esportati dai progetti oppure tutto l'account con il token API. Priorità, date, ricorrenze, sottotask e note compresi.</td></tr>
   <tr><td>📍 <b>Promemoria per luogo</b></td><td>Nel task, «Luogo»: l'app Android avvisa entrando o uscendo dal luogo (posizione «sempre consentita»). I luoghi si salvano con + Qui.</td></tr>
   <tr><td>🎙️ <b>Dettatura</b></td><td>Il microfono accanto al titolo: parli e Raptor capisce come se avessi scritto. Nell'app usa il riconoscimento vocale del telefono, nel browser quello di Chrome ed Edge.</td></tr>
@@ -164,6 +164,15 @@ Salvando un file il server riparte da solo. In VS Code, F5 con «Attach (compose
 - `backend/` server Node (Express + SQLite), API e scheduler dei promemoria push
 - `backend/public/` interfaccia web, la stessa copiata nell'app Android
 - `android/` app Android (WebView + promemoria e sveglie native)
+
+Per provare l'app servono JDK 21 e l'SDK Android. Da `android/`, con un emulatore acceso o un telefono collegato:
+
+```bash
+./gradlew testDebugUnitTest   # test delle regole native
+./gradlew installDebug        # compila l'APK di debug e lo installa
+```
+
+L'APK di debug ha una firma diversa da quello delle release: se sul dispositivo c'è già Raptor va disinstallato prima, e i dati salvati solo lì si perdono.
 
 Guida e schermate: `sh docs/screenshots/make.sh` avvia un server di prova con dati di esempio (`docs/screenshots/dati.js`), fotografa l'app vera con Playwright, crea le immagini e il mockup in `docs/img` e rigenera `backend/public/guida.html`. Per cambiare solo i testi della guida: `python3 docs/make-guide.py`.
 

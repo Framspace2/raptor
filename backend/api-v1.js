@@ -20,7 +20,6 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     position: t.position, completed_at: t.completed_at, created_at: t.created_at, updated_at: t.updated_at });
   const section = (x, userId) => ({ id: x.id, project_id: x.project_id, name: x.name, position: x.position, archived: !!x.archived, archived_at: x.archived_at || null,
     config: x.config, collapsed: db.isSectionCollapsed(userId, x.id), created_at: x.created_at, updated_at: x.updated_at });
-  const raw = (id) => db.raw.prepare('SELECT * FROM tasks WHERE id = ?').get(String(id));
   const find = (req) => db.liveTask(req.user.id, req.params.id);
 
   // Scrive una riga (nuova o con i campi cambiati) con i controlli di sempre.
@@ -34,8 +33,7 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     if (!cur || REMIND_KEYS.some((k) => (row[k] ?? null) !== (cur[k] ?? null))) { row.remind_at = computeRemindAt(row); row.reminded_at = (!cur && row.reminded_at) || null; }
     const notices = [];
     const ok = db.applyChanges(req.user.id, { tasks: [row], place, current: true }, [], notices) > 0;
-    const by = req.user.display_name || req.user.username;
-    for (const n of notices.slice(0, 20)) notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id });
+    req.assigned.push(...notices.slice(0, 20));
     return ok;
   }
   // Da fatto a non fatto (A2 §2): si riaprono anche gli antenati chiusi, come
@@ -120,18 +118,38 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     const list = sortSections(sections.filter((x) => (!q.project_id || x.project_id === String(q.project_id)) && (q.include_archived === '1' || !x.archived)));
     res.json({ sections: list.map((x) => section(x, req.user.id)) });
   });
-  r.get('/sections/:id', (req, res) => {
-    const x = db.liveSections(req.user.id).find((y) => y.id === req.params.id);
-    if (!x) return res.status(404).json({ error: 'Sezione non trovata' });
-    res.json({ section: section(x, req.user.id) });
-  });
   const act = (fn, code = 200) => (req, res) => {
     try { res.status(code).json(fn(req)); } catch (e) { if (!e.status) throw e; res.status(e.status).json({ error: e.message }); }
   };
+  // Una richiesta può scrivere più righe (discendenti, antenati, chi dipendeva
+  // da un task): o tutte o nessuna, e gli avvisi partono solo a cose fatte.
+  const writing = (fn, code) => act((req) => {
+    req.assigned = [];
+    const out = db.inTx(() => fn(req));
+    const by = req.user.display_name || req.user.username;
+    for (const n of req.assigned) notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id });
+    return out;
+  }, code);
+  // Il task della richiesta: visibile e, per chi scrive, modificabile.
+  const seen = (req) => {
+    const t = find(req);
+    if (!t) throw bad('Task non trovato', 404);
+    return t;
+  };
+  const editable = (req) => {
+    const t = seen(req);
+    if (!db.canEditTask(req.user.id, t.id)) throw bad('Sola lettura', 403);
+    return t;
+  };
+  r.get('/sections/:id', act((req) => {
+    const x = db.liveSections(req.user.id).find((y) => y.id === req.params.id);
+    if (!x) throw bad('Sezione non trovata', 404);
+    return { section: section(x, req.user.id) };
+  }));
   r.get('/filters', (req, res) => res.json({ filters: db.filtersFor(req.user.id) }));
   r.get('/filters/:id', act((req) => {
     const filter = db.getFilter(req.user.id, req.params.id);
-    if (!filter) throw Object.assign(new Error('Filtro non trovato'), { status: 404 });
+    if (!filter) throw bad('Filtro non trovato', 404);
     return { filter };
   }));
   r.post('/filters', act((req) => ({ filter: db.writeFilter(req.user.id, null, req.body || {}) }), 201));
@@ -168,14 +186,10 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
       && (!q.updated_since || t.updated_at > Number(q.updated_since)), 2000);
     res.json({ tasks: tasks.map(task), total });
   });
-  r.get('/tasks/:id', (req, res) => {
-    const t = find(req);
-    if (!t) return res.status(404).json({ error: 'Task non trovato' });
-    res.json({ task: task(t) });
-  });
+  r.get('/tasks/:id', act((req) => ({ task: task(seen(req)) })));
   // Nuovo task: i campi, oppure «text» scritto come nell'app
   // («domani alle 9 chiama Mario #progetto +luca %urgente»).
-  r.post('/tasks', (req, res) => {
+  r.post('/tasks', writing((req) => {
     const b = req.body || {};
     let f = pick(b);
     const explicit = explicitFields(f);
@@ -196,19 +210,19 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
       if ((p.assignees || []).length) explicit.push('assignees');
       if ((p.labels || []).length) explicit.push('labels');
     }
-    if (!f.title || !String(f.title).trim()) return res.status(400).json({ error: 'Serve un titolo (title) o un testo (text)' });
+    if (!f.title || !String(f.title).trim()) throw bad('Serve un titolo (title) o un testo (text)');
     const wrong = repeatError(f) || durationError(f);
-    if (wrong) return res.status(400).json({ error: wrong });
-    if (badPosition(b)) return res.status(400).json({ error: POSITION_ERROR });
+    if (wrong) throw bad(wrong);
+    if (badPosition(b)) throw bad(POSITION_ERROR);
     const id = crypto.randomUUID();
-    const seen = f.parent_id ? db.liveBranch(req.user.id, [f.parent_id]) : [];
+    const branch = f.parent_id ? db.liveBranch(req.user.id, [f.parent_id]) : [];
     const sections = f.section_id ? db.liveSections(req.user.id) : [];
     // Senza progetto ma con una sezione: il task sta nel progetto della sezione.
     if (f.section_id && !f.project_id) f.project_id = sections.find((x) => x.id === String(f.section_id))?.project_id || f.project_id;
-    if (badSection(f, null, sections)) return res.status(400).json({ error: SECTION_ERROR });
-    if (f.parent_id && !seen.some((t) => t.id === String(f.parent_id))) return res.status(404).json({ error: NO_PARENT });
-    if (f.parent_id && !canNest(id, String(f.parent_id), seen)) return res.status(400).json({ error: NEST_ERROR });
-    if (f.parent_id && !db.canNestUnder(req.user.id, String(f.parent_id))) return res.status(403).json({ error: NEST_DENIED });
+    if (badSection(f, null, sections)) throw bad(SECTION_ERROR);
+    if (f.parent_id && !branch.some((t) => t.id === String(f.parent_id))) throw bad(NO_PARENT, 404);
+    if (f.parent_id && !canNest(id, String(f.parent_id), branch)) throw bad(NEST_ERROR);
+    if (f.parent_id && !db.canNestUnder(req.user.id, String(f.parent_id))) throw bad(NEST_DENIED, 403);
     const now = Date.now();
     // Senza position entra per data, ora e priorità secondo la regola d'inserimento (F1).
     const placed = 'position' in b;
@@ -219,26 +233,24 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     const after = db.enterSection(req.user.id, row, null, explicit);
     write(req, row, null, !placed);
     after();
-    const t = raw(id);
-    if (!t) return res.status(400).json({ error: 'Task non creato' });
-    res.status(201).json({ task: task(db.liveTask(req.user.id, id)) });
-  });
-  r.patch('/tasks/:id', (req, res) => {
-    const cur = find(req);
-    if (!cur) return res.status(404).json({ error: 'Task non trovato' });
-    if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
+    const t = db.liveTask(req.user.id, id);
+    if (!t) throw bad('Task non creato');
+    return { task: task(t) };
+  }, 201));
+  r.patch('/tasks/:id', writing((req) => {
+    const cur = editable(req);
     const pid = req.body?.parent_id;
     const tasks = db.liveBranch(req.user.id, [cur.id, pid]);
     const sections = req.body?.section_id ? db.liveSections(req.user.id) : [];
-    if (pid && pid !== cur.parent_id && !tasks.some((t) => t.id === String(pid))) return res.status(404).json({ error: NO_PARENT });
-    if (pid && pid !== cur.parent_id && !canNest(cur.id, String(pid), tasks)) return res.status(400).json({ error: NEST_ERROR });
-    if (pid && pid !== cur.parent_id && !db.canNestUnder(req.user.id, String(pid))) return res.status(403).json({ error: NEST_DENIED });
+    if (pid && pid !== cur.parent_id && !tasks.some((t) => t.id === String(pid))) throw bad(NO_PARENT, 404);
+    if (pid && pid !== cur.parent_id && !canNest(cur.id, String(pid), tasks)) throw bad(NEST_ERROR);
+    if (pid && pid !== cur.parent_id && !db.canNestUnder(req.user.id, String(pid))) throw bad(NEST_DENIED, 403);
     const f = pick(req.body);
     const alive = (id) => !!id && tasks.some((t) => t.id === id && !t.deleted); // col padre eliminato è una radice
-    if (badSection(f, cur, sections, alive)) return res.status(400).json({ error: SECTION_ERROR });
+    if (badSection(f, cur, sections, alive)) throw bad(SECTION_ERROR);
     const wrong = badRepeat(f, cur) || durationError(f);
-    if (wrong) return res.status(400).json({ error: wrong });
-    if (badPosition(req.body)) return res.status(400).json({ error: POSITION_ERROR });
+    if (wrong) throw bad(wrong);
+    if (badPosition(req.body)) throw bad(POSITION_ERROR);
     if (hasDurationFields(f)) Object.assign(f, settleDuration(f));
     const placed = !!req.body && 'position' in req.body;
     if (placed) f.position = Number(req.body.position);
@@ -264,12 +276,10 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
       for (const c of childrenAfterDone({ ...next, repeat: null }, kids)) { const k = kids.find((x) => x.id === c.id); write(req, { ...k, ...c, updated_at: Math.max(next.updated_at, k.updated_at + 1) }, k); }
     }
     reopenUp(req, next, cur, tasks, next.updated_at);
-    res.json({ task: task(find(req)) });
-  });
-  r.post('/tasks/:id/done', (req, res) => {
-    const cur = find(req);
-    if (!cur) return res.status(404).json({ error: 'Task non trovato' });
-    if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
+    return { task: task(find(req)) };
+  }));
+  r.post('/tasks/:id/done', writing((req) => {
+    const cur = editable(req);
     const at = Math.max(Date.now(), cur.updated_at + 1);
     const next = { ...cur, ...nextAfterDone(cur), id: cur.id, updated_at: at };
     // Ricorrenza spuntata: la data cambia e il task si ripiazza con la regola (F1).
@@ -279,12 +289,10 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     for (const c of childrenAfterDone(cur, kids)) { const k = kids.find((x) => x.id === c.id); if (k) write(req, { ...k, ...c, updated_at: Math.max(at, k.updated_at + 1) }, k); }
     // Un ricorrente già fatto riparte da fare: come una riapertura.
     reopenUp(req, next, cur, tasks, at);
-    res.json({ task: task(find(req)) });
-  });
-  r.delete('/tasks/:id', (req, res) => {
-    const cur = find(req);
-    if (!cur) return res.status(404).json({ error: 'Task non trovato' });
-    if (!db.canEditTask(req.user.id, cur.id)) return res.status(403).json({ error: 'Sola lettura' });
+    return { task: task(find(req)) };
+  }));
+  r.delete('/tasks/:id', writing((req) => {
+    const cur = editable(req);
     // Tutto il ramo (A2 §6); chi dipendeva da uno di questi non lo aspetta più.
     // Un discendente in sola lettura (dati fuori regola) non si scrive.
     const tasks = db.liveBranch(req.user.id, [cur.id]);
@@ -296,16 +304,12 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     for (const d of db.liveWithDeps(req.user.id).filter((t) => !ids.has(t.id) && can(t) && Plan.deps(t).some((x) => ids.has(x)))) {
       write(req, { ...d, deps: Plan.deps(d).filter((x) => !ids.has(x)), updated_at: Math.max(at, d.updated_at + 1) }, d);
     }
-    res.json({ ok: true });
-  });
-  r.get('/tasks/:id/comments', (req, res) => {
-    if (!find(req)) return res.status(404).json({ error: 'Task non trovato' });
-    res.json({ comments: db.listComments(req.params.id) });
-  });
-  r.post('/tasks/:id/comments', (req, res) => {
-    if (!find(req)) return res.status(404).json({ error: 'Task non trovato' });
-    if (!db.canEditTask(req.user.id, req.params.id)) return res.status(403).json({ error: 'Sola lettura' });
-    try { res.status(201).json({ comment: comment(req, req.params.id, req.body?.body) }); } catch (e) { res.status(400).json({ error: e.message }); }
-  });
+    return { ok: true };
+  }));
+  r.get('/tasks/:id/comments', act((req) => ({ comments: db.listComments(seen(req).id) })));
+  r.post('/tasks/:id/comments', act((req) => {
+    const t = editable(req);
+    try { return { comment: comment(req, t.id, req.body?.body) }; } catch (e) { throw bad(e.message); }
+  }, 201));
   return r;
 };

@@ -3,13 +3,14 @@
 // rimette i campi salvati com'erano all'apertura. Valori scritti a mano.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { modifiche, ripristino } = require('../public/js/foglio.js');
+const { modifiche, daSalvare, ripristino } = require('../public/js/foglio.js');
+const M = require('../public/js/model.js');
 
 const ID = 'aaaaaaaa-0000-4000-8000-000000000001';
 // I valori del modulo all'apertura di «Comprare il pane».
 const apertura = () => ({
   id: ID, title: 'Comprare il pane', notes: '', due_date: '2026-12-14', due_time: null, start_date: null, deadline: null,
-  project_id: 'p-casa', repeat: 'none', status: 'todo', priority: 0, place: null, remind: 'none', remind_offset: 0,
+  project_id: 'p-casa', repeat: 'none', status: 'todo', priority: 0, place: null,
   assignees: [], labels: ['spesa'],
 });
 
@@ -63,4 +64,25 @@ test('Annulla: solo i campi salvati, e quelli che il task non aveva tornano vuot
 test('nessuna istantanea o nessun modulo: nulla', () => {
   assert.strictEqual(modifiche(null, apertura()), null);
   assert.strictEqual(modifiche(apertura(), null), null);
+});
+
+// Le date si correggono insieme (M.settleWhen), ma solo se se ne tocca una o se un
+// promemoria (che non è un campo del modulo) vuole un giorno.
+const salva = (prima, dopo, avviso = false) => daSalvare({ ...apertura(), ...prima }, { ...apertura(), ...prima, ...dopo }, (f) => M.settleWhen(f, avviso), avviso);
+
+test('solo il promemoria: un inizio rimasto dopo la data non si perde', () => {
+  const rimandato = { due_date: '2026-12-28', start_date: '2027-01-01' };
+  assert.strictEqual(salva(rimandato, {}, true), null);
+  assert.deepStrictEqual(salva(rimandato, { due_date: '2026-12-29' }), { id: ID, due_date: '2026-12-29', start_date: null });
+  assert.deepStrictEqual(salva(rimandato, { title: 'Altro' }), { id: ID, title: 'Altro' });
+});
+
+test('data tolta che un promemoria riporta a oggi: niente da salvare', () => {
+  assert.strictEqual(salva({ due_date: M.today() }, { due_date: null }, true), null);
+});
+
+test('promemoria senza giorno: il task prende oggi e perde un inizio dopo', () => {
+  assert.deepStrictEqual(salva({ due_date: null }, {}, true), { id: ID, due_date: M.today() });
+  assert.deepStrictEqual(salva({ due_date: null }, { due_date: M.today() }, true), { id: ID, due_date: M.today() });
+  assert.deepStrictEqual(salva({ due_date: null, start_date: '2999-01-01' }, {}, true), { id: ID, due_date: M.today(), start_date: null });
 });

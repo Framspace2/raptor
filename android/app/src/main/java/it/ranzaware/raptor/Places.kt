@@ -46,21 +46,35 @@ object Places {
         return PendingIntent.getBroadcast(ctx, 0, i, flag or PendingIntent.FLAG_MUTABLE)
     }
 
+    /** Stesso posto e stesso verso: l'avviso già attivo va bene, anche se è cambiato il titolo. */
+    fun sameAlert(a: P, b: P) = a.lat == b.lat && a.lng == b.lng && a.radius == b.radius && a.arrive == b.arrive
+
+    /**
+     * L'interfaccia passa l'elenco a ogni sincronizzazione. Si toccano solo i luoghi
+     * cambiati: rimettere un avviso mentre si è già lì lo fa suonare di nuovo.
+     */
     @Synchronized
     fun setAll(ctx: Context, json: String) {
         val lm = ctx.getSystemService(LocationManager::class.java)
-        for (old in load(ctx)) pending(ctx, old, PendingIntent.FLAG_NO_CREATE)?.let { pi ->
-            try { lm.removeProximityAlert(pi) } catch (e: SecurityException) {}
-            pi.cancel()
-        }
         val list = try {
             val arr = JSONArray(json)
             (0 until arr.length()).map { P.from(arr.getJSONObject(it)) }.take(90)
         } catch (e: Exception) { emptyList() }
+        val next = list.associateBy { it.id }
+        val active = HashSet<String>()
+        for (old in load(ctx)) {
+            // Senza: tolto dal sistema (app fermata a forza) o mai registrato.
+            val pi = pending(ctx, old, PendingIntent.FLAG_NO_CREATE) ?: continue
+            if (next[old.id]?.let { sameAlert(it, old) } == true) { active.add(old.id); continue }
+            try { lm.removeProximityAlert(pi) } catch (e: SecurityException) {}
+            pi.cancel()
+        }
         val arr = JSONArray()
         list.forEach { arr.put(it.toJson()) }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
-        register(ctx, list)
+        // Quelli attivi prendono solo il titolo e il nome nuovi.
+        list.filter { it.id in active }.forEach { pending(ctx, it, PendingIntent.FLAG_UPDATE_CURRENT) }
+        register(ctx, list.filter { it.id !in active })
     }
 
     fun registerAll(ctx: Context) = register(ctx, load(ctx))

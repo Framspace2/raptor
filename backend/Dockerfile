@@ -5,7 +5,7 @@ COPY package*.json ./
 # npm ci: esattamente le versioni di package-lock.json
 RUN npm ci --omit=dev && npm cache clean --force && apk del python3 make g++
 COPY . .
-RUN rm -rf tests && mkdir -p /app/data /app/certs /app/backups
+RUN mkdir -p /app/data /app/certs /app/backups
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 ENV NODE_ENV=production DB_PATH=/app/data/raptor.db
