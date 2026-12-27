@@ -7287,7 +7287,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function copyHtml() {
     const c = copyState();
     if ((c.at && c.complete !== false) || (c.later || 0) > Date.now() || !S.allTasks().length) return '';
-    return `<section class="copyCard" aria-label="Copia dei dati"><div class="txt"><b>Fai una copia dei tuoi dati</b><small>Scarica un file con task, progetti, sezioni, eventi e sveglie: se serve, si ripristina da lì.</small></div>
+    return `<section class="copyCard" aria-label="Copia dei dati"><div class="txt"><b>Fai una copia dei tuoi dati</b><small>Scarica un file con task, promemoria personali, progetti, sezioni, eventi e sveglie.</small></div>
       <div class="btns"><button class="btn sm" data-act="copyLater">Più tardi</button><button class="btn sm primary" data-act="copyNow">Esporta</button></div></section>`;
   }
   // Salva il file dove sceglie l'utente. Nell'app lo scrive Android, a pezzi:
@@ -7410,7 +7410,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const out = (msg, warn = false) => { const o = $('#resOut', body); if (!o) return; o.hidden = !msg; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
     let doc = null, chk = null, working = false;
     const back = $('[data-res="back"]', body);
-    const LINES = [['projects', 'Progetti'], ['sections', 'Sezioni'], ['tasks', 'Task'], ['events', 'Eventi'], ['alarms', 'Sveglie'], ['filters', 'Filtri']];
+    const LINES = [['projects', 'Progetti'], ['sections', 'Sezioni'], ['tasks', 'Task'], ['reminders', 'Promemoria'], ['events', 'Eventi'], ['alarms', 'Sveglie'], ['filters', 'Filtri']];
     const overwrite = () => !!$('#resOver', body)?.checked;
     // Una copia parziale: gli allegati che mancano, se il file li elenca.
     const partial = ({ missing: m }) => (m.length

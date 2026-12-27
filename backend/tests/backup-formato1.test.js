@@ -136,10 +136,10 @@ test('col server: importare la copia v1 in un account vuoto dà gli stessi dati 
   const bea = rows(fresh, 'sections').find((x) => x.name === 'A Bea');
   assert.deepEqual(plain(bea.config.rules.assign.to), [fresh.me()], 'il progetto nuovo è solo mio: resta chi lo vede');
   // Anche commenti, allegati e modelli.
-  const extras = await fresh.api('/api/backup?format=5');
+  const extras = await fresh.api('/api/backup?format=' + B.FORMAT);
   assert.deepEqual(extras.comments.map((c) => c.body).sort(), ['Colore scelto: bianco', 'Va bene']);
   assert.equal(extras.attachments[0].size, 3000);
-  assert.deepEqual(extras.templates, (await old.api('/api/backup?format=5')).templates);
+  assert.deepEqual(extras.templates, (await old.api('/api/backup?format=' + B.FORMAT)).templates);
   nothing((await B.check(fresh, doc)).preview(true));
 });
 
@@ -186,11 +186,11 @@ test('copia v1 rovinata: rifiutata, e non cambia nulla', async () => {
   assert.deepEqual([...S.mem].sort(), was);
 });
 
-test('dalla copia v1 alla copia nuova: riesportata nel formato 5 e riletta, stessi dati', async () => {
+test('dalla copia v1 alla copia nuova: riesportata nel formato 6 e riletta, stessi dati', async () => {
   const T = device();
   await B.restore(T, await B.read(copy('telefono.zip')));
   const out = await B.exportAll(T), doc = await B.read(out.blob);
-  assert.equal(doc.format, 5);
+  assert.equal(doc.format, 6);
   assert.deepEqual([out.counts.projects, out.counts.sections, out.counts.tasks], [4, 4, 10]);
   const raw = JSON.parse(await (await (await B.unpack(out.blob)).get('raptor.json')()).text());
   assert.ok(raw.projects.every((p) => !('board' in p)) && raw.tasks.every((t) => !('col' in t)));
@@ -203,11 +203,11 @@ test('dalla copia v1 alla copia nuova: riesportata nel formato 5 e riletta, stes
   }
 });
 
-test('da un server non ancora aggiornato si esporta già nel formato 5; ripristinarci sopra no', async () => {
+test('da un server non ancora aggiornato si esporta già nel formato 6; ripristinarci sopra no', async () => {
   const v1 = JSON.parse(fixture('telefono.json')), S = device();
   const old = { ...S, snapshot: () => ({ ...S.snapshot(), since: 1, projects: v1.projects, tasks: v1.tasks, sections: {}, events: v1.events, alarms: v1.alarms }), manualSupported: () => false };
   const doc = await B.read((await B.exportAll(old)).blob), direct = await B.read(copy('telefono.zip'));
-  assert.equal(doc.format, 5);
+  assert.equal(doc.format, 6);
   assert.deepEqual(doc.sections, direct.sections);
   assert.deepEqual(doc.tasks, direct.tasks);
   const C = device(account('server-vecchio'));
@@ -223,7 +223,7 @@ test('copia dal server con le colonne, ripristinata dopo il suo aggiornamento: l
   const raw = JSON.parse(await (await (await B.unpack(copy('server.zip'))).get('raptor.json')()).text()), byId = (list) => Object.fromEntries(list.map((x) => [x.id, { ...x, deleted: 0 }]));
   const old = { ...device(), manualSupported: () => false, hasServer: () => false, snapshot: () => ({ ...device().snapshot(), since: 1, projects: byId(raw.projects), tasks: byId(raw.tasks), sections: {}, events: byId(raw.events), alarms: byId(raw.alarms) }) };
   const doc = await B.read((await B.exportAll(old)).blob);
-  assert.deepEqual([doc.format, doc.sections.map((x) => x.id)], [5, v1.sections.map((x) => x.id)]);
+  assert.deepEqual([doc.format, doc.sections.map((x) => x.id)], [6, v1.sections.map((x) => x.id)]);
   for (const overwrite of [false, true]) {
     assert.deepEqual((await B.restore(S, doc, { overwrite })).failed, []);
     assert.equal(rows(S, 'sections').length, 4);

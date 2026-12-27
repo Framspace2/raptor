@@ -6,8 +6,9 @@
 const express = require('express');
 const crypto = require('crypto');
 const Parse = require('./public/js/parse.js');
+const Filtri = require('./public/js/filtri.js');
 const Plan = require('./public/js/plan.js');
-const { nextAfterDone, childrenAfterDone, computeRemindAt, defaultRemindFields, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase, isInbox, isProjectView, projectView, PROJECT_VIEWS } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone, computeRemindAt, defaultRemind, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase, isInbox, sectionReminderChanges, isProjectView, projectView, PROJECT_VIEWS } = require('./public/js/model.js');
 
 module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req, res, next) => next() }) {
   const r = express.Router();
@@ -17,25 +18,30 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     target_date: p.target_date || null, view: projectView(p), archived: !!p.archived_at, role: p.role, owner: p.owner || null, people: p.people || [], inbox_project: !!p.inbox_project });
   const task = (t) => ({ id: t.id, title: t.title, notes: t.notes, status: t.status, project_id: t.project_id, parent_id: t.parent_id, due_date: t.due_date, due_time: t.due_time,
     start_date: t.start_date, deadline: t.deadline, duration: t.duration, duration_unit: t.duration_unit, priority: t.priority, labels: t.labels || [], assignees: t.assignees || [], assigned_by: t.assigned_by, created_by: t.created_by, repeat: t.repeat, repeat_from: t.repeat_from || null, repeat_step: t.repeat_step || null, repeat_text: t.repeat_text || null, section_id: t.section_id || null,
-    position: t.position, completed_at: t.completed_at, created_at: t.created_at, updated_at: t.updated_at });
+    remind: t.remind, remind_offset: t.remind_offset, position: t.position, completed_at: t.completed_at, created_at: t.created_at, updated_at: t.updated_at });
   const section = (x, userId) => ({ id: x.id, project_id: x.project_id, name: x.name, position: x.position, archived: !!x.archived, archived_at: x.archived_at || null,
     config: x.config, collapsed: db.isSectionCollapsed(userId, x.id), created_at: x.created_at, updated_at: x.updated_at });
   const find = (req) => db.liveTask(req.user.id, req.params.id);
 
-  // Scrive una riga (nuova o con i campi cambiati) con i controlli di sempre.
-  // L'ora del promemoria la calcola chi scrive (come l'app): se cambiano data,
-  // ora o promemoria si ricalcola, altrimenti il server non avviserebbe mai.
-  const REMIND_KEYS = ['due_date', 'due_time', 'remind', 'remind_offset'];
-  // place: la posizione la decide la regola d'inserimento (F1): task nuovo o
-  // che ha perso il posto, senza position nella richiesta.
-  function write(req, row, cur = null, place = false) {
-    if (!cur && row.remind && row.remind !== 'none' && !row.due_date) row.due_date = today();
-    if (!cur || REMIND_KEYS.some((k) => (row[k] ?? null) !== (cur[k] ?? null))) { row.remind_at = computeRemindAt(row); row.reminded_at = (!cur && row.reminded_at) || null; }
-    const notices = [];
-    const ok = db.applyChanges(req.user.id, { tasks: [row], place, current: true }, [], notices) > 0;
+  const reminderLimit = (denied) => {
+    const limit = denied.find((x) => x.limit)?.limit;
+    return limit ? `Promemoria non salvato: una persona può averne al massimo ${limit}. Non è cambiato niente.` : null;
+  };
+  // I campi vecchi cambiano solo il promemoria proiettato al chiamante.
+  // reminders: quelli che cambiano con il task, per la regola della Sezione.
+  function write(req, row, cur, place = false, reminders = null) {
+    const changed = !reminders && ( row.remind !== cur.remind || row.remind_offset !== cur.remind_offset);
+    if (changed && row.remind !== 'none' && !row.due_date) row.due_date = today();
+    if (changed) { row.remind_at = computeRemindAt(row); row.reminded_at = null; }
+    const notices = [], denied = [];
+    db.applyChanges(req.user.id, { tasks: [{ ...row, _base: cur }], place, current: true, ...(changed ? {} : { reminders: reminders || [] }) }, [], notices, null, null, null, denied);
     req.assigned.push(...notices.slice(0, 20));
-    return ok;
+    return denied;
   }
+  const oldReminder = (body, current) => ({
+    remind: ['none', 'notify', 'alarm'].includes(body.remind) ? body.remind : current.remind,
+    remind_offset: Math.max(0, Math.min(43200, Math.trunc(Number(body.remind_offset)) || 0)),
+  });
   // Da fatto a non fatto (A2 §2): si riaprono anche gli antenati chiusi, come
   // toggleDone nello store; non i fratelli né i discendenti.
   function reopenUp(req, t, was, tasks, at) {
@@ -168,8 +174,18 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     res.json({ labels: [...n.values()].sort() });
   });
   // Filtri: project_id (con i sottoprogetti), status, label, assignee (id o «me»), due_before, updated_since (ms).
-  r.get('/tasks', slot, (req, res) => {
+  r.get('/tasks', slot, act((req) => {
     const q = req.query;
+    let filter = null;
+    if (q.filter) {
+      const me = req.user.id;
+      try {
+        filter = Filtri.compile(q.filter, { me, projects: db.liveProjects(me), sections: db.liveSections(me), reminders: db.personalReminders(me) }, true).predicate;
+      } catch (e) {
+        if (!(e instanceof SyntaxError)) throw e;
+        throw bad(e.message);
+      }
+    }
     let fam = null;
     if (q.project_id) {
       const projects = db.liveProjects(req.user.id);
@@ -183,15 +199,15 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
       && (!q.label || list(t.labels).some((l) => l.toLowerCase() === String(q.label).toLowerCase()))
       && (!who || list(t.assignees).includes(who)) && (!q.due_before || (t.due_date && t.due_date <= String(q.due_before)))
       && (!q.section_id || (q.section_id === 'none' ? !t.section_id : t.section_id === String(q.section_id)))
-      && (!q.updated_since || t.updated_at > Number(q.updated_since)), 2000);
-    res.json({ tasks: tasks.map(task), total });
-  });
+      && (!q.updated_since || t.updated_at > Number(q.updated_since)), 2000, filter);
+    return { tasks: tasks.map(task), total };
+  }));
   r.get('/tasks/:id', act((req) => ({ task: task(seen(req)) })));
   // Nuovo task: i campi, oppure «text» scritto come nell'app
   // («domani alle 9 chiama Mario #progetto +luca %urgente»).
   r.post('/tasks', writing((req) => {
     const b = req.body || {};
-    let f = pick(b);
+    let f = pick(b), written = [];
     const explicit = explicitFields(f);
     if (typeof b.text === 'string' && b.text.trim()) {
       const projects = db.liveProjects(req.user.id).filter((p) => !p.archived_at), sections = db.liveSections(req.user.id);
@@ -202,11 +218,11 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
         // I campi scritti a parte prevalgono: «!30m» si conta su quelli.
         decided: { ...('due_date' in f && { due_date: f.due_date }), ...('due_time' in f && { due_time: f.due_time }) } });
       f = { title: p.title || b.text.trim().slice(0, 500), due_date: p.due_date, due_time: p.due_time, deadline: p.deadline, ...(!hasDurationFields(f) ? settleDuration(p) : {}), project_id: p.project_id, priority: p.priority, ...(!('repeat' in f) && { repeat: p.repeat, repeat_from: p.repeat_from, repeat_step: p.repeat_step, repeat_text: p.repeat_text }),
-        assignees: p.assignees, labels: p.labels, remind: p.remind, remind_offset: p.remind_offset, section_id: p.section_id || null, ...f };
+        assignees: p.assignees, labels: p.labels, section_id: p.section_id || null, ...f };
       // Quello che il testo ha scritto prevale sulle regole della sezione.
       if (p.due_date) explicit.push('due_date', 'due_time');
       if (p.tokens.some((t) => t.kind === 'priority')) explicit.push('priority');
-      if (p.remind && p.remind !== 'none') explicit.push('remind', 'remind_offset');
+      written = p.reminders;
       if ((p.assignees || []).length) explicit.push('assignees');
       if ((p.labels || []).length) explicit.push('labels');
     }
@@ -227,12 +243,13 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     // Senza position entra per data, ora e priorità secondo la regola d'inserimento (F1).
     const placed = 'position' in b;
     const row = { status: 'todo', ...f, id, ...(placed ? { position: Number(b.position) } : {}), created_at: now, updated_at: now };
-    // «remind: none» rifiuta l'avviso di serie, e vale anche contro la regola della sezione.
-    if (b.remind === 'none') { row.remind = 'none'; explicit.push('remind', 'remind_offset'); }
-    else if (!row.remind || row.remind === 'none') Object.assign(row, defaultRemindFields(row));
-    const after = db.enterSection(req.user.id, row, null, explicit);
-    write(req, row, null, !placed);
-    after();
+    const legacy = ('remind' in b || 'remind_offset' in b) ? oldReminder(b, { remind: defaultRemind(row, now) }) : null;
+    if (legacy) explicit.push('remind', 'remind_offset');
+    const notices = [];
+    const denied = db.createTaskWithReminders(req.user.id, row, { written, explicit, legacy, place: !placed, now, notices });
+    req.assigned.push(...notices.slice(0, 20));
+    const limit = reminderLimit(denied);
+    if (limit) throw bad(limit);
     const t = db.liveTask(req.user.id, id);
     if (!t) throw bad('Task non creato');
     return { task: task(t) };
@@ -266,8 +283,22 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     if (next.status !== cur.status) next.completed_at = next.status === 'done' ? Date.now() : null;
     // Il progetto dei discendenti lo riallinea il sync (applyChanges).
     Object.assign(next, settleProject(next, cur, tasks.find((t) => t.id === next.parent_id)));
-    const after = db.enterSection(req.user.id, next, cur);
-    write(req, next, cur, !placed);
+    const reminder = req.body || {};
+    const explicit = ('remind' in reminder || 'remind_offset' in reminder) ? ['remind', 'remind_offset'] : [];
+    if (explicit.length) Object.assign(next, oldReminder({ remind_offset: cur.remind_offset, ...reminder }, cur));
+    // La regola della Sezione tocca solo l'avviso all'ora, come nell'app: non passa dai campi vecchi.
+    if (!explicit.length) delete next.remind;
+    const after = db.enterSection(req.user.id, next, cur, explicit);
+    const rule = !explicit.length && next.remind;
+    if (!explicit.length) Object.assign(next, { remind: cur.remind, remind_offset: cur.remind_offset });
+    let reminders = null;
+    if (rule) {
+      const { remove, add } = sectionReminderChanges(db.personalReminders(req.user.id)(cur.id), rule);
+      reminders = [...remove.map((r) => ({ ...r, deleted: 1 })), ...add.map((r) => ({ ...r, id: crypto.randomUUID(), task_id: cur.id }))].map((r) => ({ ...r, updated_at: next.updated_at }));
+    }
+    const denied = write(req, next, cur, !placed, reminders);
+    const limit = reminderLimit(denied);
+    if (limit) throw bad(limit);
     after();
     // Segnato fatto: con lui tutti i discendenti, come /done (A2 §2). Un
     // ricorrente segnato fatto qui non riparte: si chiude del tutto, figli compresi.

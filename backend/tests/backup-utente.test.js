@@ -4702,3 +4702,146 @@ test('l’assegnante locale riflette le regole della sezione e lo spostamento in
   assert.equal(S.task(child.id).assigned_by, null);
   assert.equal(S.task(child.id).assignees.length, 0);
 });
+
+test('formato 6: tutti i promemoria propri, anche dopo una risposta persa e un altro ripristino', async (t) => {
+  const anna = user('copia-sei-anna'), bea = user('copia-sei-bea');
+  const A = device(anna);
+  await A.syncAll();
+  const project = A.saveProject({ name: 'Copia sei' });
+  const task = A.saveTask({ title: 'Con promemoria', project_id: project.id, due_date: M.addDays(M.today(), -1), due_time: '15:00' });
+  await A.syncAll();
+  db.shareProject(anna, project.id, bea, 'write');
+  const snoozed = A.saveReminder({ task_id: task.id, type: 'alarm', offset_min: 30 });
+  const precise = A.saveReminder({ task_id: task.id, type: 'notify', at: '2099-12-12T10:00' });
+  const other = A.saveReminder({ task_id: task.id, type: 'notify', offset_min: 0, user_id: bea });
+  A.snooze(task.id, 10, [snoozed.id]);
+  await A.syncAll();
+  const source = A.myReminders(task.id);
+  const doc = await B.read((await B.exportAll(A)).blob);
+  assert.equal(doc.format, 6);
+  assert.ok(other);
+  assert.ok(source.some((r) => r.id === precise.id));
+  assert.ok(source.some((r) => r.id === snoozed.id && r.notified_at && r.snoozed_to));
+  assert.deepEqual(doc.reminders.map((r) => r.id).sort(), source.map((r) => r.id).sort());
+  assert.ok(!doc.reminders.some((r) => r.id === other.id));
+  const fields = (rows) => rows.map((r) => [r.type, r.offset_min, r.at, r.notified_at, r.snoozed_to]).sort();
+  let lost = false;
+  network(t, async (url, body, pass) => {
+    const res = await pass();
+    if (!lost && body?.reminders?.length && (await res.clone().json()).applied > 0) {
+      lost = true;
+      return offline();
+    }
+    return res;
+  });
+  const C = device();
+  await B.restore(C, doc);
+  await B.restore(C, doc);
+  assert.deepEqual(fields(C.myReminders(task.id)), fields(source));
+  const uid = user('copia-sei-dest');
+  connect(C, uid);
+  await assert.rejects(() => C.syncAll());
+  assert.equal(lost, true);
+  await C.syncAll();
+  const D = device(uid);
+  await B.restore(D, doc);
+  await B.restore(D, doc);
+  const rows = db.raw.prepare('SELECT * FROM reminders WHERE user_id = ? AND deleted = 0').all(uid);
+  assert.deepEqual(fields(rows), fields(source));
+  assert.ok(rows.every((r) => r.task_id !== task.id && r.created_by === uid));
+});
+
+test('formati 1–5: convertono il promemoria legacy in una sola riga personale', async () => {
+  const A = device();
+  const task = A.saveTask({ title: 'Avviso precedente', due_date: '2099-12-10', due_time: '15:00', remind: 'alarm', remind_offset: 20 });
+  const { blob } = await B.exportAll(A);
+  for (const format of [1, 2, 3, 4, 5]) {
+    const file = await rewrite(blob, (doc) => { doc.format = format; delete doc.reminders; });
+    const doc = await B.read(file), S = device();
+    await B.restore(S, doc);
+    await B.restore(S, doc);
+    assert.deepEqual(Array.from(S.myReminders(task.id), (r) => [r.type, r.offset_min, r.user_id]), [['alarm', 20, null]], `formato ${format}`);
+  }
+});
+
+test('riporta un task senza ora con anticipo dopo che ha acquisito un orario', async () => {
+  const S = device(user('backup-nuovo-orario'));
+  await S.syncAll();
+  const task = S.saveTask({ title: 'Senza ora', due_date: '2099-12-10', remind: 'alarm', remind_offset: 20 });
+  await S.syncAll();
+  const doc = await B.read((await B.exportAll(S)).blob);
+  assert.equal(doc.reminders.length, 1);
+  S.saveTask({ id: task.id, due_time: '15:00' });
+  await S.syncAll();
+  assert.equal(S.myReminders(task.id).length, 1);
+  await B.restore(S, doc, { overwrite: true });
+  assert.equal(S.task(task.id).due_time, null);
+  const ids = S.myReminders(task.id).map(r => r.id);
+  assert.deepEqual(Array.from(ids), [doc.reminders[0].id]);
+  const until = new Date('2099-12-10T18:00').getTime();
+  // Senza ora l'anticipo avvisa alle 9:00, come prima (ADR 0019).
+  assert.equal(S.alerts(0, until, [S.task(task.id)]).length, 1);
+  S.saveTask({ id: task.id, due_time: '15:00' });
+  await S.syncAll();
+  assert.ok(db.dueReminders(until).some((r) => r.task.id === task.id));
+  S.saveTask({ id: task.id, due_time: null });
+  await S.syncAll();
+  assert.equal(inDb('reminders', ids[0]).deleted, 1);
+});
+
+test('modifica concorrente ricevuta al ripristino non va sovrascritta', async (t) => {
+  const uid = user('backup-concorrente');
+  const S = device(uid);
+  await S.syncAll();
+  const task = S.saveTask({ title: 'Prima', due_date: '2099-12-10', remind: 'alarm', remind_offset: 20 });
+  await S.syncAll();
+  const doc = await B.read((await B.exportAll(S)).blob);
+  S.saveTask({ id: task.id, title: 'Dopo' });
+  await S.syncAll();
+  const r = S.myReminders(task.id)[0];
+  S.saveReminder({ id: r.id, offset_min: 25 });
+  await S.syncAll();
+  let changed = false;
+  network(t, async (url, body, pass) => {
+    if (!changed && body?.reminders?.length) {
+      changed = true;
+      db.applyChanges(uid, { reminders: [{ ...inDb('reminders', r.id), offset_min: 35, updated_at: Date.now() + 100 }] });
+    }
+    return pass();
+  });
+  await B.restore(device(uid), doc, { overwrite: true });
+  assert.equal(changed, true);
+  assert.equal(inDb('reminders', r.id).offset_min, 35);
+});
+
+test('stesso ripristino senza server conserva l’anticipo della copia', async () => {
+  const S=device();
+  const task=S.saveTask({title:'Prima',due_date:'2099-12-10',remind:'alarm',remind_offset:20});
+  const doc=await B.read((await B.exportAll(S)).blob);
+  S.saveTask({id:task.id,due_time:'15:00'});
+  await B.restore(S,doc,{overwrite:true});
+  assert.equal(S.task(task.id).due_time,null);
+  assert.equal(S.myReminders(task.id).length,1);
+  const reopened = device(null, Infinity, () => 0, S.mem);
+  const until = new Date('2099-12-10T18:00').getTime();
+  reopened.saveTask({ id: task.id, due_time: '15:00' });
+  assert.equal(reopened.alerts(0, until, [reopened.task(task.id)]).length, 1);
+});
+
+test('ripristino su progetto condiviso non deve eliminare il promemoria di un’altra persona', async () => {
+  const anna=user('copia-own'), bea=user('copia-other');
+  const A=device(anna); await A.syncAll();
+  const p=A.saveProject({name:'Condiviso'});
+  const t=A.saveTask({title:'Task',project_id:p.id,due_date:'2099-12-10'});
+  await A.syncAll();
+  db.shareProject(anna,p.id,bea,'write');
+  const doc=await B.read((await B.exportAll(A)).blob);
+  A.saveTask({id:t.id,due_time:'15:00'});
+  await A.syncAll();
+  const C=device(bea); await C.syncAll();
+  const other=C.saveReminder({task_id:t.id,type:'notify',offset_min:30});
+  await C.syncAll();
+  assert.equal(inDb('reminders',other.id).deleted,0);
+  await B.restore(A,doc,{overwrite:true});
+  assert.equal(inDb('reminders',other.id).deleted,0);
+});

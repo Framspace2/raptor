@@ -301,14 +301,14 @@ test('0.6.1 in un altro fuso: l’ora ricalcolata lì non è un posticipo', asyn
   assert.deepEqual([riga('reminders', r).snoozed_to, riga('reminders', r).notified_at, riga('tasks', t).title], [null, null, 'x']);
 });
 
-test('API v1: il promemoria di un task nuovo avvisa chi lo crea, e le modifiche non lo toccano', async () => {
+test('API v1: i promemoria del task nuovo avvisano chi lo crea e seguono il cambio di orario', async () => {
   const A = persona('anna'), key = db.createApiKey(A.id, { name: 'prova', scope: 'write' });
   const api = async (url, method, body) => (await fetch(base + '/api/v1' + url, { method, headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
   const t = (await api('/tasks', 'POST', { text: 'domani alle 15 cose !30m prima' })).task.id, prima = vivi(t, A.id);
-  assert.deepEqual(prima.map((r) => [r.type, r.offset_min]), [['notify', 30]]);
+  assert.deepEqual(prima.map((r) => [r.type, r.offset_min]), [['notify', 30], ['notify', 0]]);
   await A.sync({ reminders: [{ id: id('prom'), task_id: t, type: 'alarm', offset_min: 60, updated_at: Date.now() }] });
   await api('/tasks/' + t, 'PATCH', { title: 'Altro', due_time: '16:00' });
-  assert.deepEqual(vivi(t, A.id).map((r) => r.offset_min).sort(), [30, 60]);
+  assert.deepEqual(vivi(t, A.id).map((r) => r.offset_min).sort((a, b) => a - b), [0, 30, 60]);
   assert.deepEqual(vivi(t, A.id).find((r) => r.id === prima[0].id), prima[0]);
 });
 

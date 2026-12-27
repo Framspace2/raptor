@@ -394,11 +394,11 @@ test('testo in blocco: quello che non si sa riscrivere resta com\'è', () => {
 });
 
 test('copia: un file nel formato 2 si legge con le ricorrenze convertite; registro leggibile', async () => {
-  assert.equal(Backup.FORMAT, 5);
+  assert.equal(Backup.FORMAT, 6);
   const S = avvia().S; S.start();
   S.saveTask({ title: 'R', due_date: '2026-12-16', repeat: 'FREQ=WEEKLY;INTERVAL=4', repeat_from: 'completion', repeat_text: 'ogni! 4 settimane' });
   const out = await Backup.exportAll(S), doc = await Backup.read(out.blob);
-  assert.deepEqual([doc.format, doc.tasks[0].repeat_from, doc.tasks[0].repeat_text], [5, 'completion', 'ogni! 4 settimane']);
+  assert.deepEqual([doc.format, doc.tasks[0].repeat_from, doc.tasks[0].repeat_text], [6, 'completion', 'ogni! 4 settimane']);
   const clean = (r) => Object.fromEntries(Object.entries(Backup.SCHEMA.tasks).filter(([k]) => /^repeat/.test(k)).map(([k, f]) => [k, f(r[k], r)]));
   assert.deepEqual(clean({ repeat: 'weekly', due_date: '2026-12-16' }), { repeat: 'FREQ=WEEKLY', repeat_from: null, repeat_step: null, repeat_text: null });
   assert.equal(Activity.value('repeat', 'FREQ=WEEKLY;BYDAY=WE'), 'ogni settimana il mercoledì');

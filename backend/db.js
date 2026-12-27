@@ -1922,7 +1922,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     // Persona, autore e task non cambiano più.
     const t = taskRow.get(cur ? cur.task_id : row.task_id), who = t && taskViewers(t);
     if (!who || !who.has(userId)) return denied(false);
-    if (cur && cur.user_id !== userId && cur.created_by !== userId) return denied();
+    if (cur && cur.user_id !== userId && (rejected || cur.created_by !== userId)) return denied();
     row.user_id = cur ? cur.user_id : row.user_id ?? userId;
     row.created_by = cur ? cur.created_by : userId;
     if (cur) row.task_id = cur.task_id;
@@ -1934,7 +1934,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     const converted = !cur && userId === row.user_id && row.id === Model.reminderId(t.id, userId);
     // Uno eliminato altrove resta eliminato (merge3): non è una riga in più.
     if (!row.deleted && (!cur || (cur.deleted && !(bases.length && bases.every((b) => !b.deleted))))) {
-      if (!converted && remindersFor(row.user_id) >= Model.MAX_REMINDERS) return denied(false, { limit: Model.MAX_REMINDERS });
+      if (!converted && !rejected && remindersFor(row.user_id) >= Model.MAX_REMINDERS) return denied(false, { limit: Model.MAX_REMINDERS });
       added = t;
     }
   } else if (table === 'projects') {
@@ -2109,7 +2109,8 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     markGone(cur.user_id, 'tasks', row.id, nextRev());
   }
   if (table === 'tasks' && cur) {
-    for (const r of Model.lostReminders(cur, row, remindersOf.all(row.id))) dropReminder.run(Date.now(), nextRev(), r.id);
+    // Una riga di una copia (rejected) non elimina niente: gli anticipi, di chiunque, restano.
+    if (!rejected) for (const r of Model.lostReminders(cur, row, remindersOf.all(row.id))) dropReminder.run(Date.now(), nextRev(), r.id);
     if (cur.project_id !== row.project_id) audienceChanged(row.id, cur.user_id !== userId && inboxOwner(row.project_id) === userId);
   }
   if (reparent) applyReshare(reparent);
@@ -2376,14 +2377,18 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   // progetto, la madre) e finirebbero dalla parte sbagliata.
   if (taken) {
     for (const [kind, rows, max] of [['projects', projects, 5000], ['sections', sections, 5000], ['tasks', tasks, 20000], ['events', events, 20000], ['alarms', alarms, 500], ['filters', filters, 5000], ['reminders', reminders, 20000]]) {
-      const other = db.prepare(`SELECT * FROM ${kind} WHERE id = ? AND user_id != ?`);
+      const existing = db.prepare(`SELECT * FROM ${kind} WHERE id = ?`);
       // La sezione di una colonna ha lo stesso id per tutti quelli che vedono il
       // progetto: se è ancora lì è la stessa, convertita anche da questo telefono.
       const shared = (r, cur) => kind === 'sections' && cur.project_id === r.project_id && r.id.startsWith(Model.colPrefix(cur.project_id)) && projectRight(userId, cur.project_id) > 0;
       for (const r of (Array.isArray(rows) ? rows : []).slice(0, max)) {
-        const cur = r?._base === null && isId(r.id) && other.get(r.id, userId);
-        // Un promemoria messo a un altro ha la persona che lo riceve, non chi lo manda.
-        if (cur && !shared(r, cur) && !(kind === 'reminders' && cur.created_by === userId)) taken.push({ kind, id: r.id });
+        const cur = r?._base === null && isId(r.id) && existing.get(r.id);
+        if (!cur) continue;
+        if (kind === 'reminders') {
+          // Un promemoria messo a un altro ha per proprietario chi lo riceve.
+          const recipient = r.user_id ?? userId;
+          if (cur.task_id !== r.task_id || cur.user_id !== recipient || (recipient !== userId && cur.created_by !== userId)) taken.push({ kind, id: r.id, task_id: r.task_id });
+        } else if (cur.user_id !== userId && !shared(r, cur)) taken.push({ kind, id: r.id });
       }
     }
     if (taken.length) return 0;
@@ -2481,7 +2486,7 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   fixSections(userId);
   // I promemoria per ultimi: chi vede ogni task è deciso, e quelli nuovi citano task già scritti.
   for (const [id, inherit] of batch.moved) settleReminders(id, inherit);
-  if (old) reminders = old.map(([row, bases]) => bases && legacyRow(userId, row, bases, !!rejected)).filter(Boolean);
+  if (old) reminders = old.map(([row, bases]) => bases && legacyRow(userId, row, bases, !!rejected, current)).filter(Boolean);
   // Le righe nuove dopo le altre: un'eliminazione nello stesso invio fa posto.
   const fresh = (r) => !r.deleted && (reminderRow.get(r.id)?.deleted ?? 1);
   const valid = reminders.slice(0, 20000).filter((r) => isId(r?.id)).map((r) => [r, fresh(r)]);
@@ -2510,13 +2515,13 @@ function legacyBases(userId, row, base, sent, current) {
 }
 // La modifica di quell'app come riga di reminders. Una riga nuova ha l'id ricavato da task e
 // persona: aggiornandosi, l'app converte lo stesso task nella stessa riga.
-function legacyRow(userId, row, bases, restored) {
+function legacyRow(userId, row, bases, restored, current) {
   if (!canAccessTask(userId, row.id)) return null;
   const mine = remindersOf.all(row.id).filter((r) => r.user_id === userId), r = Model.legacyChange(row, bases, mine, restored);
   if (!r) return null;
   if (r.id) return { ...r, _base: mine.find((x) => x.id === r.id), updated_at: Math.max(Date.now(), r.updated_at + 1) };
   const id = Model.reminderId(row.id, userId);
-  return { ...r, id: reminderRow.get(id) ? crypto.randomUUID() : id, task_id: row.id, user_id: userId, updated_at: Date.now() };
+  return { ...r, id: current || reminderRow.get(id) ? crypto.randomUUID() : id, task_id: row.id, user_id: userId, updated_at: Date.now() };
 }
 const projectViewOf = db.prepare('SELECT view FROM projects WHERE id = ?');
 const anySection = db.prepare('SELECT 1 FROM sections WHERE project_id = ?');
@@ -2892,8 +2897,8 @@ const liveBranch = (userId, ids) => forPerson(userId, db.prepare(`WITH RECURSIVE
 const liveWithDeps = (userId) => forPerson(userId, db.prepare(`SELECT * FROM tasks WHERE COALESCE(deps, '') NOT IN ('', '[]') AND ${LIVE_TASK}`).all({ u: userId }));
 const liveLabels = (userId) => db.prepare(`SELECT labels FROM tasks WHERE COALESCE(labels, '') NOT IN ('', '[]') AND ${LIVE_TASK} ORDER BY rev`).all({ u: userId }).flatMap((t) => stripUser(t).labels || []);
 // match vede la riga com'è nel database: si completano solo le prime max.
-function liveTasks(userId, match, max) {
-  const rows = db.prepare(`SELECT * FROM tasks WHERE ${LIVE_TASK} ORDER BY rev`).all({ u: userId }).filter(match);
+function liveTasks(userId, match, max, filter = null) {
+  const rows = db.prepare(`SELECT * FROM tasks WHERE ${LIVE_TASK} ORDER BY rev`).all({ u: userId }).filter((t) => match(t) && (!filter || filter(stripUser(t))));
   return { tasks: forPerson(userId, rows.slice(0, max)), total: rows.length };
 }
 // Quanti task vede un utente (suoi e dei progetti che vede): il peso del suo
@@ -3111,13 +3116,21 @@ function stripUser(r) {
   return rest;
 }
 // I task come li vede una persona: nei campi del vecchio promemoria c'è il suo (ADR 0019).
-function forPerson(userId, rows) {
+function personalReminders(userId, rows = null) {
   const mine = new Map();
-  for (const r of db.prepare('SELECT * FROM reminders WHERE user_id = ? AND deleted = 0 AND task_id IN (SELECT value FROM json_each(?))').all(userId, JSON.stringify(rows.map((t) => t.id)))) {
+  const select = 'SELECT * FROM reminders WHERE user_id = ? AND deleted = 0';
+  const list = rows
+    ? db.prepare(select + ' AND task_id IN (SELECT value FROM json_each(?))').all(userId, JSON.stringify(rows.map((t) => t.id)))
+    : db.prepare(select).all(userId);
+  for (const r of list) {
     if (!mine.has(r.task_id)) mine.set(r.task_id, []);
     mine.get(r.task_id).push(r);
   }
-  return rows.map((t) => ({ ...stripUser(t), ...Model.legacyFields(t, mine.get(t.id) || []) }));
+  return (id) => mine.get(id) || [];
+}
+function forPerson(userId, rows) {
+  const mine = personalReminders(userId, rows);
+  return rows.map((t) => ({ ...stripUser(t), ...Model.legacyFields(t, mine(t.id)) }));
 }
 
 // I filtri sono privati: la ricerca per ID include l'account anche nelle scritture API.
@@ -3314,6 +3327,22 @@ function enterSection(userId, row, cur, explicit = []) {
     });
     if (rows.size) applyChanges(userId, { tasks: [...rows.values()], reminders: [] });
   };
+}
+
+// Creazione da una frase (API e mail): prima le regole della sezione, poi gli avvisi.
+function createTaskWithReminders(userId, row, { written = [], explicit = [], legacy, place = true, now = Date.now(), source = null, notices = [] } = {}) {
+  const after = enterSection(userId, row, null, explicit);
+  const rule = row.remind ?? undefined; // senza regola vale l'Avviso di serie
+  const standard = legacy ? legacy.remind : Model.standardReminder(row, written, now, rule);
+  if (legacy && standard !== 'none') written = [...written, { type: standard, offset_min: legacy.remind_offset }];
+  const wantsDate = written.some((r) => !r.at) || standard !== 'none';
+  if (!row.due_date && wantsDate) row.due_date = Model.ymd(new Date(now));
+  Object.assign(row, Model.settleWhen(row));
+  const reminders = Model.newReminders(row, userId, written, now, legacy ? 'none' : rule).map((r) => ({ ...r, updated_at: row.updated_at }));
+  const denied = [];
+  applyChanges(userId, { tasks: [row], reminders, place, current: true }, [], notices, source, null, null, denied);
+  if (taskRow.get(row.id)) after();
+  return denied;
 }
 
 // Gli avvisi da dare adesso, per persona e task: [{ user_id, task, at, type, reminders }],
@@ -3518,7 +3547,7 @@ module.exports = {
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, getUserByOidc, linkOidc, listUsers, createUser, updateUser, setPassword, revokeAccess, accessRev, deviceAlive, apiKeyAlive, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken,
-  filtersFor, getFilter, writeFilter, cleanTask, cleanEvent, cleanAlarm, applyChanges, createSection, updateSection, archiveSection, unarchiveSection, deleteSection, enterSection, activityFor, liveEventsWithReminders, userAlarms, changesSince, liveProjects, liveSections, liveTask, liveBranch, liveWithDeps, liveLabels, liveTasks, visibleSections, isSectionCollapsed, currentRev, getTask, visibleTask, descendantsOf, inTx, canNestUnder, taskCycle, patchTask, dueReminders, markReminded, snoozeReminders,
+  filtersFor, getFilter, writeFilter, cleanTask, cleanEvent, cleanAlarm, applyChanges, createSection, updateSection, archiveSection, unarchiveSection, deleteSection, enterSection, createTaskWithReminders, personalReminders, activityFor, liveEventsWithReminders, userAlarms, changesSince, liveProjects, liveSections, liveTask, liveBranch, liveWithDeps, liveLabels, liveTasks, visibleSections, isSectionCollapsed, currentRev, getTask, visibleTask, descendantsOf, inTx, canNestUnder, taskCycle, patchTask, dueReminders, markReminded, snoozeReminders,
   savePushSub, pushSubsFor, deletePushSub,
   canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
   projectOwner, projectMembers, projectTeams,

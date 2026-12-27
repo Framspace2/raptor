@@ -562,15 +562,16 @@
     return put('reminders', r, false, false, natoColTask);
   }
   // Un task si salva: tolta l'ora i suoi anticipi vanno via (quelli degli altri li toglie il
-  // server), e il promemoria scritto nei campi vecchi diventa la sua riga. restored: riga di una copia.
+  // server), e il promemoria scritto nei campi vecchi diventa la sua riga. restored: riga di una
+  // copia, che non elimina niente.
   // cut: gli anticipi, di chiunque, che la modifica in corso fa perdere. Li rimette «Annulla».
   let cut = [];
-  function followTask(row, restored) {
+  function followTask(row, restored, personalReminders = false) {
     const old = data.tasks[row.id], prev = old && isRow('tasks', old) ? old : null;
-    const lost = prev ? M.lostReminders(prev, row, reminders(row.id)) : [];
+    const lost = prev && !restored ? M.lostReminders(prev, row, reminders(row.id)) : [];
     if (lost.length) { if (!cut.length) setTimeout(() => { cut = []; }); cut = [...cut, ...lost]; }
     for (const r of lost.filter(canEditReminder)) put('reminders', { ...r, deleted: 1 }, false);
-    const r = M.legacyChange(row, prev ? [prev] : [], myReminders(row.id), restored);
+    const r = !personalReminders && M.legacyChange(row, prev ? [prev] : [], myReminders(row.id), restored);
     if (r?.id) put('reminders', r, false);
     else if (r) {
       const added = addReminder({ ...r, task_id: row.id }, restored, !prev);
@@ -654,12 +655,12 @@
     const next = {};
     for (const r of Object.values(data.reminders)) {
       if (!isMine(r) || r.deleted) { delete data.reminders[r.id]; settle('reminders', r.id); continue; }
-      const { id, task_id, user_id } = r;
+      const { id, task_id, user_id } = r, restored = data.dirty.reminders[id] === 2;
       settle('reminders', id);
       // Non è più una riga convertita che cede a quella del server (meetReminders).
       Object.assign(r, { user_id: null, created_by: null, updated_at: Date.now() });
       data.base.reminders[id] = null;
-      data.dirty.reminders[id] = 1;
+      data.dirty.reminders[id] = restored ? 2 : 1;
       if (user_id != null && id === M.reminderId(task_id, user_id)) next[id] = M.reminderId(task_id, 0);
     }
     renameReminders(next);
@@ -1649,7 +1650,7 @@
   // Un avviso di «non più visibile» ha solo l'id: non è una riga.
   const isRow = (kind, r) => kind === 'alarms' || !r.deleted || 'project_id' in r || 'color' in r || 'task_id' in r;
   // personal: { collapsed, sectionCollapsed, taskOrder, viewSort }, solo le voci da scrivere.
-  async function putRows(rows, { prefs, prefsAt, personal, local, link: from = link, bases } = {}) {
+  async function putRows(rows, { prefs, prefsAt, personal, local, link: from = link, bases, personalReminders = false } = {}) {
     if (from !== link) throw unlinked();
     const connected = hasServer();
     const before = data, log = connected ? null : readLog();
@@ -1661,12 +1662,17 @@
       byTask = null;
     }
 
+    const putCopy = (kind, row) => touch(kind, row, connected, connected || kind === 'reminders');
     try {
       for (const kind of KINDS) for (const row of rows[kind] || []) {
         const prev = before[kind][row.id], added = !connected && !(prev && isRow(kind, prev)), fresh = !data.dirty[kind][row.id];
         // was non viene dal server: resta finché il progetto non torna mio (vedi sync).
         const was = data[kind][row.id]?.was && { was: 1 };
-        touch(kind, { ...row, ...was }, connected, connected);
+        const next = { ...row, ...was };
+        if (kind === 'tasks' && personalReminders) {
+          followTask(next, true, true);
+          put(kind, next, connected, connected);
+        } else putCopy(kind, next);
         if (connected && bases && (fresh || !bases[kind][row.id])) {
           data.base[kind][row.id] = bases[kind][row.id] ? { ...bases[kind][row.id], ...was } : null;
           delete data.tries[kind][row.id];
@@ -1675,6 +1681,7 @@
         // conta solo quello che si modifica da qui in poi.
         if (added) data.base[kind][row.id] = 1;
       }
+      if (rows.reminders?.length) showReminders();
       if (prefs) {
         setPrefs((p) => Object.assign(p, cleanPrefs(prefs)), connected);
         // Lo stesso per le preferenze: valgono da quando è stata fatta la copia,

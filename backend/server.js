@@ -620,9 +620,9 @@ const backupFormat = (from) => (req, res, next) => (Number(req[from]?.format) ==
 // quello che ha non corrisponde a commenti e allegati (le scritture che non
 // vede non contano).
 app.get('/api/backup', requireAuth, backupFormat('query'), fullSyncSlot, (req, res) => {
-  const news = db.changesSince(req.user.id, Number(req.query.seen) || 0);
+  const news = db.changesSince(req.user.id, Number(req.query.seen) || 0, true);
   res.json({
-    rev: news.rev, changed: ['projects', 'sections', 'tasks', 'events', 'alarms', 'filters'].some((k) => news[k].length > 0),
+    rev: news.rev, changed: ['projects', 'sections', 'tasks', 'events', 'alarms', 'filters', 'reminders'].some((k) => news[k].length > 0),
     user: { id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username },
     version, // va nel file: il browser da solo non la sa
     ...userBackup.extras(req.user.id),
@@ -631,7 +631,7 @@ app.get('/api/backup', requireAuth, backupFormat('query'), fullSyncSlot, (req, r
 const CHECK_MAX = 100000;
 app.post('/api/backup/check', requireAuth, backupFormat('body'), (req, res) => {
   const body = req.body || {};
-  if (['projects', 'sections', 'tasks', 'events', 'alarms', 'filters', 'people', 'comments', 'attachments'].some((k) => body[k]?.length > CHECK_MAX)) {
+  if (['projects', 'sections', 'tasks', 'events', 'alarms', 'filters', 'reminders', 'people', 'comments', 'attachments'].some((k) => body[k]?.length > CHECK_MAX)) {
     return res.status(413).json({ error: 'La copia ha più di 100.000 elementi di un tipo: non si può controllare in una volta' });
   }
   res.json(userBackup.check(req.user.id, body));

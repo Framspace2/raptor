@@ -1,7 +1,7 @@
 // Copia dei propri dati, la parte che sta solo sul server: commenti, allegati,
 // storico e modelli. Il file .zip lo fa il dispositivo (public/js/backup.js).
 const crypto = require('crypto');
-const { EXTERNAL_ID } = require('./public/js/model.js');
+const { EXTERNAL_ID, reminderId } = require('./public/js/model.js');
 const { FORMAT } = require('./public/js/backup.js');
 const FROM_BACKUP = ' (dal backup)';
 
@@ -34,8 +34,10 @@ module.exports = (db) => {
   // non ne prende uno che ha già.
   function substitute(userId, taken) {
     const used = new Set(taken.map((x) => x.id));
-    return taken.map(({ kind, id }) => {
-      const to = firstFree(userId, getter(kind), id, used);
+    return taken.map(({ kind, id, task_id }) => {
+      const get = getter(kind);
+      const target = kind === 'reminders' ? spot(userId, get, id, task_id, true, used) : null;
+      const to = target ? target.row?.id || target.free : firstFree(userId, get, id, used);
       if (to) used.add(to);
       return { kind, id, to };
     });
@@ -61,13 +63,15 @@ module.exports = (db) => {
   const list = (v) => (Array.isArray(v) ? v : []);
   // Commento o allegato della copia: row se è già qui, sul task di
   // destinazione; altrimenti free, l'id con cui scriverlo (null: nessuno libero).
-  function spot(userId, get, id, taskId) {
+  function spot(userId, get, id, taskId, own = false, used = new Set()) {
+    const matches = (r) => r?.task_id === taskId && (!own || r.user_id === userId);
     const cur = get(id);
-    if (cur?.task_id === taskId) return { row: cur };
-    let free = cur ? null : id;
+    if (!used.has(id) && matches(cur)) return { row: cur };
+    let free = cur || used.has(id) ? null : id;
     for (const x of substitutes(userId, id)) {
+      if (used.has(x)) continue;
       const copy = get(x);
-      if (copy?.task_id === taskId) return { row: copy };
+      if (matches(copy)) return { row: copy };
       if (!copy) { free = free || x; break; }
     }
     return { free };
@@ -153,6 +157,17 @@ module.exports = (db) => {
       const u = p && db.getUserByUsername(p.username);
       if (u && Number.isInteger(p.id)) people[p.id] = u.id;
     }
+    const reminderIds = Object.create(null), getReminder = getter('reminders');
+    const usedReminders = new Set();
+    for (const [id, tid] of asked('reminders')) {
+      if (!db.isId(tid)) continue;
+      const task = to(tid);
+      if (!task) continue;
+      const at = id === reminderId(tid, 0) ? reminderId(task, userId) : id;
+      const { row, free } = spot(userId, getReminder, at, task, true, usedReminders);
+      reminderIds[id] = row?.id || free || null;
+      if (reminderIds[id]) usedReminders.add(reminderIds[id]);
+    }
     const taskRow = getter('tasks');
     const lacking = (pairs, get, ok = () => true) => list(pairs).filter((x) => {
       if (!Array.isArray(x) || !db.isId(x[0]) || !db.isId(x[1])) return false;
@@ -169,7 +184,7 @@ module.exports = (db) => {
       const task = to(x[1]), { row } = task ? spot(userId, comment, x[0], task) : {};
       return !!row && row.updated_at > x[2] && db.canAccessTask(userId, task);
     }).map((x) => x[0]);
-    return { format: FORMAT, me: userId, ids, people, absent, edited, ...(body.link && { vacant, seen }), comments: lacking(body.comments, getter('comments')), attachments: lacking(body.attachments, db.getAttachment, db.attachmentFilePresent),
+    return { format: FORMAT, me: userId, ids, reminderIds, people, absent, edited, ...(body.link && { vacant, seen }), comments: lacking(body.comments, getter('comments')), attachments: lacking(body.attachments, db.getAttachment, db.attachmentFilePresent),
       templates: db.listTemplates(userId).filter((t) => t.mine).map((t) => JSON.stringify(t.data)) };
   }
 

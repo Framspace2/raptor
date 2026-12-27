@@ -44,11 +44,16 @@ Un task aveva un solo promemoria, nei suoi campi `remind`, `remind_offset`, `rem
 - **Chi non vede più il task** riceve per ogni promemoria solo l'id e che non c'è più (con `updated_at`, come le altre righe di `gone`), mai i valori.
 
 ### Chi non conosce la tabella
-- **La tabella è l'unica fonte.** Un'app che non manda `reminders` (prima della 0.8.0) e l'API v1 usano i quattro campi vecchi del task, che il server calcola a ogni lettura per la persona che legge (`legacyFields`): il suo primo promemoria in anticipo o all'ora. Un istante preciso lì non ci sta, quindi non si vede e non si tocca.
+- **La tabella è l'unica fonte.** Un'app che non manda `reminders` (prima della 0.8.0) e l'API v1 (`remind` e `remind_offset`) usano i quattro campi vecchi del task, che il server calcola a ogni lettura per la persona che legge (`legacyFields`): il suo primo promemoria in anticipo o all'ora. Un istante preciso lì non ci sta, quindi non si vede e non si tocca.
 - **Di ciò che manda conta solo la differenza** rispetto alla versione da cui è partita (`legacyChange`): cambia o toglie quel promemoria, riconosciuto da tipo e anticipo, oppure ne aggiunge uno. Un'ora solo ricalcolata non è una modifica: quella app lo fa a ogni salvataggio. Se intanto il promemoria è cambiato altrove, un valore nuovo si aggiunge e un «Nessuno» non toglie niente: meglio un avviso in più che uno perso. Se il valore nuovo ce l'ha già un altro promemoria, quello cambiato si toglie.
 - **Un posticipo rimasto in coda** non prende il posto di uno più avanti che l'app non conosceva, e uno già passato non prende il posto di nessun avviso futuro.
 - **Non è una modifica del task:** non ne cambia la revisione e non dà conflitti. A quell'app il server rimanda il task quando cambia un suo promemoria, e dopo ogni invio.
 - Un promemoria nato così ha l'id ricavato da task e persona, come nella migrazione: quando l'app si aggiorna ritrova la stessa riga.
+
+### API v1
+- Le risposte dei Task espongono `remind` (`none`, `notify` o `alarm`) e `remind_offset` in minuti. Sono la vista del primo anticipo del chiamante, compreso quello all’ora. `PATCH /api/v1/tasks/:id` può modificare quella riga o toglierla con `remind: "none"`. Gli altri promemoria restano.
+- `GET /api/v1/tasks?filter=promemoria` trova i Task con almeno un promemoria del chiamante, compresi quelli a istante preciso.
+- Se una scrittura raggiunge il limite di 700 promemoria e tenta di aggiungerne ancora, risponde con HTTP 400. La richiesta viene annullata per intero.
 
 ### Nell'app
 - **I promemoria del dispositivo sono l'unica fonte anche lì.** I quattro campi vecchi del task sono una vista del primo promemoria della persona: la porta il task a un server che non conosce la tabella, e chi la cambia cambia quel promemoria.

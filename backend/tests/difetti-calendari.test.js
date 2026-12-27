@@ -176,20 +176,20 @@ test('mail in arrivo: con un errore passeggero il task si crea al giro dopo; se 
   const fonte = () => Buffer.from(`From: capo@azienda.it\r\nTo: raptor@x.it\r\nSubject: Contratto ${uid}\r\nMessage-ID: <${uid}@x>\r\n\r\nTesto\r\n`);
   require('imapflow').ImapFlow = class { on() {} async connect() {} async getMailboxLock() { return { release() {} }; } async search() { return lette.includes(uid) ? [] : [uid]; }
     async fetchOne() { return { source: fonte() }; } async messageFlagsAdd(x) { lette.push(x); } async logout() {} close() {} };
-  const vera = db.applyChanges, conta = () => db.raw.prepare("SELECT COUNT(*) AS n FROM tasks WHERE user_id = ? AND deleted = 0").get(u).n, log = console.error;
+  const vera = db.createTaskWithReminders, conta = () => db.raw.prepare("SELECT COUNT(*) AS n FROM tasks WHERE user_id = ? AND deleted = 0").get(u).n, log = console.error;
   console.error = () => {};
   try {
-    db.applyChanges = () => { throw Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' }); };
+    db.createTaskWithReminders = () => { throw Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' }); };
     await mail.poll();
     assert.deepEqual([lette, conta()], [[], 0]);
-    db.applyChanges = vera;
+    db.createTaskWithReminders = vera;
     await mail.poll();
     assert.deepEqual([lette, conta()], [[1], 1]);
     uid = 2;
-    db.applyChanges = () => { throw new Error('sempre'); };
+    db.createTaskWithReminders = () => { throw new Error('sempre'); };
     for (let i = 0; i < 8 && !lette.includes(2); i++) await mail.poll();
     assert.deepEqual([lette, conta()], [[1, 2], 1]);
-  } finally { db.applyChanges = vera; console.error = log; }
+  } finally { db.createTaskWithReminders = vera; console.error = log; }
 });
 test('mail in arrivo: se l\'allegato non si salva il task nasce lo stesso', () => {
   const u = utente('allegato'), vera = db.addAttachment, avviso = console.warn;
