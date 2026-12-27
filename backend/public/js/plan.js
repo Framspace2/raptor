@@ -9,18 +9,18 @@
 // Spostando un task più avanti, quelli che ne dipendono lo seguono (stessa
 // durata) quanto basta per non cominciare prima che finisca.
 (function (root, factory) {
-  const m = factory();
-  if (typeof module === 'object' && module.exports) module.exports = m;
+  const node = typeof module === 'object' && module.exports;
+  const m = factory(node ? require('./model.js') : root.RaptorModel);
+  if (node) module.exports = m;
   else root.RaptorPlan = m;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (M) {
   const MAX_DEPS = 20;
-  const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v);
 
   function clean(v, selfId) {
     let a = v;
     if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return []; } }
     if (!Array.isArray(a)) return [];
-    return [...new Set(a.filter((x) => isId(x) && x !== selfId))].slice(0, MAX_DEPS);
+    return [...new Set(a.filter((x) => M.isId(x) && x !== selfId))].slice(0, MAX_DEPS);
   }
 
   // Date come numero di giorni (UTC: niente sorprese con l'ora legale).
@@ -92,5 +92,5 @@
     return [...moved].map(([k, v]) => ({ id: k, ...v }));
   }
 
-  return { MAX_DEPS, clean, toDay, fromDay, diff, add, span, deps, blockers, dependents, wouldCycle, conflict, cascade };
+  return { MAX_DEPS, clean, diff, add, span, deps, blockers, dependents, wouldCycle, conflict, cascade };
 });

@@ -40,7 +40,7 @@
   // Ogni campo con la sua pulizia: vale quando si scrive e quando si rilegge
   // (un file modificato a mano non deve portare valori strani nell'app). Una
   // colonna nuova del DB va aggiunta qui: un test controlla che non manchi.
-  const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v) && v !== '__proto__';
+  const { isId } = M;
   const id = (v) => (isId(v) ? v : null);
   // I limiti ai testi sono del server. Senza server un testo più lungo resta
   // intero (whole), nel file e quando si rilegge: si accorcia solo per il server.

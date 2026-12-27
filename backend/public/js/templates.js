@@ -145,5 +145,5 @@
       ] },
   ];
 
-  return { clean, fromProject, instantiate, BUILTIN, MAX_TASKS };
+  return { clean, fromProject, instantiate, BUILTIN };
 });

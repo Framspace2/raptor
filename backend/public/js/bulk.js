@@ -44,7 +44,7 @@
     return /^FREQ=WEEKLY;BYDAY=[A-Z]{2}$/.test(repeat) ? 'ogni ' + M.DAY_IT[M.DAYS.indexOf(rule.days[0].d)] : '';
   }
   const keepsRepeat = (t) => M.isRepeat(t.repeat) && !repeatText(t);
-  const projectTag = (name) => '#' + String(name).trim().replace(/[^\p{L}\p{N}\-.]+/gu, '_').replace(/^_+|_+$/g, '');
+  const projectTag = (name) => '#' + String(name).trim().replace(/[^\p{L}\p{N}\-.]+/gu, '_').replace(/^_+|[_.-]+$/g, '');
 
   // La parte a destra di «|»: si rilegge con il parser e torna uguale.
   function attrs(t, projectName) {
@@ -56,7 +56,7 @@
     if (rep) out.push(rep);
     if (t.remind === 'notify' || t.remind === 'alarm') out.push(`!${t.remind_offset || 0}m prima${t.remind === 'alarm' ? '!' : ''}`);
     if (t.priority) out.push('p' + t.priority);
-    if (projectName) out.push(projectTag(projectName));
+    if (projectName && projectTag(projectName) !== '#') out.push(projectTag(projectName));
     return out.join(' ');
   }
 
@@ -103,7 +103,7 @@
 
   /**
    * text: il testo scritto. opts.tasks: i task che erano nel testo (per gli id);
-   * opts.projects; opts.parse: RaptorParse.parse; opts.now; opts.places;
+   * opts.projects; opts.parse: RaptorParse.parse; opts.now;
    * opts.sections e opts.project_id (quello delle righe nuove): per «/sezione».
    * Torna { items, removed, counts }. Ogni item:
    *   { n, type: 'new'|'edit'|'same'|'error', id, task, fields, changes, parent, error }
@@ -123,9 +123,8 @@
       if (!raw.trim() || /^\s*\/\//.test(raw)) return;
       const lead = /^[\t ]*/.exec(raw)[0];
       const units = lead.split('\t').length - 1 + Math.floor(lead.replace(/\t/g, '').length / 2);
-      const indent = units > 0;
       let line = raw.trim().replace(/^[-*•]\s+(?=\S)/, '');
-      const it = { n, text: raw, type: 'new', fields: {}, changes: [], indent };
+      const it = { n, text: raw, type: 'new', fields: {}, changes: [] };
       items.push(it);
       // Anche una riga in errore tiene il suo livello: chi sta sotto non
       // finisce sotto un altro padre.
@@ -156,12 +155,12 @@
       if (pipe >= 0) {
         const title = line.slice(0, pipe).trim();
         const right = line.slice(pipe + 1).trim();
-        r = right ? parse(right, popts) : { tokens: [], due_date: null, due_time: null, repeat: 'none', remind: 'none', remind_offset: 0, priority: 0, project_id: null, project_name: null, place: null };
+        r = right ? parse(right, popts) : { tokens: [], due_date: null, due_time: null, repeat: 'none', remind: 'none', remind_offset: 0, priority: 0, project_id: null, project_name: null };
         const rest = leftover(right, r.tokens);
         if (rest) { it.type = 'error'; it.error = `Non capito dopo «|»: «${rest}»`; return; }
         if (!title) { it.type = 'error'; it.error = 'Manca il titolo'; return; }
         Object.assign(it.fields, { title, due_date: r.due_date, due_time: r.due_date ? r.due_time : null, remind: r.remind, remind_offset: r.remind !== 'none' ? r.remind_offset : 0, priority: r.priority || 0 });
-        setProject(it, r, projects);
+        setProject(it, r, projects, right);
         if (r.section_id) it.fields.section_id = r.section_id;
       } else {
         r = parse(line, popts);
@@ -171,9 +170,9 @@
         if (it.type === 'new' || tk.has('date') || tk.has('time') || tk.has('part') || tk.has('repeat') || (tk.has('remind') && r.due_time)) {
           if (r.due_date || it.type === 'new') { it.fields.due_date = r.due_date; it.fields.due_time = r.due_date ? r.due_time : null; }
         }
-        if (it.type === 'new' || tk.has('remind') || tk.has('offset')) { it.fields.remind = r.remind; it.fields.remind_offset = r.remind !== 'none' ? r.remind_offset : 0; }
+        if (it.type === 'new' || tk.has('remind')) { it.fields.remind = r.remind; it.fields.remind_offset = r.remind !== 'none' ? r.remind_offset : 0; }
         if (it.type === 'new' || tk.has('priority')) it.fields.priority = r.priority || 0;
-        if (tk.has('project')) setProject(it, r, projects);
+        if (tk.has('project')) setProject(it, r, projects, line);
         if (r.section_id) it.fields.section_id = r.section_id;
       }
       const tk = new Set(r.tokens.map((t) => t.kind));
@@ -212,7 +211,11 @@
     for (const i of items) counts[i.type]++;
     return { items, removed, counts };
   }
-  function setProject(it, r, projects) {
+  function setProject(it, r, projects, text) {
+    // Il progetto che il task ha già resta quello, anche se un altro si scrive uguale
+    // («C++» e «C#», due «Varie») o se il suo nome non si può scrivere («🎉»).
+    const now = projects.find((p) => p.id === it.task?.project_id), k = r.tokens.find((x) => x.kind === 'project');
+    if (now && projectTag(now.name) === (k ? text.slice(k.start, k.end).trim() : '#')) { it.fields.project_id = now.id; return; }
     if (r.project_id) { it.fields.project_id = r.project_id; return; }
     if (!r.project_name) { it.fields.project_id = null; return; }
     // Nome scritto con _ o simboli diversi: si cerca anche ignorando la punteggiatura.
@@ -222,5 +225,5 @@
     else { it.fields.project_id = null; it.fields.project_name = r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1); }
   }
 
-  return { format, plan, attrs, repeatText, FIELDS };
+  return { format, plan };
 });

@@ -194,15 +194,14 @@ div.app{ height: 100%; display: flex; flex-direction: column; }
 .dock{ position: fixed; left: 0; right: 0; bottom: calc(68px + env(safe-area-inset-bottom)); padding: 24px 16px 12px; background: linear-gradient(to bottom, transparent, var(--surface) 30%); pointer-events: none; z-index: 5; }
 /* Un solo + come sul PC: niente barra di scrittura, il + apre il pannello
    del task (o della sveglia nella scheda Sveglie). */
-.composer, .qParsed{ display: none !important; }
+.composer{ display: none !important; }
 .dock{ background: none; padding-top: 0; }
 .fab{ position: fixed; right: 16px; bottom: calc(68px + 16px + env(safe-area-inset-bottom)); z-index: 6; width: 56px; height: 56px; border: 0; padding: 0; border-radius: var(--auror-r); background: var(--accent); color: var(--text-on-accent); box-shadow: var(--shadow-md); display: flex; align-items: center; justify-content: center; }
 .fab svg.i{ width: 24px; height: 24px; stroke-width: 2.4; }
-.fab:hover{ background: var(--hover-bg); color: var(--hover-text); }
+@media (hover: hover){ .fab:hover{ background: var(--state-bg); color: var(--state-text); } }
 .pomoOn .fab{ bottom: calc(68px + 76px + env(safe-area-inset-bottom)); }
 body.selecting .fab{ display: none; }
 .composer{ pointer-events: auto; display: flex; align-items: center; gap: 10px; width: 100%; max-width: 760px; margin: 0 auto; height: 54px; padding: 0 6px 0 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); box-shadow: var(--shadow-md); text-align: left; }
-.composer .hint{ flex: 1; min-width: 0; font-size: 15px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; padding: 0; }
 .composer .plus{ width: 42px; height: 42px; flex: none; border-radius: 9px; background: var(--accent); color: var(--text-on-accent); display: flex; align-items: center; justify-content: center; }
 .composer .plus svg.i{ width: 22px; height: 22px; stroke-width: 2.4; }
 .composer .plus:disabled, .btn:disabled, .iconBtn:disabled{ opacity: .4; cursor: default; }
@@ -464,7 +463,6 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .projRow .txt{ display: flex; flex-direction: column; min-width: 0; }
 .projRow .txt small{ color: var(--text-muted); font-size: 12px; }
 .projRow .grow{ flex: 1; }
-.iconBtn .badge{ position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; border-radius: 8px; background: var(--accent); color: var(--text-on-accent); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 4px; }
 
 /* ── Voce e luogo ──────────────────────────────────────── */
 .titleRow{ display: flex; align-items: center; gap: 8px; }
@@ -521,10 +519,7 @@ button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
 @media (hover: hover){ .qBtn:hover{ background: var(--state-bg); color: var(--state-text); } }
 .qBtn.on{ background: var(--accent); color: var(--text-on-accent); animation: pulse 1s infinite; }
 .composer .plus{ border: 0; padding: 0; }
-.qParsed{ pointer-events: auto; max-width: 760px; margin: 0 auto 8px; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 6px; border-radius: 12px; background: var(--surface-raised); border: 1px solid var(--border-soft); box-shadow: var(--shadow-sm); }
-.qParsed .pchip{ flex: none; }
 .pchip.is-past, [data-theme] .pchip.is-past{ color: var(--danger); }
-.qParsed .ptitle{ flex: none; font-size: 13px; font-weight: 600; color: var(--text-secondary); padding: 0 6px; white-space: nowrap; }
 
 .pchip.k-priority{ background: rgba(214,69,69,.12); color: #9b2c2c; }
 .pchip.k-place{ background: rgba(91,140,90,.16); color: #2f5a2e; }
@@ -578,7 +573,7 @@ button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
 
 /* ── Selezione multipla ────────────────────────────────── */
 .picked{ outline: 2px solid var(--accent) !important; outline-offset: -1px; background: color-mix(in srgb, var(--accent) 10%, var(--surface-raised)) !important; }
-body.selecting .composer, body.selecting .qParsed{ display: none !important; }
+body.selecting .composer{ display: none !important; }
 .selBar{ pointer-events: auto; max-width: 760px; margin: 0 auto; padding: 6px; background: var(--surface-raised); border: 1px solid var(--accent); border-radius: 14px; box-shadow: var(--shadow-md); }
 .selTop{ display: flex; align-items: center; gap: 8px; padding: 0 2px 6px; }
 .selTop b{ flex: 1; font-size: 15px; }
@@ -767,7 +762,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 /* ── PC largo: header di AUROR, progetti, elenco, calendario ── */
 .rail, .calPane, .dsHeaderRail{ display: none; }
 @media (min-width: 1280px){
-  :root{ --railW: clamp(200px, 15vw, 240px); --midW: clamp(430px, 33vw, 600px); --calW: calc(100vw - var(--railW) - var(--midW)); }
+  :root{ --railW: clamp(200px, 15vw, 240px); --midW: clamp(430px, 33vw, 600px); }
   div.app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "head head head" "rail top cal" "rail main cal" "rail dock cal"; }
   /* Kanban/Gantt a tutta larghezza: due colonne sole, così la card arriva
      allo stesso bordo destro dell'header (una terza colonna da 0 lasciava
@@ -829,7 +824,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   body.wideBoard .hCal{ display: none; }
   .hNew svg.i{ width: 18px; height: 18px; stroke-width: 2.4; }
   /* Su PC si aggiunge col + nella barra (o N): la barra di scrittura veloce è del telefono. */
-  .composer, .qParsed, .fab{ display: none !important; }
+  .composer, .fab{ display: none !important; }
   .hBtn.accent{ background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
   .hBtn.accent:hover{ background: var(--accent-hover); border-color: var(--accent-hover); color: var(--text-on-accent); }
 
@@ -987,10 +982,8 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .commentAdd{ display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
 .commentAdd textarea{ flex: 1; min-height: 44px; }
 /* Sottoprogetti */
-.subMark{ color: var(--text-muted); margin-right: 6px; font-weight: 400; }
 .railItem.proj{ padding-left: calc(10px + var(--d, 0) * 14px); }
 .projRow[style*="--d"]{ padding-left: calc(var(--d) * 18px); }
-.pParent{ max-width: 150px; }
 .crumb{ display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 13px; padding: 4px 0; cursor: pointer; min-height: 32px; }
 .subProjs{ display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
 /* @nome nei commenti */
@@ -1224,8 +1217,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .row{ min-height: 52px; }
   html.app .row .open{ padding: 8px 0; }
   html.app .secTitle{ margin-bottom: 6px; }
-  html.app .pcard{ padding: 12px 12px 12px 18px; }
-  html.app .list:has(> .pcard){ gap: 6px; }
   html.app .projAdd{ margin-top: 8px; }
   html.app .hero .open{ padding: 10px 6px 10px 16px; }
   html.app .clear{ padding: 16px; }
@@ -1414,8 +1405,8 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   .top .hRow > h1, html.app .top .hRow > .hLeft{ min-width: min-content; }
   .hRow > h1 + *, html.app .hRow > .hLeft + *, .top .hRow .seg.mini{ margin-left: auto; }
 }
-:is(#settingsDot, #navDot).updateDot { width: 10px; height: 10px; background: #f5a000; box-shadow: 0 0 0 2px var(--bg); }
-.updateBanner { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; text-align: left; color: inherit; background: color-mix(in srgb, #f5a000 14%, var(--bg)); border: 1px solid color-mix(in srgb, #f5a000 50%, var(--border-soft)); border-radius: 14px; }
+:is(#settingsDot, #navDot).updateDot { width: 10px; height: 10px; background: #f5a000; box-shadow: 0 0 0 2px var(--surface); }
+.updateBanner { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; text-align: left; color: inherit; background: color-mix(in srgb, #f5a000 14%, var(--surface)); border: 1px solid color-mix(in srgb, #f5a000 50%, var(--border-soft)); border-radius: 14px; }
 .updateBanner[hidden] { display: none; }
 .updateBanner .txt { flex: 1; }
 .updateBanner small { display: block; margin-top: 3px; }
@@ -1595,7 +1586,6 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .delOpt.danger b, .delOpt.danger svg.i{ color: var(--danger); }
 @media (hover: hover){ .delOpt.danger:hover{ background: var(--danger); border-color: var(--danger); color: #fff; } }
 .delChoice .btns{ display: flex; }
-.btn.grow{ flex: 1; }
 .btn.dangerFill{ background: var(--danger); border-color: var(--danger); color: #fff; }
 .pQuick{ display: flex; gap: 8px; margin: 12px 0 4px; }
 .pQuick button{ flex: 1; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); color: var(--text-secondary); font: inherit; font-size: 13px; font-weight: 600; }

@@ -40,5 +40,5 @@
     return cols.length ? { cols } : null;
   }
 
-  return { STATUS, MAX_COLS, clean, colOf: M.legacyColOf };
+  return { STATUS, clean, colOf: M.legacyColOf };
 });

@@ -109,7 +109,13 @@
 
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-  const csvCell = (s) => (/[";\n\r]/.test(String(s)) ? '"' + String(s).replace(/"/g, '""') + '"' : String(s));
+  // Una cella del CSV. Un testo che comincia così per Excel è una formula: con
+  // l'apostrofo davanti resta testo (i titoli li scrive anche chi condivide un progetto).
+  function csvCell(v) {
+    let s = v == null ? '' : String(v);
+    if (typeof v !== 'number' && /^\s*[=+\-@]|^[\t\r]/.test(s)) s = "'" + s;
+    return /[";\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
   // CSV con il punto e virgola: si apre direttamente in Excel italiano.
   function toCsv(entries, ctx) {
     const rows = [['Quando', 'Tipo', 'Azione', 'Titolo', 'Cosa è cambiato', 'Da dove', 'Chi', 'Id']];
@@ -121,5 +127,5 @@
       ((e.changes || []).length ? ' — ' + e.changes.map((c) => changeText(c, ctx)).join(' · ') : '') + (e.source ? ` [${e.source}${e.who ? ', ' + e.who : ''}]` : '')).join('\n') + '\n';
   }
 
-  return { FIELDS, KINDS, LABEL, ACTION_LABEL, KIND_LABEL, diff, value, changeText, stamp, toCsv, toText };
+  return { FIELDS, KINDS, LABEL, ACTION_LABEL, KIND_LABEL, diff, value, changeText, csvCell, toCsv, toText };
 });

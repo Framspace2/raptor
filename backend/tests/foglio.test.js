@@ -3,7 +3,8 @@
 // rimette i campi salvati com'erano all'apertura. Valori scritti a mano.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { modifiche, ripristino } = require('../public/js/foglio.js');
+const { modifiche, daSalvare, ripristino } = require('../public/js/foglio.js');
+const M = require('../public/js/model.js');
 
 const ID = 'aaaaaaaa-0000-4000-8000-000000000001';
 // I valori del modulo all'apertura di «Comprare il pane».
@@ -63,4 +64,25 @@ test('Annulla: solo i campi salvati, e quelli che il task non aveva tornano vuot
 test('nessuna istantanea o nessun modulo: nulla', () => {
   assert.strictEqual(modifiche(null, apertura()), null);
   assert.strictEqual(modifiche(apertura(), null), null);
+});
+
+// Data e avviso si correggono insieme (M.settleWhen), ma solo se si tocca uno di loro.
+const salva = (prima, dopo) => daSalvare({ ...apertura(), ...prima }, { ...apertura(), ...prima, ...dopo }, M.settleWhen);
+
+test('solo il promemoria: un inizio rimasto dopo la data non si perde', () => {
+  const rimandato = { due_date: '2026-12-28', start_date: '2027-01-01' };
+  assert.deepStrictEqual(salva(rimandato, { remind: 'notify' }), { id: ID, remind: 'notify' });
+  assert.deepStrictEqual(salva(rimandato, { due_date: '2026-12-29' }), { id: ID, due_date: '2026-12-29', start_date: null });
+  assert.deepStrictEqual(salva(rimandato, { title: 'Altro' }), { id: ID, title: 'Altro' });
+});
+
+test('avviso messo e tolto, o data tolta che torna a oggi: niente da salvare', () => {
+  assert.strictEqual(salva({}, { remind_offset: 30 }), null);
+  assert.strictEqual(salva({ due_date: M.today(), remind: 'notify' }, { due_date: null }), null);
+});
+
+test('avviso senza giorno: prende oggi, anche scelto a mano, e toglie un inizio dopo', () => {
+  assert.deepStrictEqual(salva({ due_date: null }, { remind: 'notify' }), { id: ID, due_date: M.today(), remind: 'notify' });
+  assert.deepStrictEqual(salva({ due_date: null, remind: 'notify' }, { due_date: M.today() }), { id: ID, due_date: M.today() });
+  assert.deepStrictEqual(salva({ due_date: null, start_date: '2999-01-01' }, { remind: 'notify' }), { id: ID, due_date: M.today(), start_date: null, remind: 'notify' });
 });

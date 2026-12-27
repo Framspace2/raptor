@@ -48,11 +48,18 @@
   const unlinked = () => new Error('Il server è stato scollegato');
   let status = { online: navigator.onLine, lastSync: data.lastSync || 0, error: null };
 
+  // Il server manda i valori in conflitto come li tiene, con elenchi e oggetti scritti in JSON.
+  // Una funzione, non una costante: load() gira prima di questa riga.
+  function plainConflict(c) {
+    if (!['labels', 'assignees', 'deps', 'place', 'config', 'board'].includes(c.field)) return c;
+    const plain = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch { return null; } };
+    return { ...c, mine: plain(c.mine), theirs: plain(c.theirs) };
+  }
   function load() {
     try {
       const d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (d && d.tasks && d.projects) {
-        d.base = d.base || {}; d.dirty = d.dirty || {}; d.tries = d.tries || {}; d.conflicts = d.conflicts || [];
+        d.base = d.base || {}; d.dirty = d.dirty || {}; d.tries = d.tries || {}; d.conflicts = (d.conflicts || []).map(plainConflict);
         for (const k of KINDS) { d[k] = d[k] || {}; d.base[k] = d.base[k] || {}; d.dirty[k] = d.dirty[k] || {}; d.tries[k] = d.tries[k] || {}; }
         d.collapsed = d.collapsed || {}; d.dirtyCollapsed = d.dirtyCollapsed || {};
         d.sectionCollapsed = d.sectionCollapsed || {}; d.dirtySectionCollapsed = d.dirtySectionCollapsed || {};
@@ -107,7 +114,9 @@
     if (stale()) return;
     absorb();
     try {
-      localStorage.setItem(KEY, JSON.stringify(data));
+      const text = JSON.stringify(data);
+      // Prima dei task si perdono le voci più vecchie del registro locale, a metà per volta.
+      for (;;) { try { localStorage.setItem(KEY, text); break; } catch (e) { if (!shrinkLog()) throw e; } }
       if (!isApp) { localStorage.setItem(TAB_KEY, TAB); savedAt = Date.now(); }
       storageFull = false;
     } catch (e) {
@@ -375,6 +384,9 @@
   const projects = () => allProjects().filter((p) => !hidden(p));
   const archivedProjects = () => allProjects().filter((p) => p.archived_at && !p.trashed_at);
   const trashedProjects = () => allProjects().filter((p) => p.trashed_at);
+  // Come li mostrano Archiviati e Cestino: solo quelli in cima, i sottoprogetti seguono la madre.
+  const archivedRoots = () => archivedProjects().filter((p) => !p.parent_id || !project(p.parent_id)?.archived_at);
+  const trashedRoots = () => trashedProjects().filter((p) => !p.parent_id || !project(p.parent_id)?.trashed_at);
   const tasks = () => Object.values(data.tasks).filter((t) => !t.deleted && !inHidden(t));
   const allTasks = () => Object.values(data.tasks).filter((t) => !t.deleted);
   const filters = () => Object.values(data.filters).filter((f) => !f.deleted).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
@@ -459,6 +471,16 @@
   function readLog() {
     if (!localLog) { try { localLog = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch { localLog = []; } }
     return localLog;
+  }
+  // Fa posto nella memoria del browser. false: non c'è più niente da togliere.
+  function shrinkLog() {
+    if (!readLog().length) return false;
+    localLog = localLog.slice(Math.ceil(localLog.length / 2));
+    try {
+      localStorage.removeItem(LOG_KEY);
+      if (localLog.length) localStorage.setItem(LOG_KEY, JSON.stringify(localLog));
+    } catch (e) { console.warn('activity', e); }
+    return true;
   }
   let logQueued = false;
   function logLocal(kind, prev, row, flush) {
@@ -545,7 +567,8 @@
     }
     if (!prev || (prev.due_date ?? null) !== (t.due_date ?? null)) placeMine(t);
     settleRule('tasks', prev, t);
-    if (M.hasDurationFields(fields)) Object.assign(t, M.settleDuration(fields));
+    // Sulla riga intera: chi cambia solo il numero, o solo l'unità, non manda anche l'altro.
+    if (M.hasDurationFields(fields)) Object.assign(t, M.settleDuration(t));
     const at = M.computeRemindAt(t);
     if (at !== t.remind_at) { t.remind_at = at; t.reminded_at = (!prev && fields.reminded_at) || null; }
     const saved = touch('tasks', t);
@@ -655,6 +678,22 @@
     const gone = [t, ...descendants(id)];
     for (const x of gone) touch('tasks', { ...x, deleted: 1 });
     dropDeps(new Set(gone.map((x) => x.id)), touch);
+  }
+  // Una copia del task e di tutti i suoi sottotask subito dopo l'originale, nella
+  // stessa sezione: senza allegati, commenti, dipendenze e tempo lavorato. Torna la
+  // copia e gli id creati (per Annulla).
+  const COPIED = ['title', 'notes', 'status', 'project_id', 'section_id', 'due_date', 'due_time', 'start_date', 'deadline', ...M.DURATION_FIELDS, 'priority', 'labels', 'assignees', ...M.REPEAT_FIELDS, 'remind', 'remind_offset', 'place'];
+  function duplicateTask(id) {
+    const source = task(id), ids = [];
+    if (!source || !canEdit(source.project_id)) return { copia: null, ids };
+    const clone = (t, extra) => {
+      const kids = children(t.id);
+      const row = saveTask({ ...Object.fromEntries(COPIED.filter((k) => t[k] !== undefined).map((k) => [k, t[k]])), ...extra }, { sameSection: true });
+      ids.push(row.id);
+      for (const k of kids) clone(k, { parent_id: row.id, position: k.position });
+      return row;
+    };
+    return { copia: clone(source, { parent_id: source.parent_id || null, position: source.position + 1e-3 }), ids };
   }
   // Chi dipendeva da uno di questi task non lo aspetta più.
   function dropDeps(ids, put) {
@@ -1011,8 +1050,8 @@
 
   // ── Import da Todoist ──────────────────────────────────────
   // Salva quello che RaptorImport ha letto (fromCsv, fromApi). I progetti con lo
-  // stesso nome si riusano; niente doppioni (stesso progetto, titolo e data) se
-  // importi due volte lo stesso file. Ordine manuale (F1): ogni progetto in cui
+  // stesso nome si riusano; niente doppioni (stesso progetto, titolo, data e titolo del
+  // padre) se importi due volte lo stesso file. Ordine manuale (F1): ogni progetto in cui
   // l'import crea task, anche uno che c'era già o In arrivo, si apre in Manuale con
   // l'ordine del file. I task che c'erano già restano nell'ordine a mano del loro
   // gruppo o, se non l'ha, in quello in cui li si vedeva (freeze); i nuovi vanno dopo.
@@ -1025,9 +1064,16 @@
     const projectOf = (key) => projByKey.get(key) || inbox()?.id || null;
     // Un progetto omonimo in sola lettura non riceve niente: i suoi task finiscono in In arrivo (saveTask).
     const destOf = (key) => { const id = projectOf(key); return canEdit(id) ? id : inbox()?.id || null; };
-    const existing = new Set(tasks().map((t) => `${t.project_id}|${t.title}|${t.due_date || ''}`));
-    const isNew = (t) => ![projectOf(t.project), destOf(t.project)].some((id) => existing.has(`${id}|${t.title}|${t.due_date || ''}`));
-    const fresh = I.tasks.filter(isNew);
+    const titleOf = (t) => t.title || 'Senza titolo', inFile = new Map(I.tasks.map((t) => [t.key, t]));
+    const sign = (project_id, t, up) => JSON.stringify([project_id, up ? titleOf(up) : null, titleOf(t), t.due_date || '']);
+    const existing = new Map(tasks().map((t) => [sign(t.project_id, t, parent(t)), t.id]));
+    // Chiave del file → id: anche dei task che ci sono già, così un sottotask nuovo trova suo padre.
+    const idByKey = new Map();
+    for (const t of I.tasks) {
+      const twin = [projectOf(t.project), destOf(t.project)].map((id) => existing.get(sign(id, t, inFile.get(t.parent)))).find(Boolean);
+      if (twin) idByKey.set(t.key, twin);
+    }
+    const fresh = I.tasks.filter((t) => !idByKey.has(t.key)), oldParents = new Set(fresh.map((t) => idByKey.get(t.parent)).filter(Boolean));
     // Le viste dei progetti in cui nascono task: con un server che non conosce l'ordine manuale restano in Automatico.
     const keys = [...new Set(fresh.map((t) => destOf(t.project)).filter(Boolean))].map((id) => 'project:' + id).filter((k) => M.isViewKey(k) && manualSupported());
     for (const k of keys) freeze(k);
@@ -1043,19 +1089,19 @@
       secByKey.set(x.key, row.id);
       if (x.collapsed) setSectionCollapsed(row.id, true);
     }
-    const idByKey = new Map();
     let n = 0;
     // La posizione segue l'ordine del file (t.order, che vale fra fratelli), dopo le radici
-    // aperte che ci sono già in «Senza sezione»; sezioni e padri del file sono nuovi: da 1.
+    // aperte che ci sono già in «Senza sezione» o dopo i sottotask che il padre ha già; il resto è nuovo: da 1.
     const opened = tasks().filter((t) => t.status !== 'done'), ends = new Map(fresh.map((t) => destOf(t.project)).filter(Boolean).map((id) => [id, M.sectionEnd(opened, id, null)]));
+    for (const id of oldParents) ends.set(id, Math.max(0, ...children(id).map((t) => t.position || 0)) + 1);
     // I.tasks è già in ordine di livello: il padre è sempre creato prima.
     for (const t of fresh) {
       const project_id = projectOf(t.project);
       const parent_id = t.parent ? idByKey.get(t.parent) || null : null;
-      const base = parent_id || secByKey.has(t.section) ? 1 : ends.get(destOf(t.project)) || 1;
+      const base = parent_id ? ends.get(parent_id) || 1 : secByKey.has(t.section) ? 1 : ends.get(destOf(t.project)) || 1;
       const repeat = M.settleRepeat(t);
       const notes = [t.notes, t.labels && t.labels.length ? 'Etichette: ' + t.labels.join(', ') : ''].filter(Boolean).join('\n\n');
-      const saved = saveTask({ title: t.title || 'Senza titolo', notes, priority: t.priority || 0, project_id, parent_id,
+      const saved = saveTask({ title: titleOf(t), notes, priority: t.priority || 0, project_id, parent_id,
         due_date: t.due_date || (repeat.repeat !== 'none' ? M.today() : null), due_time: t.due_date ? t.due_time : null, deadline: t.deadline || null, ...M.settleDuration(t), ...repeat, position: base + (Number.isFinite(t.order) ? t.order : I.tasks.length + n),
         ...(t.section && secByKey.has(t.section) && !parent_id ? { section_id: secByKey.get(t.section) } : {}) });
       idByKey.set(t.key, saved.id);
@@ -1835,6 +1881,8 @@
           const refused = new Set([...(res.rejected || []), ...denied].filter((x) => x.kind === kind).map((x) => x.id));
           for (const { _base, _sent, ...row } of body[kind]) if (row.id in sent[kind] && data.dirty[kind][row.id] && !refused.has(row.id)) { data.base[kind][row.id] = row; delete data.tries[kind][row.id]; }
           for (const raw of res[kind] || []) {
+            // «constructor» e simili: un server vecchio li accettava (vedi M.isId).
+            if (raw.id in {}) continue;
             const row = upgradeRow(kind, raw);
             const local = data[kind][row.id];
             if (learned && kind === 'tasks' && !row.deleted) theirs.set(row.id, row.section_id || null);
@@ -1947,7 +1995,7 @@
             data.viewSort[row.view_key] = { mode: row.mode, updated_at: row.updated_at };
           }
         }
-        for (const c of res.conflicts || []) {
+        for (const c of (res.conflicts || []).map(plainConflict)) {
           data.conflicts = data.conflicts.filter((x) => !(x.kind === c.kind && x.id === c.id && x.field === c.field));
           data.conflicts.push({ ...c, at: Date.now() });
         }
@@ -1992,7 +2040,10 @@
         if (link === from) syncing = null;
       }
     })();
-    return syncing;
+    // Un errore prima dell'invio non deve lasciare la sincronizzazione «in corso» fino al riavvio.
+    const run = syncing;
+    run.catch(() => { if (syncing === run) syncing = null; });
+    return run;
   }
 
   // ── Promemoria sull'app Android (AlarmManager) ──────────────
@@ -2135,9 +2186,11 @@
           } else if (c.field === 'duration' && c.kind === 'tasks') {
             touch(c.kind, { ...row, ...M.settleDuration(v || {}) });
           } else {
-            let val = v;
-            if (c.field === 'deps' && typeof v === 'string') { try { val = JSON.parse(v); } catch { val = []; } }
-            touch(c.kind, DUE_KEY[c.kind] ? settleRule(c.kind, row, { ...row, [c.field]: val }) : { ...row, [c.field]: val });
+            const next = { ...row, [c.field]: v };
+            // I campi calcolati seguono la scelta, come quando si salva a mano (enterTask).
+            if (c.kind === 'tasks' && ['due_date', 'due_time', 'remind', 'remind_offset'].includes(c.field)) Object.assign(next, { remind_at: M.computeRemindAt(next), reminded_at: null });
+            if (c.kind === 'tasks' && c.field === 'status') next.completed_at = v === 'done' ? row.completed_at || Date.now() : null;
+            touch(c.kind, DUE_KEY[c.kind] ? settleRule(c.kind, row, next) : next);
           }
         }
       }
@@ -2147,10 +2200,10 @@
     // Ricorrenti che aspettano un server aggiornato (0 se il server le conosce o non si sa ancora).
     heldByServer: () => (hasServer() && data.rrule === 0 ? heldRows().size : 0),
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
-    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, projectView, setProjectView, deleteProject, describe,
+    filters, filter, saveFilter, inbox, tasks, projects, task, project, parent, children, descendants, ancestors, isCollapsed, setCollapsed, sectionCollapsed, setSectionCollapsed, saveTask, moveTaskOccurrence, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, duplicateTask, saveProject, projectView, setProjectView, deleteProject, describe,
     manualSupported, sortMode, setSort, sorted, reorder, placeNew, importTodoist,
     sections, section, allSections, archivedSections, sectionTasks, saveSection, moveSection, deleteSection, archiveSection, unarchiveSection, moveSectionToProject, enterTask,
-    allTasks, allProjects, archivedProjects, trashedProjects, family, doomed, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
+    allTasks, allProjects, archivedRoots, trashedRoots, family, doomed, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
     prefs, setPrefs, snapshot: () => data, putRows, resend, putBackupLocal, syncAll, pending, unsent, takeLost, link: () => link,
     takeNativeActions, scheduleNative, activity, READ_TIMEOUT,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }, onMove,

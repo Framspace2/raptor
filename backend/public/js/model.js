@@ -19,6 +19,21 @@
   // Id di un evento nato in un calendario esterno (eventIdFor in calsync/engine.js).
   const EXTERNAL_ID = /^[a-z]{2}-[A-Za-z0-9_-]{40}$/;
 
+  // Un id che arriva da fuori. I nomi che ogni oggetto ha già («constructor»,
+  // «__proto__») no: qui e nel client le righe stanno in oggetti con l'id per chiave,
+  // e una riga con quel nome sembrerebbe esserci sempre.
+  const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v) && !(v in {});
+  // Nomi di etichette puliti e senza doppioni (maiuscole a parte), al massimo max.
+  // Ci si ferma lì: un elenco enorme non deve costare niente.
+  function uniqueLabels(list, max) {
+    const out = [], seen = new Set();
+    for (const v of list) {
+      if (out.length >= max) break;
+      const x = typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) : '';
+      if (x && !seen.has(x.toLowerCase())) { seen.add(x.toLowerCase()); out.push(x); }
+    }
+    return out;
+  }
   function uuid() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
     const b = new Uint8Array(16);
@@ -270,6 +285,13 @@
     const step = stepOf({ repeat, repeat_step: Number(row.repeat_step) });
     const text = repeat !== 'none' && typeof row.repeat_text === 'string' ? row.repeat_text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200) : '';
     return { repeat, repeat_from: row.repeat_from === 'completion' && canFromDone(repeat) ? 'completion' : null, repeat_step: step > 1 ? step : null, repeat_text: text || null };
+  }
+  // Data e avviso scritti in un modulo vanno d'accordo: un avviso senza giorno è per oggi,
+  // un'ora vuole un giorno, un inizio uguale o dopo la data non serve.
+  function settleWhen(f) {
+    const due_date = f.due_date || (f.remind !== 'none' ? today() : null);
+    return { ...f, due_date, due_time: due_date ? f.due_time : null, remind_offset: f.remind === 'none' ? 0 : f.remind_offset,
+      start_date: f.start_date && due_date && f.start_date >= due_date ? null : f.start_date };
   }
   const sameRule = (a, b) => ['repeat', 'repeat_from', 'repeat_step'].every((k) => (a[k] || null) === (b[k] || null));
   // Regola cambiata senza una frase nuova: quella di prima non la descrive più (C4).
@@ -641,7 +663,11 @@
     // L'inizio è sempre la prima volta, anche se la regola non lo prevede (RFC 5545).
     if (!add(e.start_date) || !rule) return out;
     if (step > 1) {
-      for (let d = nextDue(e.start_date, e.repeat, step), n = 0; d && d <= to && n++ < 5000; d = nextDue(d, e.repeat, step)) if (!add(d)) break;
+      let d = nextDue(e.start_date, e.repeat, step);
+      // Dopo la prima volta si è sempre in un giorno feriale, e cinque passi sono «step»
+      // settimane esatte: si salta vicino a from, senza passare da ogni volta di una serie antica.
+      if (d && d < from) d = within(addDays(d, Math.floor(daysBetween(d, from) / (7 * step)) * 7 * step), rule);
+      for (; d && d <= to; d = nextDue(d, e.repeat, step)) if (!add(d)) break;
       return out;
     }
     const next = addDays(e.start_date, 1);
@@ -690,6 +716,9 @@
   // domenica, es. «12345»); vuoto = una volta sola, il giorno «date».
   // skip: giorni da saltare, «2026-12-10,2026-12-17».
   const skipList = (s) => String(s || '').split(',').filter(Boolean);
+  const addSkip = (s, day) => [...new Set([...skipList(s), day])].sort().join(',');
+  // La sveglia (accesa o no) è in calendario il giorno «day».
+  const alarmOn = (a, day) => (a.days ? String(a.days).includes(String(isoDow(parseYmd(day)))) && !skipList(a.skip).includes(day) : (a.date || onceDate(a.time)) === day);
   const isoDow = (d) => ((d.getDay() + 6) % 7) + 1;
   function nextAlarm(a, after = Date.now()) {
     if (!a || a.deleted || !a.enabled || !/^\d\d:\d\d$/.test(a.time || '')) return null;
@@ -865,8 +894,7 @@
       if (to.length || !add) out.assign = { to, add };
     }
     if (r.labels && typeof r.labels === 'object') {
-      const list = (v) => (Array.isArray(v) ? v : []).map((x) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) : '')).filter(Boolean)
-        .filter((x, k, a) => a.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === k).slice(0, 10);
+      const list = (v) => uniqueLabels(Array.isArray(v) ? v : [], 10);
       const add = list(r.labels.add), remove = list(r.labels.remove).filter((x) => !add.some((y) => y.toLowerCase() === x.toLowerCase()));
       if (add.length || remove.length) out.labels = { add, remove };
     }
@@ -1024,8 +1052,8 @@
       else out.push((r.assign.add ? 'aggiungi ' : 'assegna a ') + (who.length ? who.join(', ') : r.assign.to.length + (r.assign.to.length === 1 ? ' persona' : ' persone')));
     }
     if (r.labels) {
-      if (r.labels.add.length) out.push('etichetta ' + r.labels.add.map((x) => '*' + x).join(' '));
-      if (r.labels.remove.length) out.push('togli ' + r.labels.remove.map((x) => '*' + x).join(' '));
+      if (r.labels.add.length) out.push('etichetta ' + r.labels.add.map((x) => '%' + x).join(' '));
+      if (r.labels.remove.length) out.push('togli ' + r.labels.remove.map((x) => '%' + x).join(' '));
     }
     if (r.due) out.push(DUE_LABEL[r.due]);
     if (r.priority !== undefined) out.push(PRIO_LABEL[r.priority]);
@@ -1205,10 +1233,10 @@
   // da padre, come nel pannello del task. Restituisce l'id del padre o null.
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
-  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
+  return { DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, durationLabel, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, isId, uniqueLabels, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, settleWhen, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
-    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pulls, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
+    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
-    SORT_MODES, ORDER_SCOPES, isViewKey, autoCmp, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
-    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS };
+    SORT_MODES, ORDER_SCOPES, isViewKey, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
+    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, addSkip, alarmOn, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS };
 });
