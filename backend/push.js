@@ -115,7 +115,7 @@ async function tick() {
       // Il tag è del promemoria: due avvisi dello stesso task restano tutti e due.
       const payload = { title: t.title || 'Task', body: describe(t), tag: `task-${t.id}-${reminders[0]}`, taskId: t.id, reminders, alarm: a.type === 'alarm' };
       // «Fatto» su un altro avviso chiude anche questo, ma non l'istante preciso di un ricorrente.
-      if (M.isRepeat(t.repeat) && a.reminders.some((r) => r.at)) payload.keep = true;
+      if (M.staysAfterDone(t, a.reminders)) payload.keep = true;
       sending.push(sendToUser(a.user_id, payload));
       if (mailHook) try { mailHook(a.user_id, payload); } catch {}
     }

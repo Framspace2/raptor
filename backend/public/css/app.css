@@ -333,8 +333,9 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .ora h2{ margin: 8px 0 0; font-size: 18px; }
 .ora .tglRow small:empty{ display: none; }
 .oraCorpo{ display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.oraCifre{ display: flex; justify-content: center; gap: 8px; font-size: 40px; line-height: 64px; font-variant-numeric: tabular-nums; }
-/* Selettori per esteso: la WebView di Android 11 non conosce :is(). */
+.oraCifre{ display: flex; justify-content: center; font-size: 40px; line-height: 64px; font-variant-numeric: tabular-nums; }
+/* Per esteso, e con i margini: la WebView di Android 11 non conosce :is() né gap nei flex. */
+.oraCifre > * + *{ margin-left: 8px; }
 .oraCifre button, .oraCifre input{ width: 88px; height: 64px; padding: 0; border: 2px solid transparent; border-radius: var(--auror-r); background: var(--surface-sunken); font-size: 40px; text-align: center; }
 .oraCifre [aria-pressed="true"], .oraCifre input:focus{ border-color: var(--accent); background: var(--accent-soft); }
 .oraCifre label{ display: grid; gap: 4px; }

@@ -4764,6 +4764,44 @@ test('formati 1–5: convertono il promemoria legacy in una sola riga personale'
   }
 });
 
+test('copia 1–5 ripristinata su un account, poi il telefono da cui viene si collega: un promemoria per task', async () => {
+  const A = device(), uid = user('copia-cinque-telefono');
+  const task = A.saveTask({ title: 'Visita', due_date: '2099-12-10', due_time: '15:00', remind: 'notify' });
+  const doc = await B.read(await rewrite((await B.exportAll(A)).blob, (d) => { d.format = 5; delete d.reminders; }));
+  // Il telefono si è aggiornato: la sua riga ha l'id della migrazione.
+  assert.deepEqual(Array.from(A.myReminders(task.id), (r) => r.id), [M.reminderId(task.id, 0)]);
+  const W = device(uid);
+  await W.syncAll();
+  await B.restore(W, doc);
+  await W.syncAll();
+  connect(A, uid);
+  await A.syncAll(); await A.syncAll(); await W.syncAll();
+  const rows = db.raw.prepare('SELECT * FROM reminders WHERE task_id = ? AND deleted = 0').all(task.id);
+  assert.equal(rows.length, 1);
+  W.deleteReminder(W.myReminders(task.id)[0].id);
+  await W.syncAll(); await A.syncAll();
+  assert.equal(A.myReminders(task.id).length, 0);
+});
+
+test('copia 1–5 con «Riporta»: il promemoria di un altro non diventa di chi ripristina', async () => {
+  const anna = user('riporta-anna'), bea = user('riporta-bea'), A = device(anna), C = device(bea);
+  await A.syncAll();
+  const p = A.saveProject({ name: 'Insieme' });
+  await A.syncAll();
+  db.shareProject(anna, p.id, bea, 'write');
+  await C.syncAll();
+  const t = C.saveTask({ title: 'Di Bea', project_id: p.id, due_date: '2099-12-10', due_time: '10:00', remind: 'notify' });
+  await C.syncAll(); await A.syncAll();
+  // Nella copia di una versione precedente il promemoria era del task.
+  const doc = await B.read(await rewrite((await B.exportAll(A)).blob, (d) => {
+    d.format = 5; delete d.reminders;
+    Object.assign(d.tasks.find((x) => x.id === t.id), { remind: 'notify', remind_offset: 0 });
+  }));
+  await B.restore(A, doc, { overwrite: true });
+  await A.syncAll();
+  assert.deepEqual(db.raw.prepare('SELECT user_id FROM reminders WHERE task_id = ? AND deleted = 0').all(t.id).map((r) => r.user_id), [bea]);
+});
+
 test('riporta un task senza ora con anticipo dopo che ha acquisito un orario', async () => {
   const S = device(user('backup-nuovo-orario'));
   await S.syncAll();

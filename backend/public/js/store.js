@@ -550,6 +550,7 @@
   // Nasce un promemoria; null, e lo si dice (takeLost), se chi lo riceve ne ha già il massimo.
   // Finché il server non li conosce, il primo di questa persona ha l'id che darebbe la
   // migrazione: aggiornandosi il server ritrova la stessa riga invece di farne un'altra.
+  // Lo stesso per una copia: un altro telefono può avere quel task convertito con lo stesso id.
   function addReminder(fields, unlimited = false, natoColTask = false) {
     const me = data.me ?? null, r = { user_id: me, created_by: me, type: 'notify', offset_min: null, at: null, notified_at: null, snoozed_to: null, deleted: 0, ...fields };
     const open = (t) => t && !t.deleted && t.status !== 'done';
@@ -558,7 +559,7 @@
       return null;
     }
     const first = M.reminderId(r.task_id, me ?? 0);
-    r.id = !remindersReady() && r.user_id === me && r.offset_min != null && !data.reminders[first] ? first : M.uuid();
+    r.id = (!remindersReady() || unlimited) && r.user_id === me && r.offset_min != null && !data.reminders[first] ? first : M.uuid();
     return put('reminders', r, false, false, natoColTask);
   }
   // Un task si salva: tolta l'ora i suoi anticipi vanno via (quelli degli altri li toglie il
@@ -571,7 +572,9 @@
     const lost = prev && !restored ? M.lostReminders(prev, row, reminders(row.id)) : [];
     if (lost.length) { if (!cut.length) setTimeout(() => { cut = []; }); cut = [...cut, ...lost]; }
     for (const r of lost.filter(canEditReminder)) put('reminders', { ...r, deleted: 1 }, false);
-    const r = !personalReminders && M.legacyChange(row, prev ? [prev] : [], myReminders(row.id), restored);
+    // Nei campi vecchi di una copia può esserci l'avviso di un altro: non diventa di chi la ripristina.
+    const altrui = restored && prev && !M.remindsMe(prev, data.me ?? null, data.projects[prev.project_id]);
+    const r = !personalReminders && !altrui && M.legacyChange(row, prev ? [prev] : [], myReminders(row.id), restored);
     if (r?.id) put('reminders', r, false);
     else if (r) {
       const added = addReminder({ ...r, task_id: row.id }, restored, !prev);
@@ -622,8 +625,7 @@
     const rang = asked.filter(past), last = rang.map(slot).sort().pop();
     for (const r of rang) if (ids || slot(r) === last) put('reminders', { ...r, ...M.reminderSnoozed(t, r, until) }, false);
     if (!rang.length && until > now) {
-      // Al minuto, arrotondato in su per non avvisare prima.
-      const type = ids && asked.some((r) => r.type === 'alarm') ? 'alarm' : 'notify', at = M.stamp(until + 59999);
+      const { type, at } = M.snoozedNew(ids ? asked : [], until);
       if (!mine.some((r) => !r.deleted && r.type === type && r.at === at)) addReminder({ task_id: id, type, at });
     }
     carryReminders(id);
@@ -2438,7 +2440,7 @@
     const list = alerts(now - DAY).map(({ task: t, at, type, reminders: rows }) => {
       const ids = rows.map((r) => r.id);
       // local vale per un'ora prevista (rows ha quella in notified_at), non per un posticipo.
-      return { id: ids[0], task: t.id, reminders: ids, at, title: t.title || 'Task', body: describe(t), alarm: type === 'alarm', stays: !canEdit(t.project_id) || (M.isRepeat(t.repeat) && rows.some((r) => r.at)),
+      return { id: ids[0], task: t.id, reminders: ids, at, title: t.title || 'Task', body: describe(t), alarm: type === 'alarm', stays: !canEdit(t.project_id) || M.staysAfterDone(t, rows),
         local: rows.some((r) => r.notified_at === M.stamp(at)) ? M.stamp(at) : '' };
     });
     // Eventi: le prossime volte (30 giorni), ognuna con il suo id.

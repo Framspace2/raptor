@@ -317,9 +317,10 @@ test('API v1: la regola della sezione cambia il promemoria anche se un telefono 
   const api = async (url, method, body) => (await fetch(base + '/api/v1' + url, { method, headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
   const s = (await api('/sections', 'POST', { project_id: p, name: 'Sveglie', config: { rules: { remind: 'alarm' } } })).section.id;
   const [t, r] = await A.task({ project_id: p }, [[0]]), b = riga('reminders', r);
-  await A.sync({ reminders: [{ ...b, offset_min: 5, updated_at: Date.now() + 4 * MIN, _base: b }] });
+  await A.sync({ reminders: [{ ...b, notified_at: '2020-01-01T09:00', updated_at: Date.now() + 4 * MIN, _base: b }] });
+  assert.ok(riga('reminders', r).updated_at > Date.now());
   await api('/tasks/' + t, 'PATCH', { section_id: s });
-  assert.deepEqual(vivi(t, A.id).map((x) => [x.id, x.type]), [[r, 'alarm']]);
+  assert.deepEqual(vivi(t, A.id).map((x) => [x.type, x.offset_min]), [['alarm', 0]]);
 });
 
 // ── Invio ────────────────────────────────────────────────────

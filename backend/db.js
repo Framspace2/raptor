@@ -2110,7 +2110,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   }
   if (table === 'tasks' && cur) {
     // Una riga di una copia (rejected) non elimina niente: gli anticipi, di chiunque, restano.
-    if (!rejected) for (const r of Model.lostReminders(cur, row, remindersOf.all(row.id))) dropReminder.run(Date.now(), nextRev(), r.id);
+    if (!rejected) for (const r of Model.lostReminders(cur, row, remindersOf.all(row.id))) if (batch?.precise.has(r.id)) batch.spared.push(r.id); else dropReminder.run(Date.now(), nextRev(), r.id);
     if (cur.project_id !== row.project_id) audienceChanged(row.id, cur.user_id !== userId && inboxOwner(row.project_id) === userId);
   }
   if (reparent) applyReshare(reparent);
@@ -2396,6 +2396,8 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   // Solo i propri: gli altri non si possono eliminare.
   for (const id of (Array.isArray(deleting) ? deleting : []).slice(0, 5000)) if (isId(id) && projectOwner(id) === userId) batch.deleting.add(id);
   batch.oldRules = !rules;
+  // Resi istanti precisi in questo invio: non cadono con l'ora tolta al task, che si scrive prima.
+  for (const r of Array.isArray(reminders) ? reminders : []) if (r?.at && !r.deleted && isId(r.id)) batch.precise.add(r.id);
   for (const f of (Array.isArray(filters) ? filters : []).slice(0, 5000)) {
     if (!isId(f?.id)) continue;
     const row = cleanFilter(f);
@@ -2495,6 +2497,8 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
     if (!row) { (rejected || batch.denied).push({ kind: 'reminders', id: r.id }); continue; }
     if (upsert('reminders', REMINDER_COLS, userId, row, baseOf(r, cleanReminder), conflicts, null, false, rejected, sentOf(r, cleanReminder)) && !old) applied++;
   }
+  // Risparmiati, ma l'istante non è stato accettato: sono rimasti anticipi e cadono con l'ora.
+  for (const id of batch.spared) if (db.prepare('SELECT 1 FROM reminders WHERE id = ? AND deleted = 0 AND at IS NULL').get(id)) dropReminder.run(Date.now(), nextRev(), id);
   return applied;
 });
 const reminderRow = db.prepare('SELECT deleted FROM reminders WHERE id = ?');
@@ -2543,7 +2547,7 @@ function columnFor(t, col) {
 }
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
-  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), reminders: new Map() };
+  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), reminders: new Map(), precise: new Set(), spared: [] };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
@@ -3337,7 +3341,6 @@ function createTaskWithReminders(userId, row, { written = [], explicit = [], leg
   if (legacy && standard !== 'none') written = [...written, { type: standard, offset_min: legacy.remind_offset }];
   const wantsDate = written.some((r) => !r.at) || standard !== 'none';
   if (!row.due_date && wantsDate) row.due_date = Model.ymd(new Date(now));
-  Object.assign(row, Model.settleWhen(row));
   const reminders = Model.newReminders(row, userId, written, now, legacy ? 'none' : rule).map((r) => ({ ...r, updated_at: row.updated_at }));
   const denied = [];
   applyChanges(userId, { tasks: [row], reminders, place, current: true }, [], notices, source, null, null, denied);
@@ -3379,9 +3382,8 @@ function snoozeReminders(userId, taskId, ids, until) {
   const rang = mine.filter((r) => !r.deleted && (r.notified_at || '') === slot(r) && (!ids || ids.includes(r.id)));
   const last = rang.map(slot).sort().pop(), list = ids ? rang : rang.filter((r) => slot(r) === last);
   const rows = list.map((r) => ({ ...r, ...Model.reminderSnoozed(t, r, until), _base: r, updated_at: Math.max(Date.now(), r.updated_at + 1) }));
-  // Un istante preciso è al minuto: si arrotonda in su, per non avvisare prima.
   if (!rows.length) {
-    const type = asked.some((r) => r.type === 'alarm') ? 'alarm' : 'notify', at = Model.stamp(until + 59999);
+    const { type, at } = Model.snoozedNew(asked, until);
     // La stessa richiesta ripetuta non ne aggiunge un altro.
     if (mine.some((r) => !r.deleted && r.type === type && r.at === at)) return null;
     rows.push({ id: crypto.randomUUID(), task_id: t.id, type, at });

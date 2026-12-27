@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const Parse = require('./public/js/parse.js');
 const Filtri = require('./public/js/filtri.js');
 const Plan = require('./public/js/plan.js');
-const { nextAfterDone, childrenAfterDone, computeRemindAt, defaultRemind, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase, isInbox, sectionReminderChanges, isProjectView, projectView, PROJECT_VIEWS } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone, computeRemindAt, defaultRemind, today, descendants, canNest, settleProject, reopenAncestors, sortSections, explicitFields, REPEAT_FIELDS, repeatError, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, dropPhrase, isInbox, lostReminders, sectionReminderChanges, isProjectView, projectView, PROJECT_VIEWS } = require('./public/js/model.js');
 
 module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req, res, next) => next() }) {
   const r = express.Router();
@@ -30,7 +30,7 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
   // I campi vecchi cambiano solo il promemoria proiettato al chiamante.
   // reminders: quelli che cambiano con il task, per la regola della Sezione.
   function write(req, row, cur, place = false, reminders = null) {
-    const changed = !reminders && ( row.remind !== cur.remind || row.remind_offset !== cur.remind_offset);
+    const changed = !reminders && (row.remind !== cur.remind || row.remind_offset !== cur.remind_offset);
     if (changed && row.remind !== 'none' && !row.due_date) row.due_date = today();
     if (changed) { row.remind_at = computeRemindAt(row); row.reminded_at = null; }
     const notices = [], denied = [];
@@ -292,9 +292,19 @@ module.exports = function apiV1({ db, requireAuth, notify, comment, slot = (req,
     const rule = !explicit.length && next.remind;
     if (!explicit.length) Object.assign(next, { remind: cur.remind, remind_offset: cur.remind_offset });
     let reminders = null;
+    // Un promemoria richiesto vuole un giorno, anche se è uguale a prima.
+    if (explicit.length && next.remind !== 'none' && !next.due_date) next.due_date = today();
+    // Quelli che spariscono con l'ora tolta non contano come già presenti.
+    const mine = db.personalReminders(req.user.id)(cur.id), lost = lostReminders(cur, next, mine);
+    const fresh = (r) => ({ ...r, id: crypto.randomUUID(), task_id: cur.id, updated_at: next.updated_at });
     if (rule) {
-      const { remove, add } = sectionReminderChanges(db.personalReminders(req.user.id)(cur.id), rule);
-      reminders = [...remove.map((r) => ({ ...r, deleted: 1 })), ...add.map((r) => ({ ...r, id: crypto.randomUUID(), task_id: cur.id }))].map((r) => ({ ...r, updated_at: next.updated_at }));
+      const { remove, add } = sectionReminderChanges(mine.filter((r) => !lost.includes(r)), rule);
+      // Un telefono con l'orologio avanti può averli scritti «nel futuro»: si tolgono lo stesso.
+      reminders = [...remove.map((r) => ({ ...r, deleted: 1, _base: r, updated_at: Math.max(next.updated_at, r.updated_at + 1) })),
+        ...add.map(fresh)];
+    } else if (explicit.length && lost.length && next.remind !== 'none' && next.remind === cur.remind && next.remind_offset === cur.remind_offset) {
+      // Chiesto uguale a prima mentre si toglie l'ora: resta, anche se per il task non è una modifica.
+      reminders = [fresh({ type: next.remind, offset_min: next.remind_offset })];
     }
     const denied = write(req, next, cur, !placed, reminders);
     const limit = reminderLimit(denied);

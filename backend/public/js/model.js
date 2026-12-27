@@ -1269,6 +1269,11 @@
     const timed = (t) => !!(t.due_date && t.due_time);
     return timed(prev) && !timed(next) ? list.filter((r) => !r.at) : [];
   }
+  // «Posticipa» quando nessuno di quelli che hanno suonato può più aspettare: ne nasce uno a
+  // quell'istante, sveglia se lo era uno di loro. Al minuto, arrotondato in su per non avvisare prima.
+  const snoozedNew = (rang, until) => ({ type: rang.some((r) => r.type === 'alarm') ? 'alarm' : 'notify', at: stamp(until + 59999) });
+  // «Fatto» spegne gli altri avvisi del task, ma non l'istante preciso di un ricorrente.
+  const staysAfterDone = (t, list) => isRepeat(t.repeat) && list.some((r) => !!r.at);
   // Quello che conta quando se ne può tenere uno solo: il primo in anticipo o all'ora.
   // Un istante preciso solo se non c'è altro. A parità quello con l'id ricavato: è quello che i
   // campi vecchi mostrano già.
@@ -1398,6 +1403,6 @@
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
-    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, firstReminder, heirReminder, sameReminder, uniqueReminders, standardReminder, newReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
+    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, snoozedNew, staysAfterDone, firstReminder, heirReminder, sameReminder, uniqueReminders, standardReminder, newReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS, addSkip, alarmOn };
 });

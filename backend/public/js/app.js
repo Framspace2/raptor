@@ -5701,12 +5701,14 @@ POST   /projects       {"name": "Trasloco", "color": "#2f6f9f", "parent_id": nul
 PATCH  /projects/:id   {"view": "kanban"}: la vista è la stessa per tutti
 GET    /tasks?project_id=&amp;section_id=&amp;status=&amp;label=&amp;assignee=me&amp;due_before=&amp;updated_since=
                        section_id=none: i task senza sezione
+                       filter=: la stessa sintassi dei filtri salvati
 GET    /tasks/:id
 POST   /tasks          {"text": "domani alle 9 chiama Mario #progetto /sezione %etichetta"}
                        oppure {"title": "…", "due_date": "2026-12-31", "section_id": "…", …}
                        senza "position" entra per data, ora e priorità
 PATCH  /tasks/:id      {"priority": 1, "labels": ["urgente"], "section_id": null}
                        {"position": 2.5}: l'ordine nel progetto (più piccolo prima)
+                       {"remind": "notify", "remind_offset": 30}: il tuo promemoria (none, notify, alarm)
 GET    /sections?project_id=&amp;include_archived=1    GET /sections/:id
 POST   /sections       {"project_id": "…", "name": "Da leggere", "collapsed": false}
 PATCH  /sections/:id   {"name": "…", "position": 2, "project_id": "…", "config": {…}}
@@ -8695,7 +8697,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const { task: t, type, reminders: rows } of due) {
       const reminders = rows.map((r) => r.id);
       if (type === 'alarm') showAlarm({ ...t, reminders });
-      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: `task-${t.id}-${reminders[0]}`, data: { taskId: t.id, reminders, keep: M.isRepeat(t.repeat) && rows.some((x) => x.at) } })).catch(() => toast(`Promemoria: ${t.title}`));
+      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: `task-${t.id}-${reminders[0]}`, data: { taskId: t.id, reminders, keep: M.staysAfterDone(t, rows) } })).catch(() => toast(`Promemoria: ${t.title}`));
       else toast(`Promemoria: ${t.title}`);
     }
   }
@@ -8753,7 +8755,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         const cur = S.task(t.id);
         if (a === 'done' && cur) {
           // «Fatto» spegne anche le altre in attesa dello stesso task, tranne l'istante preciso di un ricorrente.
-          const keep = M.isRepeat(cur.repeat) ? S.myReminders(t.id).filter((r) => r.at).map((r) => r.id) : [];
+          const keep = S.myReminders(t.id).filter((r) => M.staysAfterDone(cur, [r])).map((r) => r.id);
           for (let i = alarmQueue.length; i--;) if (!alarmQueue[i].kind && alarmQueue[i].id === t.id && !alarmQueue[i].reminders?.some((id) => keep.includes(id))) alarmQueue.splice(i, 1);
           S.toggleDone(t.id);
         }

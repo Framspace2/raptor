@@ -218,6 +218,32 @@ test('PATCH Sezione: regola all’ora, campi espliciti, Nessuno, figlio e sola l
   } finally { db.shareProject(anna, pid, bruno, 'write'); }
 });
 
+test('PATCH: un avviso che cade con l’ora non conta per la regola, e uno richiesto uguale resta', async () => {
+  const project = 'letture-casa', M = require('../public/js/model.js');
+  const section = (rules) => db.createSection(anna, { project_id: project, name: JSON.stringify(rules), config: { rules } }).id;
+  const due = { project_id: project, due_date: M.addDays(M.today(), 2), due_time: '15:00' };
+  const dopo = async (before, body, giorno) => {
+    const { task } = await api('anna', '/tasks', 'POST', { title: 'X', ...due, ...before });
+    const { status, json } = await call('anna', '/api/v1/tasks/' + task.id, 'PATCH', body);
+    assert.equal(status, 200, JSON.stringify(json));
+    if (giorno) assert.equal(json.task.due_date, giorno);
+    return db.personalReminders(anna)(task.id).map((r) => [r.type, r.offset_min]);
+  };
+  assert.deepEqual(await dopo({ remind: 'alarm' }, { section_id: section({ due: 'none', remind: 'alarm' }) }), [['alarm', 0]]);
+  assert.deepEqual(await dopo({ remind: 'alarm' }, { section_id: section({ remind: 'alarm' }), due_time: null }), [['alarm', 0]]);
+  assert.deepEqual(await dopo({ remind: 'notify' }, { due_time: null, remind: 'notify', remind_offset: 0 }), [['notify', 0]]);
+  assert.deepEqual(await dopo({ remind: 'notify' }, { due_time: null }), []);
+  for (const via of [{ due_date: null }, { due_date: null, due_time: null }, { section_id: section({ due: 'none' }) }]) {
+    assert.deepEqual(await dopo({ remind: 'notify' }, { ...via, remind: 'notify', remind_offset: 0 }, M.today()), [['notify', 0]]);
+  }
+});
+
+test('POST /tasks salva inizio e ora come arrivano, anche senza una data coerente', async () => {
+  const { task } = await api('anna', '/tasks', 'POST', { title: 'Inizio', start_date: '2027-01-10', due_date: '2027-01-10' });
+  assert.equal(task.start_date, '2027-01-10');
+  assert.equal((await api('anna', '/tasks', 'POST', { title: 'Ora', due_time: '15:00' })).task.due_time, '15:00');
+});
+
 test('PATCH Sezione: a quota piena annulla anche lo spostamento', async () => {
   const section = db.createSection(anna, { project_id: 'letture-casa', name: 'Quota', config: { rules: { remind: 'alarm' } } });
   const { task } = await api('anna', '/tasks', 'POST', { title: 'Anticipo a quota piena', project_id: 'letture-casa', remind: 'notify', remind_offset: 30 });

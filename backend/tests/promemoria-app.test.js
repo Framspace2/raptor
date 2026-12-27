@@ -431,6 +431,30 @@ test('tolta l’ora e messo un avviso nuovo, tutto in coda: resta quello nuovo',
   assert.deepEqual([valori(sulServer(t)), S.miei(t)], [[['alarm', 0]], [['alarm', 0]]]);
 });
 
+test('anticipo reso istante preciso e poi tolta l’ora, tutto in coda: l’istante resta', async () => {
+  const uid = persona(), S = telefono({ uid }), t = S.saveTask({ title: 'T', due_date: domani, due_time: '15:00', remind: 'none' }).id;
+  const r = S.saveReminder({ task_id: t, type: 'notify', offset_min: 30 }), altro = S.saveReminder({ task_id: t, type: 'notify', offset_min: 60 });
+  await S.tutto();
+  S.rete.giu = true;
+  S.saveReminder({ id: r.id, at: dopodomani + 'T11:00' }); S.saveTask({ id: t, due_time: null });
+  S.rete.giu = false;
+  await S.tutto();
+  const resta = [['notify', dopodomani + 'T11:00']];
+  assert.deepEqual([valori(sulServer(t)), S.miei(t)], [resta, resta]);
+  assert.equal(db.raw.prepare('SELECT deleted FROM reminders WHERE id = ?').get(altro.id).deleted, 1);
+});
+
+test('istante reso anticipo altrove, e qui solo l’ora tolta: l’anticipo cade lo stesso', async () => {
+  const uid = persona(), S = telefono({ uid }), W = telefono({ uid }), t = S.saveTask({ title: 'T', due_date: domani, due_time: '15:00', remind: 'none' }).id;
+  const r = S.saveReminder({ task_id: t, type: 'notify', at: dopodomani + 'T11:00' });
+  await S.tutto(); await W.tutto(); await pausa();
+  W.saveReminder({ id: r.id, offset_min: 30 }); await W.tutto(); await pausa();
+  assert.deepEqual(valori(sulServer(t)), [['notify', 30]]);
+  S.saveTask({ id: t, due_time: null }); // non sa ancora dell'anticipo
+  await S.sync(); await S.sync(); await W.sync();
+  assert.deepEqual([valori(sulServer(t)), S.miei(t), W.miei(t)], [[], [], []]);
+});
+
 test('più lotti e risposta persa: ogni promemoria parte dopo il suo task e nessuno si perde', async () => {
   const uid = persona(), S = telefono({ uid, codice: NUOVA.replace('const MAX_SEND = 4e6;', 'const MAX_SEND = 1500;') });
   const ids = Array.from({ length: 12 }, (_, i) => S.saveTask({ title: 'T' + i, due_date: domani, due_time: '15:00', remind: 'notify' }).id);

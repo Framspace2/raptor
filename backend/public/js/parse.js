@@ -397,6 +397,9 @@
     return phrase && !inShield(i, i + phrase.length) ? { kind: 'repeat', start: i, end: i + phrase.length, order: -1, v: { of: f, phrase } } : null;
   }
 
+  // Minuti fra un'ora d'avviso e quella del task, nello stesso giorno.
+  const clockOffset = (day, time, hour) => (new Date(day + 'T' + time) - new Date(day + 'T' + hm(hour.h, hour.min))) / 60000;
+
   /**
    * text: quello che ha scritto la persona.
    * opts.now: Date di riferimento; opts.projects: [{id, name}];
@@ -408,11 +411,11 @@
    *   opts.chip: data e ora vengono dal chip Data e valgono se il testo non scrive un giorno.
    *   opts.chipTime: l'ora è stata scelta apposta, e vale anche con un giorno scritto.
    *   opts.decided: { due_date, due_time } che prevalgono su quelli scritti.
+   * opts.singleReminder: c'è posto per un promemoria solo e non per un istante preciso (gli eventi).
+   * opts.dayRemind: «prima» vale anche senza un'ora.
    * opts.ignore: testi riconosciuti che la persona vuole tenere nel titolo;
    *   ogni voce salta un'occorrenza, dalla prima («domani spesa domani»).
    */
-  const clockOffset = (day, time, hour) => (new Date(day + 'T' + time) - new Date(day + 'T' + hm(hour.h, hour.min))) / 60000;
-
   function parse(text, opts = {}) {
     const now = opts.now ? new Date(opts.now) : new Date();
     const projects = opts.projects || [];
@@ -571,7 +574,7 @@
     const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_missing: [], repeat: 'none', repeat_from: null, repeat_step: null, repeat_text: null,
       priority: 0, place: null, remind: 'none', remind_offset: 0, remind_abs: null, reminders: [], section_id: null, section_name: null, section_missing: null, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
     let date = null; let time = null; let part = null; let passed = false;
-    const D = first.date?.v;
+    let D = first.date?.v;
     if (D) {
       if (D.days !== undefined) date = at(now, D.days);
       else if (D.nextWeek) date = at(nextMonday(), (D.weekday + 6) % 7); // «venerdì prossimo»: quello della settimana dopo
@@ -593,7 +596,7 @@
       else if (D.weekend) date = nextWeekday(6, true);
       else if (D.endOfMonth) date = new Date(now.getFullYear(), now.getMonth() + 1, 0);
       part = D.part || null;
-      if (!date) delete first.date; // 31 febbraio e simili: resta nel titolo
+      if (!date) { delete first.date; D = null; } // 31 febbraio e simili: resta nel titolo
     }
 
     const R = first.repeat?.v;
@@ -623,7 +626,7 @@
     const known = 'due_time' in own ? own.due_time : opts.chip && !opts.chipTime && (first.date || first.repeat) ? null : opts.due_time;
     const day = 'due_date' in own ? own.due_date : opts.due_date;
     const agenda = !!(date || time || known || (day && (opts.chip || 'due_date' in own || day !== ymd(now))));
-    const fromDelay = !agenda && written.find((f) => f.v.delay != null);
+    const fromDelay = !agenda && !senzaOra && written.find((f) => f.v.delay != null);
     if (fromDelay) {
       const target = new Date(now.getTime() + fromDelay.v.delay * 60000);
       date = at(target, 0);
@@ -653,13 +656,16 @@
     const reminderDay = () => 'due_date' in own ? own.due_date : recurrence?.date || baseDay;
     // «!ogni lunedì 9!» dopo l'ora del task non è un promemoria, quindi non dice la serie.
     if (alarmRepeat && phrase === alarmRepeat.v.phrase && explicitTime && reminderDay() && clockOffset(reminderDay(), explicitTime, alarmRepeat.v.hour) < 0) recurrence = phrase = null;
-    const deadline = baseDay && new Date(baseDay + 'T' + (explicitTime || M.DEFAULT_TIME)).getTime();
+    // Senza ora il task vale fino a sera: «oggi !30m» avvisa anche dopo le 9.
+    const deadline = baseDay && new Date(baseDay + 'T' + (explicitTime || '23:59')).getTime();
     const accepted = [];
     for (const f of written) {
       const q = f.v;
       const day = reminderDay();
       let offset = q.offset || (q.hour && explicitTime && day ? clockOffset(day, explicitTime, q.hour) : 0);
-      if (offset < 0 || q.offset && !time && !known && !opts.dayRemind) continue;
+      if (offset < 0 || q.offset && !explicitTime && !opts.dayRemind) continue;
+      // Tolte a mano sia l'ora sia la data, «!14:00» non ha un giorno.
+      if (q.hour && !q.phrase && senzaOra && !day) continue;
       let abs = null;
       // Tolta l'ora del task a mano, «!14:00» resta un avviso a quell'ora di quel giorno.
       if (q.hour && !q.phrase && senzaOra && day) {
@@ -671,7 +677,7 @@
         if (deadline && abs > deadline && !fromDelay && !series) continue;
         offset = series ? null : M.remindOffset({ remind: q.remind, remind_abs: abs }, baseDay, explicitTime);
         if (opts.singleReminder && offset === null) continue;
-        if (!date && !opts.due_date) date = M.parseYmd(baseDay);
+        if (!date && !opts.due_date && baseDay) date = M.parseYmd(baseDay);
       } else if (!date && !time && !opts.due_date) date = today;
       const row = abs == null ? { type: q.remind, offset_min: offset } : { type: q.remind, at: M.stamp(abs) };
       accepted.push({ f, row, offset, abs });

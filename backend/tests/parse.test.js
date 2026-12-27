@@ -229,7 +229,16 @@ test('promemoria e sveglia con ! (D2)', () => {
   check('riunione domani alle 15 !30m', { remind_offset: 16 * 60 + 30 }, chip);
   // Un giorno scritto toglie anche l'ora del chip: l'avviso si conta dalle 9 predefinite, e «prima» non ha un'ora.
   check('riunione domani !30m', { title: 'Riunione', remind_offset: 10 * 60 + 30 }, { ...chip, due_time: '18:00' });
-  check('riunione oggi !30m', { title: 'Riunione !30m', remind: 'none' }, { ...chip, due_time: '23:30' });
+  // Senza un'ora il task di oggi vale fino a sera: «!30m» funziona anche dopo le 9.
+  check('riunione oggi !30m', { title: 'Riunione', due_date: '2026-12-05', due_time: null, reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { ...chip, due_time: '23:30' });
+  check('riunione oggi !3h', { title: 'Riunione !3h', remind: 'none' });
+  // Tolta l'ora a mano, «prima» non ha più un'ora da cui contare; tolta anche la data, «!14:00» non ha un giorno.
+  check('riunione domani alle 15 !30m prima!', { title: 'Riunione !30m prima!', reminders: [] }, { decided: { due_time: null } });
+  check('riunione !14:00', { title: 'riunione !14:00', reminders: [] }, { decided: { due_date: null, due_time: null } });
+  // «!30m» da solo non fissa più l'ora del task se è stata tolta: resta l'avviso fra 30 minuti.
+  check('riunione !30m', { title: 'Riunione', due_time: null, reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { decided: { due_time: null } });
+  check('riunione !30m', { title: 'Riunione', due_time: null, reminders: [{ type: 'notify', at: '2026-12-05T22:30' }] }, { decided: { due_date: null, due_time: null } });
+  check('riunione 31 febbraio ogni lunedì alle 9', { due_date: '2026-12-07', due_time: '09:00', repeat: 'FREQ=WEEKLY;BYDAY=MO' });
   check('riunione domani !30m prima', { title: 'Riunione !30m prima', remind: 'none' }, { ...chip, due_time: '18:00' });
   check('riunione !30m', { remind_offset: 3 * 1440 - 4 * 60 - 30 }, { ...chip, due_time: '18:00' });
   check('riunione domani !30m', { remind_offset: 16 * 60 + 30 }, { chip: true, decided: { due_time: '15:00' } });

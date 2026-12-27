@@ -233,5 +233,5 @@
     else { it.fields.project_id = null; it.fields.project_name = r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1); }
   }
 
-  return { format, plan, reminderText, };
+  return { format, plan, reminderText };
 });
