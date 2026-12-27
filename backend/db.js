@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 `);
 
-// Sottotask: un task con parent_id è dentro un altro task (un livello solo).
+// Sottotask: un task con parent_id è dentro un altro task (fino a Model.MAX_LEVEL livelli).
 // I database creati prima non hanno la colonna: si aggiunge.
 if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'parent_id')) {
   db.exec('ALTER TABLE tasks ADD COLUMN parent_id TEXT');
@@ -755,7 +755,7 @@ function hashPassword(pw) {
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
 function checkPassword(pw, stored) {
-  if (!stored || !stored.startsWith('scrypt$')) return false;
+  if (typeof pw !== 'string' || !stored || !stored.startsWith('scrypt$')) return false;
   const [, saltHex, hashHex] = stored.split('$');
   const want = Buffer.from(hashHex, 'hex');
   const got = crypto.scryptSync(String(pw), Buffer.from(saltHex, 'hex'), want.length);
@@ -775,18 +775,29 @@ const listUsers = () => db.prepare('SELECT id, username, display_name, first_nam
 // l'admin imposta già confermata.
 const USERNAME_RE = /^[\w.@-]{2,64}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const cleanUsername = (v) => {
+  const s = String(v || '').trim();
+  if (!USERNAME_RE.test(s)) throw new Error('Nome utente non valido (2-64 caratteri: lettere, numeri, . _ - @)');
+  return s;
+};
+const cleanEmail = (v) => {
+  const s = str(v, 200).trim().toLowerCase();
+  if (s && !EMAIL_RE.test(s)) throw new Error('Indirizzo email non valido');
+  return s;
+};
+const cleanPersonName = (v, label) => {
+  const s = str(v, 100).replace(/\s+/g, ' ').trim();
+  if (/[<>]/.test(s)) throw new Error(`${label}: caratteri non ammessi`);
+  return s || null;
+};
+const checkNewPassword = (v) => { if (typeof v !== 'string' || v.length < 8) throw new Error('La password deve avere almeno 8 caratteri'); };
 function updateUser(id, patch, { admin = false } = {}) {
   const u = getUser(id);
   if (!u) throw new Error('Utente non trovato');
   const set = {};
-  const name = (v, label) => {
-    const t = str(v, 100).replace(/\s+/g, ' ').trim();
-    if (/[<>]/.test(t)) throw new Error(`${label}: caratteri non ammessi`);
-    return t || null;
-  };
-  if ('firstName' in patch) set.first_name = name(patch.firstName, 'Nome');
-  if ('lastName' in patch) set.last_name = name(patch.lastName, 'Cognome');
-  if ('displayName' in patch) set.display_name = name(patch.displayName, 'Nome visualizzato');
+  if ('firstName' in patch) set.first_name = cleanPersonName(patch.firstName, 'Nome');
+  if ('lastName' in patch) set.last_name = cleanPersonName(patch.lastName, 'Cognome');
+  if ('displayName' in patch) set.display_name = cleanPersonName(patch.displayName, 'Nome visualizzato');
   const first = 'first_name' in set ? set.first_name : u.first_name;
   const last = 'last_name' in set ? set.last_name : u.last_name;
   if ('display_name' in set && !set.display_name) set.display_name = [first, last].filter(Boolean).join(' ') || null;
@@ -794,7 +805,7 @@ function updateUser(id, patch, { admin = false } = {}) {
     const un = String(patch.username || '').trim();
     if (un !== u.username) {
       if (u.source !== 'local') throw new Error("Lo username di un account SSO lo decide il provider");
-      if (!USERNAME_RE.test(un)) throw new Error('Nome utente non valido (2-64 caratteri: lettere, numeri, . _ - @)');
+      cleanUsername(un);
       const other = getUserByUsername(un);
       if (other && other.id !== u.id) throw new Error('Nome utente già usato');
       set.username = un;
@@ -803,8 +814,7 @@ function updateUser(id, patch, { admin = false } = {}) {
     }
   }
   if (admin && 'email' in patch) {
-    const em = str(patch.email, 200).trim().toLowerCase();
-    if (em && !EMAIL_RE.test(em)) throw new Error('Indirizzo email non valido');
+    const em = cleanEmail(patch.email);
     if ((em || null) !== u.email) Object.assign(set, { email: em || null, email_pending: null, email_token: null, email_token_exp: null });
   }
   const keys = Object.keys(set);
@@ -812,16 +822,25 @@ function updateUser(id, patch, { admin = false } = {}) {
   return getUser(id);
 }
 
-function createUser({ username, password = null, displayName = null, firstName = null, lastName = null, source = 'local', isAdmin = 0 }) {
-  username = String(username || '').trim();
-  if (!/^[\w.@-]{2,64}$/.test(username)) throw new Error('Nome utente non valido (2-64 caratteri: lettere, numeri, . _ - @)');
-  if (source === 'local' && (!password || String(password).length < 8)) throw new Error('La password deve avere almeno 8 caratteri');
-  const info = db.prepare('INSERT INTO users (username, display_name, password_hash, source, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(username, displayName || username, password ? hashPassword(password) : null, source, isAdmin ? 1 : 0, Date.now());
-  ensureInbox(info.lastInsertRowid);
-  if (firstName || lastName) return updateUser(info.lastInsertRowid, { firstName, lastName, ...(displayName ? {} : { displayName: '' }) });
-  return getUser(info.lastInsertRowid);
-}
+// Un id mai usato prima. SQLite riuserebbe il più alto quando si elimina l'ultimo
+// utente, e quel numero resta scritto altrove: sessioni aperte, link del calendario,
+// mittenti delle mail, registro e statistiche diventerebbero del nuovo arrivato.
+const lastUserId = db.prepare(`SELECT MAX(COALESCE((SELECT MAX(id) FROM users), 0),
+  COALESCE((SELECT MAX(CAST(value AS INTEGER)) FROM settings WHERE key = 'last_user_id' OR key LIKE 'ics:%' OR key LIKE 'mail:%'), 0),
+  COALESCE((SELECT MAX(user_id) FROM activity_log), 0), COALESCE((SELECT MAX(owner_id) FROM activity_log), 0),
+  COALESCE((SELECT MAX(user_id) FROM usage_daily), 0)) AS n`);
+// Tutto o niente: con un nome o un'email non validi l'utente non resta creato a metà.
+const createUser = db.transaction(({ username, password = null, displayName = null, firstName = null, lastName = null, email = null, source = 'local', isAdmin = 0 }) => {
+  username = cleanUsername(username);
+  if (source === 'local') checkNewPassword(password);
+  const shown = cleanPersonName(displayName, 'Nome visualizzato'), id = lastUserId.get().n + 1;
+  db.prepare('INSERT INTO users (id, username, display_name, password_hash, source, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, username, shown || username, password ? hashPassword(password) : null, source, isAdmin ? 1 : 0, Date.now());
+  ensureInbox(id);
+  if (firstName || lastName) updateUser(id, { firstName, lastName, ...(shown ? {} : { displayName: '' }) });
+  if (email) updateUser(id, { email }, { admin: true });
+  return getUser(id);
+});
 // L'In arrivo di un utente (E1, #81): ogni utente ne ha uno, creato con l'account.
 const inboxOf = db.prepare('SELECT id FROM projects WHERE user_id = ? AND inbox_project = 1');
 function ensureInbox(userId) {
@@ -838,7 +857,7 @@ const inboxOwner = (pid) => (pid ? inboxRow.get(String(pid))?.user_id ?? null : 
 // Le regole di In arrivo stanno in model.js: qui si chiede se l'azione è ammessa su pid.
 const projectCan = (pid, action) => Model.projectAllows(inboxOwner(pid) ? { inbox_project: 1 } : null, action);
 function setPassword(id, password) {
-  if (!password || String(password).length < 8) throw new Error('La password deve avere almeno 8 caratteri');
+  checkNewPassword(password);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), id);
 }
 // Password cambiata o utente disattivato: chi era entrato prima resta fuori. Via
@@ -920,13 +939,13 @@ const deleteWebhook = (pid, id) => db.prepare('DELETE FROM webhooks WHERE projec
 const setWebhookActive = (pid, id, on) => db.prepare('UPDATE webhooks SET active = ?, failures = 0 WHERE project_id = ? AND id = ?').run(on ? 1 : 0, String(pid), Number(id)).changes > 0;
 const getWebhook = (id) => db.prepare('SELECT * FROM webhooks WHERE id = ?').get(Number(id)) || null;
 // I webhook attivi per un evento in un progetto (o nelle sue madri), solo se
-// chi li ha creati gestisce ancora il progetto.
+// chi li ha creati gestisce ancora il progetto e non è stato disattivato (come i link).
 function webhooksFor(pid, event) {
   if (!pid) return [];
   const chain = ancestors(pid);
   if (!chain.length) return [];
   return db.prepare(`SELECT * FROM webhooks WHERE active = 1 AND project_id IN (${chain.map(() => '?').join(',')})`).all(...chain)
-    .filter((h) => JSON.parse(h.events).includes(event) && projectRight(h.user_id, h.project_id) >= 3);
+    .filter((h) => JSON.parse(h.events).includes(event) && projectRight(h.user_id, h.project_id) >= 3 && getUser(h.user_id)?.is_active);
 }
 function webhookResult(id, ok, status) {
   if (ok) db.prepare('UPDATE webhooks SET failures = 0, last_status = ?, last_at = ? WHERE id = ?').run(String(status).slice(0, 120), Date.now(), id);
@@ -981,8 +1000,12 @@ const liveRows = (userId) => ({
 // ── Task e progetti ──────────────────────────────────────────
 const STATUS = new Set(['todo', 'doing', 'done']);
 const REMIND = new Set(['none', 'notify', 'alarm']);
-const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v);
+const { isId } = Model;
+const COLOR = /^#[0-9a-fA-F]{6}$/;
+const PROJECT_COLOR = '#2f6f9f';
 const str = (v, max) => (v == null ? '' : String(v)).slice(0, max);
+// Un istante in ms che Date sa scrivere; altrimenti null.
+const msOrNull = (v) => { const n = intOrNull(v); return n > 0 && n < 8.64e15 ? n : null; };
 const intOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
 const date = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 const time = (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
@@ -1006,12 +1029,7 @@ function cleanLabels(v) {
   let a = v;
   if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return []; } }
   if (!Array.isArray(a)) return [];
-  const out = [];
-  for (const x of a) {
-    const l = typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) : '';
-    if (l && !out.some((y) => y.toLowerCase() === l.toLowerCase())) out.push(l);
-  }
-  return out.slice(0, 20);
+  return Model.uniqueLabels(a, 20);
 }
 function cleanTask(t) {
   const remind = REMIND.has(t.remind) ? t.remind : 'none';
@@ -1043,7 +1061,7 @@ function cleanTask(t) {
     completed_at: intOrNull(t.completed_at),
     last_done_at: intOrNull(t.last_done_at),
     created_at: intOrNull(t.created_at) || Date.now(),
-    updated_at: intOrNull(t.updated_at) || Date.now(),
+    updated_at: msOrNull(t.updated_at) || Date.now(),
     deleted: t.deleted ? 1 : 0,
   };
 }
@@ -1053,7 +1071,7 @@ function cleanProject(p) {
     id: p.id,
     parent_id: isId(p.parent_id) && p.parent_id !== p.id ? p.parent_id : null,
     name: str(p.name, 120),
-    color: /^#[0-9a-fA-F]{6}$/.test(p.color || '') ? p.color : '#2f6f9f',
+    color: COLOR.test(p.color || '') ? p.color : PROJECT_COLOR,
     position: Number.isFinite(Number(p.position)) ? Number(p.position) : 0,
     description: str(p.description, 4000) || null,
     status: PROJECT_STATUS.has(p.status) ? p.status : null,
@@ -1061,7 +1079,7 @@ function cleanProject(p) {
     view: Model.isProjectView(p.view) ? p.view : null,
     archived_at: intOrNull(p.archived_at),
     trashed_at: intOrNull(p.trashed_at),
-    updated_at: intOrNull(p.updated_at) || Date.now(),
+    updated_at: msOrNull(p.updated_at) || Date.now(),
     deleted: p.deleted ? 1 : 0,
   };
 }
@@ -1080,12 +1098,11 @@ function cleanSection(s) {
     archived_at: archived ? intOrNull(s.archived_at) || Date.now() : null,
     config: sectionConfig(s.config),
     created_at: intOrNull(s.created_at) || Date.now(),
-    updated_at: intOrNull(s.updated_at) || Date.now(),
+    updated_at: msOrNull(s.updated_at) || Date.now(),
     deleted: s.deleted ? 1 : 0,
   };
 }
 
-const COLOR = /^#[0-9a-fA-F]{6}$/;
 function cleanEvent(e) {
   const start = date(e.start_date) || date(e.end_date) || Model.today();
   let end = date(e.end_date);
@@ -1111,7 +1128,7 @@ function cleanEvent(e) {
     remind_offset: remind === 'none' ? 0 : Math.max(0, Math.min(60 * 24 * 30, intOrNull(e.remind_offset) || 0)),
     skip: [...new Set(String(e.skip || '').split(',').map(date).filter(Boolean))].sort().slice(-500).join(',') || null,
     created_at: intOrNull(e.created_at) || Date.now(),
-    updated_at: intOrNull(e.updated_at) || Date.now(),
+    updated_at: msOrNull(e.updated_at) || Date.now(),
     deleted: e.deleted ? 1 : 0,
   };
 }
@@ -1131,7 +1148,7 @@ function cleanAlarm(a) {
     enabled: a.enabled === false || a.enabled === 0 ? 0 : 1,
     snooze: Math.max(1, Math.min(60, intOrNull(a.snooze) || 10)),
     created_at: intOrNull(a.created_at) || Date.now(),
-    updated_at: intOrNull(a.updated_at) || Date.now(),
+    updated_at: msOrNull(a.updated_at) || Date.now(),
     deleted: a.deleted ? 1 : 0,
   };
 }
@@ -1480,8 +1497,9 @@ function takeFamily(pid, at, rev) {
   if (others.length) reshare(others, () => { for (const id of others) rise.run({ at, rev, id, trashed }); });
   return ids;
 }
-function cascadeProject(pid) {
-  const at = Date.now(), rev = nextRev(), dead = new Set(), ids = takeFamily(pid, at, rev);
+// Mette in dead i task eliminati: chi dipendeva da loro lo sistema purgeDeps, una volta per tutti.
+function cascadeProject(pid, dead) {
+  const at = Date.now(), rev = nextRev(), ids = takeFamily(pid, at, rev);
   for (const p of ids) {
     const who = projectAudience(p, true);
     const gone = (kind, id) => { for (const u of who) markGone(u, kind, id, rev); };
@@ -1497,7 +1515,6 @@ function cascadeProject(pid) {
       for (const u of who) if (u !== e.user_id) markGone(u, 'events', e.id, rev);
     }
   }
-  purgeDeps(dead);
 }
 function descendants(pid) {
   return db.prepare(`WITH RECURSIVE d(id, n) AS (SELECT id, 0 FROM projects WHERE parent_id = ? UNION SELECT c.id, d.n + 1 FROM projects c JOIN d ON c.parent_id = d.id WHERE d.n < 10)
@@ -1534,10 +1551,10 @@ function projectAudience(pid, withDeleted = false) {
   if (!pid) return [];
   const chain = ancestors(pid, withDeleted);
   if (!chain.length) return [];
-  return [...new Set(chain.flatMap((a) => directAudience(a, true)))];
+  return [...new Set(chain.flatMap((a) => directAudience(a)))];
 }
-function directAudience(pid, withDeleted = false) {
-  const p = db.prepare(`SELECT user_id FROM projects WHERE id = ?${withDeleted ? '' : ' AND deleted = 0'}`).get(pid);
+function directAudience(pid) {
+  const p = db.prepare('SELECT user_id FROM projects WHERE id = ?').get(pid);
   if (!p) return [];
   return [...new Set([p.user_id,
     ...db.prepare('SELECT user_id FROM project_members WHERE project_id = ?').all(pid).map((r) => r.user_id),
@@ -2049,7 +2066,7 @@ function activityFor(userId, { before = null, limit = 200, kind = null, item = n
     WHERE (a.user_id = @u OR a.owner_id = @u) AND a.id < @b AND a.at >= @f AND (@k IS NULL OR a.kind = @k) AND (@i IS NULL OR a.item_id = @i)
     ORDER BY a.id DESC LIMIT @n`).all(q).map((a) => ({
     id: a.id, at: a.at, kind: a.kind, item_id: a.item_id, title: a.title, action: a.action, source: a.source,
-    changes: a.changes ? (() => { try { return JSON.parse(a.changes); } catch { return []; } })() : [],
+    changes: parseJson(a.changes) || [],
     who: a.user_id === userId ? null : a.who_name || a.who_user,
   }));
 }
@@ -2061,46 +2078,51 @@ const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clea
 // che manca allora non c'era. Vuota: la riga com'è adesso.
 const sentOf = (x, clean) => (Array.isArray(x?._sent) && x._base !== undefined ? x._sent.slice(0, 5) : [])
   .filter((v) => v && typeof v === 'object').map((v) => clean({ ...(x._base || (Object.keys(v).length ? {} : x)), ...v, id: x.id })).filter(Boolean);
-// Stato «compresso» per utente: vale per ogni task che l'utente vede, anche
-// in sola lettura; non tocca la vista degli altri. Vince l'updated_at più
-// recente. Ritorna quante righe ha scritto.
-function setCollapsed(userId, list) {
+// Le scelte personali su task, sezioni e viste (compresso, ordine, Automatico o
+// Manuale): valgono per tutto ciò che l'utente vede, anche in sola lettura, e non
+// toccano la vista degli altri. Vince l'updated_at più recente. row(c) dà la riga
+// scritta finora e i valori nuovi, o niente se c non vale. Torna quante ne scrive.
+function putNewer(list, max, put, row) {
   let n = 0;
-  const seen = db.prepare('SELECT user_id, project_id FROM tasks WHERE id = ?');
-  const mine = db.prepare('SELECT updated_at FROM task_collapsed WHERE user_id = ? AND task_id = ?');
-  const put = db.prepare(`INSERT INTO task_collapsed (user_id, task_id, collapsed, updated_at, rev) VALUES (@u, @t, @c, @at, @rev)
-    ON CONFLICT(user_id, task_id) DO UPDATE SET collapsed = excluded.collapsed, updated_at = excluded.updated_at, rev = excluded.rev`);
-  for (const c of (Array.isArray(list) ? list : []).slice(0, 20000)) {
-    if (!isId(c?.task_id)) continue;
-    const t = seen.get(c.task_id);
-    if (!t || (t.user_id !== userId && !canAccessProject(userId, t.project_id))) continue;
+  for (const c of (Array.isArray(list) ? list : []).slice(0, max)) {
+    const r = c && row(c);
+    if (!r) continue;
     const at = Math.min(Math.trunc(Number(c.updated_at)) || 0, Date.now() + 60000);
-    const cur = mine.get(userId, c.task_id);
-    if (cur && cur.updated_at > at) continue;
-    put.run({ u: userId, t: c.task_id, c: c.collapsed ? 1 : 0, at, rev: nextRev() });
+    if (r.cur && r.cur.updated_at > at) continue;
+    put.run({ ...r.values, at, rev: nextRev() });
     n++;
   }
   return n;
 }
-// Come setCollapsed, per le sezioni (B4): vale per ogni sezione viva che
-// l'utente vede, anche in sola lettura.
+// Un elenco ripete pochi progetti migliaia di volte: il permesso si chiede una volta per progetto.
+function projectSeen(userId) {
+  const known = new Map();
+  return (pid) => {
+    if (!known.has(pid)) known.set(pid, canAccessProject(userId, pid));
+    return known.get(pid);
+  };
+}
+const taskCollapsedMine = db.prepare('SELECT updated_at FROM task_collapsed WHERE user_id = ? AND task_id = ?');
+const putTaskCollapsed = db.prepare(`INSERT INTO task_collapsed (user_id, task_id, collapsed, updated_at, rev) VALUES (@u, @t, @c, @at, @rev)
+  ON CONFLICT(user_id, task_id) DO UPDATE SET collapsed = excluded.collapsed, updated_at = excluded.updated_at, rev = excluded.rev`);
+function setCollapsed(userId, list) {
+  const sees = projectSeen(userId);
+  return putNewer(list, 20000, putTaskCollapsed, (c) => {
+    const t = isId(c.task_id) && taskRow.get(c.task_id);
+    return t && (t.user_id === userId || sees(t.project_id)) && { cur: taskCollapsedMine.get(userId, t.id), values: { u: userId, t: t.id, c: c.collapsed ? 1 : 0 } };
+  });
+}
+// Solo le sezioni vive (B4).
 const sectionSeen = db.prepare('SELECT project_id, deleted FROM sections WHERE id = ?');
 const sectionCollapsedMine = db.prepare('SELECT collapsed, updated_at FROM section_collapsed WHERE user_id = ? AND section_id = ?');
 const putSectionCollapsed = db.prepare(`INSERT INTO section_collapsed (user_id, section_id, collapsed, updated_at, rev) VALUES (@u, @s, @c, @at, @rev)
   ON CONFLICT(user_id, section_id) DO UPDATE SET collapsed = excluded.collapsed, updated_at = excluded.updated_at, rev = excluded.rev`);
 function setSectionCollapsed(userId, list) {
-  let n = 0;
-  for (const c of (Array.isArray(list) ? list : []).slice(0, 5000)) {
-    if (!isId(c?.section_id)) continue;
-    const s = sectionSeen.get(c.section_id);
-    if (!s || s.deleted || !canAccessProject(userId, s.project_id)) continue;
-    const at = Math.min(Math.trunc(Number(c.updated_at)) || 0, Date.now() + 60000);
-    const cur = sectionCollapsedMine.get(userId, c.section_id);
-    if (cur && cur.updated_at > at) continue;
-    putSectionCollapsed.run({ u: userId, s: c.section_id, c: c.collapsed ? 1 : 0, at, rev: nextRev() });
-    n++;
-  }
-  return n;
+  const sees = projectSeen(userId);
+  return putNewer(list, 5000, putSectionCollapsed, (c) => {
+    const s = isId(c.section_id) && sectionSeen.get(c.section_id);
+    return s && !s.deleted && sees(s.project_id) && { cur: sectionCollapsedMine.get(userId, c.section_id), values: { u: userId, s: c.section_id, c: c.collapsed ? 1 : 0 } };
+  });
 }
 const isSectionCollapsed = (userId, id) => !!sectionCollapsedMine.get(userId, id)?.collapsed;
 function writeSectionCollapsed(userId, id, on) {
@@ -2108,40 +2130,25 @@ function writeSectionCollapsed(userId, id, on) {
   const cur = sectionCollapsedMine.get(userId, id);
   setSectionCollapsed(userId, [{ section_id: id, collapsed: on ? 1 : 0, updated_at: Math.max(Date.now(), (cur?.updated_at || 0) + 1) }]);
 }
-// Ordine personale di Oggi e Prossimi (F1, #83): come setCollapsed, per ogni
-// task che l'utente vede, anche in sola lettura. Vince l'updated_at più recente.
+// Ordine personale di Oggi e Prossimi (F1, #83).
 const taskOrderMine = db.prepare('SELECT updated_at FROM task_order WHERE user_id = ? AND scope = ? AND task_id = ?');
 const putTaskOrder = db.prepare(`INSERT INTO task_order (user_id, scope, task_id, position, day, updated_at, rev) VALUES (@u, @s, @t, @p, @d, @at, @rev)
   ON CONFLICT(user_id, scope, task_id) DO UPDATE SET position = excluded.position, day = excluded.day, updated_at = excluded.updated_at, rev = excluded.rev`);
 function setTaskOrder(userId, list) {
-  let n = 0;
-  for (const c of (Array.isArray(list) ? list : []).slice(0, 20000)) {
-    if (!isId(c?.task_id) || !Model.ORDER_SCOPES.includes(c.scope) || !isNum(c.position)) continue;
+  const sees = projectSeen(userId);
+  return putNewer(list, 20000, putTaskOrder, (c) => {
+    if (!isId(c.task_id) || !Model.ORDER_SCOPES.includes(c.scope) || !isNum(c.position)) return null;
     const t = taskRow.get(c.task_id);
-    if (!t || (t.user_id !== userId && !canAccessProject(userId, t.project_id))) continue;
-    const at = Math.min(Math.trunc(Number(c.updated_at)) || 0, Date.now() + 60000);
-    const cur = taskOrderMine.get(userId, c.scope, c.task_id);
-    if (cur && cur.updated_at > at) continue;
-    putTaskOrder.run({ u: userId, s: c.scope, t: c.task_id, p: Number(c.position), d: date(c.day), at, rev: nextRev() });
-    n++;
-  }
-  return n;
+    return t && (t.user_id === userId || sees(t.project_id)) && { cur: taskOrderMine.get(userId, c.scope, t.id), values: { u: userId, s: c.scope, t: t.id, p: Number(c.position), d: date(c.day) } };
+  });
 }
-// Scelta Automatico/Manuale di ogni vista, per utente (anche in sola lettura).
+// Scelta Automatico/Manuale di ogni vista.
 const viewSortMine = db.prepare('SELECT updated_at FROM view_sort WHERE user_id = ? AND view_key = ?');
 const putViewSort = db.prepare(`INSERT INTO view_sort (user_id, view_key, mode, updated_at, rev) VALUES (@u, @k, @m, @at, @rev)
   ON CONFLICT(user_id, view_key) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at, rev = excluded.rev`);
 function setViewSort(userId, list) {
-  let n = 0;
-  for (const c of (Array.isArray(list) ? list : []).slice(0, 5000)) {
-    if (!Model.isViewKey(c?.view_key) || !Model.SORT_MODES.includes(c.mode)) continue;
-    const at = Math.min(Math.trunc(Number(c.updated_at)) || 0, Date.now() + 60000);
-    const cur = viewSortMine.get(userId, c.view_key);
-    if (cur && cur.updated_at > at) continue;
-    putViewSort.run({ u: userId, k: c.view_key, m: c.mode, at, rev: nextRev() });
-    n++;
-  }
-  return n;
+  return putNewer(list, 5000, putViewSort, (c) => Model.isViewKey(c.view_key) && Model.SORT_MODES.includes(c.mode)
+    && { cur: viewSortMine.get(userId, c.view_key), values: { u: userId, k: c.view_key, m: c.mode } });
 }
 // Posizione nel progetto di un task non piazzato a mano (F1): la regola
 // d'inserimento fra i fratelli aperti (Model.sameSiblings, come l'app: un
@@ -2288,7 +2295,9 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   applied += setSectionCollapsed(userId, section_collapsed);
   applied += setTaskOrder(userId, task_order);
   applied += setViewSort(userId, view_sort);
-  for (const pid of batch.deletedProjects) cascadeProject(pid);
+  const dead = new Set();
+  for (const pid of batch.deletedProjects) cascadeProject(pid, dead);
+  purgeDeps(dead);
   // Per ultimi: la 0.1 manda i task eliminati nella stessa richiesta del progetto.
   for (const [pid, at] of batch.revive) reviveContents(userId, pid, at);
   // Si applica ai discendenti il risultato effettivo della spunta.
@@ -2450,8 +2459,8 @@ function setNotifyPrefs(userId, p = {}) {
 }
 // L'indirizzo vale solo dopo la conferma dal link (24 ore).
 function requestEmail(userId, email) {
-  email = str(email, 200).trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Indirizzo email non valido');
+  email = cleanEmail(email);
+  if (!email) throw new Error('Indirizzo email non valido');
   const token = crypto.randomBytes(24).toString('base64url');
   db.prepare('UPDATE users SET email_pending = ?, email_token = ?, email_token_exp = ? WHERE id = ?').run(email, sha256(token), Date.now() + 86400000, userId);
   return token;
@@ -2474,7 +2483,7 @@ function mailFor(userId, kind) {
 
 // Riepilogo del mattino: chi l'ha attivato, ha un indirizzo e oggi non l'ha avuto.
 const digestUsers = (day) => db.prepare("SELECT id, email, notify FROM users WHERE is_active = 1 AND email IS NOT NULL AND (digest_day IS NULL OR digest_day != ?)").all(day)
-  .filter((u) => { try { return JSON.parse(u.notify || '{}').digest === true; } catch { return false; } });
+  .filter((u) => parseJson(u.notify)?.digest === true);
 const markDigest = (userId, day) => db.prepare('UPDATE users SET digest_day = ? WHERE id = ?').run(day, userId);
 
 // ── Calendario: anche assegnati e condivisi (se l'utente lo vuole) ─
@@ -2517,7 +2526,7 @@ function createLink(userId, pid, { role = 'read', name = '', password = '', days
   if (!projectCan(pid, 'share')) throw new Error('In arrivo non si condivide');
   if (!canManageProject(userId, pid)) throw new Error('Progetto non trovato sul server: sincronizza e riprova');
   role = role === 'write' ? 'write' : 'read';
-  if (password && String(password).length < 8) throw new Error('La password deve avere almeno 8 caratteri');
+  if (password) checkNewPassword(password);
   const token = crypto.randomBytes(24).toString('base64url');
   const id = crypto.randomBytes(8).toString('hex');
   const d = Math.max(0, Math.min(365, Math.round(Number(days)) || 0));
@@ -2559,10 +2568,15 @@ function linkWrite(l, { id, title, status }) {
     if (id) {
       const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND project_id = ? AND deleted = 0').get(String(id), l.project_id);
       if (!t) throw new Error('Task non trovato');
-      const row = cleanTask({ ...stripUser(t), ...(status && STATUS.has(status) ? { status, completed_at: status === 'done' ? Date.now() : null } : {}),
-        ...(title !== undefined ? { title: str(title, 500).trim() || t.title } : {}), updated_at: Math.max(Date.now(), t.updated_at + 1) });
-      upsert('tasks', TASK_COLS, owner, row);
-      return row.id;
+      const put = (row, patch) => upsert('tasks', TASK_COLS, owner, cleanTask({ ...stripUser(row), ...patch, updated_at: Math.max(Date.now(), row.updated_at + 1) }));
+      // Le regole della spunta sono quelle di tutti (model.js): un ricorrente passa
+      // alla prossima data, i sottotask seguono il padre, riaprire riapre gli antenati.
+      const now = Date.now(), changed = STATUS.has(status) && status !== t.status;
+      const patch = !changed ? {} : status === 'done' ? Model.nextAfterDone(stripUser(t), now) : { status, completed_at: null };
+      put(t, { ...patch, ...(title !== undefined ? { title: str(title, 500).trim() || t.title } : {}) });
+      if (changed && status === 'done') for (const c of Model.childrenAfterDone(stripUser(t), taskBranch(t.id).map((x) => stripUser(taskRow.get(x))), now)) put(taskRow.get(c.id), c);
+      else if (changed) for (const a of Model.reopenAncestors(t, (x) => taskRow.get(x))) if (taskRow.get(a.id).project_id === t.project_id) put(taskRow.get(a.id), a);
+      return t.id;
     }
     const tt = str(title, 500).trim();
     if (!tt) throw new Error('Manca il titolo');
@@ -2761,7 +2775,11 @@ function heirOf(pid, leaving) {
     at: since.get({ u, chain: JSON.stringify(chain) }).at ?? 0,
   })).sort((a, b) => b.active - a.active || b.right - a.right || a.near - b.near || b.direct - a.direct || a.at - b.at || a.id - b.id)[0]?.id ?? null;
 }
-const deleteUser = db.transaction((id) => {
+function deleteUser(id) {
+  // I file si tolgono solo a eliminazione riuscita.
+  for (const f of dropUser(id)) fs.rmSync(attachPath(f.id), { force: true });
+}
+const dropUser = db.transaction((id) => {
   const owned = db.prepare('SELECT id FROM projects WHERE user_id = ? AND deleted = 0').all(id).map((r) => r.id);
   const sharedIn = db.prepare(`SELECT project_id AS id FROM (${AUTHORS}) WHERE user_id = ? AND project_id IS NOT NULL`).all(id).map((r) => r.id);
   const pids = [...new Set([...owned, ...sharedIn])];
@@ -2769,7 +2787,7 @@ const deleteUser = db.transaction((id) => {
   const dropMember = db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?');
   const setAssignees = db.prepare('UPDATE tasks SET assignees = ?, assigned_by = ?, updated_at = MAX(updated_at + 1, ?), rev = ? WHERE id = ?');
   const setConfig = db.prepare('UPDATE sections SET config = ?, updated_at = MAX(updated_at + 1, ?), rev = ? WHERE id = ?');
-  reshare(pids, () => {
+  return reshare(pids, () => {
     // Prima le madri: chi ne eredita una vede, e quindi eredita, anche i sottoprogetti.
     const depth = new Map(owned.map((pid) => [pid, ancestors(pid).length]));
     for (const pid of owned.sort((a, b) => depth.get(a) - depth.get(b))) {
@@ -2795,7 +2813,7 @@ const deleteUser = db.transaction((id) => {
         setAssignees.run(next.length ? JSON.stringify(next) : null, assigner, Date.now(), nextRev(), t.id);
       }
     }
-    // SQLite può dare lo stesso id al prossimo utente: non deve risultare autore di questi task.
+    // Nessuno risulta più autore di questi task.
     db.prepare('UPDATE tasks SET created_by = NULL, rev = ? WHERE created_by = ?').run(nextRev(), id);
     // L'utente non è più fra gli assegnati delle regole di nessuna sezione.
     // Un config malformato (to non è una lista) si lascia com'è: lo ripara cleanSectionConfig a chi lo legge.
@@ -2819,16 +2837,16 @@ const deleteUser = db.transaction((id) => {
       WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE user_id != ?)`).run(id, id);
     const files = db.prepare('SELECT id FROM attachments WHERE user_id = ?').all(id);
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
-    db.prepare('DELETE FROM settings WHERE key = ?').run('restored:' + id);
-    for (const f of files) fs.rmSync(attachPath(f.id), { force: true });
+    db.prepare("DELETE FROM settings WHERE key IN (?, ?) OR ((key LIKE 'ics:%' OR key LIKE 'mail:%') AND value = ?)").run('restored:' + id, 'access:' + id, String(id));
+    setSetting('last_user_id', String(Math.max(id, Number(getSetting('last_user_id')) || 0)));
+    return files;
   });
 });
 
 // ── Inviti ───────────────────────────────────────────────────
 // Un link valido 7 giorni con cui la persona sceglie nome utente e password.
 function createInvite(createdBy, { email = '', isAdmin = false } = {}) {
-  email = str(email, 200).trim().toLowerCase();
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Indirizzo email non valido');
+  email = cleanEmail(email);
   const token = crypto.randomBytes(24).toString('base64url');
   const now = Date.now();
   db.prepare('INSERT INTO invites (token_hash, email, is_admin, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -2849,7 +2867,7 @@ const acceptInvite = db.transaction((token, { username, password, displayName })
 });
 function stripUser(r) {
   const { user_id, rev, ...rest } = r;
-  if (typeof rest.place === 'string') { try { rest.place = JSON.parse(rest.place); } catch { rest.place = null; } }
+  if (typeof rest.place === 'string') rest.place = parseJson(rest.place);
   // board e col non si espongono più (le colonne sono sezioni); config è di una sezione.
   delete rest.board; delete rest.col;
   if (typeof rest.config === 'string') rest.config = Model.cleanSectionConfig(parseJson(rest.config));
@@ -2875,7 +2893,7 @@ function cleanFilter(f) {
     catch (error) { if (!(error instanceof SyntaxError)) throw error; return null; }
     if (normalized.length > 1000) return null;
   }
-  return { id: f.id, name, query: normalized, color: /^#[0-9a-fA-F]{6}$/.test(f.color || '') ? f.color : '#2f6f9f', description: str(f.description, 1000),
+  return { id: f.id, name, query: normalized, color: COLOR.test(f.color || '') ? f.color : PROJECT_COLOR, description: str(f.description, 1000),
     favorite: f.favorite ? 1 : 0, position: isNum(f.position) ? Number(f.position) : Date.now(),
     updated_at: Math.trunc(Number(f.updated_at)) || Date.now(), deleted: f.deleted ? 1 : 0 };
 }
@@ -2956,10 +2974,12 @@ function createSection(userId, b = {}) {
   if (activeCount(pid) >= Model.SECTION_MAX) throw fail(400, 'Al massimo 20 sezioni per progetto');
   if (b.position != null && !isNum(b.position)) throw fail(400, 'position non valida');
   if ('collapsed' in b && typeof b.collapsed !== 'boolean') throw fail(400, 'collapsed non valido: serve true o false');
-  const out = writeSection(userId, null, { id: crypto.randomUUID(), project_id: pid, name, position: isNum(b.position) ? Number(b.position) : tailPosition(pid),
-    config: b.config && typeof b.config === 'object' ? b.config : {}, created_at: Date.now() });
-  if ('collapsed' in b) writeSectionCollapsed(userId, out.id, b.collapsed);
-  return out;
+  return inTx(() => {
+    const out = writeSection(userId, null, { id: crypto.randomUUID(), project_id: pid, name, position: isNum(b.position) ? Number(b.position) : tailPosition(pid),
+      config: b.config && typeof b.config === 'object' ? b.config : {}, created_at: Date.now() });
+    if ('collapsed' in b) writeSectionCollapsed(userId, out.id, b.collapsed);
+    return out;
+  });
 }
 // Se la regola di stato di una sezione cambia, i task che ci sono si allineano (B3 sez. 1).
 function alignStatus(userId, sid, status) {
@@ -2988,11 +3008,13 @@ function updateSection(userId, id, b = {}) {
     patch.project_id = to;
     if (!('position' in b)) patch.position = tailPosition(to);
   }
-  if ('collapsed' in b) writeSectionCollapsed(userId, s.id, b.collapsed);
-  const out = writeSection(userId, s, patch);
   const st = patch.config && patch.config.rules.status;
-  if (st && st !== old.rules.status) alignStatus(userId, id, st);
-  return out;
+  return inTx(() => {
+    if ('collapsed' in b) writeSectionCollapsed(userId, s.id, b.collapsed);
+    const out = writeSection(userId, s, patch);
+    if (st && st !== old.rules.status) alignStatus(userId, id, st);
+    return out;
+  });
 }
 // Archivia: chiude i task e i sottotask senza far avanzare i ricorrenti.
 function archiveSection(userId, id) {
@@ -3000,8 +3022,10 @@ function archiveSection(userId, id) {
   needWrite(userId, s.project_id);
   if (s.archived) return sectionOut(id);
   const now = Date.now();
-  for (const tid of sectionBranch(id)) if (taskRow.get(tid).status !== 'done') patchTask(userId, tid, { status: 'done', completed_at: now });
-  return writeSection(userId, sectionRow.get(id), { archived: 1, archived_at: now });
+  return inTx(() => {
+    for (const tid of sectionBranch(id)) if (taskRow.get(tid).status !== 'done') patchTask(userId, tid, { status: 'done', completed_at: now });
+    return writeSection(userId, sectionRow.get(id), { archived: 1, archived_at: now });
+  });
 }
 function unarchiveSection(userId, id) {
   const s = sectionFor(userId, id);
@@ -3014,10 +3038,12 @@ function unarchiveSection(userId, id) {
 function deleteSection(userId, id) {
   const s = sectionFor(userId, id);
   needWrite(userId, s.project_id);
-  const ids = sectionBranch(id);
-  for (const tid of ids) patchTask(userId, tid, { deleted: 1 });
-  writeSection(userId, sectionRow.get(id), { deleted: 1 });
-  purgeDeps(new Set(ids));
+  inTx(() => {
+    const ids = sectionBranch(id);
+    for (const tid of ids) patchTask(userId, tid, { deleted: 1 });
+    writeSection(userId, sectionRow.get(id), { deleted: 1 });
+    purgeDeps(new Set(ids));
+  });
 }
 // Un task radice entra in una sezione (API, mail): scattano le regole d'ingresso
 // di model.js. row è il task da scrivere (si completa qui), cur com'era,
@@ -3121,7 +3147,7 @@ function cleanPrefs(p) {
   return { fav: ids(p?.fav), closed: ids(p?.closed), nosubs: ids(p?.nosubs), views, updated_at: intOrNull(p?.updated_at) || 0 };
 }
 function projectPrefs(userId) {
-  try { return cleanPrefs(JSON.parse(db.prepare('SELECT project_prefs FROM users WHERE id = ?').get(userId)?.project_prefs || 'null')); } catch { return cleanPrefs(null); }
+  return cleanPrefs(parseJson(db.prepare('SELECT project_prefs FROM users WHERE id = ?').get(userId)?.project_prefs));
 }
 function setProjectPrefs(userId, p) {
   const next = cleanPrefs(p), cur = projectPrefs(userId);
@@ -3179,6 +3205,9 @@ function purgeTombstones(now = Date.now()) {
   // E la scelta Automatico/Manuale dei sottotask di un task o di un progetto che non c'è più.
   db.prepare(`DELETE FROM view_sort WHERE (view_key LIKE 'task:%' AND substr(view_key, 6) NOT IN (SELECT id FROM tasks))
     OR (view_key LIKE 'project:%' AND substr(view_key, 9) NOT IN (SELECT id FROM projects))`).run();
+  // Le condivisioni restano finché il progetto eliminato c'è (ADR 0005): poi, con lo
+  // stesso id (una copia ripristinata), non deve tornare aperto a chi lo era.
+  for (const t of ['project_members', 'project_teams', 'link_shares', 'webhooks']) n += db.prepare(`DELETE FROM ${t} WHERE project_id NOT IN (SELECT id FROM projects)`).run().changes;
   n += db.prepare('DELETE FROM gone WHERE rev < ?').run(old).changes;
   // Storico e commenti dei task cancellati da tempo, e storico più vecchio di 2 anni.
   n += db.prepare('DELETE FROM activity WHERE at < ? OR task_id NOT IN (SELECT id FROM tasks)').run(now - 730 * 86400000).changes;
@@ -3203,19 +3232,19 @@ const deletePushSub = (endpoint, userId = null) => userId == null
   : db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').run(endpoint, userId);
 
 module.exports = {
-  raw: db, MINE_OR_SHARED, isId, personOf, getSetting, setSetting, noteSeen,
+  raw: db, MINE_OR_SHARED, EMAIL_RE, isId, personOf, getSetting, setSetting, noteSeen,
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, getUserByOidc, linkOidc, listUsers, createUser, updateUser, setPassword, revokeAccess, accessRev, deviceAlive, apiKeyAlive, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
-  createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
-  filtersFor, getFilter, writeFilter, cleanTask, cleanEvent, cleanAlarm, cleanSection, applyChanges, createSection, updateSection, archiveSection, unarchiveSection, deleteSection, enterSection, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, liveProjects, liveSections, liveTask, liveBranch, liveWithDeps, liveLabels, liveTasks, visibleSections, isSectionCollapsed, currentRev, getTask, visibleTask, descendantsOf, inTx, canNestUnder, taskCycle, patchTask, dueReminders, markReminded,
+  createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken,
+  filtersFor, getFilter, writeFilter, cleanTask, cleanEvent, cleanAlarm, applyChanges, createSection, updateSection, archiveSection, unarchiveSection, deleteSection, enterSection, activityFor, liveEventsWithReminders, userAlarms, changesSince, liveProjects, liveSections, liveTask, liveBranch, liveWithDeps, liveLabels, liveTasks, visibleSections, isSectionCollapsed, currentRev, getTask, visibleTask, descendantsOf, inTx, canNestUnder, taskCycle, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
-  ancestors, descendants, canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
-  projectOwner, projectMembers, projectTeams, cleanRole,
+  canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
+  projectOwner, projectMembers, projectTeams,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairMissing, repairLeft, visibleTaskCount, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
+  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairMissing, repairLeft, visibleTaskCount, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
   listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, eventHidden, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
-  deleteUser, checkQuota, MAX_PUSH_SUBS, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath, attachmentFilePresent, writeAttachmentFile,
+  deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath, attachmentFilePresent, writeAttachmentFile,
 };

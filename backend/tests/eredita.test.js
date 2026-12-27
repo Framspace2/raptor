@@ -54,13 +54,13 @@ test('eredità: il sottoprogetto non condiviso da solo segue la madre, con tutto
   assert.ok(righe.every((id) => riga('tasks', id).user_id === bea) && riga('events', ev).user_id === bea);
   assert.equal(riga('attachments', file.id).user_id, bea);
 });
-test('utente eliminato: il prossimo con lo stesso id non risulta autore dei suoi task', () => {
+test('utente eliminato: il suo id non torna a nessuno, e i suoi task restano senza autore', () => {
   const [anna, bea] = ['anna', 'bea'].map(persona), p = progetto(anna, 'casa');
   db.shareProject(anna, p, bea, 'write');
   const t = task(bea, p);
   assert.equal(riga('tasks', t).created_by, bea);
   db.deleteUser(bea);
-  assert.equal(persona('carla'), bea); // SQLite riusa l'id
+  assert.ok(persona('carla') > bea); // SQLite da solo riuserebbe l'id
   const vista = db.changesSince(anna).tasks.find((x) => x.id === t);
   assert.deepEqual([vista.created_by, vista.creator_name], [null, null]);
   // Chi poi lo modifica non ne diventa l'autore.

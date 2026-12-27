@@ -1,5 +1,5 @@
 const express = require('express');
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const compression = require('compression');
 const session = require('express-session');
 const SQLiteStore = require('./session-store')(session);
@@ -21,6 +21,8 @@ const PORT = process.env.PORT || 3000;
 const HTTPS_PORT = process.env.HTTPS_PORT || 3443;
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const ALLOW_HTTP = process.env.ALLOW_HTTP === 'true';
+const ORG_NAME = process.env.ORG_NAME || '';
+const PUBLIC_DIR = path.join(__dirname, 'public');
 const DB_DIR = path.dirname(process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db'));
 const CERT_PATH = process.env.CERT_PATH || '/app/certs/server.crt';
 const KEY_PATH = process.env.KEY_PATH || '/app/certs/server.key';
@@ -35,13 +37,27 @@ if (!SESSION_SECRET || SESSION_SECRET.length < 16) {
   console.warn('[raptor] SESSION_SECRET assente o corto: segreto temporaneo, le sessioni non sopravvivono al riavvio');
 }
 
+// Nelle pagine girano solo gli script di Raptor: i file serviti da qui e quelli
+// scritti dentro l'HTML, riconosciuti dall'impronta. Se un testo di un altro
+// utente finisse nella pagina come HTML, il suo script non partirebbe.
+const csp = (hashes = []) => `script-src ${["'self'", ...hashes].join(' ')}; frame-ancestors 'self'; object-src 'none'; base-uri 'self'`;
+const pageCsp = new Map(); // file → { at: data del file, value }
+function cspFor(file, stat) {
+  const cur = pageCsp.get(file);
+  if (cur && cur.at === stat.mtimeMs) return cur.value;
+  const inline = [...fs.readFileSync(file, 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  const value = csp(inline.map(([, code]) => `'sha256-${crypto.createHash('sha256').update(code).digest('base64')}'`));
+  pageCsp.set(file, { at: stat.mtimeMs, value });
+  return value;
+}
+
 app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.set({
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'SAMEORIGIN',
     'Referrer-Policy': 'same-origin',
-    'Content-Security-Policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    'Content-Security-Policy': csp(),
   });
   if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
   next();
@@ -104,7 +120,6 @@ app.use('/api/', (req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '20mb' }));
 const sessions = new SQLiteStore({ db: 'sessions.db', dir: DB_DIR });
 app.use(session({
   store: sessions,
@@ -122,7 +137,6 @@ app.use('/api/', (req, res, next) => {
   res.status(409).json({ error: 'In questo browser è cambiato l\'account: ricarica la pagina', other_user: true });
 });
 
-const loginLimiterRef = () => loginLimiter;
 // Contano solo i tentativi falliti, per indirizzo e nome utente: dietro un
 // proxy o un NAT tutto l'ufficio arriva dallo stesso indirizzo, e chi sbaglia
 // la password più volte non deve bloccare l'accesso ai colleghi. Un limite
@@ -130,12 +144,20 @@ const loginLimiterRef = () => loginLimiter;
 const LOGIN_WINDOW = 15 * 60 * 1000;
 const loginMsg = { error: 'Troppi tentativi, riprova tra 15 minuti' };
 const loginUser = (req) => String(req.body?.username || '').trim().toLowerCase().slice(0, 100);
-const loginUserLimiter = rateLimit({ windowMs: LOGIN_WINDOW, max: 10, skipSuccessfulRequests: true, message: loginMsg, keyGenerator: (req) => `${req.ip}|${loginUser(req)}` });
+// Chi ha una rete IPv6 cambia indirizzo quando vuole: conta la rete (/56).
+const byIp = (req) => ipKeyGenerator(req.ip);
+const loginUserLimiter = rateLimit({ windowMs: LOGIN_WINDOW, max: 10, skipSuccessfulRequests: true, message: loginMsg, keyGenerator: (req) => `${byIp(req)}|${loginUser(req)}` });
 const loginIpLimiter = rateLimit({ windowMs: LOGIN_WINDOW, max: Number(process.env.LOGIN_FAILS_PER_IP) || 200, skipSuccessfulRequests: true, message: loginMsg });
 const loginLimiter = [loginIpLimiter, loginUserLimiter];
-const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: Number(process.env.API_RATE_PER_MIN) || 600, keyGenerator: (req) => (req.session?.userId ? `u:${req.session.userId}` : req.ip) });
-app.use(['/api/login', '/api/setup', '/api/devices/login', '/api/invite'], loginLimiter);
+const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: Number(process.env.API_RATE_PER_MIN) || 600, keyGenerator: (req) => (req.session?.userId ? `u:${req.session.userId}` : byIp(req)) });
 app.use('/api/', apiLimiter);
+// Il corpo si legge dopo sessione e limiti: i 20 MB servono al sync e alla
+// copia, e chi non è entrato non può far leggere al server richieste enormi.
+const jsonUser = express.json({ limit: '20mb' }), jsonGuest = express.json({ limit: '100kb' });
+app.use((req, res, next) => (req.session?.userId ? jsonUser : jsonGuest)(req, res, next));
+// Quello che può chiamare chi non è entrato.
+const GUEST = /^\/api\/(login|setup|devices\/login|invite|link)(\/|$)/;
+app.use(['/api/login', '/api/setup', '/api/devices/login', '/api/invite'], loginLimiter);
 
 // ── Helpers ──────────────────────────────────────────────────
 function currentUser(req) {
@@ -158,6 +180,19 @@ function requireAdmin(req, res, next) {
   if (!req.user?.is_admin) return res.status(403).json({ error: 'Solo amministratori' });
   next();
 }
+// Un errore scritto per chi usa Raptor (throw new Error('…')) torna col suo
+// testo. Quelli di SQLite o di programmazione no: finiscono nel log e in un 500.
+const userError = (e) => {
+  if (e.code === 'SQLITE_CONSTRAINT_UNIQUE' && e.message.includes('users.username')) return 'Nome utente già usato';
+  if (e.constructor !== Error) throw e;
+  return e.message;
+};
+const or400 = (fn) => (req, res) => {
+  try { fn(req, res); } catch (e) { res.status(400).json({ error: userError(e) }); }
+};
+// Express 4 non aspetta le funzioni async: senza questo un errore lì dentro non
+// arriva al gestore degli errori, resta una promessa rifiutata e ferma il processo.
+const later = (fn) => (req, res, next) => { fn(req, res, next).catch(next); };
 const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.display_name || u.username, firstName: u.first_name || '', lastName: u.last_name || '', email: u.email || null, source: u.source, isAdmin: !!u.is_admin });
 function loginSession(req, user, cb) {
   req.session.regenerate((err) => {
@@ -167,46 +202,45 @@ function loginSession(req, user, cb) {
     req.session.save(cb);
   });
 }
+// Apre la sessione e risponde con l'utente (accesso, primo avvio, invito).
+const enter = (req, res, u) => loginSession(req, u, (err) => (err ? res.status(500).json({ error: 'Sessione non creata' }) : res.json({ user: publicUser(u) })));
 function baseUrl(req) {
   if (PUBLIC_URL) return PUBLIC_URL;
   return `${req.protocol}://${req.headers.host}`;
 }
 
-// Notifica a un utente: push sempre, mail se l'ha attivata per quel tipo.
-// Il link nella mail è solo PUBLIC_URL: l'indirizzo della richiesta lo sceglie
-// chi la manda (header Host).
+// Mail a un utente, se l'ha attivata per quel tipo. Il link è solo PUBLIC_URL:
+// l'indirizzo della richiesta lo sceglie chi la manda (header Host).
+function mailUser(userId, kind, subject, text) {
+  const to = mailer.enabled() && db.mailFor(userId, kind);
+  if (to) mailer.sendNotice(to, { subject, text, url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: ORG_NAME })
+    .catch((e) => console.warn(`[mail] avviso «${kind}» non inviato:`, e.message));
+}
+// Notifica a un utente: push sempre, mail secondo le sue preferenze.
 function notify(userId, kind, payload) {
   push.sendToUser(userId, payload).catch(() => {});
-  const to = mailer.enabled() && db.mailFor(userId, kind);
-  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: process.env.ORG_NAME || '' })
-    .catch((e) => console.warn('[mail] notifica non inviata:', e.message));
+  mailUser(userId, kind, payload.title, payload.body);
 }
-push.setMailer?.((userId, payload) => {
-  const to = mailer.enabled() && db.mailFor(userId, 'reminder');
-  if (to) mailer.sendNotice(to, { subject: payload.title, text: `Promemoria: ${payload.body}`, url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: process.env.ORG_NAME || '' })
-    .catch((e) => console.warn('[mail] promemoria non inviato:', e.message));
-});
+push.setMailer((userId, payload) => mailUser(userId, 'reminder', payload.title, `Promemoria: ${payload.body}`));
 
 // ── Accesso ──────────────────────────────────────────────────
 app.get('/api/auth/config', (req, res) => {
   const oc = auth.oidcConfig();
-  res.json({ needsSetup: db.countUsers() === 0, oidc: oc.enabled ? { label: oc.label } : null, orgName: process.env.ORG_NAME || '' });
+  res.json({ needsSetup: db.countUsers() === 0, oidc: oc.enabled ? { label: oc.label } : null, orgName: ORG_NAME });
 });
 
 // Primo avvio: si crea l'amministratore. Poi l'endpoint non serve più.
-app.post('/api/setup', (req, res) => {
+app.post('/api/setup', or400((req, res) => {
   if (db.countUsers() > 0) return res.status(409).json({ error: 'Già configurato' });
-  try {
-    const u = db.createUser({ username: req.body.username, password: req.body.password, displayName: req.body.displayName, isAdmin: 1 });
-    loginSession(req, u, (err) => (err ? res.status(500).json({ error: 'Sessione non creata' }) : res.json({ user: publicUser(u) })));
-  } catch (e) { res.status(400).json({ error: e.message }); }
-});
+  const u = db.createUser({ username: req.body.username, password: req.body.password, displayName: req.body.displayName, isAdmin: 1 });
+  enter(req, res, u);
+}));
 
 app.post('/api/login', (req, res) => {
   try {
     const u = auth.localLogin(req.body.username, req.body.password);
-    loginSession(req, u, (err) => (err ? res.status(500).json({ error: 'Sessione non creata' }) : res.json({ user: publicUser(u) })));
-  } catch (e) { res.status(401).json({ error: e.message }); }
+    enter(req, res, u);
+  } catch (e) { res.status(401).json({ error: userError(e) }); }
 });
 
 app.post('/api/logout', (req, res) => {
@@ -220,17 +254,17 @@ app.get('/api/me', requireAuth, (req, res) => res.json({ user: publicUser(req.us
 // Profilo: ognuno cambia il proprio nome visualizzato, nome e cognome.
 // Username ed email no: lo username lo cambia l'admin, l'email passa dalla
 // conferma via mail (Impostazioni › Notifiche via email).
-app.put('/api/me/profile', requireAuth, (req, res) => {
+app.put('/api/me/profile', requireAuth, or400((req, res) => {
   const b = req.body || {};
   const patch = Object.fromEntries(['displayName', 'firstName', 'lastName'].filter((k) => k in b).map((k) => [k, b[k]]));
-  try { res.json({ user: publicUser(db.updateUser(req.user.id, patch)) }); } catch (e) { res.status(400).json({ error: e.message }); }
-});
+  res.json({ user: publicUser(db.updateUser(req.user.id, patch)) });
+}));
 
 // Cambia la password e chiude ogni altro accesso. Chi la cambia per sé resta
 // dentro, con una sessione nuova.
 function changePassword(req, res, user, password) {
   let revoked;
-  try { db.setPassword(user.id, password); revoked = db.revokeAccess(user.id, user.id === req.user.id ? req.device?.id : null); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try { db.setPassword(user.id, password); revoked = db.revokeAccess(user.id, user.id === req.user.id ? req.device?.id : null); } catch (e) { return res.status(400).json({ error: userError(e) }); }
   revoked.sessions = sessions.destroyUser(user.id);
   if (user.id !== req.user.id || req.device) return res.json({ ok: true, revoked });
   loginSession(req, user, (err) => (err ? res.status(500).json({ error: 'Password cambiata: rientra con quella nuova' }) : res.json({ ok: true, revoked })));
@@ -241,7 +275,7 @@ app.post('/api/me/password', requireAuth, (req, res) => {
   changePassword(req, res, req.user, req.body.password);
 });
 
-app.get('/auth/oidc', async (req, res) => {
+app.get('/auth/oidc', later(async (req, res) => {
   const cfg = auth.oidcConfig();
   if (!cfg.enabled) return res.redirect('/login.html?error=sso_off');
   try {
@@ -252,9 +286,9 @@ app.get('/auth/oidc', async (req, res) => {
     console.error('[oidc] avvio fallito:', e.message);
     res.redirect('/login.html?error=sso');
   }
-});
+}));
 
-app.get('/auth/oidc/callback', async (req, res) => {
+app.get('/auth/oidc/callback', later(async (req, res) => {
   const cfg = auth.oidcConfig();
   const pending = req.session.oidc;
   delete req.session.oidc;
@@ -267,7 +301,7 @@ app.get('/auth/oidc/callback', async (req, res) => {
     console.error('[oidc] callback fallito:', e.message);
     res.redirect('/login.html?error=sso');
   }
-});
+}));
 
 // ── Dispositivi (app Android) ────────────────────────────────
 // Dall'app: nome utente e password → token. Per chi entra con SSO: il token
@@ -276,7 +310,7 @@ app.post('/api/devices/login', (req, res) => {
   try {
     const u = auth.localLogin(req.body.username, req.body.password);
     res.json({ token: db.createDevice(u.id, req.body.name || 'Android'), user: publicUser(u) });
-  } catch (e) { res.status(401).json({ error: e.message }); }
+  } catch (e) { res.status(401).json({ error: userError(e) }); }
 });
 app.post('/api/devices', requireAuth, (req, res) => {
   res.json({ token: db.createDevice(req.user.id, req.body.name || 'Android') });
@@ -351,7 +385,7 @@ app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
 // Registro delle attività: le voci più recenti prima (before per le precedenti).
 app.get('/api/activity', requireAuth, (req, res) => {
   const kind = ['tasks', 'projects', 'events', 'alarms'].includes(req.query.kind) ? req.query.kind : null;
-  const item = typeof req.query.item === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(req.query.item) ? req.query.item : null;
+  const item = db.isId(req.query.item) ? req.query.item : null;
   res.json({ entries: db.activityFor(req.user.id, { before: req.query.before, limit: req.query.limit, kind, item, from: req.query.from }) });
 });
 
@@ -364,9 +398,10 @@ app.get('/api/mail', requireAuth, (req, res) => {
   const st = mail.status();
   res.json({ enabled: st.enabled, address: st.address, senders: mail.senders(req.user.id), error: req.user.is_admin ? st.lastError : null });
 });
-app.post('/api/mail/senders', requireAuth, (req, res) => {
-  try { mail.addSender(req.user.id, req.body?.address); res.json({ senders: mail.senders(req.user.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
-});
+app.post('/api/mail/senders', requireAuth, or400((req, res) => {
+  mail.addSender(req.user.id, req.body?.address);
+  res.json({ senders: mail.senders(req.user.id) });
+}));
 app.delete('/api/mail/senders/:addr', requireAuth, (req, res) => {
   mail.removeSender(req.user.id, req.params.addr);
   res.json({ senders: mail.senders(req.user.id) });
@@ -384,36 +419,38 @@ function shareInfo(req) {
     mine: o.id === req.user.id, canManage: right >= 3, role: ['', 'read', 'write', 'admin', 'owner'][right] };
 }
 const notFound = (res) => res.status(404).json({ error: 'Progetto non trovato sul server: sincronizza e riprova' });
+// Rotte di chi gestisce il progetto: per gli altri il progetto non esiste.
+const manageProject = [requireAuth, (req, res, next) => (db.canManageProject(req.user.id, pid(req)) ? next() : notFound(res))];
 app.get('/api/projects/:id/members', requireAuth, (req, res) => {
   if (!db.projectOwner(pid(req)) || !db.canAccessProject(req.user.id, pid(req))) return notFound(res);
   res.json(shareInfo(req));
 });
-app.post('/api/projects/:id/members', requireAuth, (req, res) => {
-  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+app.post('/api/projects/:id/members', manageProject, or400((req, res) => {
   const u = db.getUserByUsername(String(req.body?.username || '').trim());
   if (!u || !u.is_active) return res.status(404).json({ error: 'Utente non trovato' });
-  try { db.shareProject(req.user.id, pid(req), u.id, req.body?.role); res.json(shareInfo(req)); } catch (e) { res.status(400).json({ error: e.message }); }
-});
-app.patch('/api/projects/:id/members/:uid', requireAuth, (req, res) => {
+  db.shareProject(req.user.id, pid(req), u.id, req.body?.role);
+  res.json(shareInfo(req));
+}));
+app.patch('/api/projects/:id/members/:uid', manageProject, or400((req, res) => {
   const uid = Number(req.params.uid);
-  if (!db.canManageProject(req.user.id, pid(req)) || !db.projectMembers(pid(req)).some((m) => m.id === uid)) return notFound(res);
-  try { db.shareProject(req.user.id, pid(req), uid, req.body?.role); res.json(shareInfo(req)); } catch (e) { res.status(400).json({ error: e.message }); }
-});
+  if (!db.projectMembers(pid(req)).some((m) => m.id === uid)) return notFound(res);
+  db.shareProject(req.user.id, pid(req), uid, req.body?.role);
+  res.json(shareInfo(req));
+}));
 app.delete('/api/projects/:id/members/:uid', requireAuth, (req, res) => {
   const uid = Number(req.params.uid);
   if (!db.canManageProject(req.user.id, pid(req)) && uid !== req.user.id) return notFound(res);
   db.unshareProject(pid(req), uid);
   res.json(db.canAccessProject(req.user.id, pid(req)) ? shareInfo(req) : { left: true });
 });
-app.post('/api/projects/:id/teams', requireAuth, (req, res) => {
-  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+app.post('/api/projects/:id/teams', manageProject, or400((req, res) => {
   const teamId = Number(req.body?.teamId);
   // Si condivide con i propri team; l'amministratore del server con tutti.
   if (!req.user.is_admin && !db.isTeamMember(req.user.id, teamId) && !db.projectTeams(pid(req)).some((t) => t.id === teamId)) return res.status(404).json({ error: 'Team non trovato' });
-  try { db.shareProjectTeam(req.user.id, pid(req), teamId, req.body?.role); res.json(shareInfo(req)); } catch (e) { res.status(400).json({ error: e.message }); }
-});
-app.delete('/api/projects/:id/teams/:tid', requireAuth, (req, res) => {
-  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+  db.shareProjectTeam(req.user.id, pid(req), teamId, req.body?.role);
+  res.json(shareInfo(req));
+}));
+app.delete('/api/projects/:id/teams/:tid', manageProject, (req, res) => {
   db.unshareProjectTeam(pid(req), Number(req.params.tid));
   res.json(shareInfo(req));
 });
@@ -423,52 +460,44 @@ app.get('/api/users', requireAuth, (req, res) => {
 });
 
 // ── Team ─────────────────────────────────────────────────────
-const team = (req) => db.getTeam(req.params.id);
 const canSeeTeam = (req, t) => t && (req.user.is_admin || db.isTeamMember(req.user.id, t.id));
 const canManageTeam = (req, t) => t && (req.user.is_admin || db.isTeamAdmin(req.user.id, t.id));
+// Rotte di un team: per chi non può (vederlo, gestirlo) il team non esiste.
+const teamRoute = (can) => [requireAuth, (req, res, next) => {
+  req.team = db.getTeam(req.params.id);
+  if (can(req, req.team)) next(); else res.status(404).json({ error: 'Team non trovato' });
+}];
+const seeTeam = teamRoute(canSeeTeam), manageTeam = teamRoute(canManageTeam);
+const leaveOrManage = teamRoute((req, t) => canManageTeam(req, t) || (t && Number(req.params.uid) === req.user.id && db.isTeamMember(req.user.id, t.id)));
 const teamInfo = (req, t) => ({ team: { ...t, admin: canManageTeam(req, t) }, members: db.teamMembers(t.id) });
 app.get('/api/teams', requireAuth, (req, res) => res.json({ teams: db.listTeams(req.user.id, !!req.user.is_admin) }));
-app.post('/api/teams', requireAuth, (req, res) => {
-  try { const t = db.createTeam(req.user.id, req.body || {}); res.json(teamInfo(req, t)); } catch (e) { res.status(400).json({ error: e.message }); }
-});
-app.get('/api/teams/:id', requireAuth, (req, res) => {
-  const t = team(req);
-  if (!canSeeTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
+app.post('/api/teams', requireAuth, or400((req, res) => {
+  const t = db.createTeam(req.user.id, req.body || {});
   res.json(teamInfo(req, t));
-});
-app.put('/api/teams/:id', requireAuth, (req, res) => {
-  const t = team(req);
-  if (!canManageTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
-  try { db.updateTeam(t.id, req.body || {}); res.json(teamInfo(req, db.getTeam(t.id))); } catch (e) { res.status(400).json({ error: e.message }); }
-});
-app.delete('/api/teams/:id', requireAuth, (req, res) => {
-  const t = team(req);
-  if (!canManageTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
-  db.deleteTeam(t.id);
+}));
+app.get('/api/teams/:id', seeTeam, (req, res) => res.json(teamInfo(req, req.team)));
+app.put('/api/teams/:id', manageTeam, or400((req, res) => {
+  db.updateTeam(req.team.id, req.body || {});
+  res.json(teamInfo(req, db.getTeam(req.team.id)));
+}));
+app.delete('/api/teams/:id', manageTeam, (req, res) => {
+  db.deleteTeam(req.team.id);
   res.json({ ok: true });
 });
-app.post('/api/teams/:id/members', requireAuth, (req, res) => {
-  const t = team(req);
-  if (!canManageTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
+app.post('/api/teams/:id/members', manageTeam, (req, res) => {
   const u = db.getUserByUsername(String(req.body?.username || '').trim());
   if (!u || !u.is_active) return res.status(404).json({ error: 'Utente non trovato' });
-  db.addTeamMember(t.id, u.id, !!req.body?.admin);
-  res.json(teamInfo(req, t));
+  db.addTeamMember(req.team.id, u.id, !!req.body?.admin);
+  res.json(teamInfo(req, req.team));
 });
-app.patch('/api/teams/:id/members/:uid', requireAuth, (req, res) => {
-  const t = team(req);
-  if (!canManageTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
-  try { db.setTeamAdmin(t.id, Number(req.params.uid), !!req.body?.admin); res.json(teamInfo(req, t)); } catch (e) { res.status(400).json({ error: e.message }); }
-});
-app.delete('/api/teams/:id/members/:uid', requireAuth, (req, res) => {
-  const t = team(req);
-  const uid = Number(req.params.uid);
-  if (!canManageTeam(req, t) && !(t && uid === req.user.id && db.isTeamMember(uid, t.id))) return res.status(404).json({ error: 'Team non trovato' });
-  try {
-    db.removeTeamMember(t.id, uid);
-    res.json(canSeeTeam(req, t) ? teamInfo(req, t) : { left: true });
-  } catch (e) { res.status(400).json({ error: e.message }); }
-});
+app.patch('/api/teams/:id/members/:uid', manageTeam, or400((req, res) => {
+  db.setTeamAdmin(req.team.id, Number(req.params.uid), !!req.body?.admin);
+  res.json(teamInfo(req, req.team));
+}));
+app.delete('/api/teams/:id/members/:uid', leaveOrManage, or400((req, res) => {
+  db.removeTeamMember(req.team.id, Number(req.params.uid));
+  res.json(canSeeTeam(req, req.team) ? teamInfo(req, req.team) : { left: true });
+}));
 
 // ── Calendario ICS (Outlook, Google) ─────────────────────────
 const ics = require('./ics');
@@ -481,17 +510,17 @@ app.delete('/api/calendar', requireAuth, (req, res) => { db.deleteCalendarToken(
 // Facoltativi: compaiono solo quelli configurati sul server (.env).
 const PROVIDER = /^[a-z]{2,20}$/;
 app.get('/api/calendars', requireAuth, (req, res) => res.json({ providers: calendars.status(req.user.id) }));
-app.post('/api/calendars/:provider/sync', requireAuth, async (req, res) => {
+app.post('/api/calendars/:provider/sync', requireAuth, later(async (req, res) => {
   await calendars.syncUser(req.user.id, req.params.provider);
   res.json({ providers: calendars.status(req.user.id) });
-});
+}));
 // CalDAV: indirizzo, utente e password.
-app.post('/api/calendars/:provider', requireAuth, async (req, res) => {
+app.post('/api/calendars/:provider', requireAuth, later(async (req, res) => {
   try {
     await calendars.connectWithPassword(req.user.id, req.params.provider, req.body || {});
     res.json({ providers: calendars.status(req.user.id) });
   } catch (e) { res.status(e.status && e.status < 500 ? 400 : 502).json({ error: e.message }); }
-});
+}));
 app.delete('/api/calendars/:provider', requireAuth, (req, res) => {
   calendars.disconnect(req.user.id, req.params.provider);
   res.json({ providers: calendars.status(req.user.id) });
@@ -509,7 +538,7 @@ app.get('/auth/cal/:provider', (req, res) => {
     req.session.save(() => res.redirect(url));
   } catch { res.redirect('/?calendar=off'); }
 });
-app.get('/auth/cal/:provider/callback', async (req, res) => {
+app.get('/auth/cal/:provider/callback', later(async (req, res) => {
   const u = currentUser(req);
   const pending = req.session?.calOAuth;
   if (req.session) delete req.session.calOAuth;
@@ -521,7 +550,7 @@ app.get('/auth/cal/:provider/callback', async (req, res) => {
     console.error('[calendari] collegamento fallito:', e.message);
     res.redirect('/?calendar=error');
   }
-});
+}));
 
 // ── Allegati ─────────────────────────────────────────────────
 // Il file arriva com'è nel corpo della richiesta, il nome nell'intestazione
@@ -607,38 +636,36 @@ app.post('/api/backup/attachments/:id', requireAuth, express.raw({ type: () => t
 // Le chiavi le gestisce solo l'utente dalla sua sessione (non con un'altra chiave).
 const noKey = (req, res, next) => (req.apiKey ? res.status(403).json({ error: 'Non con una chiave API' }) : next());
 app.get('/api/keys', requireAuth, noKey, (req, res) => res.json({ keys: db.listApiKeys(req.user.id) }));
-app.post('/api/keys', requireAuth, noKey, (req, res) => {
-  try { const token = db.createApiKey(req.user.id, req.body || {}); res.json({ token, keys: db.listApiKeys(req.user.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
-});
+app.post('/api/keys', requireAuth, noKey, or400((req, res) => {
+  const token = db.createApiKey(req.user.id, req.body || {});
+  res.json({ token, keys: db.listApiKeys(req.user.id) });
+}));
 app.delete('/api/keys/:id', requireAuth, noKey, (req, res) => {
   if (!db.deleteApiKey(req.user.id, req.params.id)) return res.status(404).json({ error: 'Chiave non trovata' });
   res.json({ keys: db.listApiKeys(req.user.id) });
 });
 const webhooks = require('./webhooks');
-const canHook = (req) => db.canManageProject(req.user.id, req.params.id);
-app.get('/api/projects/:id/webhooks', requireAuth, (req, res) => {
-  if (!canHook(req)) return res.status(404).json({ error: 'Progetto non trovato' });
-  res.json({ webhooks: db.listWebhooks(req.params.id), events: db.WEBHOOK_EVENTS });
+const noHook = (res) => res.status(404).json({ error: 'Webhook non trovato' });
+app.get('/api/projects/:id/webhooks', manageProject, (req, res) => res.json({ webhooks: db.listWebhooks(pid(req)), events: db.WEBHOOK_EVENTS }));
+app.post('/api/projects/:id/webhooks', manageProject, or400((req, res) => {
+  const h = db.createWebhook(req.user.id, pid(req), req.body || {});
+  res.json({ secret: h.secret, id: h.id, webhooks: db.listWebhooks(pid(req)) });
+}));
+app.patch('/api/projects/:id/webhooks/:hid', manageProject, (req, res) => {
+  if (!db.setWebhookActive(pid(req), req.params.hid, req.body?.active === true)) return noHook(res);
+  res.json({ webhooks: db.listWebhooks(pid(req)) });
 });
-app.post('/api/projects/:id/webhooks', requireAuth, (req, res) => {
-  if (!canHook(req)) return res.status(404).json({ error: 'Progetto non trovato' });
-  try { const h = db.createWebhook(req.user.id, req.params.id, req.body || {}); res.json({ secret: h.secret, id: h.id, webhooks: db.listWebhooks(req.params.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+app.delete('/api/projects/:id/webhooks/:hid', manageProject, (req, res) => {
+  if (!db.deleteWebhook(pid(req), req.params.hid)) return noHook(res);
+  res.json({ webhooks: db.listWebhooks(pid(req)) });
 });
-app.patch('/api/projects/:id/webhooks/:hid', requireAuth, (req, res) => {
-  if (!canHook(req) || !db.setWebhookActive(req.params.id, req.params.hid, req.body?.active === true)) return res.status(404).json({ error: 'Webhook non trovato' });
-  res.json({ webhooks: db.listWebhooks(req.params.id) });
-});
-app.delete('/api/projects/:id/webhooks/:hid', requireAuth, (req, res) => {
-  if (!canHook(req) || !db.deleteWebhook(req.params.id, req.params.hid)) return res.status(404).json({ error: 'Webhook non trovato' });
-  res.json({ webhooks: db.listWebhooks(req.params.id) });
-});
-app.post('/api/projects/:id/webhooks/:hid/ping', requireAuth, async (req, res) => {
+app.post('/api/projects/:id/webhooks/:hid/ping', manageProject, later(async (req, res) => {
   const h = db.getWebhook(req.params.hid);
-  if (!canHook(req) || !h || h.project_id !== req.params.id) return res.status(404).json({ error: 'Webhook non trovato' });
+  if (!h || h.project_id !== pid(req)) return noHook(res);
   const r = await webhooks.ping(h);
   db.webhookResult(h.id, r.ok, r.status);
-  res.json({ ok: r.ok, status: r.status, webhooks: db.listWebhooks(req.params.id) });
-});
+  res.json({ ok: r.ok, status: r.status, webhooks: db.listWebhooks(pid(req)) });
+}));
 app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, slot: fullSyncSlot, comment: (req, taskId, body) => {
   const c = db.addComment(req.user.id, taskId, body);
   commentNotices(taskId, c, req.user.id);
@@ -647,9 +674,9 @@ app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, slot: fullSync
 
 // ── Modelli di progetto ──────────────────────────────────────
 app.get('/api/templates', requireAuth, (req, res) => res.json({ templates: db.listTemplates(req.user.id) }));
-app.post('/api/templates', requireAuth, (req, res) => {
-  try { res.json({ template: db.saveTemplate(req.user.id, req.body?.data, req.body?.shared === true), templates: db.listTemplates(req.user.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
-});
+app.post('/api/templates', requireAuth, or400((req, res) => {
+  res.json({ template: db.saveTemplate(req.user.id, req.body?.data, req.body?.shared === true), templates: db.listTemplates(req.user.id) });
+}));
 app.delete('/api/templates/:id', requireAuth, (req, res) => {
   if (!db.deleteTemplate(req.user.id, req.params.id, !!req.user.is_admin)) return res.status(404).json({ error: 'Modello non trovato' });
   res.json({ templates: db.listTemplates(req.user.id) });
@@ -659,13 +686,12 @@ app.get('/api/tasks/:id/comments', requireAuth, (req, res) => {
   if (!canSeeTask(req.user, req.params.id)) return res.json({ comments: [] });
   res.json({ comments: db.listComments(req.params.id) });
 });
-app.post('/api/tasks/:id/comments', requireAuth, (req, res) => {
+app.post('/api/tasks/:id/comments', requireAuth, or400((req, res) => {
   if (!db.canEditTask(req.user.id, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
-  let c;
-  try { c = db.addComment(req.user.id, req.params.id, req.body?.body); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const c = db.addComment(req.user.id, req.params.id, req.body?.body);
   commentNotices(req.params.id, c, req.user.id);
   res.json({ comment: c, comments: db.listComments(req.params.id) });
-});
+}));
 // Chi segue il task sa del commento; chi è citato con @nome lo sa anche se
 // non lo segue, con un avviso suo (preferenza mail «menzioni»).
 function commentNotices(taskId, c, by) {
@@ -683,11 +709,12 @@ function commentRight(req) {
   const mine = c.user_id === req.user.id && db.canEditTask(req.user.id, c.task_id);
   return { c, mine, manage: mine || (t && (t.project_id ? db.canManageProject(req.user.id, t.project_id) : t.user_id === req.user.id)) };
 }
-app.patch('/api/comments/:id', requireAuth, (req, res) => {
+app.patch('/api/comments/:id', requireAuth, or400((req, res) => {
   const { c, mine } = commentRight(req);
   if (!c || !mine) return res.status(404).json({ error: 'Commento non trovato' });
-  try { db.editComment(c.id, req.body?.body); res.json({ comments: db.listComments(c.task_id) }); } catch (e) { res.status(400).json({ error: e.message }); }
-});
+  db.editComment(c.id, req.body?.body);
+  res.json({ comments: db.listComments(c.task_id) });
+}));
 app.delete('/api/comments/:id', requireAuth, (req, res) => {
   const { c, manage } = commentRight(req);
   if (!c || !manage) return res.status(404).json({ error: 'Commento non trovato' });
@@ -704,42 +731,38 @@ app.get('/api/me/notify', requireAuth, (req, res) => res.json({ ...db.notifyPref
 app.put('/api/me/notify', requireAuth, (req, res) => {
   const before = db.calShared(req.user.id);
   const p = db.setNotifyPrefs(req.user.id, req.body || {});
-  if (p.calShared !== before) calendars.resetUser?.(req.user.id);
+  if (p.calShared !== before) calendars.resetUser(req.user.id);
   res.json({ ...p, smtp: mailer.enabled() });
 });
-const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: (req) => `e:${req.session?.userId || req.ip}`, message: { error: 'Troppe richieste, riprova tra un\'ora' } });
-app.post('/api/me/email', requireAuth, emailLimiter, async (req, res) => {
+const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: (req) => `u:${req.user.id}`, message: { error: 'Troppe richieste, riprova tra un\'ora' } });
+app.post('/api/me/email', requireAuth, emailLimiter, later(async (req, res) => {
   if (!mailer.enabled()) return res.status(400).json({ error: 'Mail non configurata sul server (SMTP_HOST e SMTP_FROM nel file .env)' });
   if (!PUBLIC_URL) return res.status(400).json({ error: NO_PUBLIC_URL });
   let token;
-  try { token = db.requestEmail(req.user.id, req.body?.email); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try { token = db.requestEmail(req.user.id, req.body?.email); } catch (e) { return res.status(400).json({ error: userError(e) }); }
   try {
-    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${PUBLIC_URL}/email/conferma/${token}`, org: process.env.ORG_NAME || '' });
+    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${PUBLIC_URL}/email/conferma/${token}`, org: ORG_NAME });
   } catch (e) { return res.status(502).json({ error: 'Mail non partita: ' + e.message }); }
   res.json({ ...db.notifyPrefs(req.user.id), smtp: true });
-});
+}));
 app.delete('/api/me/email', requireAuth, (req, res) => { db.clearEmail(req.user.id); res.json({ ...db.notifyPrefs(req.user.id), smtp: mailer.enabled() }); });
-app.get('/email/conferma/:token', loginLimiterRef(), (req, res) => res.redirect(db.confirmEmail(req.params.token) ? '/?email=ok' : '/?email=scaduto'));
+app.get('/email/conferma/:token', loginLimiter, (req, res) => res.redirect(db.confirmEmail(req.params.token) ? '/?email=ok' : '/?email=scaduto'));
 
 // ── Link di condivisione (senza account) ─────────────────────
-app.get('/api/projects/:id/links', requireAuth, (req, res) => {
-  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+app.get('/api/projects/:id/links', manageProject, (req, res) => {
   res.json({ links: db.listLinks(pid(req)) });
 });
-app.post('/api/projects/:id/links', requireAuth, (req, res) => {
-  try {
-    const token = db.createLink(req.user.id, pid(req), req.body || {});
-    res.json({ url: `${baseUrl(req)}/condiviso.html#${token}`, links: db.listLinks(pid(req)) });
-  } catch (e) { res.status(400).json({ error: e.message }); }
-});
-app.delete('/api/projects/:id/links/:lid', requireAuth, (req, res) => {
-  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+app.post('/api/projects/:id/links', requireAuth, or400((req, res) => {
+  const token = db.createLink(req.user.id, pid(req), req.body || {});
+  res.json({ url: `${baseUrl(req)}/condiviso.html#${token}`, links: db.listLinks(pid(req)) });
+}));
+app.delete('/api/projects/:id/links/:lid', manageProject, (req, res) => {
   db.deleteLink(pid(req), req.params.lid);
   res.json({ links: db.listLinks(pid(req)) });
 });
 // Chi apre il link: il codice nell'indirizzo, la password (se c'è) nell'intestazione.
-const linkLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 300, keyGenerator: (req) => `l:${req.ip}` });
-const linkFailLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true, keyGenerator: (req) => `lf:${req.ip}`,
+const linkLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 300 });
+const linkFailLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true,
   message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
 function withLink(write) {
   return (req, res, next) => {
@@ -751,29 +774,26 @@ function withLink(write) {
     next();
   };
 }
-const linkTask = (req) => db.raw.prepare('SELECT id FROM tasks WHERE id = ? AND project_id = ? AND deleted = 0').get(String(req.params.tid), req.link.project_id);
+// Il task dev'essere vivo e nel progetto del link.
+const linkTask = (req, res, next) => (db.raw.prepare('SELECT id FROM tasks WHERE id = ? AND project_id = ? AND deleted = 0').get(String(req.params.tid), req.link.project_id)
+  ? next() : res.status(404).json({ error: 'Task non trovato' }));
+const linkComments = (req) => db.listComments(req.params.tid).map(({ user_id, ...c }) => c);
 app.use('/api/link', linkLimiter, linkFailLimiter, (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 app.get('/api/link', withLink(false), (req, res) => res.json(db.linkView(req.link)));
-app.post('/api/link/tasks', withLink(true), (req, res) => {
-  try { db.linkWrite(req.link, { title: req.body?.title }); res.json(db.linkView(req.link)); } catch (e) { res.status(400).json({ error: e.message }); }
-});
-app.patch('/api/link/tasks/:tid', withLink(true), (req, res) => {
-  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
-  try { db.linkWrite(req.link, { id: req.params.tid, status: req.body?.status, title: req.body?.title }); res.json(db.linkView(req.link)); } catch (e) { res.status(400).json({ error: e.message }); }
-});
-app.get('/api/link/tasks/:tid/comments', withLink(false), (req, res) => {
-  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
-  res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...c }) => c) });
-});
-app.post('/api/link/tasks/:tid/comments', withLink(true), (req, res) => {
-  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
-  try {
-    const c = db.addComment(null, req.params.tid, req.body?.body, `${req.link.name} (link)`);
-    commentNotices(req.params.tid, c, null);
-    res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...x }) => x) });
-  } catch (e) { res.status(400).json({ error: e.message }); }
-});
-
+app.post('/api/link/tasks', withLink(true), or400((req, res) => {
+  db.linkWrite(req.link, { title: req.body?.title });
+  res.json(db.linkView(req.link));
+}));
+app.patch('/api/link/tasks/:tid', withLink(true), linkTask, or400((req, res) => {
+  db.linkWrite(req.link, { id: req.params.tid, status: req.body?.status, title: req.body?.title });
+  res.json(db.linkView(req.link));
+}));
+app.get('/api/link/tasks/:tid/comments', withLink(false), linkTask, (req, res) => res.json({ comments: linkComments(req) }));
+app.post('/api/link/tasks/:tid/comments', withLink(true), linkTask, or400((req, res) => {
+  const c = db.addComment(null, req.params.tid, req.body?.body, `${req.link.name} (link)`);
+  commentNotices(req.params.tid, c, null);
+  res.json({ comments: linkComments(req) });
+}));
 
 // ── Import da Todoist (API) ──────────────────────────────────
 // Il server legge progetti e task con il token personale (Todoist ›
@@ -796,7 +816,7 @@ async function todoistAll(token, what) {
   }
   return out;
 }
-app.post('/api/import/todoist', requireAuth, async (req, res) => {
+app.post('/api/import/todoist', requireAuth, later(async (req, res) => {
   const token = String(req.body?.token || '').trim();
   if (!/^[\w-]{20,100}$/.test(token)) return res.status(400).json({ error: 'Incolla il token API di Todoist' });
   try {
@@ -806,7 +826,7 @@ app.post('/api/import/todoist', requireAuth, async (req, res) => {
     const sections = [...new Map([...archived.map((x) => ({ ...x, is_archived: true })), ...live].map((x) => [x.id, x])).values()];
     res.json({ projects, tasks, sections });
   } catch (e) { res.status(e.status || 502).json({ error: e.message === 'fetch failed' || e.name === 'TimeoutError' ? 'Todoist non raggiungibile dal server' : e.message }); }
-});
+}));
 
 // Azioni dalle notifiche (service worker): fatto e posticipa. Le riceve anche
 // chi non ha creato il task (assegnati, menzioni): basta poterlo modificare.
@@ -853,27 +873,24 @@ app.post('/api/push/unsubscribe', requireAuth, (req, res) => {
   if (req.body?.endpoint) db.deletePushSub(req.body.endpoint, req.user.id);
   res.json({ ok: true });
 });
-app.post('/api/push/test', requireAuth, async (req, res) => {
+app.post('/api/push/test', requireAuth, later(async (req, res) => {
   const n = await push.sendToUser(req.user.id, { title: 'Raptor', body: 'Le notifiche funzionano.', tag: 'test', alarm: !!req.body?.alarm });
   res.json({ sent: n });
-});
+}));
 
 // ── Amministrazione utenti ───────────────────────────────────
 app.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => res.json({ users: db.listUsers() }));
-app.post('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
-  try {
-    const u = db.createUser({ username: req.body.username, password: req.body.password, displayName: req.body.displayName, firstName: req.body.firstName, lastName: req.body.lastName, isAdmin: !!req.body.isAdmin });
-    if (req.body.email) db.updateUser(u.id, { email: req.body.email }, { admin: true });
-    res.json({ user: publicUser(db.getUser(u.id)) });
-  } catch (e) { res.status(400).json({ error: e.message.includes('UNIQUE') ? 'Nome utente già usato' : e.message }); }
-});
+app.post('/api/admin/users', requireAuth, requireAdmin, or400((req, res) => {
+  const u = db.createUser({ username: req.body.username, password: req.body.password, displayName: req.body.displayName, firstName: req.body.firstName, lastName: req.body.lastName, email: req.body.email, isAdmin: !!req.body.isAdmin });
+  res.json({ user: publicUser(u) });
+}));
 // Correggere i dati di un utente: username (solo locali), nome visualizzato,
 // nome, cognome, email (già confermata).
 app.put('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   const b = req.body || {};
   const patch = Object.fromEntries(['username', 'displayName', 'firstName', 'lastName', 'email'].filter((k) => k in b).map((k) => [k, b[k]]));
   try { res.json({ user: publicUser(db.updateUser(Number(req.params.id), patch, { admin: true })) }); } catch (e) {
-    res.status(e.message === 'Utente non trovato' ? 404 : 400).json({ error: e.message.includes('UNIQUE') ? 'Nome utente già usato' : e.message });
+    res.status(e.message === 'Utente non trovato' ? 404 : 400).json({ error: userError(e) });
   }
 });
 app.post('/api/admin/users/:id/active', requireAuth, requireAdmin, (req, res) => {
@@ -897,36 +914,35 @@ app.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   if (u.id === req.user.id) return res.status(400).json({ error: 'Non puoi eliminare te stesso' });
   if (u.is_admin && db.listUsers().filter((x) => x.is_admin && x.is_active).length <= 1) return res.status(400).json({ error: "È l'unico amministratore" });
   db.deleteUser(u.id);
+  sessions.destroyUser(u.id);
   res.json({ ok: true });
 });
 // Inviti: un link valido 7 giorni. Con SMTP configurato parte anche la mail.
 const NO_PUBLIC_URL = 'Mail non inviata: serve PUBLIC_URL nel file .env, per il link';
 const inviteUrl = (req, token) => `${baseUrl(req)}/login.html?invito=${token}`;
 app.get('/api/admin/invites', requireAuth, requireAdmin, (req, res) => res.json({ invites: db.listInvites(), smtp: mailer.enabled() }));
-app.post('/api/admin/invites', requireAuth, requireAdmin, async (req, res) => {
+app.post('/api/admin/invites', requireAuth, requireAdmin, later(async (req, res) => {
   let token;
-  try { token = db.createInvite(req.user.id, { email: req.body?.email, isAdmin: !!req.body?.isAdmin }); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try { token = db.createInvite(req.user.id, { email: req.body?.email, isAdmin: !!req.body?.isAdmin }); } catch (e) { return res.status(400).json({ error: userError(e) }); }
   const url = inviteUrl(req, token);
   let sent = false, error = null;
   const email = String(req.body?.email || '').trim();
   if (email && mailer.enabled() && !PUBLIC_URL) error = NO_PUBLIC_URL;
   else if (email && mailer.enabled()) {
-    try { await mailer.sendInvite(email, { url, by: req.user.display_name || req.user.username, org: process.env.ORG_NAME || '' }); sent = true; } catch (e) { error = e.message; }
+    try { await mailer.sendInvite(email, { url, by: req.user.display_name || req.user.username, org: ORG_NAME }); sent = true; } catch (e) { error = e.message; }
   }
   res.json({ url, sent, error, invites: db.listInvites() });
-});
+}));
 app.delete('/api/admin/invites/:id', requireAuth, requireAdmin, (req, res) => { db.revokeInvite(req.params.id); res.json({ invites: db.listInvites() }); });
 app.get('/api/invite/:token', (req, res) => {
   const inv = db.inviteByToken(req.params.token);
   if (!inv) return res.status(404).json({ error: 'Invito scaduto o già usato' });
-  res.json({ email: inv.email, orgName: process.env.ORG_NAME || '' });
+  res.json({ email: inv.email, orgName: ORG_NAME });
 });
-app.post('/api/invite/:token', (req, res) => {
-  try {
-    const u = db.acceptInvite(req.params.token, { username: req.body?.username, password: req.body?.password, displayName: req.body?.displayName });
-    loginSession(req, u, (err) => (err ? res.status(500).json({ error: 'Sessione non creata' }) : res.json({ user: publicUser(u) })));
-  } catch (e) { res.status(400).json({ error: e.message.includes('UNIQUE') ? 'Nome utente già usato' : e.message }); }
-});
+app.post('/api/invite/:token', or400((req, res) => {
+  const u = db.acceptInvite(req.params.token, { username: req.body?.username, password: req.body?.password, displayName: req.body?.displayName });
+  enter(req, res, u);
+}));
 
 // ── Statistiche e log (amministratori) ───────────────────────
 // Riepilogo del periodo, ultime righe del log del server, e tutto in un .zip
@@ -936,12 +952,10 @@ app.get('/api/admin/log', requireAuth, requireAdmin, (req, res) => {
   const level = ['info', 'warn', 'error'].includes(req.query.level) ? req.query.level : null;
   res.json({ entries: usage.recentLog({ level, limit: req.query.limit }) });
 });
-app.get('/api/admin/usage/export', requireAuth, requireAdmin, async (req, res, next) => {
-  try {
-    const z = await usage.exportZip(req.query);
-    res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${z.name}"`, 'Cache-Control': 'no-store' }).send(z.data);
-  } catch (e) { next(e); }
-});
+app.get('/api/admin/usage/export', requireAuth, requireAdmin, later(async (req, res) => {
+  const z = await usage.exportZip(req.query);
+  res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${z.name}"`, 'Cache-Control': 'no-store' }).send(z.data);
+}));
 
 app.use('/api/', (req, res) => res.status(404).json({ error: 'Non trovato' }));
 
@@ -961,14 +975,19 @@ app.get(['/', '/index.html'], (req, res, next) => {
   if (!currentUser(req)) return res.redirect('/login.html');
   next();
 });
-app.use(express.static(path.join(__dirname, 'public'), {
-  setHeaders(res, p) { if (p.endsWith('sw.js') || p.endsWith('.html')) res.set('Cache-Control', 'no-cache'); },
+app.use(express.static(PUBLIC_DIR, {
+  setHeaders(res, p, stat) {
+    if (p.endsWith('sw.js') || p.endsWith('.html')) res.set('Cache-Control', 'no-cache');
+    if (p.endsWith('.html')) res.set('Content-Security-Policy', cspFor(p, stat));
+  },
 }));
 
 // Errori non previsti (JSON malformato, DB): una risposta JSON, senza stack.
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   const status = err.status || err.statusCode || 500;
+  // Sessione scaduta con tanto da mandare: si dice di rientrare, non che i dati sono troppi.
+  if (status === 413 && req.path.startsWith('/api/') && !req.session?.userId && !GUEST.test(req.path)) return res.status(401).json({ error: 'Accesso richiesto' });
   if (status >= 500) console.error('[raptor]', req.method, req.path, err);
   res.status(status).json({ error: status === 400 ? 'Richiesta non valida' : status === 413 ? 'Dati troppo grandi' : 'Errore del server' });
 });
@@ -976,6 +995,8 @@ app.use((err, req, res, next) => {
 // ── Avvio ────────────────────────────────────────────────────
 function start() {
   usage.start();
+  // Sessioni rimaste da utenti eliminati con una versione precedente.
+  try { sessions.destroyMissing(db.listUsers().map((u) => u.id)); } catch (e) { console.error('[raptor] sessioni:', e.message); }
   try { db.purgeTrash(); } catch (e) { console.error('[raptor] cestino:', e.message); }
   try { const n = db.repairOrphans(); if (n) console.log(`[raptor] ${n} progetti eliminati: sottoprogetti e task rimasti dentro sistemati`); } catch (e) { console.error('[raptor] riparazione progetti:', e.message); }
   try { db.repairMissing(); } catch (e) { console.error('[raptor] riparazione righe senza progetto:', e.message); }
@@ -995,12 +1016,17 @@ function start() {
   // ascolta, e Docker aspetta 10 s prima di ucciderlo. Si chiude il database
   // (i gestori girano tra una richiesta e l'altra, mai a metà di una scrittura).
   for (const sig of ['SIGTERM', 'SIGINT']) {
-    process.on(sig, () => {
+    // Dopo il giro in corso: il webhook di una scrittura appena fatta entra in fila lì.
+    process.on(sig, () => setImmediate(() => {
       console.log(`[raptor] ${sig}: chiusura`);
+      try {
+        const n = webhooks.save(db);
+        if (n) console.log(`[webhook] ${n} chiamate non finite: ripartono al prossimo avvio`);
+      } catch (e) { console.error('[webhook] chiamate in attesa non salvate:', e.message); }
       usage.flush();
       try { db.raw.close(); } catch { /* già chiuso */ }
       process.exit(0);
-    });
+    }));
   }
   http.createServer(app).listen(PORT, () => console.log(`[raptor] HTTP su :${PORT}`));
   if (HAS_CERTS) {

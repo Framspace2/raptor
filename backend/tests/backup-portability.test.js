@@ -122,7 +122,7 @@ test('la copia viaggia fra due server indipendenti e rimappa le persone', { time
 
 // Con il limite di richieste di serie. Quando si supera, il ripristino aspetta
 // che il minuto finisca: i due casi girano insieme, ognuno col suo server.
-test('molti allegati di fila, col limite di richieste di serie', { timeout: 150000 }, async (t) => {
+test('molti allegati di fila, col limite di richieste di serie', { timeout: 150000, concurrency: true }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raptor-limite-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   assert.equal(process.env.API_RATE_PER_MIN, undefined, 'preparazione: il limite è quello di serie');

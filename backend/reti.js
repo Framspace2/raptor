@@ -65,12 +65,12 @@ const guard = (allowPrivate, privateMsg = 'indirizzo non permesso') => {
 const MAX_BODY = 100 * 1024 * 1024;
 function once(u, { method, headers, body, signal }, g) {
   return new Promise((resolve, reject) => {
-    const fail = (e) => reject(e.denied || e.name === 'AbortError' || e.name === 'TimeoutError' ? e : Object.assign(new Error('fetch failed'), { cause: e }));
+    const fail = (e) => reject(e.denied || e.name === 'AbortError' || e.name === 'TimeoutError' ? e : Object.assign(new Error(e.tooBig ? 'Risposta troppo grande' : 'Server non raggiungibile'), { cause: e }));
     const data = body == null ? null : Buffer.from(body);
     const req = (u.protocol === 'https:' ? https : http).request(u, { method, signal, lookup: g.lookup, agent: false, headers: { 'User-Agent': 'Raptor/1', 'Accept-Encoding': 'identity', ...headers, ...(data ? { 'Content-Length': data.length } : {}) } }, (res) => {
       const parts = [];
       let size = 0;
-      res.on('data', (c) => { size += c.length; if (size > MAX_BODY) res.destroy(new Error('risposta troppo grande')); else parts.push(c); });
+      res.on('data', (c) => { size += c.length; if (size > MAX_BODY) res.destroy(Object.assign(new Error('risposta troppo grande'), { tooBig: true })); else parts.push(c); });
       res.on('error', fail);
       res.on('end', () => {
         const ok = res.statusCode >= 200 && res.statusCode < 300, enc = res.headers['content-encoding'];

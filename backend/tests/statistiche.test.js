@@ -48,7 +48,7 @@ function unzip(buf) {
     const lnl = buf.readUInt16LE(off + 26), lex = buf.readUInt16LE(off + 28);
     const data = zlib.inflateRawSync(buf.slice(off + 30 + lnl + lex, off + 30 + lnl + lex + csize));
     assert.equal(data.length, size, name);
-    assert.equal(zip.crc32(data), crc, `${name}: CRC`);
+    assert.equal(zlib.crc32(data), crc, `${name}: CRC`);
     out[name] = data.toString('utf8');
     p += 46 + nl + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
   }

@@ -93,3 +93,21 @@ test('POST /tasks: «!30m» avvisa fra 30 minuti, contati sulla data e l’ora d
   const lontano = riga((await call('anna', '/api/v1/tasks', 'POST', { text: 'domani alle 9 riunione !30m', due_date: M.addDays(giorno, 60) })).json.task.id);
   assert.deepEqual([lontano.title, lontano.remind, lontano.remind_offset], ['Riunione !30m', 'notify', 0]);
 });
+
+test('una richiesta che scrive più righe le scrive tutte o nessuna, e gli avvisi partono solo se è andata', async () => {
+  const padre = (await api('anna', '/tasks', 'POST', { title: 'Padre' })).task;
+  const figlio = (await api('anna', '/tasks', 'POST', { title: 'Figlio', parent_id: padre.id })).task;
+  const stati = () => [padre.id, figlio.id].map((id) => { const t = db.raw.prepare('SELECT status, deleted FROM tasks WHERE id = ?').get(id); return `${t.status}/${t.deleted}`; });
+  const vera = db.applyChanges, errori = console.error;
+  console.error = () => {};
+  try {
+    for (const [p, method, body] of [['/done', 'POST', {}], ['', 'PATCH', { status: 'done' }], ['', 'DELETE']]) {
+      let n = 0;
+      db.applyChanges = (...a) => { if (++n === 2) throw new Error('disco pieno'); return vera(...a); };
+      assert.equal((await call('anna', `/api/v1/tasks/${padre.id}${p}`, method, body)).status, 500);
+      assert.deepEqual([method, n, ...stati()], [method, 2, 'todo/0', 'todo/0']);
+    }
+  } finally { db.applyChanges = vera; console.error = errori; }
+  await api('anna', `/tasks/${padre.id}/done`, 'POST', {});
+  assert.deepEqual(stati(), ['done/0', 'done/0']);
+});
