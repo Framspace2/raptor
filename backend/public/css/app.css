@@ -1670,6 +1670,8 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .hourBar{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-block-end:10px; }
 .hourBar b{ flex:1 1 11rem; font-size:.8rem; }
 .hourBar .inp{ width:auto; padding:4px 8px; }
+/* Sul PC c'è anche il pulsante per tornare ai task: in Oggi sta tutto su una riga. */
+@media (min-width: 1280px){ .hourBar b{ flex-basis:8rem; } }
 .hourScroll{ --hour:52px; max-height: min(68vh, 760px); max-height: min(68dvh, 760px); overflow:auto; border:1px solid var(--border); border-radius:12px; }
 .hourGrid{ min-width: max(100%, calc(44px + var(--days) * 90px)); }
 .hourHead, .hourBody{ display:grid; grid-template-columns:44px repeat(var(--days), minmax(0, 1fr)); }

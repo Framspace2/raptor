@@ -253,9 +253,10 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   Sul PC a destra c’è il calendario del mese: si trascinano i task da un giorno all’altro e quelli senza data dalla riga «Senza data».</p>
   {fig("oggi", "Oggi sul PC: progetti e sveglie a sinistra, la giornata al centro, il mese a destra.")}
   <h3>Calendario a ore</h3>
-  <p>Apri <strong>Calendario</strong> in Oggi, Prossimi, In arrivo o in un progetto. Oggi ha un giorno.
+  <p>In un progetto, in In arrivo o in un filtro è la vista <strong>Calendario</strong>. In Oggi e Prossimi si apre sul telefono dal simbolo
+  del calendario accanto al titolo, sul PC dalla barra comandi (<kbd>Ctrl</kbd>+<kbd>K</kbd>, «Calendario a ore»). Oggi ha un giorno.
   Su schermo largo puoi scegliere settimana, tre giorni o mese e tenere visibile il mese laterale.
-  Su schermo stretto scegli giorno o tre giorni, oppure settimana in orizzontale. In Prossimi, <strong>Agenda</strong> torna all’elenco.</p>
+  Su schermo stretto scegli giorno o tre giorni, oppure settimana in orizzontale. Per tornare ai task, sul PC c’è <strong>Elenco</strong> (in Prossimi <strong>Agenda</strong>) in testa al calendario, sul telefono lo stesso simbolo.</p>
   <p>Un task alle 09:00 con durata di 90 minuti occupa fino alle 10:30. Senza durata occupa 15 minuti solo nella griglia.
   Task senza ora, durate in giorni e scadenze stanno in alto. La linea tratteggiata apre la sveglia.
   Da <strong>Visualizza</strong> puoi mostrare le occorrenze future e i task completati.</p>

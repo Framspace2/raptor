@@ -1568,8 +1568,8 @@
     }
     const week = () => (ui.cal === 'month' && !desk() ? monthHtml() : weekHtml());
     if (desk()) {
-      const right = ui.tab === 'filtro' ? filterViews() : ui.tab === 'progetti' && !ui.reorder ? `<button class="btn sm hNewProj" data-act="newProject">${ic('plus')}Progetto</button>` : hourSwitch();
-      return `<div class="hRow">${right}</div>${ui.tab === 'prossimi' && !hourOn() ? week() : ''}`;
+      const right = ui.tab === 'filtro' ? filterViews() : ui.tab === 'progetti' && !ui.reorder ? `<button class="btn sm hNewProj" data-act="newProject">${ic('plus')}Progetto</button>` : '';
+      return (right ? `<div class="hRow">${right}</div>` : '') + (ui.tab === 'prossimi' && !hourOn() ? week() : '');
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
     const sub = ui.tab === 'oggi' ? cap(longDate(M.today()))
@@ -1625,9 +1625,12 @@
   matchMedia('(orientation: landscape)').addEventListener('change', () => { if (!desk() && hourOn()) render(); });
   const hourDay = () => ui.tab === 'oggi' ? M.today() : hourView.day || ui.sel || M.today();
   const hourMayAdd = () => ui.tab !== 'progetto' || !readOnly(ui.project);
-  const hourSwitch = () => hourContext() && ui.tab !== 'progetto' && ui.tab !== 'filtro' ?
-    !desk() ? `<button class="iconBtn ${hourOn() ? 'on' : ''}" data-act="hourToggle" aria-pressed="${hourOn()}" aria-label="Calendario a ore">${ic('cal')}</button>` :
-    `<button class="btn sm" data-act="hourToggle" aria-pressed="${hourOn()}">${ic('cal')}${hourOn() ? (ui.tab === 'prossimi' ? 'Agenda' : 'Elenco') : 'Calendario'}</button>` : '';
+  // Oggi e Prossimi: sul telefono si apre e si chiude dalla testata. Sul PC, che ha
+  // già il mese a destra, dalla barra comandi, e si chiude dalla sua barra.
+  const hourChoice = () => ui.tab === 'oggi' || ui.tab === 'prossimi';
+  const hourBack = () => ui.tab === 'prossimi' ? 'Agenda' : 'Elenco';
+  const hourSwitch = () => hourChoice() ? `<button class="iconBtn ${hourOn() ? 'on' : ''}" data-act="hourToggle" aria-pressed="${hourOn()}" aria-label="Calendario a ore">${ic('cal')}</button>` : '';
+  const hourToggle = () => { save('raptor.hour.' + ui.tab, hourOn() ? '0' : '1'); render(); };
   function hourOpen(day, minute) {
     if (!hourMayAdd()) return;
     const slot = { ...composeDefaults(), due_date: day, due_time: RC.timeAt(minute), duration: 30, duration_unit: 'minute' };
@@ -1691,7 +1694,7 @@
         }
       }
     }
-    const bar = `<div class="hourBar">
+    const bar = `<div class="hourBar">${desk() && hourChoice() ? `<button class="btn sm" data-act="hourToggle">${ic('left')}${hourBack()}</button>` : ''}
       <button class="btn sm" data-hour-nav="-1" aria-label="Periodo precedente" ${ui.tab === 'oggi' ? 'hidden' : ''}>${ic('left')}</button>
       <button class="btn sm" data-hour-nav="0">Oggi</button>
       <button class="btn sm" data-hour-nav="1" aria-label="Periodo successivo" ${ui.tab === 'oggi' ? 'hidden' : ''}>${ic('right')}</button>
@@ -2117,7 +2120,7 @@
         ...(pid && S.archivedSections(pid).length ? [{ label: 'Sezioni archiviate', sub: String(S.archivedSections(pid).length), run: () => openArchivedSections(pid) }] : []),
         ...(web ? [{ label: 'Barra comandi', run: openCmd }, { label: 'Impostazioni', sub: needsAttention() ? 'Da controllare' : '', run: openSettings }] : [])]);
     }
-    if (a === 'hourToggle') { save('raptor.hour.' + ui.tab, hourOn() ? '0' : '1'); return render(); }
+    if (a === 'hourToggle') return hourToggle();
     if (a === 'hourUndated') { hourView.undated = !hourView.undated; return render(); }
     if (a === 'hourMenu') return pickSheet('Visualizza', [
       { label: 'Occorrenze future', sub: hourView.future ? 'Mostrate' : 'Nascoste', run: () => { hourView.future = !hourView.future; render(); } },
@@ -8075,6 +8078,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Progetti archiviati', icon: 'archive', run: () => openArchive() },
       { label: 'Cestino dei progetti', icon: 'trash', run: () => openTrash() },
       { label: 'Riordina i progetti', icon: 'grip', run: () => go('progetti', { reorder: true }) },
+      ...(hourChoice() ? [{ label: hourOn() ? `Chiudi il calendario a ore: torna a ${hourBack()}` : 'Calendario a ore', icon: 'cal', run: hourToggle }] : []),
       { label: 'Seleziona più task', icon: 'subs', run: selectMore },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => toggleSearch() },
       { label: 'La tua settimana', hint: 'S', icon: 'chart', run: openStats },
