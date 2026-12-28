@@ -32,7 +32,7 @@ function device(account = null, data = null) {
   const mem = new Map();
   if (account) mem.set('raptor.server', JSON.stringify(account));
   if (data) mem.set('raptor.data.v1', data);
-  const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorNative: {}, dispatchEvent() {}, addEventListener() {} };
+  const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorTemplates: require('../public/js/templates.js'), RaptorNative: {}, dispatchEvent() {}, addEventListener() {} };
   const localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
   vm.runInNewContext(src, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, location: {}, console, queueMicrotask, Event, URLSearchParams,
     setTimeout: () => 0, clearTimeout() {}, setInterval() {}, fetch, AbortController, crypto });

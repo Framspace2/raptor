@@ -343,7 +343,8 @@
   async function exportAll(S, { local = {}, extras = true, version = '', onStep = () => {}, now = new Date() } = {}) {
     let ex = { user: null, comments: [], attachments: [], templates: [], history: [] };
     const log = [], legacy = () => !S.manualSupported() && S.snapshot().since > 0;
-    let data;
+    let data, phoneTemplates;
+    const phoneModels = () => (S.localTemplates?.() || []).map((r) => r.data);
     if (S.hasServer() && extras) {
       onStep('Leggo i dati dal server…');
       for (let attempt = 0; ; attempt++) {
@@ -354,6 +355,7 @@
         const reminders = { ...local.reminders, ...v.reminders };
         for (const [id, r] of Object.entries(local.reminders || {})) if (r.updated_at > (v.reminders[id]?.updated_at ?? 0)) reminders[id] = r;
         data = exportSnapshot({ ...local, ...newest(v, local), reminders, since: v.rev }, legacy());
+        phoneTemplates = phoneModels();
         ex = await S.api('/api/backup?format=' + FORMAT + '&seen=' + data.rev, { timeout: 120000 });
         if (!ex.changed) break;
         if (attempt === 2) throw fail('I dati sul server sono cambiati durante la copia: riprova');
@@ -361,6 +363,8 @@
       const here = new Set(data.rows.tasks.map((t) => t.id));
       for (const k of ['comments', 'attachments', 'history']) ex[k] = ex[k].filter((x) => here.has(x.task_id));
     } else data = exportSnapshot(S.snapshot(), legacy());
+    const localModels = phoneTemplates || phoneModels();
+    const templates = S.hasServer() ? Templates.missing([...ex.templates, ...localModels]) : localModels;
     if (!S.hasServer() || extras) {
       for (let before = null; ;) {
         const page = await S.activity({ before, limit: 5000 });
@@ -395,7 +399,7 @@
     const day = M.ymd(now), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const doc = {
       app: 'raptor', kind: 'backup', format: FORMAT, date: day, time: hm, version: version || ex.version || '', complete: !S.hasServer() || (extras && !missing.length), ...(missing.length && { missing }), user: ex.user, people: [...data.people.values()],
-      ...data.rows, ...data.personal, prefs: data.prefs, comments: ex.comments, attachments, templates: ex.templates, places: local.places || [],
+      ...data.rows, ...data.personal, prefs: data.prefs, comments: ex.comments, attachments, templates, places: local.places || [],
     };
     const blob = await pack([{ name: 'raptor.json', data: JSON.stringify(doc) }, { name: 'registro.json', data: JSON.stringify({ log, history: ex.history }) }, ...files], now);
     // Una copia che non si rilegge non serve: lo si scopre adesso.
@@ -942,7 +946,7 @@
       const comments = missing('comments'), attachments = missing('attachments');
       const canWrite = (x) => p.writable(x.task_id);
       const writableComments = comments.filter(canWrite), writableAttachments = attachments.filter(canWrite);
-      const have = new Set(here.templates);
+      const have = S.hasServer() ? here.templates : (S.localTemplates?.() || []).map((r) => Templates.key(r.data));
       const prefs = mergePrefs(S.prefs(), doc.prefs, p, overwrite);
       // Opzione di sovrascrittura anche se differiscono solo le viste di apertura o l'ordine.
       const personal = mergePersonal(S.snapshot(), doc, p, overwrite);
@@ -952,9 +956,8 @@
       return { ...p, ...savedHere(doc, storage), prefs, personal, prefsOverwrite,
         comments: writableComments, attachments: writableAttachments,
         blockedComments: comments.length - writableComments.length, blockedAttachments: attachments.length - writableAttachments.length,
-        templates: S.hasServer() ? doc.templates.filter((t) => !have.has(JSON.stringify(t))) : [],
-        // Senza server commenti, allegati e modelli non hanno dove stare.
-        left: S.hasServer() ? 0 : doc.comments.length + doc.attachments.length + doc.templates.length };
+        templates: Templates.missing(doc.templates, have),
+        left: S.hasServer() ? 0 : doc.comments.length + doc.attachments.length };
     };
     return { here, preview, bases, again, initialReminders: phone?.reminders };
   }
@@ -992,7 +995,7 @@
     if (previewIds && canon(previewIds) !== canon(here.ids)) throw early('I progetti accessibili sono cambiati. Riapri la copia per aggiornare l’anteprima');
     const personalReminders = doc.format >= 6;
     const first = preview(overwrite), rejected = [], fixed = {}, skipped = new Set();
-    let p = first, templates = 0;
+    let p = first, templates = 0, templatesSkipped = 0;
     // Chi vede un progetto si sa davvero solo quando è tornato.
     const peopleOf = (pid) => S.project(pid)?.people;
     // Un invio può cambiare degli id (S.putRows): il resto della copia, commenti
@@ -1031,8 +1034,15 @@
       const untouched = (r) => current[r.id]?.updated_at === initialReminders?.[r.id]?.updated_at;
       const rows = reminders.rows.filter(untouched);
       if (rows.length) await send({ reminders: rows }, { bases: { ...bases, reminders: initialReminders || {} } });
-    } else await S.putRows({ ...p.rows, reminders: reminders.rows }, { prefs: p.prefs, prefsAt: doc.prefs?.updated_at, personal: p.personal, local: p.local, link, personalReminders });
+    } else {
+      const models = p.templates.length ? S.restoreLocalTemplates(p.templates) : { values: {}, added: 0, skipped: 0 };
+      await S.putRows({ ...p.rows, reminders: reminders.rows }, { prefs: p.prefs, prefsAt: doc.prefs?.updated_at,
+        personal: p.personal, local: { ...p.local, ...models.values }, link, personalReminders });
+      templates = models.added;
+      templatesSkipped = models.skipped;
+    }
     const failed = [];
+    if (templatesSkipped) failed.push(`modelli senza un posto libero o troppo grandi: ${templatesSkipped}`);
     if (reminders.stats.locked) failed.push(`promemoria senza un task accessibile o un posto libero: ${reminders.stats.locked}`);
     const refusedReminders = rejected.filter((r) => r.kind === 'reminders').length;
     if (refusedReminders) failed.push(`promemoria non accettati dal server: ${refusedReminders}`);

@@ -167,10 +167,15 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: le etichette si scrivono solo con `%`; `@` cita una persona nei commenti (G2, #113).
 
 ## Copia
-- Definizione: il file `.zip` con i dati che una persona vede (Task, progetti, Sezioni, Eventi, Sveglie, commenti, allegati), fatto da Impostazioni › Esporta i miei dati; da lì si ripristina («Ripristina da una copia»).
+- Definizione: il file `.zip` con i dati che una persona vede (Task, progetti, Sezioni, Eventi, Sveglie, Modelli propri, commenti, allegati), fatto da Impostazioni › Esporta i miei dati; da lì si ripristina («Ripristina da una copia»).
 - Confine: è di una persona e non contiene password, chiavi, link o condivisioni; non è il Backup del server, né l'import da Todoist, né il duplicato di un Task o di un progetto.
 - Evita: «backup» ed «export» per questo file nei testi dell'interfaccia; «(dal backup)» dopo il nome di chi ha scritto un commento ripristinato resta com'è.
 - Ambiguità risolta: ripristinare una Copia aggiunge quello che manca e non elimina nulla; gli elementi diversi tornano come nella Copia solo se lo si sceglie (ADR 0005, #135).
+
+## Modello
+- Definizione: un progetto da riusare, con sezioni, task aperti, sottotask, etichette e date relative al giorno di partenza.
+- Confine: creare un progetto da un Modello mette in uso una copia. Eliminare il Modello lascia i progetti già creati.
+- Ambiguità risolta: senza server resta sul telefono. Dopo l’invio appartiene all’account ed è privato, salvo scelta di renderlo visibile a tutti al salvataggio sul server.
 
 ## Backup
 - Definizione: la copia notturna di tutto il server, database e allegati, in `backups/` (`backend/backup.js`), che gestisce chi amministra il server.

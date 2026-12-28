@@ -5420,7 +5420,7 @@ ${ui.tab === 'oggi' ? '' : `
       ...(S.hasServer() ? [{ key: 'share', label: m ? 'Condividi…' : 'Persone…', icon: 'people', run: () => openProjectSettings(p.id, 'people') }] : []),
       { sep: 1 },
       { key: 'dup', label: 'Duplica', icon: 'copy', run: () => duplicate(p.id) },
-      ...(S.hasServer() ? [{ key: 'tpl', label: 'Salva come modello…', icon: 'tpl', run: () => saveAsTemplate(p.id) }] : []),
+      { key: 'tpl', label: 'Salva come modello…', icon: 'tpl', run: () => saveAsTemplate(p.id) },
       { sep: 1 },
       ...(m ? [{ key: 'arch', label: 'Archivia', icon: 'archive', run: () => archiveWithUndo(p.id) }] : []),
       ...(own ? [{ key: 'del', label: 'Elimina…', icon: 'trash', danger: true, run: () => openDeleteProject(p.id) }]
@@ -5862,25 +5862,40 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   async function openTemplates(back = null) {
     const body = $('#sideBody');
     body.oninput = null;
-    let saved = [], pick = null, err = '';
+    let saved = [], pick = null, err = '', from = S.link();
     const all = () => [...T.BUILTIN.map((t) => ({ key: 'b:' + t.id, data: T.clean(t), kind: 'Pronto' })),
+      ...S.localTemplates().map((t) => ({ key: 'l:' + t.id, id: t.id, data: t.data, mine: true, local: true, kind: 'Solo su questo telefono' + (t.error ? ' · ' + t.error : '') })),
       ...saved.map((t) => ({ key: 's:' + t.id, id: t.id, data: t.data, mine: t.mine, kind: t.mine ? (t.shared ? 'Tuo, visibile a tutti' : 'Tuo') : `Di ${t.by || 'un collega'}` }))];
     const draw = () => {
       const sel = all().find((x) => x.key === pick);
       // Dal modello scelto si torna all'elenco dei modelli.
-      body.innerHTML = head('Nuovo da un modello', sel ? () => { pick = null; draw(); } : back) + `<div class="setList">
+      const projects = projTree(), chosen = $('#tplSource', body)?.project.value;
+      const source = projects.length ? `<form id="tplSource">
+          <label class="field"><span>Progetto da salvare come modello</span><select class="inp" name="project" required>${projects.map(({ p, path }) => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(path)}</option>`).join('')}</select></label>
+          <div class="btns"><button class="btn primary" type="submit">Crea un modello</button></div>
+        </form>` : '<p class="hint">Per creare un modello, crea prima un progetto.</p>';
+      body.innerHTML = head(sel ? 'Nuovo da un modello' : 'Modelli', sel ? () => { pick = null; draw(); } : back) + `<div class="setList">
         ${err ? `<p class="hint warn">${esc(err)}</p>` : ''}
+        ${sel ? '' : source}
         ${sel ? `<form class="tplForm" id="tplForm">
           <div class="tplHead"><i class="pdot big" style="background:${esc(sel.data.color)}"></i><b>${esc(sel.data.name)}</b></div>
           <p class="hint">${sel.data.tasks.length} task${sel.data.sections.length ? `, ${sel.data.sections.length} sezioni` : ''}. ${sel.data.tasks.slice(0, 4).map((x) => esc(x.title)).join(' · ')}${sel.data.tasks.length > 4 ? '…' : ''}</p>
           <label class="field"><span>Nome del progetto</span><input class="inp" name="name" maxlength="120" value="${esc(sel.data.name)}" required></label>
           <label class="field"><span>Si parte il</span><input class="inp" name="start" type="date" value="${M.today()}" required></label>
-          <label class="field"><span>Dentro a</span><select class="inp" name="parent"><option value="">In cima</option>${projTree().filter((x) => x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}">${esc(x.path)}</option>`).join('')}</select></label>
+          <label class="field"><span>Dentro a</span><select class="inp" name="parent"><option value="">In cima</option>${projects.filter((x) => x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}">${esc(x.path)}</option>`).join('')}</select></label>
           <div class="btns"><button type="button" class="btn" data-tback="1">Indietro</button><button class="btn primary" type="submit">Crea il progetto</button></div>
         </form>` : all().map((x) => `<div class="setRow tplRow"><button type="button" class="txt grow" data-tpick="${esc(x.key)}"><b><i class="pdot" style="background:${esc(x.data.color)}"></i>${esc(x.data.name)}</b><small>${esc(x.kind)} · ${x.data.tasks.length} task${x.data.description ? ' · ' + esc(x.data.description) : ''}</small></button>
-          ${x.mine ? `<button class="iconBtn" data-tdel="${x.id}" aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
-        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: menu del progetto (☰ o tasto destro), «Salva come modello».' : ''}</p><button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button>`}
+          ${x.mine ? `<button class="iconBtn" data-tdel="${esc(x.id)}" ${x.local ? 'data-template-local' : ''} aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
+        ${sel ? '' : `<button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button>`}
       </div>`;
+      $('#tplSource', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const button = e.submitter || $('button', e.target);
+        button.disabled = true;
+        try {
+          if (await saveAsTemplate(e.target.project.value) && here()) await refresh();
+        } finally { button.disabled = false; }
+      });
       $('#tplForm', body)?.addEventListener('submit', (e) => {
         e.preventDefault();
         const f = e.target;
@@ -5901,26 +5916,62 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (pk) { pick = pk.dataset.tpick; return draw(); }
       const dl = e.target.closest('[data-tdel]');
       if (dl && confirm('Eliminare questo modello? I progetti già creati restano.')) {
-        try { saved = (await S.api(`/api/templates/${encodeURIComponent(dl.dataset.tdel)}`, { method: 'DELETE' })).templates; if (here()) draw(); } catch (err2) { toast(err2.message); }
+        dl.disabled = true;
+        try {
+          if (dl.hasAttribute('data-template-local')) await S.deleteLocalTemplate(dl.dataset.tdel);
+          else {
+            await S.api(`/api/templates/${encodeURIComponent(dl.dataset.tdel)}`, { method: 'DELETE' });
+            await S.sendTemplates(true);
+          }
+          if (here()) await refresh();
+        } catch (e) { toast(e.message); dl.disabled = false; }
       }
     };
     const here = sideHere();
+    let request = 0;
+    async function refresh() {
+      const reading = S.link(), id = ++request;
+      let list = [], error = '';
+      if (S.hasServer()) {
+        try { list = (await S.api('/api/templates')).templates; } catch (e) { error = e.message; }
+      }
+      if (!here() || reading !== S.link() || id !== request) return;
+      saved = list; err = error;
+      if (!pick) draw();
+    }
     draw();
     if (!side.open) side.showModal();
-    if (!S.hasServer()) return;
-    // I modelli pronti ci sono subito; quelli salvati arrivano dal server.
-    try { saved = (await S.api('/api/templates')).templates; } catch (e) { err = e.message; }
-    if (here() && !pick) draw();
+    let local = JSON.stringify(S.localTemplates());
+    const off = S.onChange(() => {
+      if (!here()) { off(); return; }
+      const next = JSON.stringify(S.localTemplates());
+      if (from === S.link() && local === next) return;
+      local = next;
+      if (from !== S.link()) { from = S.link(); saved = []; err = ''; pick = null; draw(); }
+      refresh();
+    });
+    side.addEventListener('close', off, { once: true });
+    await S.sendTemplates(true);
+    if (here()) await refresh();
   }
   async function saveAsTemplate(pid) {
     const p = S.project(pid);
-    if (!p) return;
+    if (!p) return false;
     const name = prompt('Nome del modello', p.name);
-    if (!name || !name.trim()) return;
-    const shared = confirm('Renderlo visibile a tutti gli utenti di questo Raptor?\n\nOK: a tutti · Annulla: solo a te');
+    if (!name || !name.trim()) return false;
+    const from = S.link(), connected = S.hasServer();
+    const shared = connected && confirm('Renderlo visibile a tutti gli utenti di questo Raptor?\n\nOK: a tutti · Annulla: solo a te');
     const fam = S.tasks().filter((t) => t.project_id === pid);
     const data = T.fromProject(p, fam, M.today(), name.trim(), S.sections(pid));
-    try { await S.syncAll(); await S.api('/api/templates', { body: { data, shared } }); toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`); } catch (err) { toast(err.message); }
+    try {
+      if (connected) {
+        await S.syncAll();
+        if (S.link() !== from) throw new Error('Il server è stato scollegato');
+        await S.api('/api/templates', { body: { data, shared } });
+      } else S.saveLocalTemplate(data);
+      toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`);
+      return true;
+    } catch (err) { toast(err.message); return false; }
   }
 
   // Condividi un progetto (come Vikunja): con persone o team dello stesso
@@ -6659,11 +6710,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         }
         if (s === 'syncNow') { await S.sync(); if (here()) openSettings(); }
         if (s === 'tips') { side.close(); openTips('Gesti e scorciatoie'); }
-        if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) {
+        if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono; modelli, commenti e allegati restano sul server.')) {
           // Il server dimentica questo telefono; se non risponde si può revocare dal browser.
-          const revoked = await S.api('/api/logout', { body: {}, timeout: 8000 }).then(() => true, (e) => e.status === 401);
-          if (!revoked) toast('Server non raggiunto: revoca questo telefono da Impostazioni › Collega l’app Android, nel browser');
-          S.setServer(null); openSettings(); }
+          const revocation = S.api('/api/logout', { body: {}, timeout: 8000 }).then(() => true, (e) => e.status === 401);
+          S.setServer(null); openSettings();
+          if (!await revocation) toast('Server non raggiunto: revoca questo telefono da Impostazioni › Collega l’app Android, nel browser');
+        }
         if (s === 'push') {
           b.disabled = true;
           try {
@@ -7674,11 +7726,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null;
     const srv = S.hasServer();
     body.innerHTML = head('Esporta i miei dati', openSettings) + `<div class="setList copia">
-      <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti e sezioni, eventi, sveglie${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
+      <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti e sezioni, eventi, sveglie, modelli${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
       <p class="hint">Nel file non ci sono password, chiavi o collegamenti ad altri servizi, ma i tuoi dati sono leggibili da chi lo apre: conservalo in un posto sicuro.</p>
       <div class="btns"><button type="button" class="btn" data-exp="back">Indietro</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
       <p class="hint" id="expOut" role="status" hidden></p>
-      <div class="btns" id="expLess" hidden><button type="button" class="btn sm" data-exp="less">Esporta senza commenti e allegati</button></div></div>`;
+      <div class="btns" id="expLess" hidden><button type="button" class="btn sm" data-exp="less">Esporta i dati di questo dispositivo</button></div></div>`;
     const back = $('[data-exp="back"]', body);
     let working = false;
     const out = (msg, warn = false) => { const o = $('#expOut', body); if (!o) return; o.hidden = false; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
@@ -7696,11 +7748,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (await saveFile(r.name, r.blob)) {
           setCopyState({ at: Date.now(), complete: r.complete });
           const c = r.counts;
-          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}${c.sections ? `, ${many(c.sections, 'sezione', 'sezioni')}` : ''}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}, ${many(c.filters, 'filtro', 'filtri')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')}, ${many(c.attachments, 'allegato', 'allegati')} e ${many(c.templates, 'modello', 'modelli')}` : srv ? ', senza commenti, allegati e modelli' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
+          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}${c.sections ? `, ${many(c.sections, 'sezione', 'sezioni')}` : ''}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}, ${many(c.filters, 'filtro', 'filtri')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')}, ${many(c.attachments, 'allegato', 'allegati')}` : ''} e ${many(c.templates, 'modello', 'modelli')}${srv && b.dataset.exp !== 'all' ? ', senza commenti, allegati e modelli del server,' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
           render();
         } else out('Esportazione annullata: nessun file salvato.');
       } catch (err) {
-        out(err.status === 404 ? 'Il server è di una versione precedente e non sa dare commenti e allegati.' : err.message, true);
+        out(err.status === 404 ? 'Il server è di una versione precedente e non sa dare commenti, allegati e modelli.' : err.message, true);
         // 409: il server è più nuovo di quest'app, e una copia ridotta perderebbe dei dati.
         if (srv && err.status !== 409 && $('#expLess', body)) $('#expLess', body).hidden = false;
         if (!side.open || !$('#expOut', body)) toast('Esportazione non riuscita');
@@ -7729,7 +7781,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Una copia parziale: gli allegati che mancano, se il file li elenca.
     const partial = ({ missing: m }) => (m.length
       ? `Questa copia è parziale: ${m.length === 1 ? 'manca un allegato' : `mancano ${m.length.toLocaleString('it-IT')} allegati`} (${m.slice(0, 5).map((a) => esc(a.name || 'senza nome')).join(', ')}${m.length > 5 ? ` e altri ${(m.length - 5).toLocaleString('it-IT')}` : ''}).`
-      : 'Questa copia è parziale. Possono mancare commenti, allegati o altri dati del server.');
+      : 'Questa copia è parziale. Possono mancare commenti, allegati, modelli o altri dati del server.');
     function draw(over) {
       const p = chk.preview(over);
       const tot = (k) => LINES.reduce((n, [x]) => n + p.stats[x][k], 0);
@@ -7746,7 +7798,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${extra.length ? `<div class="setRow"><div class="txt"><b>Altri dati da ripristinare</b><small>${extra.join(' · ')}</small></div></div>` : ''}
         ${p.resent ? `<p class="hint">${many(p.resent, 'elemento qui è più recente che sul server: lo rimando.', 'elementi qui sono più recenti che sul server: li rimando.')}</p>` : ''}
         ${p.kept ? `<p class="hint warn">${keptText(p.kept)}</p>` : ''}
-        ${p.left ? `<p class="hint warn">Nella copia ci sono anche commenti, allegati o modelli (${p.left}): hanno bisogno di un server. Se ne colleghi uno, ripeti il ripristino con lo stesso file.</p>` : ''}
+        ${p.left ? `<p class="hint warn">Nella copia ci sono anche commenti o allegati (${p.left}): hanno bisogno di un server. Se ne colleghi uno, ripeti il ripristino con lo stesso file.</p>` : ''}
         ${doc.format === 1 ? '<p class="hint">È una copia di una versione precedente: le colonne del Kanban diventano sezioni e i task senza progetto vanno in In arrivo.</p>' : ''}
         ${doc.complete ? '' : `<p class="hint warn">${partial(doc)}</p>`}
         ${over || tot('change') || p.prefsOverwrite ? `<label class="chkRow"><input type="checkbox" id="resOver" ${over ? 'checked' : ''}> Riporta anche gli elementi diversi a com'erano nella copia. Le modifiche fatte dopo si perdono${p.others ? ', anche quelle degli altri nei progetti condivisi' : ''}.</label>` : ''}
@@ -9332,6 +9384,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     S.onChange(render);
     S.onChange(schedulePull);
     S.onChange(sayLost);
+    S.onChange(() => {
+      const n = S.takeTemplateNotice();
+      if (n) setTimeout(() => alert(many(n, 'modello è rimasto sul telefono', 'modelli sono rimasti sul telefono')), 0);
+    });
     sayLost();
     schedulePull();
     startSync();

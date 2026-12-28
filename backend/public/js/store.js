@@ -1647,6 +1647,127 @@
   }
   function emit() { for (const fn of listeners) try { fn(); } catch (e) { console.error(e); } }
 
+  // Modelli sul telefono: la lista è anche la coda di invio.
+  const templateKey = 'raptor.templates', Templates = window.RaptorTemplates;
+  let templateRun, templateLink, templateNotice = 0;
+  const deletingTemplates = new Set(), templateErrors = new Map();
+  function localTemplates() {
+    if (!isApp) return [];
+    try {
+      const rows = JSON.parse(localStorage.getItem(templateKey) || '[]');
+      // Il motivo di un rifiuto riguarda il server collegato.
+      return Array.isArray(rows) ? rows.map(({ error, ...r }) => { const e = server() && (templateErrors.get(r.id) || error); return e ? { ...r, error: e } : r; }) : [];
+    } catch { return []; }
+  }
+  const templateRow = (data) => ({ id: M.uuid(), data, created_at: Date.now() });
+  function writeTemplates(rows) {
+    try { localStorage.setItem(templateKey, JSON.stringify(rows)); }
+    catch { throw new Error('Su questo telefono non c’è abbastanza spazio per il modello'); }
+  }
+  function saveLocalTemplate(data) {
+    const rows = localTemplates();
+    if (rows.length >= Templates.MAX_TEMPLATES) throw new Error(`Al massimo ${Templates.MAX_TEMPLATES} modelli`);
+    const row = templateRow(Templates.checked(data));
+    writeTemplates([...rows, row]);
+    return row;
+  }
+  function restoreLocalTemplates(models) {
+    if (!models.length) return { values: {}, added: 0, skipped: 0 };
+    const rows = localTemplates();
+    const next = Templates.missing(models, rows.map((r) => Templates.key(r.data)));
+    const added = next.filter(Templates.fits).slice(0, Math.max(0, Templates.MAX_TEMPLATES - rows.length));
+    return { values: added.length ? { [templateKey]: JSON.stringify([...rows, ...added.map(templateRow)]) } : {},
+      added: added.length, skipped: next.length - added.length };
+  }
+  function matchingTemplate(list, data) {
+    if (!Array.isArray(list)) throw notRaptor();
+    const wanted = Templates.key(data);
+    return list.find((t) => t.mine && Templates.key(t.data) === wanted);
+  }
+  function sendTemplates(retry = false) {
+    if (!isApp || !server() || server().linking) return;
+    if (templateRun?.from === link) return templateRun.done;
+    if (templateLink?.from !== link) templateLink = { from: link, tried: new Set(), refused: new Set() };
+    const { tried, refused } = templateLink;
+    const run = { from: link, active: null };
+    const rows = localTemplates().filter((r) => retry || !tried.has(r.id));
+    if (!rows.length) return;
+    templateRun = run;
+    run.done = (async () => {
+      for (const row of rows) {
+        if (run.from !== link) return;
+        if (deletingTemplates.has(row.id) || !localTemplates().some((r) => r.id === row.id)) continue;
+        const active = run.active = { id: row.id };
+        try {
+          const { templates } = await api('/api/templates');
+          if (run.from !== link) return;
+          active.remote = matchingTemplate(templates, row.data);
+          if (!active.remote && !deletingTemplates.has(row.id)) {
+            active.posted = true;
+            try {
+              const res = await api('/api/templates', { body: { data: row.data, shared: false } });
+              if (run.from !== link) return;
+              // Un server vecchio può scartare un campo: quello appena creato vale lo stesso, o si rimanderebbe a ogni sync.
+              active.remote = matchingTemplate(res.templates, row.data) || res.templates.find((t) => t.id === res.template?.id);
+              if (!active.remote) return;
+            } catch (e) {
+              if (run.from !== link || !e.status || e.status === 401 || e.status === 429 || e.status >= 500) return;
+              active.posted = false;
+              tried.add(row.id);
+              refused.add(row.id);
+              try {
+                writeTemplates(localTemplates().map((r) => r.id === row.id ? { ...r, error: e.message } : r));
+                templateErrors.delete(row.id);
+              }
+              catch { templateErrors.set(row.id, e.message); }
+            }
+          }
+          if (active.remote) {
+            writeTemplates(localTemplates().filter((r) => r.id !== row.id));
+            templateErrors.delete(row.id);
+            refused.delete(row.id);
+          }
+        } catch { return; }
+        finally { run.active = null; }
+      }
+      if (run.from !== link) return;
+      // Dalla pagina Modelli il motivo è già nella riga.
+      // Già detto per questo server: il motivo resta nella riga, senza un avviso a ogni avvio.
+      const { url } = server(), nuovi = localTemplates().filter((r) => refused.has(r.id) && r.refused_by !== url);
+      if (!retry) templateNotice = nuovi.length;
+      refused.clear();
+      if (nuovi.length) {
+        try { writeTemplates(localTemplates().map((r) => nuovi.some((x) => x.id === r.id) ? { ...r, refused_by: url } : r)); }
+        catch { /* memoria piena: al prossimo avvio l'avviso torna */ }
+      }
+      emit();
+    })().finally(() => { if (templateRun === run) templateRun = null; });
+    return run.done;
+  }
+  async function deleteLocalTemplate(id) {
+    const row = localTemplates().find((r) => r.id === id);
+    if (!row || deletingTemplates.has(id)) return;
+    const from = link;
+    deletingTemplates.add(id);
+    const run = templateRun?.from === from ? templateRun : null;
+    try {
+      const active = run?.active?.id === id ? run.active : null;
+      if (active) {
+        await run.done;
+        if (from === link) {
+          // Quello che c'era già sul server non è di questo invio: resta.
+          const remote = active.posted && (active.remote || matchingTemplate((await api('/api/templates')).templates, row.data));
+          if (from !== link) throw unlinked();
+          if (remote) await api('/api/templates/' + encodeURIComponent(remote.id), { method: 'DELETE' });
+        }
+      }
+      writeTemplates(localTemplates().filter((r) => r.id !== id));
+      templateErrors.delete(id);
+    } finally { deletingTemplates.delete(id); }
+    await run?.done;
+    await sendTemplates(true);
+  }
+
   // ── Copia e ripristino (backup.js) ──────────────────────────
   // Stati di questa persona sulle viste, e l'elenco di quelli da inviare.
   const PERSONAL = [['collapsed', 'dirtyCollapsed'], ['sectionCollapsed', 'dirtySectionCollapsed'], ['taskOrder', 'dirtyTaskOrder'], ['viewSort', 'dirtyViewSort']];
@@ -1793,6 +1914,8 @@
   // Manda tutto quello che manca e riprende il resto; se non ci riesce, errore.
   // rejected: righe della copia rifiutate. moved: gli id cambiati nell'attesa,
   // { vecchio: nuovo }; chi ne aveva uno da parte lo traduce prima di usarlo.
+  // Un altro sync può partire mentre si aspettano i modelli: i rifiuti contano anche lì.
+  const refusals = new Set();
   async function syncAll() {
     if (!hasServer()) return { rejected: [], moved: {} };
     const from = link, rejected = [], moved = {};
@@ -1800,14 +1923,14 @@
       for (const id in moved) if (ids[moved[id]]) moved[id] = ids[moved[id]];
       Object.assign(moved, ids);
     });
+    refusals.add(rejected);
     try {
       do {
-        const batch = await sync();
+        await sync();
         if (link !== from) throw unlinked();
         if (status.error) throw new Error(status.error);
-        if (batch) rejected.push(...batch);
       } while (pending());
-    } finally { off(); }
+    } finally { off(); refusals.delete(rejected); }
     return { rejected, moved };
   }
   const onMove = (fn) => { movers.add(fn); return () => movers.delete(fn); };
@@ -2080,6 +2203,7 @@
     if (!hasServer()) return;
     if (syncing) return syncing;
     const from = link;
+    let freed = false;
     syncing = (async () => {
       const fresh = server().linking && !linked ? await relink(from) : {};
       if (!fresh) {
@@ -2438,13 +2562,17 @@
         if (more || (data.again != null && !queued())) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 0); }
         // Arrivato in coda durante l'invio: chi ha chiamato sync() allora ha avuto questo giro.
         else if (queued()) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 700); }
-        return res.rejected;
+        // I modelli possono metterci molto: intanto le modifiche ai task continuano a partire.
+        if (link === from) syncing = null;
+        freed = true;
+        for (const list of refusals) list.push(...(res.rejected || []));
+        await sendTemplates();
       } catch (e) {
         if (link !== from) return;
         status = { ...status, error: e.message, online: navigator.onLine };
         emit();
       } finally {
-        if (link === from) syncing = null;
+        if (link === from && !freed) syncing = null;
       }
     })();
     // Un errore prima dell'invio non deve lasciare la sincronizzazione «in corso» fino al riavvio.
@@ -2617,6 +2745,8 @@
       }
       persist(); emit();
     },
+    localTemplates, saveLocalTemplate, restoreLocalTemplates, deleteLocalTemplate, sendTemplates,
+    takeTemplateNotice() { const n = templateNotice; templateNotice = 0; return n; },
     calendars, calendar, setCalendar, eventLock, rsvp, events, event, saveEvent, deleteEvent, describeEvent, alarms, alarm, saveAlarm, deleteAlarm,
     // Ricorrenti che aspettano un server aggiornato (0 se il server le conosce o non si sa ancora).
     heldByServer: () => (hasServer() && data.rrule === 0 ? heldRows().size : 0),

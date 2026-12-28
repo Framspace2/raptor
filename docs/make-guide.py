@@ -330,7 +330,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 <section id="progetti">
   <h2>Progetti, sottoprogetti, sezioni e Kanban</h2>
   <p>I progetti raggruppano e colorano i task. Si creano da Progetti (nell’app Naviga) › Nuovo progetto, dalla barra (<code>#nome</code>) o da un <strong>modello</strong>
-  (evento, trasloco, sprint, inserimento di una persona, lancio di un prodotto; con un server collegato, un progetto qualsiasi si salva come modello).</p>
+  (evento, trasloco, sprint, inserimento di una persona, lancio di un prodotto). In Modelli puoi salvare un tuo progetto come modello anche senza server.</p>
   <h3>Sottoprogetti</h3>
   <p>Un progetto può stare dentro un altro, fino a 5 livelli. Nella barra <code>#bagno</code> trova il progetto per nome.
   Chi vede il progetto madre vede anche i figli; nella ricerca <code>##casa</code> trova anche i task dei sottoprogetti.
@@ -436,7 +436,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 
 <section id="registro">
   <h2>Registro attività</h2>
-  <p>Nel browser Impostazioni › Organizza › Registro attività, nell’app Naviga › Registro attività: ogni task, progetto, evento e sveglia creato, modificato (con il prima e il dopo), completato o eliminato,
+  <p>Nel browser Impostazioni › Organizza › Registro attività, nell’app Naviga › Registro attività, e ovunque dal menu ☰ di una lista: ogni task, progetto, evento e sveglia creato, modificato (con il prima e il dopo), completato o eliminato,
   con l’ora e da dove (browser, telefono, email, notifica, calendario). Filtri per tipo; si scarica in CSV (Excel) o in testo.
   Il server lo tiene un anno; l’app senza server lo tiene sul telefono.</p>
   {fig("registro", "Registro attività: cosa è successo e quando.", 560)}
@@ -475,7 +475,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 <section id="copia">
   <h2>Copia dei tuoi dati</h2>
   <p>Impostazioni › <strong>Esporta i miei dati</strong> scarica un file <code>.zip</code> con tutto quello che vedi: task (anche fatti), progetti, sezioni, eventi, sveglie,
-  i tuoi promemoria (anche quelli dei Task condivisi) e, con il server, commenti e allegati. Funziona nel browser e nell’app Android, anche senza server. Password, chiavi e collegamenti ad altri servizi
+  i tuoi promemoria (anche quelli dei Task condivisi), i tuoi modelli e, con il server, commenti e allegati. Funziona nel browser e nell’app Android, anche senza server. Password, chiavi e collegamenti ad altri servizi
   non ci sono, ma i dati sono leggibili da chi apre il file: conservalo in un posto sicuro.</p>
   <p>Impostazioni › <strong>Ripristina da una copia</strong> rilegge quel file e mostra cosa cambierà prima di farlo. Aggiunge quello che manca; gli elementi cambiati nel frattempo,
   anche dagli altri nei progetti condivisi, tornano come nella copia solo se lo scegli. Non elimina nulla, e se si interrompe si può ripetere con lo stesso file. I progetti che vedi in sola lettura non si toccano;
@@ -485,7 +485,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <li><strong>Commenti</strong>: tornano quelli che mancano. Un commento modificato dopo la copia resta com’è adesso: il testo di prima non torna, e alla fine Raptor dice quanti sono. Quelli tornati hanno «(dal backup)» dopo il nome, anche i tuoi.</li>
   </ul>
   <p>La copia è in formato 6 e conserva anticipi, istanti precisi, avvisi già dati e posticipi. Raptor rilegge i formati da 1 a 5 e converte i promemoria di allora. Nelle copie prima delle sezioni, le colonne del Kanban diventano sezioni e i Task senza progetto vanno in <strong>In arrivo</strong>.</p>
-  <p>Nell’app senza server commenti, allegati e modelli restano nel file: collegato un server, ripeti il ripristino.</p>
+  <p>Nell’app senza server i modelli tornano sul telefono. Commenti e allegati restano nel file: collegato un server, ripeti il ripristino.</p>
   <h3>Se ripristini senza server e poi ne colleghi uno</h3>
   <p>Vince il lavoro più recente. Quello che sul server non c’è ancora arriva tutto. Quello che c’è già resta com’è sul server, e dal telefono arriva solo ciò che hai modificato
   dopo il ripristino. Quello che era stato eliminato resta eliminato. Se un elemento era già sul telefono quando hai ripristinato, vince la versione cambiata per ultima,

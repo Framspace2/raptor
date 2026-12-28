@@ -2,6 +2,7 @@
 // storico e modelli. Il file .zip lo fa il dispositivo (public/js/backup.js).
 const crypto = require('crypto');
 const { EXTERNAL_ID, reminderId } = require('./public/js/model.js');
+const Templates = require('./public/js/templates.js');
 const { FORMAT } = require('./public/js/backup.js');
 const FROM_BACKUP = ' (dal backup)';
 
@@ -185,7 +186,7 @@ module.exports = (db) => {
       return !!row && row.updated_at > x[2] && db.canAccessTask(userId, task);
     }).map((x) => x[0]);
     return { format: FORMAT, me: userId, ids, reminderIds, people, absent, edited, ...(body.link && { vacant, seen }), comments: lacking(body.comments, getter('comments')), attachments: lacking(body.attachments, db.getAttachment, db.attachmentFilePresent),
-      templates: db.listTemplates(userId).filter((t) => t.mine).map((t) => JSON.stringify(t.data)) };
+      templates: db.listTemplates(userId).filter((t) => t.mine).map((t) => Templates.key(t.data)) };
   }
 
   const past = (at) => (Number.isFinite(at) && at > 0 ? Math.min(Math.round(at), Date.now()) : Date.now());
