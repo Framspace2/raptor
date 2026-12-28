@@ -84,7 +84,7 @@ Ogni task può avere quanti **promemoria** vuoi: una notifica sul telefono e nel
 
 ## 🚀 Installazione
 
-Serve un server Linux con Docker e il plugin Compose.
+Serve un server Linux (x64 o arm64) con Docker e il plugin Compose.
 
 ```bash
 git clone https://github.com/ranzaWARE/raptor.git

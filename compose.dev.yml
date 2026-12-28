@@ -19,7 +19,7 @@ services:
       - "127.0.0.1:9229:9229"
     volumes:
       - ./backend:/app
-      # node_modules resta quello dell'immagine (compilato per musl)
+      # node_modules resta quello dell'immagine (con il binario per musl)
       - /app/node_modules
       - ./certs-dev:/app/certs
     environment:

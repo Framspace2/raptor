@@ -8,7 +8,7 @@ Misure dell'11 dicembre 2026, su un server cloud con 4 vCPU e Node 22. Raptor us
 ## Come si misura
 
 ```bash
-cd backend && npm ci
+cd backend && npm ci --ignore-scripts
 DB_PATH=/tmp/prova/raptor.db node ../scripts/carico/seed.js 100 400 40 300   # utenti, task personali, progetti condivisi, task per progetto
 node ../scripts/carico/carico.js /tmp/prova 10 1,4,16,64                     # secondi per livello, utenti attivi insieme
 ```

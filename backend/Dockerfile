@@ -1,9 +1,13 @@
 FROM node:24-alpine
-RUN apk add --no-cache python3 make g++ openssl su-exec tzdata
+RUN apk add --no-cache openssl su-exec tzdata
 WORKDIR /app
 COPY package*.json ./
 # npm ci: esattamente le versioni di package-lock.json
-RUN npm ci --omit=dev && npm cache clean --force && apk del python3 make g++
+# --ignore-scripts: better-sqlite3 porta già il binario per musl (x64 e arm64), ma
+# npm proverebbe lo stesso a compilarlo. Vale per tutti i pacchetti: oggi nessun altro
+# ha script d'installazione. Dove il binario manca, la prova qui sotto ferma la build.
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
+  && node -e "new (require('better-sqlite3'))(':memory:').close()"
 COPY . .
 RUN mkdir -p /app/data /app/certs /app/backups
 COPY entrypoint.sh /entrypoint.sh
