@@ -116,7 +116,8 @@
   };
   { const d = new Date(); ui.month = { y: d.getFullYear(), m: d.getMonth() }; }
   // Stato effimero del calendario espandibile in Prossimi (solo app < 1280px, #103).
-  const calApp = { exp: false, centro: null, vista: null, idxAlto: 0, scrollY: null, drag: false, ingoia: false, syncing: false, timer: null, win: null, rowH: 48 };
+  // apertura: la settimana e il giorno scelto quando si è aperto il mese, per tornarci.
+  const calApp = { exp: false, apertura: null, centro: null, vista: null, idxAlto: 0, scrollY: null, drag: false, ingoia: false, syncing: false, timer: null, win: null, rowH: 48 };
   function resetCalApp(giorno) {
     if (!RC) return;
     clearTimeout(calApp.timer);
@@ -133,7 +134,8 @@
     if (!RC || !win) return 0;
     const maxIdx = Math.max(0, win.settimane.length - RC.RIGHE_GRIGLIA);
     if (calApp.scrollY !== null) return Math.max(0, Math.min(maxIdx, Math.round(calApp.scrollY / calApp.rowH)));
-    return RC.indiceInizioMese(win.settimane, calApp.vista, RC.RIGHE_GRIGLIA);
+    // Dalla settimana di partenza, non da vista: a mese aperto vista è la prima riga, che può cadere nel mese prima.
+    return RC.indiceInizioMese(win.settimane, calApp.apertura?.lunedi || calApp.vista, RC.RIGHE_GRIGLIA);
   }
   resetCalApp(M.today());
   const save = (k, v) => localStorage.setItem(k, v);
@@ -572,6 +574,7 @@
     if (!calApp.exp) {
       calApp.exp = true;
       calApp.centro = calApp.vista || RC.lunediDi(M.today());
+      calApp.apertura = { lunedi: calApp.centro, sel: ui.sel };
       calApp.scrollY = null;
       return render();
     }
@@ -579,11 +582,7 @@
     let target = calApp.vista || RC.lunediDi(M.today());
     if (win) {
       const idxAlto = calApp.scrollY !== null ? calIndiceAlto(win) : calApp.idxAlto;
-      const da = win.settimane[idxAlto]?.lunedi;
-      const fineIdx = Math.min(win.settimane.length - 1, idxAlto + RC.RIGHE_GRIGLIA - 1);
-      const a = win.settimane[fineIdx]?.giorni[6]?.ymd;
-      if (ui.sel && da && a && ui.sel >= da && ui.sel <= a) target = ui.sel;
-      else target = win.settimane[Math.min(win.settimane.length - 1, idxAlto + 2)]?.lunedi || target;
+      target = RC.settimanaAllaChiusura({ settimane: win.settimane, indiceAlto: idxAlto, sel: ui.sel, apertura: calApp.apertura }) || target;
     }
     calApp.exp = false;
     calApp.vista = RC.lunediDi(target);
@@ -2140,7 +2139,7 @@ ${ui.tab === 'oggi' ? '' : `
     if (a === 'toggleDone') { ui.showDone = !ui.showDone; render(); }
     if (a === 'toggleNoDate') { ui.showNoDate = !ui.showNoDate; save('raptor.noDate', ui.showNoDate ? '1' : '0'); render(); }
     if (a === 'calToggle') { if (calApp.ingoia) { calApp.ingoia = false; return; } calToggleApp(); }
-    if (a === 'calToday') { ui.sel = null; calApp.centro = calApp.vista = RC.lunediDi(M.today()); calApp.scrollY = null; render(); }
+    if (a === 'calToday') { ui.sel = null; calApp.centro = calApp.vista = RC.lunediDi(M.today()); calApp.apertura = { lunedi: calApp.vista, sel: null }; calApp.scrollY = null; render(); }
     if (a === 'calPrev' || a === 'calNext') { const d = new Date(ui.month.y, ui.month.m + (a === 'calNext' ? 1 : -1), 1); ui.month = { y: d.getFullYear(), m: d.getMonth() }; render(); }
     if (a === 'allDays') { ui.sel = null; render(); }
     if (a === 'gToday') gToToday();

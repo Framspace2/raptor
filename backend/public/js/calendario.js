@@ -99,6 +99,16 @@
     return Math.max(0, Math.min(idxVista - 1, maxIdx));
   }
 
+  // Settimana da mostrare chiudendo la griglia, fra le righe visibili: quella del giorno
+  // toccato nel mese, se no quella da cui si era aperta, se no quella del giorno già
+  // scelto; se si è scorso altrove, la riga centrale. apertura: { lunedi, sel }.
+  function settimanaAllaChiusura({ settimane, indiceAlto, sel = null, apertura = null, visibili = RIGHE_GRIGLIA }) {
+    const righe = settimane.slice(indiceAlto, indiceAlto + visibili).map((s) => s.lunedi);
+    const scelta = sel && lunediDi(sel), partenza = apertura && apertura.lunedi;
+    const toccato = apertura && sel !== apertura.sel ? scelta : null;
+    return [toccato, partenza, scelta].find((l) => l && righe.includes(l)) || righe[Math.min(2, righe.length - 1)] || null;
+  }
+
   // Visibilità dell'icona «Torna a oggi» accanto all'intestazione del mese.
   function mostraTornaOggi({ settimanaVista, oggi, sel = null, espanso = false, visibili = RIGHE_GRIGLIA }) {
     const settOggi = lunediDi(oggi);
@@ -235,6 +245,7 @@
     meseSettimana,
     meseGriglia,
     indiceInizioMese,
+    settimanaAllaChiusura,
     mostraTornaOggi,
     esitoManiglia,
     statoTrascinamento,
