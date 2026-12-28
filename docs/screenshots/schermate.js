@@ -62,7 +62,7 @@ async function appContext(browser, opts) {
     localStorage.setItem('raptor.server', JSON.stringify(server));
     localStorage.setItem('raptor.permessi', '1');
     const niente = () => {};
-    window.RaptorNative = { isNight: () => false, appVersion: () => '', takeActions: () => '[]', takeCompose: () => false,
+    window.RaptorNative = { isNight: () => false, appVersion: () => '', takeActions: () => '[]', takeWidgetCommand: () => '',
       status: () => '{"notifications":true,"exactAlarms":true,"fullScreen":true,"location":true,"backgroundLocation":true}',
       setReminders: niente, setTheme: niente, setWidget: niente, setPlaces: niente, vibrate: niente };
   }, { url: BASE, token: appToken });

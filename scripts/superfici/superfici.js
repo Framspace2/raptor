@@ -81,7 +81,7 @@ function iniziale(app) {
   Object.defineProperty(Navigator.prototype, 'serviceWorker', { configurable: true, get: () => sw });
   if (!app) return;
   const fisso = {
-    getServer: '', isNight: false, canUpdate: false, appVersion: '0.0.0-prova', takeCompose: false, deviceName: 'Telefono di prova',
+    getServer: '', isNight: false, canUpdate: false, appVersion: '0.0.0-prova', takeWidgetCommand: '', deviceName: 'Telefono di prova',
     status: JSON.stringify({ notifications: true, exactAlarms: true, fullScreen: true, location: true, backgroundLocation: true }),
   };
   window.RaptorNative = new Proxy({}, { get: (o, k) => (k === 'then' ? undefined : () => (k in fisso ? fisso[k] : '[]')) });

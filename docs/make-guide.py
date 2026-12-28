@@ -149,8 +149,8 @@ SYNTAX = [
 syntax_rows = "".join(f"<tr><td><code>{E(a)}</code></td><td>{b}</td></tr>" for a, b in SYNTAX)
 
 ROLES = [
-    ("Sola lettura", "Vede task ed eventi del progetto, commenta."),
-    ("Lettura e scrittura", "Aggiunge, modifica, completa e sposta i task; cambia le sezioni."),
+    ("Sola lettura", "Vede task, eventi, commenti e allegati del progetto, senza cambiarli."),
+    ("Lettura e scrittura", "Aggiunge, modifica, completa e sposta i task; commenta; cambia le sezioni."),
     ("Admin", "In più gestisce chi è nel progetto, rinomina il progetto, crea link senza account e webhook."),
 ]
 
@@ -316,9 +316,20 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <li><strong>Tocca +</strong> e scrivi il primo task: «chiamare Mario domani alle 9».</li>
   </ol>
   <p>Gli altri permessi si controllano da Impostazioni › Notifiche: sveglie esatte, sveglia a schermo intero e posizione, che serve solo ai <a href="#quando">promemoria per luogo</a>.</p>
-  <p>Il widget <strong>Raptor · Oggi</strong> mette sulla schermata Home i task di oggi e quelli in ritardo, con un + per aggiungerne uno.</p>
   <p>Quando esce una versione nuova l’app te lo dice e mostra le novità. Se rimandi, l’aggiornamento resta in cima alle Impostazioni.</p>
   <div class="warn">Senza un server i dati esistono solo su questo telefono: <a href="#copia">fanne una copia</a> ogni tanto, oppure <a href="#collegare">collega un server</a>.</div>
+  <h3>Widget sulla schermata Home</h3>
+  <p>Tieni premuto un punto vuoto della Home, tocca Widget e cerca Raptor.</p>
+  <ul>
+    <li><strong>Elenco dei task</strong>: mostra Oggi, Prossimi (7 giorni), In arrivo, un progetto, un’etichetta o un filtro salvato. Tocca il nome in alto per cambiare vista, il cerchio per completare,
+      il testo per aprire il task, <strong>+</strong> o il microfono per aggiungerne uno. Con la vista Oggi il task nuovo ha la data di oggi; con un progetto o un’etichetta va lì.</li>
+    <li><strong>Azioni rapide</strong>: Oggi, In arrivo, Dettatura e Aggiungi task.</li>
+    <li><strong>Aggiungi task</strong> e <strong>Dettatura</strong>: un pulsante solo.</li>
+  </ul>
+  <p>L’Elenco dei task ha le sue <strong>Impostazioni widget</strong>: aspetto chiaro, scuro o automatico, dimensione del testo, opacità, modalità compatta (senza cerchio) e icona di Raptor.
+  Si aprono quando lo metti sulla Home; dopo, toccando il nome della vista › Impostazioni widget o, da Android 12, tenendo premuto il widget.</p>
+  <p>Un task completato dal widget sparisce subito, anche senza rete. Se hai collegato un server, l’app lo invia da sola e controlla le modifiche fatte altrove circa ogni 15 minuti; Android può ritardare.
+  Se nell’app sono rimaste modifiche da inviare, prima va riaperta. Per riaprire un task completato per sbaglio usa l’app.</p>
 </section>
 
 <section id="accesso">
@@ -567,10 +578,11 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h3>Condividere un progetto</h3>
   <p>Dal menu del progetto scegli <strong>Condividi</strong>, aggiungi una persona o un team e decidi che cosa può fare:</p>
   <table><tr><th>Permesso</th><th>Che cosa può fare</th></tr>{rows(ROLES)}</table>
-  <p>Se una persona ha più permessi, vale il più alto. Chi è stato aggiunto può lasciare il progetto quando vuole.</p>
+  <p>Se una persona ha più permessi, vale il più alto; accanto al nome c’è scritto se le viene da un team o dal progetto padre.</p>
+  <p>Chi è stato aggiunto di persona può lasciare il progetto: menu del progetto › Persone › <strong>Lascia</strong>. Chi non vede più il progetto non resta fra gli assegnati dei suoi task.</p>
   {fig("condividi", "Le persone di un progetto e i loro permessi.")}
   <h3>Team</h3>
-  <p>Un team è un gruppo di persone con cui condividere in una volta sola. Chiunque ne crea uno da Impostazioni › Team. Chi entra dopo vede subito i progetti del team, chi esce li perde.</p>
+  <p>Un team è un gruppo di persone con cui condividere in una volta sola. Chiunque ne crea uno da Impostazioni › Team. Chi entra dopo vede subito i progetti del team, chi esce li perde, se non li vede anche da un’altra parte.</p>
   <h3>Assegnare un task</h3>
   <p>Scegli la persona nel task, o scrivi <code>+nome</code>: riceve una notifica. I promemoria sono personali: ognuno aggiunge i suoi, anche con la sola lettura. Tutti nel progetto li vedono, ma li cambia solo chi li riceve o chi li ha messi.</p>
   <h3>Commenti e storico</h3>

@@ -24,9 +24,8 @@ class ActionReceiver : BroadcastReceiver() {
         val action = { type: String -> JSONObject().put("type", type).put("id", item.id).put("task", item.task).put("reminders", JSONArray(item.reminders)).put("rang", item.at) }
         when (intent.action) {
             Reminders.ACTION_DONE -> {
-                Reminders.done(ctx, item)
-                AlarmActivity.close { Rules.ends(item, it) }
-                Reminders.queueAction(ctx, action("done"))
+                complete(ctx, item, action("done"))
+                return
             }
             Reminders.ACTION_SNOOZE -> {
                 val at = System.currentTimeMillis() + item.snooze * 60_000L
@@ -43,6 +42,15 @@ class ActionReceiver : BroadcastReceiver() {
             else -> return
         }
         MainActivity.notifyActions()
+    }
+
+    companion object {
+        fun complete(ctx: Context, item: Reminders.Item, action: JSONObject) {
+            Reminders.queueAction(ctx, action)
+            Reminders.done(ctx, item)
+            AlarmActivity.close { Rules.ends(item, it) }
+            MainActivity.notifyActions()
+        }
     }
 }
 

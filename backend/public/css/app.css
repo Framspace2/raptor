@@ -1197,7 +1197,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   /* Descrizioni brevi nelle Impostazioni: una riga, troncata */
   html.app .setRow .txt{ min-width:0; }
   html.app .setRow .txt small{ display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  html.app .copia .setRow .txt small{ white-space:normal; overflow:visible; }
+  html.app .copia .setRow .txt small, html.app .shareRow .txt small{ white-space:normal; overflow:visible; }
   /* Il «?» accanto a #sideSheetTitle sta nella riga flex .sheetHead fra titolo e X */
   html.app .sheetHead .spiegBtn{ margin: 0 4px; }
 }

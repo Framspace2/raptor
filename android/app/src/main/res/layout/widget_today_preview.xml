@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- Lo sfondo a parte: colore e opacità si cambiano senza toccare le righe -->
+    <ImageView
+        android:id="@+id/w_surface"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_shortcut_bg" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/w_icon"
+                android:layout_width="32dp"
+                android:layout_height="40dp"
+                android:contentDescription="Apri Raptor"
+                android:src="@mipmap/ic_launcher" />
+
+            <TextView
+                android:id="@+id/w_title"
+                style="@style/WidgetText"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Oggi ▾"
+                android:textColor="@color/widget_ink" />
+
+            <ImageView
+                android:id="@+id/w_mic"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="Dettatura"
+                android:scaleType="center"
+                android:src="@drawable/ic_widget_mic" />
+
+            <TextView
+                android:id="@+id/w_add"
+                style="@style/WidgetButton"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/widget_add_bg"
+                android:contentDescription="Aggiungi task"
+                android:gravity="center"
+                android:text="+"
+                android:textColor="#111827" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/WidgetText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:paddingTop="8dp"
+            android:text="○  Chiama Mario · 18:00"
+            android:textColor="@color/widget_ink" />
+
+        <TextView
+            style="@style/WidgetText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:paddingTop="8dp"
+            android:text="○  Pagare la bolletta"
+            android:textColor="@color/widget_ink" />
+
+        <TextView
+            style="@style/WidgetText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:paddingTop="8dp"
+            android:text="○  Acqua alle piante"
+            android:textColor="@color/widget_ink" />
+    </LinearLayout>
+</FrameLayout>

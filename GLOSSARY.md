@@ -48,6 +48,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «chiudere una sezione», «nascondere» per archiviare.
 - Ambiguità risolta: «comprimere» è personale, «archiviare» è comune a tutto il progetto (B3, #71; B4, #107).
 
+## Permesso
+- Definizione: che cosa una persona può fare in un progetto condiviso: Sola lettura, Lettura e scrittura, Admin, oppure Proprietario.
+- Confine: arriva di persona, da un team o da un progetto padre, e vale il più alto. «Lascia» toglie solo quello dato di persona. Chi possiede il progetto padre gestisce anche i sottoprogetti di altri, ma non li elimina. Non è l'amministratore del server né l'admin di un team.
+- Evita: «ruolo» nei testi dell'interfaccia.
+- Ambiguità risolta: la tabella completa è in `backend/tests/permessi.test.js` (#245).
+
 ## Vista del progetto
 - Definizione: come si apre un progetto: Elenco, Kanban, Gantt o Calendario (`projects.view`: `list`, `kanban`, `gantt`, `calendar`). Un progetto nuovo parte da Elenco.
 - Confine: è del progetto e comune a chi lo vede; la cambia chi può scrivere. Con la sola lettura si cambia solo per sé, sul dispositivo, senza scrivere sul progetto. Non è l'Ordinamento, che è di ognuno.
@@ -88,6 +94,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Confine: esiste solo nell'app sotto i 1280px (deciso in T8, #46, sulle superfici di T5, #43); non è il pannello «Nuovo task» con tutti i campi, che si apre da «Tutti i dettagli», né la barra di scrittura veloce (`#composer`), oggi nascosta ovunque, che il foglio riusa nel codice.
 - Evita: «Quick Add», «Inserimento veloce» nei testi dell'interfaccia.
 - Ambiguità risolta: decisa in T8 (#46), come l'Aggiunta rapida di Todoist; Evento, Sveglia e Scrivi in blocco stanno nel suo menu [+].
+
+## Widget
+- Definizione: riquadro di Raptor sulla schermata Home di Android. Sono quattro: Elenco dei task (una vista a scelta: In arrivo, Oggi, Prossimi, un progetto, un'etichetta o un Filtro salvato), Azioni rapide, Aggiungi task e Dettatura.
+- Confine: esiste solo con l'app Android. L'Elenco dei task mostra, completa e apre; il resto si fa nell'app. Le Impostazioni widget sono di ogni widget e restano sul telefono. Gli Eventi si vedono ma non hanno il cerchio.
+- Evita: «Raptor · Oggi», il nome di quando il widget era uno solo; «gadget», «riquadro» nei testi dell'interfaccia.
+- Ambiguità risolta: Oggi, un progetto e i prossimi giorni sono viste dello stesso widget, non widget diversi (#244, ADR 0022).
 
 ## Foglio del task
 - Definizione: il foglio che si apre toccando un Task nell'app Android per vederlo e modificarlo: parte a metà schermo, si tira su a tutto schermo e giù per chiudere; in alto il progetto e ☰, poi la spunta col titolo, una riga per ogni attributo impostato, chip per quelli vuoti, sottotask e commenti. Si salva chiudendo.

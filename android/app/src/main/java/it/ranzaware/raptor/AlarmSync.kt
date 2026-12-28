@@ -40,12 +40,15 @@ object AlarmSync {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val cfg = try { if (json.isNullOrBlank() || json == "null") null else JSONObject(json) } catch (e: Exception) { null }
         val wm = WorkManager.getInstance(ctx)
-        if (cfg == null || cfg.optString("url").isEmpty() || cfg.optString("token").isEmpty()) {
+        val next = cfg?.takeIf { it.optString("url").isNotEmpty() && it.optString("token").isNotEmpty() }
+            ?.let { JSONObject().put("url", it.getString("url")).put("token", it.getString("token")).toString() }
+        if (next != p.getString(KEY_SERVER, null)) Widget.newScope(ctx)
+        if (next == null) {
             p.edit().remove(KEY_SERVER).apply()
             wm.cancelUniqueWork(WORK)
             return
         }
-        p.edit().putString(KEY_SERVER, JSONObject().put("url", cfg.getString("url")).put("token", cfg.getString("token")).toString()).apply()
+        p.edit().putString(KEY_SERVER, next).apply()
         schedule(ctx)
     }
 
@@ -65,7 +68,7 @@ object AlarmSync {
     }
 
     class Job(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
-        override fun doWork(): Result = try { run(applicationContext); Result.success() } catch (e: Exception) {
+        override fun doWork(): Result = try { run(applicationContext); WidgetSync.run(applicationContext); Result.success() } catch (e: Exception) {
             android.util.Log.w("Raptor", "sync sveglie", e)
             Result.retry()
         }
@@ -83,15 +86,8 @@ object AlarmSync {
     }
 
     private fun fetch(ctx: Context): List<Reminders.Item>? {
-        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SERVER, null) ?: return null
-        val cfg = JSONObject(raw)
-        val url = URL(cfg.getString("url").trimEnd('/') + "/api/alarms")
-        val c = url.openConnection() as java.net.HttpURLConnection
-        if (c is HttpsURLConnection) pinned(ctx, url)?.let { (factory, ok) -> c.sslSocketFactory = factory; c.hostnameVerifier = ok }
-        c.setRequestProperty("Authorization", "Bearer " + cfg.getString("token"))
-        c.setRequestProperty("Accept", "application/json")
-        c.connectTimeout = 15000
-        c.readTimeout = 15000
+        val cfg = server(ctx) ?: return null
+        val c = connection(ctx, cfg, "/api/alarms")
         val body = try {
             if (c.responseCode != 200) return null
             c.inputStream.bufferedReader().use { it.readText() }
@@ -99,6 +95,21 @@ object AlarmSync {
         val arr = JSONObject(body).optJSONArray("alarms") ?: JSONArray()
         val now = System.currentTimeMillis()
         return (0 until arr.length()).mapNotNull { i -> item(arr.getJSONObject(i), now) }
+    }
+
+    fun server(ctx: Context): String? =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SERVER, null)
+
+    fun connection(ctx: Context, raw: String, path: String): java.net.HttpURLConnection {
+        val cfg = JSONObject(raw)
+        val url = URL(cfg.getString("url").trimEnd('/') + path)
+        val c = url.openConnection() as java.net.HttpURLConnection
+        if (c is HttpsURLConnection) pinned(ctx, url)?.let { (factory, ok) -> c.sslSocketFactory = factory; c.hostnameVerifier = ok }
+        c.setRequestProperty("Authorization", "Bearer " + cfg.getString("token"))
+        c.setRequestProperty("Accept", "application/json")
+        c.connectTimeout = 15000
+        c.readTimeout = 15000
+        return c
     }
 
     /** La prossima volta di una sveglia del server, o null se spenta. */

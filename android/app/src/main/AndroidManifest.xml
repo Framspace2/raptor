@@ -63,11 +63,42 @@
         <receiver android:name=".ActionReceiver" android:exported="false" android:directBootAware="true" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
         <receiver android:name=".PlaceReceiver" android:exported="false" />
-        <receiver android:name=".TodayWidget" android:exported="false" android:label="Raptor · Oggi">
+        <receiver android:name=".TodayWidget" android:exported="false" android:label="Elenco dei task">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today_info" />
+        </receiver>
+        <!-- taskAffinity vuota: finito il tocco si torna alla Home, non all'app aperta in precedenza -->
+        <activity android:name=".WidgetSettingsActivity" android:exported="true"
+            android:taskAffinity="" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".WidgetViewActivity" android:exported="false" android:taskAffinity=""
+            android:theme="@style/Theme.Raptor.Dialog" android:excludeFromRecents="true" />
+        <activity android:name=".WidgetClickActivity" android:exported="false" android:taskAffinity=""
+            android:theme="@style/Theme.Raptor.WidgetClick" android:excludeFromRecents="true" />
+        <service android:name=".WidgetListService" android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <receiver android:name=".QuickWidget" android:exported="false" android:label="Azioni rapide">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_info" />
+        </receiver>
+        <receiver android:name=".AddWidget" android:exported="false" android:label="Aggiungi task">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_add_info" />
+        </receiver>
+        <receiver android:name=".VoiceWidget" android:exported="false" android:label="Dettatura">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_voice_info" />
         </receiver>
         <receiver android:name=".BootReceiver" android:exported="true" android:directBootAware="true">
             <intent-filter>

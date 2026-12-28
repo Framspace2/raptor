@@ -44,9 +44,8 @@ test('widget: i giorni dopo sono già pronti, «in ritardo» come nell\'app', ()
   ];
   const days = M.widgetDays(tasks, events, now);
   assert.deepEqual(days.map((d) => d.date), ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16']);
-  assert.equal(days[0].count, 3);
   assert.deepEqual(days[0].items.filter((r) => r.late).map((r) => r.title).sort(), ['ieri', 'presto']);
-  assert.deepEqual(days[0].items.at(-1), { title: 'tardi', time: '18:00', late: false });
-  assert.equal(days[1].count, 4);
+  assert.deepEqual(days[0].items.at(-1), { id: undefined, title: 'tardi', time: '18:00', late: false });
+  assert.equal(days[1].items.length, 5);
   assert.deepEqual(days[1].items.slice(-2).map((r) => [r.title, r.late]), [['◷ riunione', false], ['domani', false]]);
 });

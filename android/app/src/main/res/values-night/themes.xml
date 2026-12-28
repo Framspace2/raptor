@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Raptor.Dialog" parent="android:Theme.Material.Dialog.MinWidth">
+        <item name="android:colorAccent">@color/brand</item>
+        <item name="android:fontFamily">@font/space_grotesk</item>
+    </style>
+</resources>
