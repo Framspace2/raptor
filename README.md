@@ -38,7 +38,7 @@ Ogni task può avere quanti **promemoria** vuoi: una notifica sul telefono e nel
   <tr><td>☑️ <b>Sottotask</b></td><td>Aprendo un task si aggiungono i sottotask, anche con la data («domani alle 10 test permessi»). Nelle liste il task mostra quanti sono fatti (2/5); un sottotask con la data compare anche in Oggi e Prossimi. Segnando fatto il task si chiudono anche i sottotask; se è ricorrente, ripartono da fare.</td></tr>
   <tr><td>✍️ <b>Scrivi come parli</b></td><td>«domani alle 9 chiama Mario #lavoro !30m prima» diventa il task «Chiama Mario» con data, ora, progetto e due notifiche, alle 8:30 e alle 9:00. Puoi scrivere più promemoria. Con una data o un’ora <code>!30m</code> avvisa una volta fra 30 minuti, anche su un ricorrente. Da solo fissa l’ora del task. Il <code>!</code> finale sceglie la sveglia. Capisce oggi/domani/dopodomani, i giorni della settimana, «15/12», «3 gennaio», «tra 2 ore», «settimana prossima», «domani sera», «nel pomeriggio», «alle diciotto», «dalle 10 alle 12», «ogni lunedì», «ogni 2 settimane», «giorni feriali», «domani 9», <code>#progetto</code> (se non c'è lo crea), <code>%etichetta</code>, <code>+persona</code>, <code>/sezione</code>, <code>{scadenza}</code> e «per 45 min». Le ore sono sempre a 24 ore: «alle 9 di sera» vale 09:00, per la sera si scrive «alle 21». Tocca un pezzo riconosciuto per lasciarlo nel titolo; un titolo tra virgolette resta com'è.</td></tr>
   <tr><td>📝 <b>Scrivi in blocco</b></td><td>Tanti task in una volta, uno per riga, scritti come nella barra (date abbreviate, ISO, <code>#progetto</code>, <code>p1</code>…); le righe rientrate sono sottotask. Nel browser si apre da Impostazioni › Organizza, dalla barra comandi o con <kbd>T</kbd>; nell'app dal menu [+] dell'Aggiunta rapida; ovunque con «Testo» nella selezione multipla o incollando più righe nella barra. Con <kbd>T</kbd>, con «Testo» o, sul telefono, con ☰ › Modifica come testo i task esistenti diventano righe da modificare: <code>[x] Titolo | 2026-12-11 alle 09:00 #lavoro p1 {id}</code>. Prima di applicare mostra cosa cambia. Gli anticipi propri compaiono come <code>!0m prima !30m prima!</code>. Gli istanti precisi già salvati si modificano dal pannello del task. Puoi annullare l’applicazione.</td></tr>
-  <tr><td>📜 <b>Registro attività</b></td><td>Nel browser Impostazioni › Organizza › Registro attività, nell'app Naviga › Registro attività, e ovunque dal menu ☰ di una lista: ogni task, progetto, evento e sveglia creato, modificato (con il prima e il dopo), completato o eliminato, con l'ora e da dove (browser, telefono, email, notifica, calendario). Filtri per tipo, esportazione in CSV (Excel) o testo. Il server lo tiene un anno; l'app senza server lo tiene sul telefono.</td></tr>
+  <tr><td>📜 <b>Registro attività</b></td><td>Nel browser Impostazioni › Organizza › Registro attività, nell'app Naviga › Registro attività, e sul telefono dal menu ☰ di Oggi, Prossimi e dei progetti: ogni task, progetto, evento e sveglia creato, modificato (con il prima e il dopo), completato o eliminato, con l'ora e da dove (browser, telefono, email, notifica, calendario). Filtri per tipo, esportazione in CSV (Excel) o testo. Il server lo tiene un anno; l'app senza server lo tiene sul telefono.</td></tr>
   <tr><td>🗓️ <b>Eventi del calendario</b></td><td>Appuntamenti che non sono task: inizio e fine, tutto il giorno o più giorni, luogo, colore, ripetizione e promemoria. Non si spuntano: stanno in Oggi («Agenda di oggi»), in Prossimi e nel calendario del mese. Si creano dal pannello Nuovo (Task · Evento · Sveglia), con <kbd>E</kbd>, o scrivendo «evento venerdì dalle 10 alle 12 audit». Di una serie si cambia una volta sola, da lì in poi o tutta.</td></tr>
   <tr><td>⏰ <b>Sveglie</b></td><td>Sveglie vere, senza task: ora, nome, giorni (feriali, ogni giorno, solo alcuni) o una volta sola, «salta la prossima», posticipa di 5–30 minuti. Sull'app Android suonano a schermo intero anche ad app chiusa, senza rete e in silenzioso, e la volta successiva si programma da sola. Suonano solo sul telefono; dal browser si preparano e si cambiano (<kbd>A</kbd>) o scrivendo «sveglia alle 6:45 giorni feriali».</td></tr>
   <tr><td>⏰ <b>Notifica o sveglia</b></td><td>All'orario del task, 10 o 30 minuti prima, un'ora o un giorno prima. Dalla notifica: Fatto o Tra 10 minuti. La sveglia sull'app Android è a schermo intero, anche a telefono bloccato.</td></tr>
@@ -118,7 +118,7 @@ Nel file `.env` compila `OIDC_ISSUER`, `OIDC_CLIENT_ID` e `OIDC_CLIENT_SECRET`; 
 ## 📖 La guida
 
 La **guida illustrata** è dentro Raptor. Nel browser: Impostazioni › Sistema › **Guida**, la barra comandi (<kbd>Ctrl</kbd>+<kbd>K</kbd> › Guida), il link nella pagina di accesso, oppure `https://<server>:8443/guida.html`. Nell'app Android sta in Naviga › **Guida** e si apre anche senza rete.
-La prima parte spiega l'uso (schede, scrittura veloce con `#progetto`, `/sezione`, `+persona`, `%etichetta`, Kanban, Gantt, lavoro in più persone, Scrivi in blocco, registro attività); la seconda installazione, configurazione, **backup**, **ripristino** e aggiornamenti per chi gestisce il server. È un file unico: si può salvare o stampare.
+Ha due parti: **Usare Raptor**, dai primi passi ai problemi frequenti, e **Gestire un server**, con installazione, configurazione, **backup**, **ripristino** e aggiornamenti. Dove l'app e il browser si usano in modo diverso, ci sono i passi per tutti e due. È un file unico: si può salvare o stampare.
 
 ## 🖼️ Schermate
 
@@ -138,9 +138,9 @@ La prima parte spiega l'uso (schede, scrittura veloce con `#progetto`, `/sezione
 </table>
 
 <p align="center">
-  <img src="docs/img/telefono-oggi.webp" width="250" alt="Oggi sul telefono">
-  <img src="docs/img/telefono-progetti.webp" width="250" alt="Progetti e sottoprogetti sul telefono">
-  <img src="docs/img/telefono-sveglie.webp" width="250" alt="Sveglie sul telefono, tema scuro">
+  <img src="docs/img/telefono-oggi.webp" width="250" alt="Oggi nell'app">
+  <img src="docs/img/telefono-naviga.webp" width="250" alt="Naviga nell'app: ricerca, report e progetti">
+  <img src="docs/img/telefono-sveglie.webp" width="250" alt="Sveglie nell'app">
 </p>
 
 ## 📱 App Android
