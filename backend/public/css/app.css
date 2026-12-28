@@ -42,7 +42,7 @@ div.app{ height: 100%; display: flex; flex-direction: column; }
 .searchClose{ display: none; }
 input[type="search"]::-webkit-search-cancel-button{ -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-left: 6px; cursor: pointer; background: var(--text-muted);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E") center / contain no-repeat; }
-.search input{ width: 100%; min-height: 44px; border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); padding: 0 14px; }
+.search input{ width: 100%; min-height: var(--h-control); border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); padding: 0 14px; }
 
 .hRow{ display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
 .hActs{ display: flex; align-items: center; gap: 8px; flex: none; margin-left: 8px; }
@@ -281,8 +281,8 @@ dialog.sheet .sheetHead{ position: sticky; top: 0; z-index: 3; margin: -31px -20
 .sheetHead h2:focus{ outline: none; box-shadow: none; }   /* prende il fuoco solo per farsi leggere, non è un comando */
 .field{ display: flex; flex-direction: column; gap: 6px; }
 .field > span, .lbl{ font-size: 13px; font-weight: 600; color: var(--text-secondary); }
-.inp{ width: 100%; min-height: 46px; border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); padding: 10px 12px; }
-textarea.inp{ min-height: 80px; resize: vertical; }
+.inp{ width: 100%; min-height: var(--h-control); border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); padding: 0 12px; }
+textarea.inp{ min-height: 80px; resize: vertical; padding: 10px 12px; }
 .inp.title{ font-size: 18px; font-weight: 600; border: 0; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px; min-height: 40px; background: transparent; text-overflow: ellipsis; }
 .grid2{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .offs{ display: flex; flex-wrap: wrap; gap: 8px; }
@@ -297,8 +297,9 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .btn.grow{ flex: 1; }
 /* Zona di tocco: col dito un Pulsante si tocca su 48 px e un Chip su 44, anche se sono disegnati più bassi. */
 @media (pointer: coarse){
-  .btn, .iconBtn, .hBtn, .hIco, .hTxt, .barBtn, .colEdit, .secMore, .secAdd, button.pmore, .railAdd, .qBtn, .row .qk, .composer .plus, .fgCrumb, .pomoBar button, .cmdCtx button{ position: relative; }
-  .btn::after, .iconBtn::after, .hBtn::after, .hIco::after, .hTxt::after, .barBtn::after, .colEdit::after, .secMore::after, .secAdd::after, button.pmore::after, .railAdd::after, .qBtn::after, .row .qk::after, .composer .plus::after, .fgCrumb::after, .pomoBar button::after, .cmdCtx button::after{ content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 48px; transform: translateY(-50%); }
+  .btn, .iconBtn, .hBtn, .hIco, .hTxt, .barBtn, .colEdit, .secMore, .secAdd, .pmore, .railAdd, .qBtn, .row .qk, .composer .plus, .fgCrumb, .pomoBar button, .cmdCtx button, .spiegBtn{ position: relative; }
+  .btn::after, .iconBtn::after, .hBtn::after, .hIco::after, .hTxt::after, .barBtn::after, .colEdit::after, .secMore::after, .secAdd::after, .pmore::after, .railAdd::after, .qBtn::after, .row .qk::after, .composer .plus::after, .fgCrumb::after, .pomoBar button::after, .cmdCtx button::after{ content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 48px; transform: translateY(-50%); }
+  .spiegBtn::after{ content: ""; position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; transform: translate(-50%, -50%); }
   .chip, .pchip, .quick button, .swOther, .qaChip, .fgChip{ position: relative; }
   .chip::after, .pchip::after, .quick button::after, .swOther::after, .qaChip::after, .fgChip::after{ content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
 }
@@ -316,7 +317,7 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .calCopy .inp{ flex: 1; min-width: 0; font-size: 13px; }
 .setRow .txt small{ color: var(--text-muted); font-size: 13px; }
 .projRow{ display: flex; align-items: center; gap: 8px; }
-.projRow input[type=color]{ width: 44px; height: 44px; border: 1px solid var(--border); border-radius: var(--auror-r); padding: 4px; background: var(--surface-raised); }
+.projRow input[type=color]{ width: var(--h-control); height: var(--h-control); border: 1px solid var(--border); border-radius: var(--auror-r); padding: 4px; background: var(--surface-raised); }
 .token{ font-size: 13px; font-variant-numeric: var(--auror-num); word-break: break-all; background: var(--surface-sunken); padding: 10px; border-radius: var(--auror-r); user-select: all; }
 .toast{ position: fixed; left: 50%; bottom: calc(150px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--inverse-surface); color: var(--text-on-inverse); padding: 10px 16px; border-radius: var(--auror-r); font-size: 14px; z-index: 60; box-shadow: var(--shadow-lg); display: flex; gap: 12px; align-items: center; width: max-content; max-width: calc(100vw - 32px); }
 .toast button{ border: 0; background: transparent; color: var(--accent); font-weight: 700; min-height: 32px; }
@@ -335,7 +336,7 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .grid2.more-project{ grid-template-columns: minmax(0, 1fr); }
 
 .taskDatePick, .dateRepeatToggle{ text-align: left; }
-.taskDatePick{ display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
+.taskDatePick{ display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; min-height: var(--h-row); align-content: center; align-items: center; font-weight: 500; }
 .taskDatePick .datePhrase{ grid-column: 1 / -1; text-align: right; }
 .datePhrase{ display: block; color: var(--text-secondary); font-size: 13px; white-space: normal; }
 .datePicker, .dateCalendar, .dateRepeat{ display: grid; gap: 8px; }
@@ -353,7 +354,7 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .dateRepeatCustom{ padding: 8px 0; }
 .dateRepeatDays{ display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; border: 0; padding: 0; }
 .dateRepeatDays legend{ font-weight: 600; }
-.dateRepeatDays .chkRow{ min-height: 36px; gap: 2px; }
+.dateRepeatDays .chkRow{ gap: 2px; }
 /* Selettore dell'ora (#259): finestra al centro, sopra il foglio. Le misure del
    quadrante sono in percentuale: --angolo e --braccio li scrive selettore-ora.js. */
 .ora{ width: 320px; max-width: calc(100% - 32px); max-height: calc(100% - 16px); padding: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--auror-r-20); background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow-lg); }
@@ -420,7 +421,7 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .subs .row{ background: var(--surface-sunken); border-color: transparent; }
 .subs .ttl{ font-size: 15px; }
 .subAdd{ display: flex; gap: 8px; }
-.subAdd .inp{ flex: 1; min-height: 44px; }
+.subAdd .inp{ flex: 1; }
 .subAdd .iconBtn{ flex: none; }
 .meta:empty{ display: none; }
 .meta .kids, .meta .par{ display: inline-flex; align-items: center; gap: 4px; }
@@ -1068,7 +1069,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .meta .who{ display: inline-flex; align-items: center; gap: 0; }
 .meta .who .av + .av{ margin-left: -5px; box-shadow: 0 0 0 2px var(--surface-raised); }
 .roNote{ overflow-wrap: anywhere; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--auror-r); }
-.inp.sm{ min-height: 36px; padding: 4px 8px; font-size: 14px; width: auto; }
+.inp.sm{ padding: 0 8px; font-size: 14px; width: auto; }
 .shareRow{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .shareRow .txt{ flex: 1 1 140px; min-width: 0; }
 .sheet.ro :is(button, input, select, textarea):disabled{ opacity: .5; cursor: not-allowed; }
@@ -1130,7 +1131,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 /* Etichette */
 .sheet.isNew:not(.has-labels) #fLabelBox{ display: none; }
 .lblRow{ align-items: center; gap: 6px; }
-.lblRow .inp{ width: 140px; flex: none; min-height: 34px; }
+.lblRow .inp{ width: 140px; flex: none; }
 .lblChip{ display: inline-flex; align-items: center; gap: 6px; }
 .lblChip .lc, .meta .tlab::before{ content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--lc); display: inline-block; flex: none; }
 .lblChip svg.i{ width: 14px; height: 14px; }
@@ -1415,7 +1416,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #taskSheet.fg .tSpecchio{ display: block; position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 4px 0; font-size: 20px; font-weight: 700; line-height: 36px; white-space: pre; overflow: hidden; color: var(--text); pointer-events: none; }
   html.app #taskSheet.fg .tSpecchio mark{ background: rgba(128, 128, 128, .36); color: inherit; border-radius: 3px; }
   html.app #taskSheet.fg .subAdd, html.app #taskSheet.fg #fSubParsed{ display: none; }
-  html.app #taskSheet.fg #fSubQa{ display: inline-flex; align-self: flex-start; min-height: 44px; }
+  html.app #taskSheet.fg #fSubQa{ display: inline-flex; align-self: flex-start; }
   html.app .fgAttr{ display: flex; flex-direction: column; gap: 6px; }
   html.app .fgRiga{ border-radius: var(--auror-r); background: var(--surface-sunken); }
   html.app .fgTesta{ width: 100%; display: flex; align-items: center; gap: 12px; min-height: var(--h-row); padding: 0 14px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; }
@@ -1618,8 +1619,7 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .railItem > span.nm{ flex: 1; }
 .railItem .psh{ width: 14px; height: 14px; flex: none; color: var(--text-muted); stroke-width: 2.2; }
 .railItem.inbox > svg.i{ width: 16px; height: 16px; flex: none; }
-.railItem > span.pmore{ flex: none; visibility: visible; width: 24px; height: 24px; margin-right: -4px; border-radius: 6px; display: none; align-items: center; justify-content: center; color: inherit; }
-.railItem > span.pmore svg.i{ width: 18px; height: 18px; }
+.railItem > span.pmore{ visibility: visible; margin-right: -8px; display: none; color: inherit; }
 .railItem:is(:hover, [aria-current="page"], .ctxOn) > span.pmore{ display: flex; }
 .railItem:is(:hover, [aria-current="page"], .ctxOn):has(> span.pmore) > .n{ display: none; }
 .railItem:is(:hover, [aria-current="page"], .ctxOn) :is(.ptw, .psh){ color: inherit; }

@@ -182,3 +182,27 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Confine: contiene i dati di tutti e si ripristina da terminale, sostituendo il database; non è la Copia di una persona.
 - Evita: «copia dei dati» per il Backup del server.
 - Ambiguità risolta: `/api/backup`, `user-backup.js` e `public/js/backup.js` riguardano la Copia, non il Backup (ADR 0005, #135).
+
+## Riga
+- Definizione: un task, un progetto o una voce con un valore, un «›» o un interruttore, dentro la pagina; è alta almeno 52 px e cresce se il testo va a capo.
+- Confine: non è una Voce di menu, che sta in un elenco che si apre e si chiude o nella barra laterale; la misura è `--h-row` in `tokens.css`.
+- Evita: «riga compatta» e altre varianti: la misura è una sola.
+- Ambiguità risolta: decisa nella #242, come le altre forme base elencate nella #225.
+
+## Voce di menu
+- Definizione: una riga di un elenco che si apre e si chiude (menu ☰, menu [+], Barra comandi) o della barra laterale sul PC; alta 44 px col dito e 36 sul PC (`--h-menu`).
+- Confine: non è una Riga, che sta nella pagina e mostra un contenuto.
+- Evita: «opzione» come nome di questa forma.
+- Ambiguità risolta: decisa nella #242.
+
+## Distintivo
+- Definizione: un'etichettina che dice uno stato, per esempio «2 in ritardo» o «Creato», alta 20 px (`--h-badge`).
+- Confine: non si tocca; se si tocca è un Chip. Non è un'Etichetta, che la persona assegna a un Task.
+- Evita: «badge», «pillola».
+- Ambiguità risolta: decisa nella #242.
+
+## Riquadro
+- Definizione: la superficie con angoli da 10 px che raccoglie righe o testo nella pagina, o contiene un menu.
+- Confine: non è un Foglio, che si apre sopra la pagina e ha angoli da 20 px.
+- Evita: «card» nei testi dell'interfaccia.
+- Ambiguità risolta: decisa nella #242.

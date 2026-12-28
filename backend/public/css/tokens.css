@@ -154,7 +154,7 @@
      e riquadri non hanno una barra di colore a sinistra o a destra
      (border-left/right spessi, box-shadow inset, ::before verticali) per
      dire categoria, progetto o stato. Il colore si mostra con il
-     quadratino o il pallino accanto al testo (.pdot, 8-9 px) o con un
+     quadratino o il pallino accanto al testo (.pdot, --sq-name o --sq-data) o con un
      badge pieno; il riquadro resta uniforme. Ammesse solo le linee
      sottili e neutre (1 px, --border) che separano colonne o righe.
      Controllato da backend/tests/design.test.js. */

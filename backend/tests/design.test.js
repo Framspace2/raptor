@@ -61,3 +61,21 @@ test('testo bianco solo su fondi pieni scuri in ogni tema (--danger-fill, --succ
   const male = [...css.matchAll(/\{[^{}]*background(-color)?:\s*var\(--(danger|success|warn|info)\)[^{}]*;\s*color:\s*(#fff|white|var\(--ink-on-dark\))[^{}]*\}/g)].map((m) => m[0]);
   assert.deepEqual(male, [], 'nel tema scuro questi colori sono chiari: il bianco sopra non si legge');
 });
+
+test('le forme base hanno una misura sola, scritta in tokens.css (#225)', () => {
+  const css = fs.readFileSync(path.join(pub, 'css', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const forme = {
+    '--h-control': ['.btn', '.iconBtn', '.hBtn', '.hIco', '.hTxt', '.barBtn', '.colEdit', '.secMore', '.pmore', '.railAdd', '.qBtn', '.inp'],
+    '--h-chip': ['.chip', '.pchip', '.qaChip', '.fgChip', '.swOther'],
+    '--h-row': ['.row', '.prow', '.navItem', '.nbItem', '.fgTesta', '.pAct', '.setRow', '.chkRow', '.tglRow'],
+    '--h-menu': ['.cmdItem', '.railItem', '.ctx button', '.qaMenu button', '.railMore button'],
+    '--h-badge': ['.pBad', '.actTag', '.nowPill'],
+  };
+  const male = [];
+  for (const [misura, nomi] of Object.entries(forme)) for (const nome of nomi) {
+    const re = new RegExp(`(?:^|[\\n{}])\\s*(?:html\\.app )?${nome.replace(/\./g, '\\.')}\\s*\\{([^}]*)\\}`, 'g');
+    const altezze = [...css.matchAll(re)].flatMap((m) => [...m[1].matchAll(/(?:^|;)\s*(?:min-)?height:\s*([^;]+)/g)].map((h) => h[1].trim()));
+    if (altezze.length !== 1 || altezze[0] !== `var(${misura})`) male.push(`${nome}: ${altezze.join(' e ') || 'nessuna altezza'}, serve var(${misura})`);
+  }
+  assert.deepEqual(male, [], 'niente varianti più piccole o più grandi della stessa forma');
+});

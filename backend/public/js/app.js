@@ -1717,9 +1717,9 @@
     }
     const bar = `<div class="hourBar">${desk() && hourChoice() ? `<button class="btn" data-act="hourToggle">${ic('left')}${hourBack()}</button>` : ''}
 ${ui.tab === 'oggi' ? '' : `
-      <button class="btn" data-hour-nav="-1" aria-label="Periodo precedente">${ic('left')}</button>
+      <button class="iconBtn" data-hour-nav="-1" aria-label="Periodo precedente">${ic('left')}</button>
       <button class="btn" data-hour-nav="0">Oggi</button>
-      <button class="btn" data-hour-nav="1" aria-label="Periodo successivo">${ic('right')}</button>
+      <button class="iconBtn" data-hour-nav="1" aria-label="Periodo successivo">${ic('right')}</button>
       <b>${esc(mode === 'month' ? MESI[d.getMonth()] + ' ' + d.getFullYear() : days.length === 1 ? cap(longDate(day)) : cap(longDate(from)) + ' – ' + longDate(end))}</b>
       <label class="sr" for="hourMode">Periodo</label><select class="inp" id="hourMode">
         ${[['1','Giorno'],['3','3 giorni'],['7','Settimana'],['month','Mese']].filter(([v]) => v === mode || (v === 'month' ? desk() : v !== '7' || desk() || matchMedia('(orientation: landscape)').matches)).map(([v, label]) => `<option value="${v}" ${v === mode ? 'selected' : ''}>${label}</option>`).join('')}</select>`}
@@ -5472,7 +5472,7 @@ ${ui.tab === 'oggi' ? '' : `
       body.innerHTML = head('Progetti archiviati') + `<div class="setList">
         <p class="hint">Nascosti da barra, elenchi, ricerca e promemoria, con i loro task. Ripristinati tornano come prima.</p>
         ${list.map((p) => { const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id && t.status !== 'done').length;
-          return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>Archiviato ${esc(relDate(M.ymd(new Date(p.archived_at))).toLowerCase())} · ${n} task aperti${fam.size > 1 ? ` · ${fam.size - 1} sottoprogetti` : ''}</small></div>
+          return `<div class="setRow"><i class="pdot" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>Archiviato ${esc(relDate(M.ymd(new Date(p.archived_at))).toLowerCase())} · ${n} task aperti${fam.size > 1 ? ` · ${fam.size - 1} sottoprogetti` : ''}</small></div>
           ${S.manages(p) ? `<button class="btn" data-unarch="${esc(p.id)}">Ripristina</button>` : ''}${S.owns(p) ? `<button class="iconBtn" data-adel="${esc(p.id)}" aria-label="Elimina ${esc(p.name)}">${ic('trash')}</button>` : ''}</div>`; }).join('') || '<p class="hint">Nessun progetto archiviato.</p>'}</div>`;
     };
     body.onclick = (e) => {
@@ -5492,7 +5492,7 @@ ${ui.tab === 'oggi' ? '' : `
       body.innerHTML = head('Cestino') + `<div class="setList">
         <p class="hint">I progetti eliminati restano qui ${S.TRASH_DAYS} giorni con i loro task, poi spariscono per sempre.</p>
         ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.doomed(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
-          return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>${n} task · sparisce ${left <= 1 ? 'domani' : `tra ${left} giorni`}</small></div>
+          return `<div class="setRow"><i class="pdot" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>${n} task · sparisce ${left <= 1 ? 'domani' : `tra ${left} giorni`}</small></div>
           <button class="btn" data-untrash="${esc(p.id)}">Ripristina</button><button class="btn ${sure === p.id ? 'dangerFill' : 'danger'}" data-tkill="${esc(p.id)}">${sure === p.id ? 'Conferma' : 'Elimina ora'}</button></div>`; }).join('') || '<p class="hint">Il cestino è vuoto.</p>'}</div>`;
     };
     body.onclick = (e) => {
@@ -5919,7 +5919,7 @@ ${ui.tab === 'oggi' ? '' : `
           <label class="field"><span>Nome (a cosa serve)</span><input class="inp" name="name" maxlength="80" required placeholder="Es. Script di backup"></label>
           <div class="grid2"><label class="field"><span>Permesso</span><select class="inp" name="scope"><option value="read">Sola lettura</option><option value="write">Lettura e scrittura</option></select></label>
           <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="30">30 giorni</option><option value="90" selected>90 giorni</option><option value="365">Un anno</option><option value="0">Mai</option></select></label></div>
-          <button class="btn primary sm" type="submit">Crea chiave</button></form>
+          <button class="btn primary" type="submit">Crea chiave</button></form>
         <details class="apiDoc"><summary>Come si usa</summary><pre>curl -H "Authorization: Bearer rk_…" ${esc(url)}/tasks?assignee=me
 
 GET    /me  /projects  /labels
@@ -5987,7 +5987,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${err ? `<p class="hint warn">${esc(err)}</p>` : ''}
         ${sel ? '' : source}
         ${sel ? `<form class="tplForm" id="tplForm">
-          <div class="tplHead"><i class="pdot big" style="background:${esc(sel.data.color)}"></i><b>${esc(sel.data.name)}</b></div>
+          <div class="tplHead"><i class="pdot" style="background:${esc(sel.data.color)}"></i><b>${esc(sel.data.name)}</b></div>
           <p class="hint">${sel.data.tasks.length} task${sel.data.sections.length ? `, ${sel.data.sections.length} sezioni` : ''}. ${sel.data.tasks.slice(0, 4).map((x) => esc(x.title)).join(' · ')}${sel.data.tasks.length > 4 ? '…' : ''}</p>
           <label class="field"><span>Nome del progetto</span><input class="inp" name="name" maxlength="120" value="${esc(sel.data.name)}" required></label>
           <label class="field"><span>Si parte il</span><input class="inp" name="start" type="date" value="${M.today()}" required></label>
@@ -6124,7 +6124,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="u:${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}
             ${teams.filter((t) => !tIn.has(t.id)).map((t) => `<option value="t:${t.id}">Team ${esc(t.name)} (${t.size})</option>`).join('')}</select>
           ${roleSelect('write', 'id="shareRole" aria-label="Permesso"')}
-          <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}`;
+          <button class="btn primary" type="submit">Aggiungi</button></form>` : ''}`;
       const linksHtml = () => `<p class="hint spieg">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
           ${links.map((l) => `<div class="setRow shareRow"><div class="txt"><b>${esc(l.name)}</b><small>${l.role === 'write' ? 'Lettura e scrittura' : 'Sola lettura'}${l.password ? ' · con password' : ''}${l.expires_at ? ' · scade ' + esc(relDate(M.ymd(new Date(l.expires_at))).toLowerCase()) : ''}${l.created_by ? ' · di ' + esc(l.created_by) : ''}</small></div>
             <button class="btn danger" data-unlink="${esc(l.id)}">Revoca</button></div>`).join('')}
@@ -6221,7 +6221,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
         ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn" data-mailoff="1">Togli</button></div>` : ''}
         ${p.pending ? `<p class="hint">Ti ho mandato un link di conferma a <b>${esc(p.pending)}</b> (vale 24 ore).</p>` : ''}
-        ${p.smtp ? `<form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" maxlength="200" placeholder="${p.email ? 'Cambia indirizzo' : 'Il tuo indirizzo email'}" required autocomplete="email"><button class="btn primary sm" type="submit">Conferma</button></form>` : ''}
+        ${p.smtp ? `<form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" maxlength="200" placeholder="${p.email ? 'Cambia indirizzo' : 'Il tuo indirizzo email'}" required autocomplete="email"><button class="btn primary" type="submit">Conferma</button></form>` : ''}
         <b>Mandami una mail quando</b>
         ${chk('assign', 'Mi assegnano un task', 'Chi e quale task.')}
         ${chk('comment', 'Commentano un mio task', 'I task che ho creato o che mi sono assegnati.')}
@@ -6290,7 +6290,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <p class="hint spieg">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
         ${teams.map((t) => `<div class="setRow"><div class="txt"><b>${esc(t.name)}</b><small>${t.size} ${t.size === 1 ? 'persona' : 'persone'}${t.admin ? ' · sei admin' : t.member ? '' : ' · non ne fai parte'}${t.description ? ' · ' + esc(t.description) : ''}</small></div>
           <button class="btn" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
-        <form class="projRow" id="newTeam"><label class="sr" for="nt">Nuovo team</label><input class="inp" id="nt" placeholder="Nome del nuovo team" maxlength="80" required><button class="btn primary sm" type="submit">Crea</button></form>
+        <form class="projRow" id="newTeam"><label class="sr" for="nt">Nuovo team</label><input class="inp" id="nt" placeholder="Nome del nuovo team" maxlength="80" required><button class="btn primary" type="submit">Crea</button></form>
         <button class="btn" data-back="1">Indietro</button></div>`;
       $('#newTeam', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
@@ -6332,7 +6332,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           ${adm || m.id === me ? `<button class="btn danger" data-tout="${m.id}">${m.id === me ? 'Esci' : 'Togli'}</button>` : ''}</div>`).join('')}
         ${adm ? `<form class="projRow" id="teamAdd"><label class="sr" for="tu">Persona</label><select class="inp" id="tu" required><option value="">Aggiungi una persona…</option>
           ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
-          <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
+          <button class="btn primary" type="submit">Aggiungi</button></form>` : ''}
         <div class="btns"><button class="btn" data-back="1">Indietro</button>${adm ? '<button class="btn danger" data-tdel="1">Elimina team</button>' : ''}</div></div>`;
       $('#teamAdd', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
@@ -6382,7 +6382,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <b>I tuoi indirizzi</b>
         ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo confermato: le mail non verranno accettate.</p>'}
         ${(st.pending || []).map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b><small>In attesa di conferma: apri il link nella mail che hai ricevuto</small></div><button class="btn danger" data-unsend="${esc(a)}">Togli</button></div>`).join('')}
-        <form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" placeholder="nome@azienda.it" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
+        <form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" placeholder="nome@azienda.it" required><button class="btn primary" type="submit">Aggiungi</button></form>
       </div>`;
       $('#mailForm', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
@@ -8500,7 +8500,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.oninput = null;
     body.onchange = onDate ? (e) => { if (e.target.id === 'pkDate' && e.target.value) { side.close(); onDate(e.target.value); } } : null;
-    body.innerHTML = head(title) + `<div class="pickList">${opts.map((o, i) => `<button type="button" class="btn" data-pk="${i}">${o.dot ? `<i class="pdot big" style="background:${esc(o.dot)}"></i>` : ''}<span>${esc(o.label)}</span>${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('')}</div>
+    body.innerHTML = head(title) + `<div class="pickList">${opts.map((o, i) => `<button type="button" class="btn" data-pk="${i}">${o.dot ? `<i class="pdot" style="background:${esc(o.dot)}"></i>` : ''}<span>${esc(o.label)}</span>${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('')}</div>
       ${onDate ? '<label class="field pickDate"><span>Un altro giorno</span><input class="inp" type="date" id="pkDate"></label>' : ''}`;
     body.onclick = (e) => { const b = e.target.closest('[data-pk]'); if (b) { side.close(); opts[Number(b.dataset.pk)].run(); } };
     if (!side.open) side.showModal();
