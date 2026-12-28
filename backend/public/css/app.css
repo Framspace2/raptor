@@ -251,7 +251,7 @@ body.selecting .fab{ display: none; }
 @media (prefers-reduced-motion: reduce){ .intro{ display: none; } }
 
 /* Chip: scelte rapide nei pannelli */
-.chip{ flex: none; min-height: 36px; padding: 0 14px; border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; gap: 7px; }
+.chip{ flex: none; min-height: var(--h-chip); padding: 0 12px; border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; gap: 7px; }
 .chip[aria-pressed="true"]{ background: var(--text); color: var(--surface-raised); border-color: var(--text); font-weight: 600; }
 .chip .sw{ width: 9px; height: 9px; border-radius: 50%; }
 
@@ -283,7 +283,6 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .inp.title{ font-size: 18px; font-weight: 600; border: 0; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px; min-height: 40px; background: transparent; text-overflow: ellipsis; }
 .grid2{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .offs{ display: flex; flex-wrap: wrap; gap: 8px; }
-.offs .chip{ min-height: 40px; }
 .hint{ margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); background: var(--surface-sunken); border-radius: var(--auror-r); padding: 10px 12px; }
 .hint.warn, .setRow small .warn{ color: var(--warn); }
 .copia .hint{ overflow-wrap: anywhere; }
@@ -293,10 +292,12 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .btn.primary:hover{ background: var(--accent-hover); }
 .btn.danger{ color: var(--danger); }
 .btn.grow{ flex: 1; }
-/* Zona di tocco: col dito un Pulsante si tocca su 48 px anche se è disegnato più basso. */
+/* Zona di tocco: col dito un Pulsante si tocca su 48 px e un Chip su 44, anche se sono disegnati più bassi. */
 @media (pointer: coarse){
   .btn, .iconBtn, .hBtn, .hIco, .hTxt, .barBtn, .colEdit, .secMore, .secAdd, button.pmore, .railAdd, .qBtn, .row .qk, .composer .plus, .fgCrumb, .pomoBar button, .cmdCtx button{ position: relative; }
   .btn::after, .iconBtn::after, .hBtn::after, .hIco::after, .hTxt::after, .barBtn::after, .colEdit::after, .secMore::after, .secAdd::after, button.pmore::after, .railAdd::after, .qBtn::after, .row .qk::after, .composer .plus::after, .fgCrumb::after, .pomoBar button::after, .cmdCtx button::after{ content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 48px; transform: translateY(-50%); }
+  .chip, .pchip, .quick button, .swOther, .qaChip, .fgChip{ position: relative; }
+  .chip::after, .pchip::after, .quick button::after, .swOther::after, .qaChip::after, .fgChip::after{ content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
 }
 .setList{ display: flex; flex-direction: column; gap: 10px; }
 .setRow{ display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--border-soft); flex-wrap: wrap; }
@@ -320,10 +321,9 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 /* Pannello del task: nuovo = la frase e quattro pulsanti; esistente = tutto */
 .sheetHead h2 .kicker{ font-size: 12px; }
 .quick{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.quick button{ min-height: 40px; border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); color: var(--text-secondary); font-size: 13px; font-weight: 600; padding: 0 4px; }
+.quick button{ min-height: var(--h-chip); border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); color: var(--text-secondary); font-size: 14px; font-weight: 600; padding: 0 4px; }
 .quick button[aria-expanded="true"]{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); }
 .snooze{ display: flex; flex-wrap: wrap; gap: 8px; }
-.snooze .chip{ min-height: 40px; }
 .help{ margin: -4px 0 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
 .sheet.isNew .more-status, .sheet.isNew:not(.show-notes) .more-notes{ display: none; }
 .sheet.isNew:not(.show-when) .more-when,
@@ -454,7 +454,7 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 
 /* Inserimento a parole: pezzi riconosciuti nel titolo */
 .parsed{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -4px; }
-.pchip{ min-height: 32px; padding: 0 6px 0 10px; border-radius: var(--auror-r); border: 1px solid transparent; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.pchip{ min-height: var(--h-chip); padding: 0 6px 0 10px; border-radius: var(--auror-r); border: 1px solid transparent; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .pchip .i{ width: 14px; height: 14px; opacity: .7; }
 .pchip.k-date, .pchip.k-time, .pchip.k-part, .pchip.k-repeat{ background: var(--auror-brand-soft); color: #7a4a00; }
 .pchip.k-project{ background: rgba(47,111,159,.14); color: #1f4f73; }
@@ -483,8 +483,7 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .pomoBar button{ min-height: var(--h-control); border: 0; border-radius: var(--auror-r); padding: 0 12px; background: rgba(255,255,255,.16); color: inherit; font-weight: 600; font-size: 13px; }
 
 /* ── Ricerca: filtri e ricerche salvate ────────────────── */
-.filters{ display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 2px; scrollbar-width: none; }
-.filters .chip{ min-height: 32px; padding: 0 10px; font-size: 13px; }
+.filters{ display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 4px; scrollbar-width: none; }
 .filters .chip.saved{ border-style: dashed; }
 .filters .chip .x{ opacity: .6; margin-left: 2px; }
 
@@ -749,7 +748,7 @@ body.selecting .composer{ display: none !important; }
 .dTxt{ display: inline-block; overflow: hidden; animation: tipType 3s steps(36) infinite; max-width: 100%; }
 @keyframes tipType{ 0%{ width: 0; } 60%, 100%{ width: 100%; } }
 .dChips{ display: flex; gap: 6px; flex-wrap: wrap; }
-.dChips span{ display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 999px; background: var(--surface-raised); border: 1px solid var(--border-soft); color: var(--text-secondary); }
+.dChips span{ display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: var(--auror-r); background: var(--surface-raised); border: 1px solid var(--border-soft); color: var(--text-secondary); }
 .dChips svg.i{ width: 14px; height: 14px; }
 .dCmd{ border-radius: 10px; border: 1px solid var(--border); background: var(--surface-raised); overflow: hidden; font-size: 13px; }
 .dCmd > div{ display: flex; align-items: center; gap: 8px; padding: 7px 12px; }
@@ -1006,7 +1005,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .evMark svg.i{ width: 18px; height: 18px; }
 .evRow .meta .tm{ font-weight: 600; color: var(--text); }
 .meta .loc{ display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.nowPill{ margin-left: 8px; padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; background: var(--c); color: #fff; vertical-align: 2px; }
+.nowPill{ margin-left: 8px; padding: 0 6px; border-radius: var(--auror-r-5); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; background: var(--c); color: #fff; vertical-align: middle; min-height: var(--h-badge); display: inline-flex; align-items: center; line-height: 1; }
 .secTitle i.ev{ background: #0f766e; border-radius: 50%; }
 .dots i.ev{ border-radius: 50%; }
 .addRow{ display: flex; gap: 8px; }
@@ -1097,7 +1096,6 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .commentAdd{ flex-wrap: wrap; }
 .mentList{ order: -1; width: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
 .mentList[hidden]{ display: none; }
-.mentList .chip{ display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); font-size: 13px; }
 .cmt .ment{ color: var(--accent-text, var(--accent)); font-weight: 600; }
 /* Carico di lavoro */
 .wlLegend{ display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--text-muted); }
@@ -1167,7 +1165,7 @@ dialog.sheet.wide{ max-width: 880px; }
 .actTime, .bkN{ font-variant-numeric: var(--auror-num); color: var(--text-muted); font-size: 13px; min-width: 40px; padding-top: 2px; }
 .actTitle{ font-weight: 600; text-align: left; overflow-wrap: anywhere; }
 button.actTitle{ border: 0; background: none; padding: 0; color: var(--kick); cursor: pointer; }
-.actTag{ font-style: normal; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 999px; background: var(--surface-sunken); color: var(--text-secondary); }
+.actTag{ font-style: normal; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 0 6px; border-radius: var(--auror-r-5); background: var(--surface-sunken); color: var(--text-secondary); min-height: var(--h-badge); display: inline-flex; align-items: center; line-height: 1; }
 .act-created .actTag, .bk-new .actTag{ background: var(--accent-soft); color: var(--kick); }
 .act-done .actTag{ background: var(--success-fill); color: #fff; }
 .act-deleted .actTag, .bk-del .actTag, .bk-error .actTag{ background: var(--danger-soft); color: var(--danger); }
@@ -1375,8 +1373,8 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #qaSheet.qaEsteso .qaExtra{ max-height: 220px; opacity: 1; visibility: visible; pointer-events: auto; margin-top: 0; transition: max-height .2s ease, opacity .15s ease, margin-top .2s ease, visibility 0s; }
   html.app .qaNotes{ width: 100%; min-height: 72px; max-height: 140px; resize: none; font-size: 15px; line-height: 1.4; touch-action: pan-y; overscroll-behavior-y: contain; }
   html.app .qaExtraBar{ display: flex; gap: 6px; flex-wrap: wrap; }
-  html.app .qaChips{ display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
-  html.app .qaChip{ flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
+  html.app .qaChips{ display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; padding: 4px 0; margin: -4px 0; }
+  html.app .qaChip{ flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: var(--h-chip); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--auror-r); background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
   html.app .qaChip svg.i{ width: 16px; height: 16px; }
   html.app .qaChip .pdot{ width: 10px; height: 10px; border-radius: 3px; }
   html.app .qaChip.on{ color: var(--text); }
@@ -1442,8 +1440,8 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .fgSlot{ padding: 0 14px 14px; }
   html.app .fgSlot :is(.lbl, label.field > span:first-child){ display: none; }
   html.app .fgSlot .seg{ flex-wrap: wrap; }
-  html.app .fgChips{ display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
-  html.app .fgChip{ flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
+  html.app .fgChips{ display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px 0; }
+  html.app .fgChip{ flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-chip); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--auror-r); background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
   html.app .fgChip svg.i{ width: 16px; height: 16px; }
   html.app #taskSheet.fg .sheetIn > #fCommentAdd{ position: sticky; bottom: 0; z-index: 2; flex-wrap: nowrap; margin: auto -20px calc(-20px - env(safe-area-inset-bottom)); padding: 8px 20px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border-soft); background: var(--surface-raised); }
   html.app #taskSheet.fg .sheetIn > #fCommentAdd textarea{ min-height: 44px; height: 44px; resize: none; }
@@ -1544,7 +1542,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 .ptxt .pn{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ptxt .psh{ width: 14px; height: 14px; flex: none; color: var(--text-muted); stroke-width: 2.2; }
 .ptxt small{ font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pBad{ flex: none; font-size: 11px; font-weight: 700; line-height: 1.2; padding: 3px 6px; border-radius: 5px; white-space: nowrap; background: var(--text); color: var(--surface-raised); }
+.pBad{ flex: none; font-size: 11px; font-weight: 700; line-height: 1; padding: 0 6px; border-radius: var(--auror-r-5); white-space: nowrap; background: var(--text); color: var(--surface-raised); min-height: var(--h-badge); display: inline-flex; align-items: center; }
 .pBad.late{ background: var(--danger-fill); color: #fff; }
 .pBad.st-run{ background: var(--auror-info); color: #fff; }
 .pBad.st-pause{ background: var(--auror-warn); color: #fff; }
@@ -1673,7 +1671,7 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .swb{ width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; }
 .swb svg.i, .swOther i svg.i{ width: 20px; height: 20px; stroke-width: 3; }
 .swb[aria-checked="true"], .swb[aria-pressed="true"], .swOther.on{ outline: 3px solid var(--text); outline-offset: 2px; }
-.swOther{ position: relative; height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text-secondary); font-size: 13px; font-weight: 600; cursor: pointer; }
+.swOther{ position: relative; height: var(--h-chip); padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); color: var(--text-secondary); font-size: 14px; font-weight: 600; cursor: pointer; }
 .swOther.on{ padding-left: 6px; }
 .swOther i{ width: 24px; height: 24px; border-radius: 5px; display: flex; align-items: center; justify-content: center; color: #fff; }
 .swOther i svg.i{ width: 15px; height: 15px; }
