@@ -1,16 +1,18 @@
 // Connettore Google Calendar (Calendar API v3).
-// Attivo se nel .env ci sono GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET.
+// Attivo con un Client ID e un Client secret (chiavi.js).
 //
 // Le serie che Raptor sa ripetere restano serie (con i giorni saltati); le
 // volte modificate in Google arrivano come eventi a sé. Le serie che non sa
 // ripetere (dopo N volte, in un fuso con altre ore) arrivano una volta per volta.
 const M = require('../public/js/model.js');
+const chiavi = require('./chiavi');
 const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, invited, hexColor, HttpError } = require('./common');
 
 const API = 'https://www.googleapis.com/calendar/v3';
 const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly';
 const FULL_EVERY_DAYS = 7;
-const cfg = () => ({ clientId: (process.env.GOOGLE_CLIENT_ID || '').trim(), secret: process.env.GOOGLE_CLIENT_SECRET || '' });
+const TOKEN = 'https://oauth2.googleapis.com/token';
+const cfg = () => chiavi.get('google');
 const calendarOf = (ctx) => ctx.link?.calendar || process.env.GOOGLE_CALENDAR_ID || 'primary';
 const calId = (ctx) => encodeURIComponent(calendarOf(ctx));
 const evUrl = (ctx, gid = '') => `${API}/calendars/${calId(ctx)}/events${gid ? '/' + encodeURIComponent(gid) : ''}`;
@@ -204,7 +206,7 @@ module.exports = {
   id: 'google',
   label: 'Google Calendar',
   hint: 'Gli eventi di Google Calendar in Raptor, e quelli di Raptor in Google.',
-  enabled: () => { const c = cfg(); return !!(c.clientId && c.secret); },
+  enabled: () => chiavi.active('google'),
   pollMs: () => Math.max(60, Number(process.env.GOOGLE_POLL_SECONDS) || 180) * 1000,
   oauth: {
     authorizeUrl({ redirectUri, state, challenge }) {
@@ -213,9 +215,12 @@ module.exports = {
         access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', code_challenge: challenge, code_challenge_method: 'S256' }).toString();
       return u.toString();
     },
-    exchange: ({ code, redirectUri, verifier }, post) => post('https://oauth2.googleapis.com/token', { client_id: cfg().clientId, client_secret: cfg().secret,
+    exchange: ({ code, redirectUri, verifier }, post) => post(TOKEN, { client_id: cfg().clientId, client_secret: cfg().secret,
       grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier }),
-    refresh: (rt, post) => post('https://oauth2.googleapis.com/token', { client_id: cfg().clientId, client_secret: cfg().secret, grant_type: 'refresh_token', refresh_token: rt }),
+    refresh: (rt, post) => post(TOKEN, { client_id: cfg().clientId, client_secret: cfg().secret, grant_type: 'refresh_token', refresh_token: rt }),
+    // Le chiavi si provano con un codice finto: Google guarda prima il client, poi il codice.
+    probe: (k, post) => post(TOKEN, { client_id: k.clientId, client_secret: k.secret, grant_type: 'authorization_code', code: 'prova', redirect_uri: 'https://localhost' }),
+    wrongKeys: (j) => (j.error !== 'invalid_client' ? null : /not found/i.test(j.error_description) ? 'Google non conosce questo Client ID: ricopialo dalla pagina delle credenziali' : 'Google non accetta questo Client secret per questo Client ID'),
   },
   async authHeaders(ctx) { return { Authorization: 'Bearer ' + await ctx.token(), Accept: 'application/json' }; },
   async account(ctx, tok) {

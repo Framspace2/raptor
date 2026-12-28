@@ -285,8 +285,14 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .setRow{ display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--border-soft); flex-wrap: wrap; }
 .setRow:first-child{ border-top: 0; }
 .setRow .txt{ display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
-.calForm{ display: flex; flex-direction: column; gap: 8px; padding: 0 0 12px; }
-.calForm .btns{ justify-content: flex-end; }
+.calForm, .calSetup{ display: flex; flex-direction: column; gap: 8px; padding: 0 0 12px; }
+.calForm .btns, .calSetup .btns{ justify-content: flex-end; }
+.calSetup ol{ margin: 0; padding-inline-start: 20px; font-size: 14px; }
+.calSetup li{ margin-block-end: 8px; overflow-wrap: anywhere; }
+.calSetup a{ color: inherit; font-weight: 600; }
+.calSetup code{ font-size: 13px; }
+.calCopy{ display: flex; gap: 8px; margin-block: 6px; }
+.calCopy .inp{ flex: 1; min-width: 0; font-size: 13px; }
 .setRow .txt small{ color: var(--text-muted); font-size: 13px; }
 .projRow{ display: flex; align-items: center; gap: 8px; }
 .projRow input[type=color]{ width: 44px; height: 44px; border: 1px solid var(--border); border-radius: var(--auror-r); padding: 4px; background: var(--surface-raised); }

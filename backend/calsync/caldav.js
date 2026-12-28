@@ -1,5 +1,5 @@
 // Connettore CalDAV (iCloud, Nextcloud, Fastmail, Synology, Radicale…).
-// Attivo se nel .env c'è CALDAV_ENABLED=true: ogni utente inserisce indirizzo,
+// Attivo se un amministratore lo accende (chiavi.js): ogni utente inserisce indirizzo,
 // utente e password (per iCloud una password specifica per app).
 //
 // Ogni oggetto .ics del calendario è un evento di Raptor. Le serie che Raptor
@@ -7,6 +7,7 @@
 // eventi a sé); quelle più complesse arrivano una volta per volta.
 const ICAL = require('ical.js');
 const M = require('../public/js/model.js');
+const chiavi = require('./chiavi');
 const { guard, safeFetch } = require('../reti');
 const { icalText: esc, icalUtc: utcStamp, icalDay: compact, icalLocal: localCompact, icalFold, PAST_DAYS, FUTURE_DAYS, TZ, localMs, span, fieldsFromSpan, rruleOf, repeatFromRRule, otherClock, invited, hexColor, HttpError, pad } = require('./common');
 const vm = require('vm');
@@ -408,7 +409,7 @@ module.exports = {
   id: 'caldav',
   label: 'CalDAV (iCloud, Nextcloud…)',
   hint: 'Un calendario CalDAV: iCloud, Nextcloud, Fastmail, Synology…',
-  enabled: () => process.env.CALDAV_ENABLED === 'true',
+  enabled: () => chiavi.active('caldav'),
   fetch: safeFetch(rete, protocol),
   pollMs: () => Math.max(60, Number(process.env.CALDAV_POLL_SECONDS) || 180) * 1000,
   async authHeaders(ctx) { return { Authorization: 'Basic ' + Buffer.from(`${ctx.secret.username}:${ctx.secret.password}`).toString('base64') }; },

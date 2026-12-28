@@ -523,11 +523,21 @@ app.post('/api/calendar', requireAuth, (req, res) => res.json({ url: calUrl(req,
 app.delete('/api/calendar', requireAuth, (req, res) => { db.deleteCalendarToken(req.user.id); res.json({ ok: true }); });
 
 // ── Calendari esterni (Outlook, Google, CalDAV), in tutte e due le direzioni ─
-// Facoltativi: compaiono solo quelli configurati sul server (.env). Un servizio
-// può avere più calendari, ognuno con la sua chiave (ADR 0020).
+// Facoltativi: compaiono solo quelli attivi sul server, dal .env o dalle Impostazioni
+// (ADR 0021). Un servizio può avere più calendari, ognuno con la sua chiave (ADR 0020).
 const PROVIDER = /^[a-z]{2,20}$/;
 const { importIcs } = require('./calsync/importa');
-const calendarList = (req) => ({ providers: calendars.status(req.user.id), calendars: calendars.calendarsOf(req.user.id), subscribe: calendars.canSubscribe() });
+const { redirectProblem } = require('./calsync/chiavi');
+// Dove il servizio rimanda dopo l'accesso: va registrato uguale da Microsoft e Google.
+const ownRedirect = (id) => ({ outlook: process.env.MS_REDIRECT_URI, google: process.env.GOOGLE_REDIRECT_URI })[id];
+const calRedirect = (req, id) => ownRedirect(id) || `${baseUrl(req)}/auth/cal/${id}/callback`;
+// setup: solo per gli amministratori, che cosa si può attivare. Mai i segreti.
+const calendarSetup = (req) => (!req.user.is_admin ? null : calendars.setup().map((s) => {
+  if (s.kind !== 'oauth') return s;
+  const redirect = calRedirect(req, s.id);
+  return { ...s, redirect, problem: redirectProblem(s.id, redirect), fixed: !!(PUBLIC_URL || ownRedirect(s.id)) };
+}));
+const calendarList = (req) => ({ providers: calendars.status(req.user.id), calendars: calendars.calendarsOf(req.user.id), subscribe: calendars.canSubscribe(), setup: calendarSetup(req) });
 // Un 401 del servizio non è un 401 di Raptor: l'app crederebbe di doversi ricollegare.
 const calendarRoute = (fn) => later(async (req, res) => {
   try { res.json(await fn(req)); } catch (e) { res.status([400, 404, 409, 413].includes(e.status) ? e.status : e.status && e.status < 500 ? 400 : 502).json({ error: e.message }); }
@@ -555,6 +565,14 @@ app.delete('/api/calendars/:provider', requireAuth, (req, res) => {
   calendars.disconnect(req.user.id, req.params.provider);
   res.json(calendarList(req));
 });
+// Le chiavi dei servizi le mette un amministratore.
+const setCalendar = (input) => calendarRoute(async (req) => {
+  await calendars.configure(req.params.service, input(req));
+  console.log(`[calendari] ${req.params.service} ${req.method === 'PUT' ? 'attivato o cambiato' : 'spento'} dalle Impostazioni da ${req.user.username}`);
+  return calendarList(req);
+});
+app.put('/api/admin/calendars/:service', requireAuth, requireAdmin, setCalendar((req) => req.body || {}));
+app.delete('/api/admin/calendars/:service', requireAuth, requireAdmin, setCalendar(() => null));
 app.post('/api/events/:id/rsvp', requireAuth, calendarRoute((req) => calendars.respond(req.user.id, req.params.id, req.body?.response, !!req.body?.all)));
 // Outlook e Google: il collegamento parte dal browser (serve la sessione).
 app.get('/auth/cal/:provider', (req, res) => {
@@ -562,9 +580,7 @@ app.get('/auth/cal/:provider', (req, res) => {
   if (!u) return res.redirect('/login.html');
   if (!PROVIDER.test(req.params.provider)) return res.redirect('/?calendar=error');
   try {
-    const envKey = { outlook: 'MS_REDIRECT_URI', google: 'GOOGLE_REDIRECT_URI' }[req.params.provider];
-    const redirect = (envKey && process.env[envKey]) || `${baseUrl(req)}/auth/cal/${req.params.provider}/callback`;
-    const { url, pending } = calendars.startOAuth(req.params.provider, redirect);
+    const { url, pending } = calendars.startOAuth(req.params.provider, calRedirect(req, req.params.provider));
     req.session.calOAuth = pending;
     req.session.save(() => res.redirect(url));
   } catch { res.redirect('/?calendar=off'); }

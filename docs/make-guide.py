@@ -95,7 +95,7 @@ ENV = [
     ("SMTP_*", "Mail in uscita: inviti, notifiche via email, riepilogo del mattino (<code>DIGEST_HOUR</code>)."),
     ("MAIL_IMAP_*", "Casella da cui leggere i task via email."),
     ("OIDC_*", "Accesso SSO con un provider OIDC esistente."),
-    ("MS_*, GOOGLE_*, CALDAV_*", "Calendari esterni in tutte e due le direzioni (facoltativi)."),
+    ("MS_*, GOOGLE_*, CALDAV_*", "Calendari esterni in tutte e due le direzioni (facoltativi). Si attivano anche da Impostazioni › Integrazioni; quelli scritti qui vincono."),
     ("CALDAV_ALLOW_PRIVATE", "true per calendari CalDAV in LAN (es. Nextcloud o un NAS)."),
     ("ICS_ENABLED", "false per non lasciare aggiungere abbonamenti a calendari .ics (attivi di serie)."),
     ("MAIL_REQUIRE_AUTH, MAIL_AUTHSERV_ID", "true: task via email solo da mittenti verificati (DMARC, o DKIM del loro dominio). Nome del tuo server di posta in Authentication-Results."),
@@ -382,9 +382,12 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <p>Aprendo una volta della serie il modulo mostra quel giorno. Salvando o eliminando si sceglie: solo quella volta, da lì in poi o tutta la serie.
   Se cambi il giorno e scegli tutta la serie, le altre volte si spostano insieme. Con una ripetizione che non lo permette, come «giorni feriali», puoi spostare solo quella volta.</p>
   <h3>Calendari collegati</h3>
-  <p>Impostazioni › Integrazioni, se l’amministratore li ha attivati: <strong>Outlook</strong>, <strong>Google</strong> o <strong>CalDAV</strong> (iCloud, Nextcloud…), in tutte e due le direzioni.
+  <p>Impostazioni › Integrazioni: <strong>Outlook</strong>, <strong>Google</strong> o <strong>CalDAV</strong> (iCloud, Nextcloud…), in tutte e due le direzioni.
   Con <strong>Calendari…</strong> scegli quali seguire oltre al principale; di ognuno si cambia il colore e lo si nasconde. Un calendario nascosto non avvisa.
   Nel modulo dell’evento <strong>Calendario</strong> dice dove va: senza una scelta va nei calendari principali.</p>
+  <p>Ogni servizio va prima attivato una volta per tutto il server. Un amministratore apre Raptor nel browser e tocca <strong>Configura</strong> accanto al servizio:
+  per Google e Outlook ci sono i passi da fare sul loro sito, l’indirizzo di ritorno da copiare e i campi per le chiavi, che Raptor prova prima di salvare; CalDAV si accende e basta.
+  Google vuole che Raptor si apra con un nome di dominio pubblico, non con un indirizzo IP. Poi ognuno tocca <strong>Collega</strong>: Outlook e Google dal browser, non dall’app.</p>
   <h3>Inviti</h3>
   <p>Negli eventi di un calendario che spedisce inviti si aggiungono le persone con la loro email: gli inviti e gli avvisi li manda il calendario, non Raptor.
   Se ti invitano, in cima all’evento rispondi <strong>Sì</strong>, <strong>Forse</strong> o <strong>No</strong>, ed entri nella riunione dal suo link. Per rispondere serve la rete.

@@ -5,8 +5,8 @@
 // gli abbinamenti evento di Raptor ↔ evento esterno, decide cosa inviare e
 // cosa ricevere, ed evita i giri a vuoto.
 //
-// - I connettori sono facoltativi: l'amministratore attiva sul server quelli
-//   che configura (.env), ogni utente collega quelli che vuole.
+// - I connettori sono facoltativi: un amministratore attiva sul server quelli
+//   che configura (chiavi.js), ogni utente collega quelli che vuole.
 // - Un collegamento è un calendario. Il primo di un servizio («google») ha le
 //   credenziali; gli altri («google~impronta») usano le sue (ADR 0020).
 // - Raptor → esterno: un evento con un calendario (events.calendar) va solo in
@@ -16,13 +16,12 @@
 //   che Raptor sa ripetere resta una serie; le altre arrivano una volta per volta.
 // - Una ripetizione che fuori non si sa scrivere resta in Raptor, con un avviso.
 // - Conflitti: vince la modifica più recente, come nel resto di Raptor.
-// - Le credenziali (refresh token, password) sono cifrate nel database con una
-//   chiave in DATA_DIR/calendari.key.
+// - Le credenziali (refresh token, password) sono cifrate nel database (cifra.js).
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
 const db = require('../db');
 const M = require('../public/js/model.js');
+const { seal, unseal } = require('./cifra');
+const chiavi = require('./chiavi');
 const { HttpError, seriesKey, sameSeries, outward, moveTo, rruleOf, PAST_DAYS } = require('./common');
 
 const providers = new Map();
@@ -77,34 +76,6 @@ function setLink(userId, provider, fields) {
   const keys = Object.keys(fields);
   db.raw.prepare(`UPDATE cal_links SET ${keys.map((k) => `${k} = @${k}`).join(', ')} WHERE user_id = @user_id AND provider = @provider`)
     .run({ ...fields, user_id: userId, provider });
-}
-
-// ── Credenziali cifrate ──────────────────────────────────────
-let KEY = null;
-function key() {
-  if (KEY) return KEY;
-  const file = path.join(path.dirname(process.env.DB_PATH || path.join(__dirname, '..', 'data', 'raptor.db')), 'calendari.key');
-  if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
-  KEY = Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'hex');
-  return KEY;
-}
-function seal(obj) {
-  const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
-  const ct = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
-  return 'v1:' + Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64');
-}
-function unseal(s) {
-  if (!s) return {};
-  try {
-    const b = Buffer.from(String(s).slice(3), 'base64');
-    const d = crypto.createDecipheriv('aes-256-gcm', key(), b.subarray(0, 12));
-    d.setAuthTag(b.subarray(12, 28));
-    return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'));
-  } catch {
-    // Chiave cambiata o persa (per esempio dopo un ripristino senza calendari.key).
-    throw new Error('Credenziali non leggibili: ricollega il calendario');
-  }
 }
 
 // ── HTTP ─────────────────────────────────────────────────────
@@ -192,13 +163,16 @@ function makeCtx(link, draft = null) {
 const tokenOf = (t) => ({ access: t.access_token, exp: Date.now() + (Number(t.expires_in) || 3600) * 1000 });
 
 // ── OAuth (codice + PKCE), uguale per Microsoft e Google ─────
-async function oauthPost(url, params) {
+async function postForm(url, params) {
   const res = await fetchFn(url, {
     method: 'POST', signal: AbortSignal.timeout(15000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: new URLSearchParams(params),
   });
-  const j = await res.json().catch(() => ({}));
+  return { res, j: await res.json().catch(() => ({})) };
+}
+async function oauthPost(url, params) {
+  const { res, j } = await postForm(url, params);
   if (!res.ok || !j.access_token) {
     throw new HttpError(res.status, j.error === 'invalid_grant' ? 'Accesso scaduto: ricollega il calendario' : `Accesso rifiutato: ${String(j.error_description || j.error || 'HTTP ' + res.status).split('\r\n')[0]}`, j.error);
   }
@@ -997,8 +971,9 @@ function kick(userId, delay = 3000) {
 }
 
 let interval = null;
+// Anche se adesso non c'è niente di attivo: un amministratore può attivarlo dopo.
 function start() {
-  if (interval || !enabledProviders().length) return;
+  if (interval) return;
   const tick = () => {
     for (const l of q.all.all()) {
       const p = providerOf(l.provider);
@@ -1008,7 +983,30 @@ function start() {
   interval = setInterval(tick, 30000);
   interval.unref();
   setTimeout(tick, 10000).unref();
-  console.log('[calendari] attivi:', enabledProviders().map((p) => p.label).join(', '));
+  if (enabledProviders().length) console.log('[calendari] attivi:', enabledProviders().map((p) => p.label).join(', '));
+}
+
+// ── Attivare un servizio dalle Impostazioni (ADR 0021) ───────
+const configurable = () => [...providers.values()].filter((p) => chiavi.has(p.id));
+const setup = () => configurable().map((p) => ({ id: p.id, label: p.label, kind: p.oauth ? 'oauth' : 'password', ...chiavi.describe(p.id) }));
+// input null: si spegne. Collegamenti ed eventi restano, fermi, e ripartono se si riattiva.
+async function configure(service, input) {
+  const p = configurable().find((x) => x.id === service);
+  if (!p) throw new HttpError(404, 'Calendario sconosciuto');
+  if (chiavi.get(service).source === 'env') throw new HttpError(409, `${p.label} è impostato nel file .env del server: si cambia lì`);
+  if (input) {
+    const keys = chiavi.read(service, input);
+    if (p.oauth) {
+      let answer;
+      try { answer = (await p.oauth.probe(keys, postForm))?.j; } catch { throw new HttpError(502, `Il server non riesce a contattare ${p.label}: controlla la sua rete e riprova`); }
+      const wrong = answer && p.oauth.wrongKeys(answer);
+      if (wrong) throw new HttpError(400, wrong);
+    }
+    chiavi.save(service, keys);
+  } else chiavi.clear(service);
+  // I token e le attese erano delle chiavi di prima.
+  for (const k of tokens.keys()) if (k.endsWith(':' + service)) tokens.delete(k);
+  for (const k of pauses.keys()) if (serviceOf(k.slice(k.indexOf(':') + 1)) === service) pauses.delete(k);
 }
 
 // Eventi ripetuti che nel calendario collegato non ci sono, o sono diversi.
@@ -1143,4 +1141,4 @@ function resetUser(userId) {
   db.raw.prepare('UPDATE cal_links SET raptor_rev = 0 WHERE user_id = ?').run(userId);
   kick(userId, 0);
 }
-module.exports = { available, choose, subscribe, updateCalendar, respond, calendarsOf, canSubscribe: () => !!providers.get('ics')?.enabled(), resetUser, register, startOAuth, finishOAuth, connectWithPassword, syncUser, kick, start, status, disconnect, _setFetch, _internal: { seal, unseal } };
+module.exports = { setup, configure, available, choose, subscribe, updateCalendar, respond, calendarsOf, canSubscribe: () => !!providers.get('ics')?.enabled(), resetUser, register, startOAuth, finishOAuth, connectWithPassword, syncUser, kick, start, status, disconnect, _setFetch, _internal: { seal, unseal } };

@@ -1,11 +1,12 @@
 // Connettore Outlook / Microsoft 365 (Microsoft Graph).
-// Attivo se nel .env ci sono MS_TENANT_ID, MS_CLIENT_ID e MS_CLIENT_SECRET.
+// Attivo con Tenant ID, Client ID e Client secret (chiavi.js).
 //
 // Le novità si leggono con la delta query su calendarView: le serie di Outlook
 // arrivano già espanse (ogni volta è un evento a sé in Raptor), così eccezioni
 // e ricorrenze complesse restano giuste. Le serie nate in Raptor restano serie
 // in Outlook e si rileggono intere quando cambiano.
 const M = require('../public/js/model.js');
+const chiavi = require('./chiavi');
 const { PAST_DAYS, FUTURE_DAYS, TZ, localStamp, span, fieldsFromSpan, hexColor, HttpError, ruleFor, repeatFromRRule, invited } = require('./common');
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
@@ -13,8 +14,15 @@ const SCOPE = 'offline_access openid email Calendars.ReadWrite User.Read';
 const WINDOW_RESET_DAYS = 7;
 const PREFER = `outlook.timezone="${TZ}", outlook.body-content-type="text"`;
 
-const cfg = () => ({ tenant: (process.env.MS_TENANT_ID || '').trim(), clientId: (process.env.MS_CLIENT_ID || '').trim(), secret: process.env.MS_CLIENT_SECRET || '' });
-const authBase = () => `https://login.microsoftonline.com/${encodeURIComponent(cfg().tenant)}/oauth2/v2.0`;
+const cfg = () => chiavi.get('outlook');
+const authBase = (tenant = cfg().tenant) => `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0`;
+// Gli errori di Microsoft che dicono quale chiave è sbagliata.
+const WRONG = [
+  [/AADSTS(90002|900023)\b/, 'Microsoft non trova questo Tenant ID'],
+  [/AADSTS700016\b/, 'Microsoft non trova questo Client ID nella tua organizzazione'],
+  [/AADSTS7000215\b/, 'Client secret sbagliato: serve la colonna «Value», non «Secret ID»'],
+  [/AADSTS7000222\b/, 'Questo Client secret è scaduto: creane uno nuovo'],
+];
 
 // Il segno delle copie nate in Raptor: una proprietà estesa col nostro nome.
 const MARK = 'String {6f0c1d5e-2b7a-4c39-9e41-8d5a3f7b2c10} Name RaptorEvent';
@@ -179,7 +187,7 @@ module.exports = {
   id: 'outlook',
   label: 'Outlook (Microsoft 365)',
   hint: 'Riunioni e appuntamenti di Outlook in Raptor, e gli eventi di Raptor in Outlook.',
-  enabled: () => { const c = cfg(); return !!(c.tenant && c.clientId && c.secret); },
+  enabled: () => chiavi.active('outlook'),
   pollMs: () => Math.max(60, Number(process.env.OUTLOOK_POLL_SECONDS) || 180) * 1000,
   oauth: {
     authorizeUrl({ redirectUri, state, challenge }) {
@@ -191,6 +199,10 @@ module.exports = {
     exchange: ({ code, redirectUri, verifier }, post) => post(authBase() + '/token', { client_id: cfg().clientId, client_secret: cfg().secret, scope: SCOPE,
       grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier }),
     refresh: (rt, post) => post(authBase() + '/token', { client_id: cfg().clientId, client_secret: cfg().secret, scope: SCOPE, grant_type: 'refresh_token', refresh_token: rt }),
+    // Le chiavi si provano chiedendo un token dell'applicazione, che poi si butta. Con un
+    // tenant generico Microsoft non lo dà: lì non si prova.
+    probe: (k, post) => (/^(common|organizations|consumers)$/i.test(k.tenant) ? null : post(authBase(k.tenant) + '/token', { client_id: k.clientId, client_secret: k.secret, grant_type: 'client_credentials', scope: 'https://graph.microsoft.com/.default' })),
+    wrongKeys: (j) => WRONG.find(([re]) => re.test(j.error_description || ''))?.[1] || (j.error === 'invalid_client' ? 'Microsoft non accetta queste chiavi: ricontrollale' : null),
   },
   async authHeaders(ctx) { return { Authorization: 'Bearer ' + await ctx.token(), Accept: 'application/json', Prefer: PREFER }; },
   async account(ctx) { const me = await graph(ctx, 'GET', '/me?$select=mail,userPrincipalName'); return me?.mail || me?.userPrincipalName || ''; },
