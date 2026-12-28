@@ -12,6 +12,9 @@ button{ cursor: pointer; }
 :focus-visible{ outline: none; box-shadow: var(--focus-ring); }
 .sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Quadratino: 12 accanto al nome di un progetto, 8 fra i dati di un task o davanti a un titolo. */
+.pdot, .psq, .top h1 .sq{ width: var(--sq-name); height: var(--sq-name); border-radius: var(--auror-r-3); flex: none; display: inline-block; }
+.meta .pdot, .cfVal .pdot, .projStat .pdot, .flag, .kick i.amber, .kicker i, .secTitle i, .colHead h2 i, .colHead h3 i, .pKick i{ width: var(--sq-data); height: var(--sq-data); border-radius: var(--auror-r-2); flex: none; display: inline-block; }
 
 /* ── Struttura ─────────────────────────────────────────── */
 /* Il contenitore si scrive sempre div.app e l'app Android html.app, mai .app
@@ -29,7 +32,7 @@ div.app{ height: 100%; display: flex; flex-direction: column; }
 }
 .top > *{ max-width: 760px; margin-left: auto; margin-right: auto; }
 .kick{ display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); min-width: 0; }
-.kick i.amber, .kicker i, .secTitle i{ width: 8px; height: 8px; border-radius: 2px; background: var(--accent); flex: none; display: inline-block; }
+.kick i.amber, .kicker i, .secTitle i{ background: var(--accent); }
 .iconBtn{ width: var(--h-control); height: var(--h-control); border: 1px solid var(--border-soft); border-radius: var(--auror-r); background: var(--surface-raised); display: inline-flex; align-items: center; justify-content: center; color: var(--text); position: relative; }
 @media (hover: hover){ .iconBtn:not(:disabled):hover{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); } }
 .iconBtn:disabled{ background: var(--surface-raised); }
@@ -110,7 +113,7 @@ input[type="search"]::-webkit-search-cancel-button{ -webkit-appearance: none; ap
 .cfVal.on{ border-color: var(--state-bg); background: var(--state-bg); color: var(--state-text); }
 .cfVal.on small{ color: inherit; }
 .cfVal small{ font-size: 11px; color: var(--text-muted); }
-.cfVal .pdot{ display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.cfVal .pdot{ margin-right: 6px; }
 .cfAct{ display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 .secAct, .secTitle .secAct{ border: 0; background: transparent; color: var(--kick); min-height: 36px; padding: 0 2px; }
 .secTitle .secAct{ flex: none; margin: -8px 0 -8px auto; text-transform: none; letter-spacing: 0; font-size: 13px; }
@@ -126,7 +129,7 @@ input[type="search"]::-webkit-search-cancel-button{ -webkit-appearance: none; ap
 .done .ttl{ text-decoration: line-through; color: var(--text-muted); }
 .meta{ display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .meta .tm{ color: var(--text); }
-.meta .pdot{ width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 5px; }
+.meta .pdot{ margin-right: 5px; }
 .meta .late{ color: var(--danger); font-weight: 700; }
 .meta svg.i{ width: 15px; height: 15px; stroke-width: 2.2; }
 .meta .al{ color: var(--warn); }
@@ -170,7 +173,7 @@ input[type="search"]::-webkit-search-cancel-button{ -webkit-appearance: none; ap
 .col.over{ outline: 2px dashed var(--accent); outline-offset: -2px; }
 .colHead{ display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
 .colHead h2{ margin: 0; display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); }
-.colHead h2 i{ width: 8px; height: 8px; border-radius: 2px; background: var(--text-muted); }
+.colHead h2 i{ background: var(--text-muted); }
 .colHead h2 i.st-doing{ background: var(--accent); }
 .colHead h2 i.st-done{ background: var(--auror-fern); }
 .count{ font-size: 12px; font-weight: 600; color: var(--text-muted); }
@@ -466,7 +469,6 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 [data-theme="eink"] .pchip{ background: #fff; color: #000; border-color: #000; }
 
 /* ── Priorità ──────────────────────────────────────────── */
-.flag{ width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
 .flag.p1{ background: #d64545; } .flag.p2{ background: #d98c00; } .flag.p3{ background: #2f6f9f; }
 .meta .prio{ font-weight: 700; display: inline-flex; align-items: center; gap: 5px; }
 .meta .prio.p1{ color: var(--prio-1); } .meta .prio.p2{ color: var(--prio-2); } .meta .prio.p3{ color: var(--prio-3); }
@@ -501,7 +503,6 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .statGrid b{ display: block; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .statGrid small{ color: var(--text-muted); font-size: 12px; }
 .projStat{ display: flex; align-items: center; gap: 8px; font-size: 14px; }
-.projStat .pdot{ width: 9px; height: 9px; border-radius: 2px; flex: none; }
 .projStat .grow{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Statistiche e log (amministratori) ────────────────── */
@@ -557,7 +558,6 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .viewer img{ max-width: 100%; max-height: calc(80vh / var(--zoom, 1)); border-radius: 8px; }
 
 /* ── Progetti condivisi ────────────────────────────────── */
-.projRow .pdot.big{ width: 14px; height: 14px; border-radius: 3px; flex: none; }
 .projRow .txt{ display: flex; flex-direction: column; min-width: 0; }
 .projRow .txt small{ color: var(--text-muted); font-size: 12px; }
 .projRow .grow{ flex: 1; }
@@ -712,7 +712,7 @@ body.selecting .composer{ display: none !important; }
 .cmdItem .go{ width: 16px; height: 16px; opacity: .6; }
 .cmdItem .cl{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .cmdItem .cl small{ font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmdItem .pdot{ width: 12px; height: 12px; border-radius: 3px; margin: 0 3px; flex: none; }
+.cmdItem .pdot{ margin: 0 3px; }
 .cmdItem.danger, .cmdItem.danger > svg.i{ color: var(--danger); }
 .cmdNone{ margin: 0; padding: 22px; text-align: center; color: var(--text-muted); }
 .cmdFoot{ flex: none; padding: 8px 14px; font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--border-soft); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -784,7 +784,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .depPick:hover *, .depPick:focus-visible *{ color: inherit; }
 .depPick .ttl{ font-size: 15px; display: flex; align-items: center; gap: 8px; }
 /* Il colore del progetto: il quadratino, come nelle altre liste (niente strisce). */
-.depPick .ttl::before{ content: ''; width: 9px; height: 9px; border-radius: 2px; background: var(--c); flex: none; }
+.depPick .ttl::before{ content: ''; width: var(--sq-name); height: var(--sq-name); border-radius: var(--auror-r-3); background: var(--c); flex: none; }
 .depNext{ display: flex; align-items: flex-start; gap: 6px; margin: 2px 0 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
 .depNext svg.i{ width: 15px; height: 15px; flex: none; margin-top: 2px; }
 .linkBtn{ border: 0; background: none; padding: 0; color: var(--text); font: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
@@ -941,7 +941,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .railItem[aria-current="page"]{ background: var(--state-bg); color: var(--state-text); font-weight: 600; }
   .railItem:hover .n, .railItem[aria-current="page"] .n{ color: inherit; }
   .railItem .n{ font-size: 11px; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .railItem .pdot{ width: 8px; height: 8px; border-radius: 2px; flex: none; margin: 0 2px; }
+  .railItem .pdot{ margin: 0 2px; }
   .railItem.over{ outline: 2px dashed var(--accent); outline-offset: -2px; }
   .railSec{ display: flex; align-items: center; justify-content: space-between; margin: 4px 10px 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--text-muted); }
   .railAdd{ width: var(--h-control); height: var(--h-control); border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; }
@@ -1098,7 +1098,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .cmt .ment{ color: var(--accent-text, var(--accent)); font-weight: 600; }
 /* Carico di lavoro */
 .wlLegend{ display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--text-muted); }
-.wlLegend i{ display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.wlLegend i{ display: inline-block; width: var(--sq-data); height: var(--sq-data); border-radius: var(--auror-r-2); margin-right: 5px; vertical-align: -1px; }
 .wlRow{ display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .wlHead{ background: none; border: 0; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; }
 .wlHead .wlName{ flex: 1; min-width: 0; }
@@ -1123,7 +1123,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .lane .board{ min-height: 0; }
 .lane .col{ padding: 8px; gap: 6px; min-height: 64px; }
 .colHead h3{ margin: 0; display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); flex: 1; min-width: 0; }
-.colHead h3 i{ width: 8px; height: 8px; border-radius: 2px; background: var(--text-muted); }
+.colHead h3 i{ background: var(--text-muted); }
 .colHead h3 i.st-doing{ background: var(--accent); }
 .colHead h3 i.st-done{ background: var(--auror-fern); }
 .lane .addCol{ min-height: 30px; }
@@ -1147,7 +1147,6 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .tplHead{ display: flex; align-items: center; gap: 10px; font-size: 17px; }
 .tplForm .btns{ display: flex; gap: 8px; justify-content: flex-end; }
 [data-ptpls] svg.i{ width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
-.tplRow .pdot, .tplHead .pdot{ display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
 /* Webhook e chiavi API */
 .hookUrl{ word-break: break-all; font-weight: 600; }
 .chkRow.inline{ display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; font-size: 14px; min-height: var(--h-control); }
@@ -1221,7 +1220,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 .navItem{ display: flex; align-items: center; gap: 12px; min-height: var(--h-row); padding: 0 14px 0 calc(14px + var(--d, 0) * 18px); border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 16px; text-align: left; }
 .navItem:first-child{ border-top: 0; }
 .navItem svg.i{ width: 20px; height: 20px; color: var(--accent); flex: none; }
-.navItem .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 5px; }
+.navItem .pdot{ margin: 0 5px; }
 .navItem .grow{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .navItem .n{ color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .navItem:active{ background: var(--state-bg); color: var(--state-text); }
@@ -1329,8 +1328,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   .hBack{ border: 0; background: transparent; margin-left: -10px; flex: none; }
   .hTitle{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .hSub{ font-size: 12px; color: var(--text-muted); line-height: 1.2; }
-  .top h1{ margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .top h1 .sq{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .top h1{ margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; display: flex; align-items: center; gap: 6px; min-width: 0; }
 }
 
 /* Intestazione delle liste e tira giù nell'app (#93, T6 #44): a destra del
@@ -1373,7 +1371,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .qaChips{ display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; padding: 4px 0; margin: -4px 0; }
   html.app .qaChip{ flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: var(--h-chip); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--auror-r); background: transparent; color: var(--text-muted); font: inherit; font-size: 14px; white-space: nowrap; }
   html.app .qaChip svg.i{ width: 16px; height: 16px; }
-  html.app .qaChip .pdot{ width: 10px; height: 10px; border-radius: 3px; }
   html.app .qaChip.on{ color: var(--text); }
   html.app .qaChip.avviso{ background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
   html.app .qaChip.today{ color: var(--success); }
@@ -1385,7 +1382,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .qaMenu{ display: flex; flex-direction: column; max-height: calc(40vh / var(--zoom, 1)); overflow-y: auto; border: 1px solid var(--border-soft); border-radius: 10px; touch-action: pan-y; overscroll-behavior-y: contain; }
   html.app .qaMenu button{ display: flex; align-items: center; gap: 10px; min-height: var(--h-menu); padding: 0 12px; border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 14px; text-align: left; }
   html.app .qaMenu button:first-child{ border-top: 0; }
-  html.app .qaMenu .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
   html.app .qaMenu svg.i{ width: 18px; height: 18px; color: var(--text-muted); }
   html.app .qaChiedi{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; }
   html.app .qaChiedi span{ flex: 1 1 100%; }
@@ -1412,7 +1408,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app .fgBar{ display: flex; align-items: center; gap: 8px; }
   html.app .fgCrumb{ flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 8px; min-height: var(--h-control); padding: 0 14px; border: 0; border-radius: var(--auror-r); background: var(--surface-sunken); color: var(--text-secondary); font: inherit; font-size: 14px; font-weight: 600; text-align: left; }
   html.app .fgCrumb span{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  html.app .fgCrumb .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; }
   html.app #taskSheet.fg .titleRow{ align-items: flex-start; gap: 4px; }
   html.app #taskSheet.fg #fgCheck{ width: 40px; height: 44px; margin-left: -8px; }
   html.app #taskSheet.fg .titleRow .inp.title{ font-size: 20px; font-weight: 700; min-height: 44px; }
@@ -1532,7 +1527,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 .ptw{ width: 30px; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); padding: 0; }
 .ptw svg.i{ width: 16px; height: 16px; stroke-width: 2.4; }
 .pmain{ flex: 1; min-width: 0; min-height: calc(var(--h-row) - 2px); display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 2px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; }
-.psq{ width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .pmain .pin{ width: 18px; height: 18px; color: var(--text-muted); flex: none; margin: 0 -3px; }
 .ptxt{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ptxt b{ display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 16px; font-weight: 600; }
@@ -1641,7 +1635,7 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .ctx button{ flex: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--h-menu); padding: 0 10px 0 calc(10px + var(--d, 0) * 14px); border: 0; border-radius: var(--auror-r-8); background: transparent; color: var(--text); font: inherit; font-weight: 500; text-align: left; cursor: default; }
 .ctx button > span{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctx svg.i{ width: 17px; height: 17px; flex: none; color: var(--text-muted); }
-.ctx .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 3.5px; display: inline-block; }
+.ctx .pdot{ margin: 0 3.5px; }
 .ctx .ctxSp{ width: 17px; flex: none; }
 .ctx svg.ctxChk{ color: var(--text); width: 16px; height: 16px; }
 .ctx svg.ctxArr{ width: 15px; height: 15px; margin-right: -4px; }
@@ -1656,7 +1650,6 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 
 /* Schede del progetto: impostazioni, elimina, menu del telefono */
 .sheetHead h2 .pKick{ display: flex; align-items: center; gap: 8px; margin-bottom: 2px; font-size: 12px; font-weight: 600; color: var(--kick); text-transform: uppercase; letter-spacing: .07em; }
-.pKick i{ width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
 .pTabs{ margin: 12px 0 6px; }
 .pTabs .cnt{ font-size: 12px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--text); color: var(--surface-raised); }
 .pTabs button[aria-pressed="true"] .cnt{ background: var(--state-text); color: var(--state-bg); }
@@ -1689,7 +1682,6 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .pFoot .grow{ flex: 1; }
 .pFoot .btn svg.i{ width: 16px; height: 16px; }
 .pFoot [data-ptpls] svg.i{ margin-right: 0; vertical-align: 0; }
-.setRow > .pdot{ width: 12px; height: 12px; border-radius: 3px; flex: none; display: inline-block; }
 .delChoice{ gap: 10px; }
 .delOpt{ display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); color: var(--text); font: inherit; text-align: left; }
 .delOpt > span{ display: flex; flex-direction: column; gap: 3px; }
