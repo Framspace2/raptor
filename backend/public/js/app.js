@@ -2239,13 +2239,15 @@ ${ui.tab === 'oggi' ? '' : `
   // «/sezione»: del progetto scritto con #, o di quello da cui si aggiunge (o l'In arrivo); non per i sottotask.
   const qContesto = () => (qa.open ? qaScelte : composeDefaults());
   const qOpzioni = (extra) => {
-    const d = qContesto(), sec = qa.open ? qaScelte.secMenu : null;
-    return { projects: S.projects(), newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
-      sections: d.parent_id ? [] : S.allSections(), project_id: d.project_id || S.inbox()?.id || null, ...(d.dataDalChip ? { due_date: d.due_date, due_time: d.due_time, chip: true, chipTime: d.oraDalChip } : {}), ...extra, createSections: sec?.nuovo ? [sec.nuovo] : [] };
+    const d = qContesto(), sec = qa.open ? qaScelte.secMenu : null, par = d.parent_id ? S.task(d.parent_id) : null;
+    // Un sottotask segue il task in cima: «#progetto» e «/sezione» restano testo.
+    return { projects: par ? [] : S.projects(), newProjects: !par, peopleForProject: people, me: S.me(), labels: allLabels(), ignore: qaTieni,
+      sections: par ? [] : S.allSections(), project_id: (par || d).project_id || S.inbox()?.id || null, ...(d.dataDalChip ? { due_date: d.due_date, due_time: d.due_time, chip: true, chipTime: d.oraDalChip } : {}), ...extra, createSections: sec?.nuovo ? [sec.nuovo] : [] };
   };
   const qParse = (extra) => P.parse($('#quick').value, qOpzioni(extra));
   function paintQuick() {
     const text = $('#quick').value;
+    if (!text.trim()) qaTieni = [];
     const r = text.trim() ? qParse() : null;
     $('#qAdd').disabled = !!r && !r.title;
     if (qa.open) paintQa(r);   // l'Aggiunta rapida aperta si ridisegna con la barra
@@ -2293,14 +2295,14 @@ ${ui.tab === 'oggi' ? '' : `
   function quickSave(poi = false) {
     const text = $('#quick').value.trim();
     if (!text) return qa.open ? $('#quick').focus() : openTask(null, composeDefaults());
-    if (quickOther(text)) return;
+    // Sotto un padre si scrive un sottotask, anche se comincia con «Evento» o «Sveglia».
+    if (!(qa.open && qaScelte.parent_id) && quickOther(text)) return;
     let r = qParse();
     if (!r.title) { paintQuick(); return $('#quick').focus(); }
     // Nell'Aggiunta rapida valgono anche le scelte dei chip e il padre del + trascinato.
     const d = qa.open ? qaScelte : composeDefaults();
     const par = d.parent_id ? S.task(d.parent_id) : null;
-    // Il sottotask sta nel progetto del padre: un #Nuovo nel testo non crea progetti.
-    // Il progetto scelto dal menu # vale finché la sua parola resta nel testo.
+    // Il sottotask sta nel progetto del padre. Il progetto scelto dal menu # vale finché la sua parola resta nel testo.
     const mp = qa.open ? qaMenuProgetto(r) : null;
     let project_id;
     if (par) project_id = par.project_id || null;
@@ -2386,7 +2388,8 @@ ${ui.tab === 'oggi' ? '' : `
   // toglie dal testo le parole di quel tipo, così vale una cosa sola.
   // Fuori dall'app il + apre il pannello del task, come prima.
   const qa = $('#qaSheet');
-  let qaScelte = {}, qaInizio = {}, qaEsteso = false;
+  // qaTieni: le parole toccate, che restano nel titolo.
+  let qaScelte = {}, qaInizio = {}, qaEsteso = false, qaTieni = [];
   function qaStato(s) {
     qaEsteso = s === 'tutto';
     qa.classList.toggle('qaEsteso', qaEsteso);
@@ -2409,18 +2412,25 @@ ${ui.tab === 'oggi' ? '' : `
     paintQuick();
     $('#quick').focus();
   }
+  // Lo specchio di un campo: il suo testo con le parole capite colorate.
+  function paintSpecchio(q, box, tokens) {
+    const text = q.value;
+    let html = '', at = 0;
+    for (const t of tokens) {
+      if (t.start < at) continue;
+      html += esc(text.slice(at, t.start)) + `<mark data-keep="${esc(t.text)}">${esc(text.slice(t.start, t.end))}</mark>`;
+      at = t.end;
+    }
+    box.innerHTML = html + esc(text.slice(at));
+    box.scrollLeft = q.scrollLeft;
+  }
+  // La parola colorata toccata in un campo, da lasciare nel titolo. Il tocco arriva al campo.
+  const parolaToccata = (e, box) => $$('mark', box).find((m) => { const b = m.getBoundingClientRect(); return e.clientX >= b.left && e.clientX <= b.right; })?.dataset.keep;
   function paintQa(r) {
     const q = $('#quick'), text = q.value;
     qa.classList.toggle('scritto', !!text.trim());
     $('#qAdd').disabled = !r || !r.title;
-    let html = '', at = 0;
-    for (const t of r ? r.tokens : []) {
-      if (t.start < at) continue;
-      html += esc(text.slice(at, t.start)) + `<mark>${esc(text.slice(t.start, t.end))}</mark>`;
-      at = t.end;
-    }
-    $('#qSpecchio').innerHTML = html + esc(text.slice(at));
-    $('#qSpecchio').scrollLeft = q.scrollLeft;
+    paintSpecchio(q, $('#qSpecchio'), r ? r.tokens : []);
     paintQaChips(r);
     paintQaMenu();
   }
@@ -2481,7 +2491,7 @@ ${ui.tab === 'oggi' ? '' : `
     if (mp) return mp.id || null;
     if (r.project_id) return r.project_id;
     if (r.project_name) return null;
-    return qaScelte.project_id || S.inbox()?.id || null;
+    return (qaScelte.parent_id && S.task(qaScelte.parent_id) || qaScelte).project_id || S.inbox()?.id || null;
   }
   // # (progetti), % (etichette), + (persone) o / (sezioni) appena prima del cursore: il menu sopra il campo.
   function qaParola() {
@@ -2496,6 +2506,7 @@ ${ui.tab === 'oggi' ? '' : `
     box.hidden = !w;
     if (!w) return;
     if (w.segno === '/') return paintQaSezioni(box, w);
+    if (w.segno === '#' && qaScelte.parent_id) { box.hidden = true; return; }
     const progetti = w.segno === '#', persone = w.segno === '+';
     const k = fold(w.cerca).replace(/\s+/g, '');
     const nomi = progetti ? S.projects().map((p) => ({ nome: p.name, colore: p.color, id: p.id }))
@@ -2688,7 +2699,11 @@ ${ui.tab === 'oggi' ? '' : `
   $('#quick').addEventListener('scroll', () => { $('#qSpecchio').scrollLeft = $('#quick').scrollLeft; });
   // Il menu # segue il cursore anche quando si sposta senza scrivere.
   $('#quick').addEventListener('keyup', () => { if (qa.open) { $('#qSpecchio').scrollLeft = $('#quick').scrollLeft; paintQaMenu(); } });
-  $('#quick').addEventListener('click', () => { if (qa.open) paintQaMenu(); });
+  $('#quick').addEventListener('click', (e) => {
+    if (!qa.open) return;
+    const parola = parolaToccata(e, $('#qSpecchio'));
+    if (parola) { qaTieni.push(parola); paintQuick(); } else paintQaMenu();
+  });
   qa.addEventListener('close', () => {
     document.body.classList.remove('qaOpen');
     $('.dock').append($('#composer'));
@@ -2700,7 +2715,7 @@ ${ui.tab === 'oggi' ? '' : `
     qaScelte = {};
     // Lo snackbar ancora acceso esce dal foglio, che non si vede più.
     const t = $('.toast', qa);
-    if (t) document.body.append(t);
+    if (t) (fg.on && sheet.open ? sheet : document.body).append(t);
   });
   // Diventata larga (tablet ruotato, finestra): fuori dall'app l'Aggiunta rapida non c'è.
   deskMq.addEventListener('change', () => { if (qa.open && !appNav()) qa.close(); });
@@ -4076,7 +4091,7 @@ ${ui.tab === 'oggi' ? '' : `
     // Anche un sottotask ha i suoi figli diretti; a L4 la sezione non c'è.
     $('#fSubsBox').hidden = !t || M.level(t, S.task) >= M.MAX_LEVEL;
     $('#fSubNew').value = '';
-    $('#fSubAdd').disabled = false;
+    paintSubAdd();
     $('#fDone').hidden = !t;
     $('#fDone').textContent = t && t.status === 'done' ? 'Segna da fare' : 'Segna come fatto';
     $('#fSnoozeBox').hidden = !t || t.status === 'done';
@@ -4124,10 +4139,8 @@ ${ui.tab === 'oggi' ? '' : `
     paintRemind();
     $('#fDelete').hidden = !t;
     $('#fDelAsk').hidden = true;
-    keepText = []; byHand = new Set(!t && defaults.remind ? ['remind'] : []);
-    base = { duration: fDuration, deadline: $('#fDeadline').value, date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: fRepeat, priority: fPriority, place: fPlace };
-    $('#fParsed').hidden = true;
-    $('#fParsed').innerHTML = '';
+    testoDaCapo();
+    if (!t && defaults.remind) byHand.add('remind');
     saveLabel();
     paintSubs();
     paintDeps();
@@ -4174,17 +4187,26 @@ ${ui.tab === 'oggi' ? '' : `
     if (fg.on) return fgSalva();
     const row = editing && S.task(editing.id);
     if (!row) return;
+    if (soloParole()) titoloDiPrima();
     const m = cambiati(), promemoria = remDaSalvare();
-    if (m) S.saveTask(m);
+    if (m) S.saveTask(m, scrittiIn(m));
     promemoria(row.id);
     if (m) ripartiDaQui();
   }
-  // «domani alle 9» e «!30m prima» funzionano anche qui; il progetto è quello del padre.
-  const subParse = (text) => (P && text ? P.parse(text, { projects: [], newProjects: false, labels: allLabels() }) : null);
+  // «domani alle 9» e «!30m prima» funzionano anche qui; progetto e sezione sono quelli
+  // del padre, quindi «#» e «/» restano testo. subKeep: le parole toccate, da lasciare nel nome.
+  let subKeep = [];
+  const subParse = (text) => (P && text && editing ? P.parse(text, { projects: [], newProjects: false, labels: allLabels(), peopleForProject: people, me: S.me(), project_id: editing.project_id, ignore: subKeep }) : null);
   // Come la barra veloce: solo data e ora non crea nulla, il + si spegne.
-  const SUB_KINDS = ['date', 'time', 'part', 'repeat', 'remind', 'offset', 'duration', 'deadline', 'priority', 'label'];
-  const subEmpty = (r) => !!r && !r.title && r.tokens.some((t) => SUB_KINDS.includes(t.kind));
-  const paintSubAdd = () => { $('#fSubAdd').disabled = subEmpty(subParse($('#fSubNew').value.trim())); };
+  const subEmpty = (r) => !!r && !r.title && r.tokens.length > 0;
+  function paintSubAdd() {
+    const text = $('#fSubNew').value.trim(), box = $('#fSubParsed');
+    if (!text) subKeep = [];
+    const r = subParse(text);
+    $('#fSubAdd').disabled = subEmpty(r);
+    box.hidden = !r?.tokens.length;
+    box.innerHTML = box.hidden ? '' : pezziCapiti(r);
+  }
   function addSub() {
     const inp = $('#fSubNew');
     const text = inp.value.trim();
@@ -4194,7 +4216,7 @@ ${ui.tab === 'oggi' ? '' : `
     // Posizione esplicita: il sottotask scritto qui va in fondo agli altri, come in Todoist.
     const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
     if (r && r.tokens.length) {
-      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority, labels: r.labels });
+      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority, labels: r.labels, assignees: r.assignees });
     }
     const saved = S.saveTask(f, { written: r?.reminders || [] });
     permessiAvviso(tipoAvviso(S.myReminders(saved.id)), !r?.reminders.length);
@@ -4230,6 +4252,18 @@ ${ui.tab === 'oggi' ? '' : `
   $('#fSubNew').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addSub(); } });
   $('#fSubAdd').addEventListener('click', addSub);
   $('#fSubNew').addEventListener('input', paintSubAdd);
+  $('#fSubParsed').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-keep]');
+    if (!b) return;
+    subKeep.push(b.dataset.keep);
+    paintSubAdd();
+    $('#fSubNew').focus();
+  });
+  // Nel Foglio il sottotask si scrive nell'Aggiunta rapida, con il padre già scelto; va in fondo agli altri.
+  $('#fSubQa').addEventListener('click', () => {
+    const ultimo = S.children(editing.id).reduce((a, k) => (a && (a.position || 0) > (k.position || 0) ? a : k), null);
+    apriAggiunta({ parent_id: editing.id, project_id: editing.project_id, after: ultimo?.id || null });
+  });
   $('#fSubs').addEventListener('click', (e) => {
     const tg = e.target.closest('[data-sub-toggle]');
     if (tg) { S.toggleDone(tg.dataset.subToggle); return paintSubs(); }
@@ -4330,48 +4364,88 @@ ${ui.tab === 'oggi' ? '' : `
     if (op) { keepForm(); openTask(S.task(op.dataset.depOpen)); }
   });
 
-  // Mentre si scrive un task nuovo: data, ora, #progetto, ripetizione e
-  // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
+  // I pezzi capiti di un testo, da toccare per lasciarli nel titolo.
+  const chipCapiti = (r) => r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('');
+  const pezziCapiti = (r) => chipCapiti(r) + `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`;
+  // Il tipo scritto in testa («sveglia…», «evento…») vale solo per un task nuovo.
+  const tipoScritto = () => (editing ? null : otherKind($('#fTitle').value));
+  function opzioniTitolo() {
+    const sub = !!editing && !!S.parent(editing), mano = (k) => byHand.has(k), conData = editing || base.due_time;
+    return { singleReminder: !!tipoScritto(), projects: sub ? [] : S.projects(), ignore: keepText, newProjects: !sub, peopleForProject: people, me: S.me(), labels: allLabels(),
+      sections: sub ? [] : S.allSections(), project_id: (mano('project') ? $('#fProject').value : base.project_id) || S.inbox()?.id, task: !!editing,
+      due_date: mano('date') ? $('#fDate').value : conData ? base.due_date : null, due_time: mano('time') ? $('#fTime').value : base.due_time, repeat: mano('repeat') ? fRepeat.repeat : base.repeat,
+      decided: { ...(mano('date') && { due_date: $('#fDate').value || null }), ...(mano('time') && { due_time: $('#fTime').value || null }) } };
+  }
+  // Il testo del titolo riparte da qui: i campi di adesso sono quelli a cui si torna
+  // togliendo una parola, e quelle già nel titolo di un task che c'è non si rileggono.
+  function testoDaCapo() {
+    parsed = null; keepText = []; byHand = new Set();
+    base = { title: $('#fTitle').value, due_date: $('#fDate').value, due_time: $('#fTime').value, deadline: $('#fDeadline').value, project_id: $('#fProject').value, ...fDuration, ...fRepeat, priority: fPriority, place: fPlace,
+      labels: editing ? [...fLabels] : [], assignees: editing ? [...fWho] : [] };
+    $('#fParsed').hidden = true;
+    $('#fParsed').innerHTML = '';
+    paintSpecchio($('#fTitle'), $('#fSpecchio'), []);
+  }
+  // Nel titolo restano solo parole capite («venerdì alle 18»): non si salva.
+  const soloParole = () => !!parsed && !parsed.title;
+  function titoloDiPrima() {
+    $('#fTitle').value = base.title;
+    liveParse();
+  }
+  // Mentre si scrive il titolo: data, ora, #progetto, ripetizione e promemoria ne
+  // escono e riempiono i campi (non quelli cambiati a mano). Su un task che c'è
+  // già valgono le regole di M.applyText.
   function liveParse() {
-    if (editing || !P) return;
-    const r = P.parse($('#fTitle').value, { singleReminder: !!otherKind($('#fTitle').value), projects: S.projects(), ignore: keepText, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
-      sections: S.allSections(), project_id: $('#fProject').value || S.inbox()?.id,
-      due_date: byHand.has('date') ? $('#fDate').value : base.time ? base.date : null, due_time: byHand.has('time') ? $('#fTime').value : base.time, repeat: byHand.has('repeat') ? fRepeat.repeat : 'none',
-      decided: { ...(byHand.has('date') && { due_date: $('#fDate').value || null }), ...(byHand.has('time') && { due_time: $('#fTime').value || null }) } });
+    if (!P) return;
+    const testo = $('#fTitle').value, r = editing ? P.parseEdit(testo, base.title, opzioniTitolo()) : P.parse(testo, opzioniTitolo());
+    // Un progetto in sola lettura non può ricevere il task: il suo nome resta nel titolo.
+    if (editing && r.project_id && r.project_id !== base.project_id && readOnly(r.project_id)) {
+      keepText.push(r.tokens.find((t) => t.kind === 'project').text);
+      return liveParse();
+    }
     parsed = r.tokens.length ? r : null;
-    const kind = otherKind($('#fTitle').value);
+    const kind = tipoScritto();
     const box = $('#fParsed');
     box.hidden = !parsed && !kind;
-    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind === 'alarm' ? 'alarm' : 'cal')}${kind === 'alarm' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + (parsed
-      ? r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
-        (kind ? '' : `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`)
-      : '') + (kind && otherTitle($('#fTitle').value) ? `<p class="ptitle">${kind === 'alarm' ? 'Nome' : 'Titolo'}: <b>${esc(otherTitle($('#fTitle').value))}</b></p>` : '');
-    const set = (k, el, v) => { if (!byHand.has(k)) el.value = v; };
-    set('date', $('#fDate'), r.due_date || base.date);
-    set('deadline', $('#fDeadline'), r.deadline || base.deadline);
-    if (!byHand.has('duration')) fDuration = r.duration ? M.settleDuration(r) : base.duration;
-    set('time', $('#fTime'), r.due_time || base.time);
-    set('project', $('#fProject'), r.project_id || base.project);
-    if (!byHand.has('who')) fWho = new Set(r.assignees || []);
+    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind === 'alarm' ? 'alarm' : 'cal')}${kind === 'alarm' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + (parsed ? (kind ? chipCapiti(r) : pezziCapiti(r)) : '')
+      + (kind && otherTitle(testo) ? `<p class="ptitle">${kind === 'alarm' ? 'Nome' : 'Titolo'}: <b>${esc(otherTitle(testo))}</b></p>` : '');
+    const v = editing ? M.applyText(base, r) : { due_date: r.due_date || base.due_date, due_time: r.due_time || base.due_time, deadline: r.deadline || base.deadline, project_id: r.project_id || base.project_id,
+      ...M.settleDuration(r.duration ? r : base), ...M.settleRepeat(M.isRepeat(r.repeat) ? r : base), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority, labels: r.labels, assignees: r.assignees };
+    const set = (k, el, x) => { if (!byHand.has(k)) el.value = x || ''; };
+    set('date', $('#fDate'), v.due_date);
+    set('deadline', $('#fDeadline'), v.deadline);
+    if (!byHand.has('duration')) fDuration = M.settleDuration(v);
+    set('time', $('#fTime'), v.due_time);
+    set('project', $('#fProject'), v.project_id);
+    if (!byHand.has('who')) fWho = new Set(v.assignees);
     paintWho();
-    if (!byHand.has('labels')) { fLabels = [...(r.labels || [])]; paintLabels(); }
-    if (!byHand.has('repeat')) fRepeat = M.isRepeat(r.repeat) ? M.settleRepeat(r) : base.repeat;
-    if (!byHand.has('priority')) { fPriority = r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority; setSeg($('#fPriority'), String(fPriority)); }
+    if (!byHand.has('labels')) { fLabels = [...v.labels]; paintLabels(); }
+    if (!byHand.has('repeat')) fRepeat = M.settleRepeat(v);
+    if (!byHand.has('priority')) { fPriority = v.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
     if (!byHand.has('remind')) {
       fRem = new Map();
       const agenda = { ...remAgenda(), repeat: fRepeat.repeat };
-      remBozza(M.newReminders(agenda, S.me(), [], Date.now(), regolaAvviso()).map((w) => ({ ...w, diSerie: true })));
+      const serie = editing ? M.titleReminders(agenda, r, S.reminders(editing.id), S.me(), Date.now(), regolaAvviso()) : M.newReminders(agenda, S.me(), [], Date.now(), regolaAvviso());
+      remBozza(serie.map((w) => ({ ...w, diSerie: true })));
     }
     remTesto(r.tokens);
     paintRemind();
     saveLabel();
+    paintSpecchio($('#fTitle'), $('#fSpecchio'), r.tokens);
+    if (fg.on) fgDisegna();
   }
-  const sezioneAvviso = () => S.section(parsed?.section_id || newSection);
+  const sezioneAvviso = () => S.section(parsed?.section_id || newSection || (editing && $('#fProject').value === base.project_id && editing.section_id));
   const regolaAvviso = () => M.sectionReminder(sezioneAvviso(), []) || undefined;
   const avvisoDiSerie = () => M.newRemind({ ...remAgenda(), repeat: fRepeat.repeat }, sezioneAvviso());
   const avvisoScelto = () => byHand.has('remind');
   $('#fTitle').addEventListener('input', liveParse);
+  // Nel Foglio le parole capite sono colorate nel titolo: si toccano lì.
+  $('#fTitle').addEventListener('click', (e) => {
+    const parola = fg.on && parolaToccata(e, $('#fSpecchio'));
+    if (parola) { keepText.push(parola); liveParse(); }
+  });
+  for (const ev of ['scroll', 'keyup', 'blur']) $('#fTitle').addEventListener(ev, () => { $('#fSpecchio').scrollLeft = $('#fTitle').scrollLeft; });
   // Incollare più righe nel titolo di un task nuovo: si apre Scrivi in blocco.
   $('#fTitle').addEventListener('paste', (e) => {
     if (editing) return;
@@ -4386,7 +4460,7 @@ ${ui.tab === 'oggi' ? '' : `
   function saveLabel() {
     paintTaskDate();
     const b = $('#fSave');
-    b.disabled = !editing && !!parsed && !parsed.title;
+    b.disabled = soloParole();
     if (editing) { b.textContent = 'Salva'; b.classList.remove('primary'); return; }
     b.classList.add('primary');
     const kind = otherKind($('#fTitle').value);
@@ -4507,10 +4581,10 @@ ${ui.tab === 'oggi' ? '' : `
     toast(`Saltato ${relDate(old.due_date).toLowerCase()}: ora ${relDate(next.due_date).toLowerCase()}`, 'Annulla', () => { if (S.task(t.id)) S.saveTask({ id: t.id, ...old }); });
   });
   // «#spesa» senza un progetto con quel nome: lo crea.
-  function newProjectFromText() {
-    if (editing || !parsed || parsed.project_id || !parsed.project_name || byHand.has('project')) return null;
-    return createProjectFromText(parsed);
-  }
+  // Un task eliminato o in sola lettura non si salva: niente progetto per lui.
+  const bloccato = () => { const t = editing && S.task(editing.id); return !!editing && (!t || !!t.deleted || readOnly(t.project_id)); };
+  const nuovoProgetto = () => (!parsed || bloccato() || parsed.project_id || !parsed.project_name || byHand.has('project') ? '' : cap(parsed.project_name));
+  const newProjectFromText = () => (nuovoProgetto() ? createProjectFromText(parsed) : null);
   // Assegnato a: le persone del progetto scelto (solo se condiviso).
   let fWho = new Set();
   function paintWho() {
@@ -4527,7 +4601,8 @@ ${ui.tab === 'oggi' ? '' : `
     byHand.add('who');
     paintWho();
   });
-  $('#fProject').addEventListener('change', () => { paintWho(); paintRemind(); });
+  // «/sezione» vale nel progetto scelto adesso: se lì non c'è, torna testo.
+  $('#fProject').addEventListener('change', () => { if ($('#fTitle').value.includes('/')) liveParse(); paintWho(); paintRemind(); });
   // Etichette: chip da togliere, un campo per aggiungerne (con quelle già usate).
   let fLabels = [];
   function paintLabels() {
@@ -4560,11 +4635,11 @@ ${ui.tab === 'oggi' ? '' : `
   function readForm() {
     const typed = $('#fTitle').value.trim();
     if (!typed) return null;
-    const title = !editing && parsed ? parsed.title : typed;
+    const title = parsed ? parsed.title : typed;
     if (!title) return null;
     const fields = {
       title, notes: $('#fNotes').value, due_date: $('#fDate').value || null, due_time: $('#fTime').value || null, start_date: $('#fStart').value || null, deadline: $('#fDeadline').value || null, ...fDuration,
-      project_id: (!$('#fProject').value || $('#fProject').value === S.inbox()?.id ? newProjectFromText() : null) || $('#fProject').value, ...fRepeat, status: fStatus, priority: fPriority,
+      project_id: (editing || !$('#fProject').value || $('#fProject').value === S.inbox()?.id ? newProjectFromText() : null) || $('#fProject').value, ...fRepeat, status: fStatus, priority: fPriority,
       place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
     };
     const ps = people(fields.project_id).map((x) => x.id);
@@ -4572,10 +4647,8 @@ ${ui.tab === 'oggi' ? '' : `
     if ($('#fLabelIn').value.trim()) { addLabel($('#fLabelIn').value); $('#fLabelIn').value = ''; }
     fields.labels = [...fLabels];
     if (editing) fields.id = editing.id;
-    else {
-      const section = parsed?.section_id || newSection;
-      if (section && S.section(section)?.project_id === fields.project_id) fields.section_id = section;
-    }
+    const section = parsed?.section_id || newSection;
+    if (section && S.section(section)?.project_id === fields.project_id) fields.section_id = section;
     return fields;
   }
   function formFields() { const f = readForm(); return f && M.settleWhen(f, remVuoleData()); }
@@ -4585,15 +4658,32 @@ ${ui.tab === 'oggi' ? '' : `
   // i campi come sono scritti: quelli corretti il task poteva non averli.
   function cambiati() {
     const oggi = remVuoleData(), avviso = oggi && [...fRem.values()].some((r) => !r.deleted);
-    return fg.ist ? RF.daSalvare(fg.ist, readForm(), (f) => M.settleWhen(f, oggi), avviso) : formFields();
+    if (!fg.ist) return formFields();
+    const m = RF.daSalvare(fg.ist, readForm(), (f) => M.settleWhen(f, oggi), avviso);
+    // Etichette e persone scritte nel titolo si aggiungono a quelle che il task ha adesso.
+    const ora = m && parsed && S.task(editing.id);
+    if (ora) {
+      const v = M.applyText(ora, parsed);
+      if (m.labels && !byHand.has('labels')) m.labels = v.labels;
+      if (m.assignees && !byHand.has('who')) { const ps = people(m.project_id || ora.project_id).map((x) => x.id); m.assignees = v.assignees.filter((id) => ps.includes(id)); }
+    }
+    return m;
   }
+  // Entrando nella sezione scritta con «/», ciò che si è cambiato prevale sulle sue regole.
+  const scrittiIn = (m) => ('section_id' in m ? { explicit: M.changedFields(m, [
+    ...(byHand.has('priority') || parsed?.tokens.some((t) => t.kind === 'priority') ? ['priority'] : []),
+    ...(byHand.has('remind') || parsed?.reminders.some((w) => w.offset_min === 0) ? ['remind', 'remind_offset'] : [])]) } : undefined);
   // Salvato a pannello aperto: data e avviso tornano nei campi come sono nel task (un
   // avviso senza giorno prende oggi), e il confronto riparte da qui.
   function ripartiDaQui() {
     const t = S.task(editing.id);
+    if (parsed) $('#fTitle').value = parsed.title;
+    // Il progetto creato da «#nome» non era fra quelli da scegliere.
+    if (nuovoProgetto()) { $('#fProject').add(new Option(S.project(t.project_id).name, t.project_id)); $('#fProject').value = t.project_id; paintWho(); }
     $('#fDate').value = t.due_date || '';
     $('#fTime').value = t.due_time || '';
     $('#fStart').value = t.start_date || '';
+    testoDaCapo();
     paintRemind();
     saveLabel();
     if (fg.on && sheet.open) { fgDisegna(); fgValori(); }
@@ -4658,7 +4748,8 @@ ${ui.tab === 'oggi' ? '' : `
     const fuoco = document.activeElement;
     fgRimetti();
     const t = editing, par = S.parent(t), p = S.project($('#fProject').value), ro = readOnly(t.project_id);
-    const nome = p ? p.name : 'In arrivo';
+    const sez = parsed?.section_id && S.section(parsed.section_id);
+    const nome = nuovoProgetto() || (p ? p.name : 'In arrivo') + (sez && sez.project_id === p?.id ? ' › ' + sez.name : '');
     const crumb = $('#fgCrumb');
     crumb.innerHTML = `<i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span>${esc(par ? `${nome} › ${par.title || 'Senza titolo'}` : nome)}</span>`;
     crumb.setAttribute('aria-label', par ? (S.ancestors(t.id).length > 1 ? 'Vai a un antenato' : `Apri ${par.title || 'Senza titolo'}`) : `Progetto: ${nome}`);
@@ -4708,7 +4799,10 @@ ${ui.tab === 'oggi' ? '' : `
     // La barra dei commenti esce dalla sua sezione per restare in fondo al foglio.
     if (!$('#fTalkBox').hidden) { fg.barra = document.createComment('commenti'); $('#fCommentAdd').before(fg.barra); form.append($('#fCommentAdd')); }
     // Un task senza titolo: il titolo vuoto non si salva, quindi lo si scrive.
-    if (!$('#fTitle').value.trim()) $('#fTitle').value = 'Senza titolo';
+    if (!$('#fTitle').value.trim()) {
+      $('#fTitle').value = base.title = 'Senza titolo';
+      paintSpecchio($('#fTitle'), $('#fSpecchio'), []);
+    }
     fgDisegna();
     fg.ist = readForm();
   }
@@ -4725,31 +4819,45 @@ ${ui.tab === 'oggi' ? '' : `
     if (t) document.body.append(t);
   }
   // Salva se qualcosa è cambiato; Annulla rimette il task com'era prima di
-  // questo salvataggio, nei soli campi scritti. Un titolo svuotato torna quello di prima. Se il foglio
+  // questo salvataggio, nei soli campi scritti. Un titolo svuotato, o con solo una data, torna quello di prima. Se il foglio
   // resta aperto (allegato caricato) l'istantanea riparte da qui, così la
   // chiusura salva solo quello che cambia dopo. muto: senza snackbar.
   function fgSalva(muto) {
     if (!fg.on || fg.salta) return;
     if (!editing) return;
-    if (!$('#fTitle').value.trim()) $('#fTitle').value = fg.ist.title;
+    if (!$('#fTitle').value.trim() || soloParole()) titoloDiPrima();
     const m = cambiati();
     const row = S.task(editing.id);
     // Con la sola lettura si salvano i propri promemoria, se il task c'è ancora.
     if (!m && !fRem.size || (m || !row || row.deleted) && intoccabile(row)) return;
-    const promemoria = remDaSalvare(), scritto = m && S.saveTask(m);
+    const promemoria = remDaSalvare(), avviso = avvisoScritto(), figli = S.descendants(row.id).map((k) => ({ id: k.id, status: k.status }));
+    const { task: scritto, entry } = m ? S.enterTask(m, scrittiIn(m)) : {};
     const annulla = promemoria(row.id);
     ripartiDaQui();
     if (!muto) toast('Modifiche salvate', 'Annulla', () => {
+      // Prima i promemoria: uno nato con l'ora, tolto dopo di lei, tornerebbe con remAnnulla.
+      annulla();
+      if (entry) annullaPromemoria(entry.remindersAdded, entry.remindersRemoved);
       const attuale = S.task(row.id);
       if (scritto && attuale && !attuale.deleted) {
-        const ripristino = RF.ripristino(row, m);
-        for (const k of Object.keys(m)) {
+        // Con il progetto torna la sezione; se si è entrati in una sezione, anche ciò che hanno cambiato le sue regole.
+        const campi = { ...m, ...('project_id' in m && { section_id: null }), ...(entry && Object.fromEntries(SNAP.map((k) => [k, null]))) };
+        const ripristino = RF.ripristino(row, campi);
+        for (const k of Object.keys(campi)) {
           if (k !== 'id' && RF.modifiche({ [k]: scritto[k] }, { [k]: attuale[k] })) delete ripristino[k];
         }
-        if (Object.keys(ripristino).length > 1) S.saveTask(ripristino);
+        if (Object.keys(ripristino).length > 1) S.saveTask(ripristino, { sameSection: true });
       }
-      annulla();
+      if (!entry) return;
+      for (const k of figli) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k);
+      for (const k of entry.added) S.deleteTask(k);
     });
+    permessiAvviso(avviso.tipo, avviso.diSerie);
+  }
+  // L'avviso nato da ciò che si è scritto nel titolo, per chiederne il permesso.
+  function avvisoScritto() {
+    const righe = editing ? remRows().filter((r) => r.scritto || r.diSerie) : [];
+    return { tipo: tipoAvviso(righe), diSerie: !righe.some((r) => r.scritto) };
   }
   sheet.addEventListener('close', () => { if (sheet.open) return; fgSalva(); fgEsci(); });
   deskMq.addEventListener('change', () => { if (fg.on && !appNav()) sheet.close(); });
@@ -4869,16 +4977,17 @@ ${ui.tab === 'oggi' ? '' : `
       quickOther(text);
       return;
     }
-    const fields = formFields();
-    if (!fields) return $('#fTitle').focus();
+    // Leggere i campi crea il progetto scritto con «#»: una volta sola.
+    const nuovo = !editing, fields = nuovo && formFields();
+    if (nuovo ? !fields : !$('#fTitle').value.trim() || soloParole()) return $('#fTitle').focus();
     // Con la sola lettura si salvano solo i propri promemoria.
     const row = editing && S.task(editing.id), ro = !!row && !row.deleted && readOnly(row.project_id);
     if (editing && !ro && intoccabile(row)) return sheet.close();
     const explicitPriority = parsed?.tokens.some((t) => t.kind === 'priority') || byHand.has('priority');
-    const nuovo = !editing, scelto = avvisoScelto(), scritto = !!parsed?.reminders.length;
+    const scelto = avvisoScelto(), scritto = !!parsed?.reminders.length, avviso = avvisoScritto();
     const promemoria = remDaSalvare();
     const patch = nuovo ? fields : cambiati();
-    const options = nuovo ? { ...scelti(fields, explicitPriority, scelto), ...(!scelto && { written: parsed?.reminders || [] }) } : undefined;
+    const options = nuovo ? { ...scelti(fields, explicitPriority, scelto), ...(!scelto && { written: parsed?.reminders || [] }) } : patch && scrittiIn(patch);
     const saved = ro || !patch ? row : S.saveTask(patch, options);
     if (!nuovo || scelto) promemoria(saved.id);
     sheet.close();
@@ -4886,6 +4995,7 @@ ${ui.tab === 'oggi' ? '' : `
     else if (saved.place && S.isApp) { const st = nativeStatus(); if (st && !st.backgroundLocation) toast('Per gli avvisi ad app chiusa consenti la posizione «sempre»', 'Consenti', () => S.native.requestLocation()); }
     const mine = S.myReminders(saved.id);
     if (nuovo && mine.length) permessiAvviso(mine.some((r) => r.type === 'alarm') ? 'alarm' : 'notify', !scritto);
+    if (!nuovo) permessiAvviso(avviso.tipo, avviso.diSerie);
     if (M.reminderAlerts(saved, mine, Date.now()).length) toast("L'orario del promemoria è già passato");
   });
 
@@ -5355,12 +5465,12 @@ ${ui.tab === 'oggi' ? '' : `
 
   // Archiviati e cestino: un elenco con Ripristina. Si mostrano solo i
   // progetti in cima (i sottoprogetti seguono la madre).
-  function openArchive(back = null) {
+  function openArchive() {
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
     const draw = () => {
       const list = S.archivedRoots();
-      body.innerHTML = head('Progetti archiviati', back) + `<div class="setList">
+      body.innerHTML = head('Progetti archiviati') + `<div class="setList">
         <p class="hint">Nascosti da barra, elenchi, ricerca e promemoria, con i loro task. Ripristinati tornano come prima.</p>
         ${list.map((p) => { const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id && t.status !== 'done').length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>Archiviato ${esc(relDate(M.ymd(new Date(p.archived_at))).toLowerCase())} · ${n} task aperti${fam.size > 1 ? ` · ${fam.size - 1} sottoprogetti` : ''}</small></div>
@@ -5374,13 +5484,13 @@ ${ui.tab === 'oggi' ? '' : `
     draw();
     if (!side.open) side.showModal();
   }
-  function openTrash(back = null) {
+  function openTrash() {
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
     let sure = null;
     const draw = () => {
       const list = S.trashedRoots();
-      body.innerHTML = head('Cestino', back) + `<div class="setList">
+      body.innerHTML = head('Cestino') + `<div class="setList">
         <p class="hint">I progetti eliminati restano qui ${S.TRASH_DAYS} giorni con i loro task, poi spariscono per sempre.</p>
         ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.doomed(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>${n} task · sparisce ${left <= 1 ? 'domani' : `tra ${left} giorni`}</small></div>
@@ -6876,7 +6986,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
       const inBrowser = S.isApp && p.kind !== 'password';
       const link = (label) => settingAction('cal:' + (p.kind === 'password' ? 'form:' : 'on:') + p.id, label, 'primary');
-      const warnings = [p.error, p.warning, p.stopped && inBrowser && 'Si ricollega dal browser.'].filter(Boolean).join(' ');
+      const warnings = [p.error, p.warning, p.stopped && inBrowser && 'Si ricollega dal browser.'].filter(Boolean).join('\n').replace(/([^.!?])\n/g, '$1. ').replace(/\n/g, ' ');
       const txt = p.connected ? warnings || (p.account || 'Collegato') + (when ? ' · aggiornato alle ' + when : '')
         : inBrowser ? 'Si collega dal browser' : 'Non collegato';
       // Accesso rifiutato: ricollegando lo stesso account gli eventi restano.
@@ -7009,14 +7119,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || 'Accesso non riuscito');
-        token = j.token; user = j.user.username;
+        token = j.token; user = j.user;
       } else {
         const res = await fetch(url + '/api/me', { headers: { Authorization: 'Bearer ' + token } });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || 'Codice non valido');
-        user = j.user.username;
+        user = j.user;
       }
-      S.setServer({ url, token, user });
+      S.setServer({ url, token, user: user.username });
+      ui.user = user;
       await S.sync();
       toast('Server collegato');
       openSettings();

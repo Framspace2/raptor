@@ -1,8 +1,8 @@
-# 0007 · Sintassi della creazione da testo
+# 0007 · Sintassi del testo di un task
 
 ## Stato
 
-Accettata, dicembre 2026. Decisioni D2 (#76), D5 (#114), correzione di G2 (#113) per le etichette e B3 (#71) per le sezioni, nella mappa #66.
+Accettata, dicembre 2026. Decisioni D2 (#76), D5 (#114), correzione di G2 (#113) per le etichette e B3 (#71) per le sezioni, nella mappa #66. Estesa alla modifica del titolo da #51 e #23 (decisione #238).
 
 ## Contesto
 
@@ -17,8 +17,22 @@ Inserimento rapido, Scrivi in blocco, il campo `text` dell'API v1 e gli oggetti 
 - Con una data o un'ora, `!30m` crea un promemoria a un istante preciso, fra 30 minuti. Vale una volta sola anche sui ricorrenti. «Oggi» scelto nel selettore conta come data; il giorno proposto dalla vista Oggi da solo lascia che `!30m` fissi l’ora del Task. La distanza dalla scadenza può superare i 30 giorni perché l'istante si salva in `at` e non si converte in un anticipo. Per un Task singolo, se l'istante cadrebbe dopo il Task, l'espressione resta testo. Un Task senza ora vale fino alla fine del giorno. Senza data né ora, il primo `!30m` fissa l'orario del Task, salvo che chi scrive tolga l'ora; gli altri avvisi «fra…» della frase sono istanti precisi. Con più forme `!14:00`, la prima fissa l'ora quando manca e le altre si leggono rispetto a quella. Vale una sola ricorrenza.
 - Tutti i promemoria scritti validi si aggiungono all'Avviso di serie. Si scartano solo i doppioni identici per tipo e anticipo o istante. Il promemoria scritto va a chi sta scrivendo. L'Avviso di serie va a chi crea un Task con ora futura, oppure con una ricorrenza, e la regola della Sezione può cambiarne il tipo o toglierlo. In creazione, un promemoria scritto all’ora del Task prevale sulla regola della Sezione. Gli avvisi scritti a un altro momento si aggiungono a quello deciso dalla regola. Entrando in una Sezione con una regola, la regola imposta l'avviso all'ora di chi fa lo spostamento. Gli altri promemoria si conservano secondo le regole sulla data e l'ora dell'ADR 0019.
 - «Scrivi in blocco» mostra gli anticipi propri dopo «|», come `!0m prima !30m prima!`. Un token lasciato uguale conserva la sua riga e l'eventuale posticipo. Togliendo un token si toglie l'anticipo rappresentato. Gli istanti precisi già salvati e i promemoria degli altri si gestiscono dal pannello del Task, secondo i permessi dell'ADR 0019.
-- Le forme isolate `!!`, `!1`–`!3`, `*etichetta`, `@persona` e i percorsi a più `#` restano testo. Restano testo anche le vecchie parole di priorità, promemoria e luogo. Promemoria e luogo continuano a essere impostabili dai controlli. «Sveglia», «Evento» e «Appuntamento» iniziali continuano a scegliere il tipo dalla barra.
+- Le forme isolate `!!`, `!1`–`!3`, `*etichetta`, `@persona` e i percorsi a più `#` restano testo. Restano testo anche le vecchie parole di priorità, promemoria e luogo. Promemoria e luogo continuano a essere impostabili dai controlli. «Sveglia», «Evento» e «Appuntamento» iniziali continuano a scegliere il tipo dalla barra, tranne quando si aggiunge un sottotask: lì restano nel titolo.
 - Le date usano le abbreviazioni e le forme di D5. Per martedì si scrive `mart`; `mar` vale come mese dopo il numero. Un'abbreviazione seguita dal numero del giorno lascia il numero nel titolo. Un giorno della settimana senza «prossimo» può coincidere con oggi. «Ogni 31» è un giorno del mese solo in fondo alla frase o prima di un'ora, di una parte del giorno, di un simbolo o di un limite («per», «fino al», «dal»): «ogni 20 pagine» resta testo, e anche «ogni 27 paga l'affitto», che si scrive «paga l'affitto ogni 27» o «ogni 27 del mese paga l'affitto». Il giorno può anche venire prima: «il 15 di ogni mese», «l'ultimo giorno di ogni mese», «il primo lunedì di ogni 2 mesi». Più giorni («il 15 e il 30 di ogni mese») e un limite («dal 15 di ogni mese», «prima del 15 di ogni mese», «prima della fine di ogni mese») restano testo, tutta la frase. Senza articolo il numero è un giorno solo se non può essere un'ora o una quantità: «verso le 15 di ogni mese» e «€ 15 di ogni mese» sono «ogni mese». La grammatica delle ricorrenze e i metadati passano per il modello descritto nell'ADR 0006.
+
+### Modifica del titolo
+
+Il titolo di un Task che c'è già si legge con la stessa sintassi. Le regole stanno in `applyText` di `model.js`.
+
+- Il campo mostra solo il titolo. Le parole che c'erano già all'apertura restano testo; contano quelle nuove. Una parola capita, toccata, resta nel titolo.
+- Un giorno o una ripetizione prendono il posto di data, ora e ricorrenza insieme, senza conferma: «giovedì» su un Task delle 8:00 che si ripete lascia solo giovedì. Un'ora da sola lascia la data e toglie la ricorrenza. Per spostare solo la prossima volta c'è il selettore della data. `!14:00` da solo non toglie la ricorrenza.
+- Etichette e assegnati scritti si aggiungono. Progetto, sezione, priorità, durata e scadenza sostituiscono quelli di prima; la durata resta anche se il giorno scritto toglie l'ora.
+- I campi cambiano mentre si scrive e tornano com'erano togliendo la parola. Un campo cambiato a mano prevale. Si salva solo ciò che è cambiato.
+- I promemoria scritti si aggiungono. Se il Task non ha promemoria, un'ora scritta fa nascere l'Avviso di serie, con la regola della Sezione; quelli presenti restano.
+- Entrando nella sezione scritta con `/nome` valgono le sue regole, ma i campi cambiati nella stessa modifica prevalgono.
+- Se nel titolo restano solo parole capite, il pannello non salva; il Foglio del task, che salva chiudendosi, rimette il titolo di prima e non le applica.
+- «Sveglia» ed «Evento» iniziali non cambiano il tipo.
+- In un sottotask, da scrivere o già scritto, `#progetto` e `/sezione` restano testo. Con sole parole capite non si crea.
 
 ## Conseguenze
 

@@ -193,7 +193,6 @@ input[type="search"]::-webkit-search-cancel-button{ -webkit-appearance: none; ap
 .colMove{ display: flex; gap: 8px; margin-top: 6px; }
 .card{ text-align: left; border: 1px solid var(--border-soft); background: var(--surface-raised); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
 .card .meta{ font-size: 12px; }
-.pill{ display: inline-flex; align-items: center; gap: 5px; background: var(--surface-sunken); border-radius: 999px; padding: 3px 8px; color: var(--text-secondary); }
 .addCol{ border: 1px dashed var(--border-strong); background: transparent; border-radius: 10px; min-height: 48px; color: var(--text-muted); font-size: 14px; font-weight: 500; }
 .dragGhost{ position: fixed; z-index: 50; pointer-events: none; transform: rotate(2deg); box-shadow: var(--shadow-lg); opacity: .95; }
 .dragging{ opacity: .35; }
@@ -566,6 +565,10 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 /* ── Voce e luogo ──────────────────────────────────────── */
 .titleRow{ display: flex; align-items: center; gap: 8px; }
 .titleRow .inp.title{ flex: 1; min-width: 0; }
+/* Il titolo e il suo specchio (parole capite colorate, solo nel Foglio del task). */
+.tCampo{ position: relative; flex: 1; min-width: 0; display: flex; }
+.tSpecchio, #fSubQa{ display: none; }
+#fSubParsed{ margin-top: 6px; }
 .mic.on{ background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); animation: pulse 1s infinite; }
 @keyframes pulse{ 50%{ opacity: .6; } }
 .quick{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1209,7 +1212,6 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #sideSheet.pagina .sheetIn{ padding-top: calc(12px + env(safe-area-inset-top)); }
   html.app #sideSheet.pagina .sheetHead{ justify-content: flex-start; margin-top: calc(-12px - env(safe-area-inset-top)); padding-top: calc(12px + env(safe-area-inset-top)); touch-action: auto; }
   html.app #sideSheet.pagina [data-side-back]{ margin-left: -8px; }
-  html.app .pill.ok{ background: color-mix(in srgb, var(--success) 16%, transparent); border: 1px solid color-mix(in srgb, var(--success) 38%, transparent); color: var(--success); font-weight: 600; }
 }
 
 /* Elenchi di voci in riquadri come le schede: Naviga, Filtri ed etichette. */
@@ -1418,6 +1420,11 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
   html.app #taskSheet.fg .titleRow{ align-items: flex-start; gap: 4px; }
   html.app #taskSheet.fg #fgCheck{ width: 40px; height: 44px; margin-left: -8px; }
   html.app #taskSheet.fg .titleRow .inp.title{ font-size: 20px; font-weight: 700; min-height: 44px; }
+  html.app #taskSheet.fg #fTitle{ position: relative; color: transparent; caret-color: var(--text); }
+  html.app #taskSheet.fg .tSpecchio{ display: block; position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 4px 0; font-size: 20px; font-weight: 700; line-height: 36px; white-space: pre; overflow: hidden; color: var(--text); pointer-events: none; }
+  html.app #taskSheet.fg .tSpecchio mark{ background: rgba(128, 128, 128, .36); color: inherit; border-radius: 3px; }
+  html.app #taskSheet.fg .subAdd, html.app #taskSheet.fg #fSubParsed{ display: none; }
+  html.app #taskSheet.fg #fSubQa{ display: inline-flex; align-self: flex-start; min-height: 44px; }
   html.app .fgAttr{ display: flex; flex-direction: column; gap: 6px; }
   html.app .fgRiga{ border-radius: 12px; background: var(--surface-sunken); }
   html.app .fgTesta{ width: 100%; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; }

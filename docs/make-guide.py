@@ -308,8 +308,10 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <div>
       <p>Un clic (o un tocco) apre il task: sul PC a destra, accanto all’elenco.</p>
       <ul>
+        <li><strong>Titolo</strong>: si riscrive come quando si crea il task. «domani alle 9 #lavoro» cambia data, ora e progetto; le etichette si aggiungono.
+          Un giorno scritto toglie l’ora e la ripetizione di prima, un’ora scritta toglie la ripetizione. Le parole che c’erano già restano nel titolo; una parola appena capita ci resta se la tocchi.</li>
         <li><strong>Rimanda</strong>: +1 ora, Sera, Domani, Lunedì con un tocco.</li>
-        <li><strong>Sottotask</strong>, anche con la data («domani alle 10 provare la demo»). Nelle liste il task mostra quanti sono fatti (1/3).
+        <li><strong>Sottotask</strong>, anche con la data («domani alle 10 provare la demo»). Con solo una data non si crea: tocca le parole capite per usarle come nome. Nelle liste il task mostra quanti sono fatti (1/3).
           «Rendi i sottotask task singoli» li trasforma in task veri.
           Un sottotask può avere i suoi sottotask, fino a 4 livelli sotto il task in cima: spuntare un task completa tutto il suo ramo.
           Il chevron comprime o apre l'albero (solo per te, su tutti i tuoi dispositivi); sul telefono l'albero si apre in progetto e In arrivo, sul PC in ogni vista.

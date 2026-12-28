@@ -78,13 +78,13 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: decisa nella #251 e nella #258 (ADR 0019).
 
 ## Avviso di serie
-- Definizione: il Promemoria all'orario del Task che Raptor mette da solo a un Task nuovo con un'ora, se chi lo crea non sceglie «Nessuno». Lo riceve solo chi crea il Task. I promemoria scritti si aggiungono; si toglie solo un doppione identico. Se però la regola della Sezione decide l'avviso all'ora, un promemoria scritto per quell'ora ne prende il posto.
-- Confine: vale solo alla creazione e solo per i Task, non per gli Eventi né per i Task già esistenti o importati; non per chi viene assegnato, nemmeno cambiando assegnatario; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione può cambiare o togliere l’avviso all’ora e, durante uno spostamento, vale per chi lo fa. Una copia di un Task riceve solo questo. Una volta salvato è un Promemoria come gli altri.
+- Definizione: il Promemoria all'orario del Task che Raptor mette da solo a un Task nuovo con un'ora, se chi lo crea non sceglie «Nessuno», e a un Task senza promemoria quando si scrive un'ora nel suo titolo. Lo riceve solo chi crea il Task o ne scrive l'ora. I promemoria scritti si aggiungono; si toglie solo un doppione identico. Se però la regola della Sezione decide l'avviso all'ora, un promemoria scritto per quell'ora ne prende il posto.
+- Confine: vale solo per i Task, non per gli Eventi né per i Task importati; su un Task già esistente non nasce scegliendo l'ora dal selettore, né se ha già un promemoria di chiunque; non per chi viene assegnato, nemmeno cambiando assegnatario; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione può cambiare o togliere l’avviso all’ora e, durante uno spostamento, vale per chi lo fa. Una copia di un Task riceve solo questo. Una volta salvato è un Promemoria come gli altri.
 - Evita: «promemoria automatico», «avviso predefinito». Nei testi dell'interfaccia si dice «notifica» o «promemoria».
-- Ambiguità risolta: decisa nella #223, corretta nella #251 e nella #258.
+- Ambiguità risolta: decisa nella #223, corretta nella #251, nella #258 e nella #238 (ora scritta nel titolo).
 
 ## Aggiunta rapida
-- Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; tirato su mostra la Descrizione; resta aperto dopo l'invio.
+- Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; tirato su mostra la Descrizione; resta aperto dopo l'invio. Dal Foglio del task, «Aggiungi sottotask» lo apre con il padre già scelto.
 - Confine: esiste solo nell'app sotto i 1280px (deciso in T8, #46, sulle superfici di T5, #43); non è il pannello «Nuovo task» con tutti i campi, che si apre da «Tutti i dettagli», né la barra di scrittura veloce (`#composer`), oggi nascosta ovunque, che il foglio riusa nel codice.
 - Evita: «Quick Add», «Inserimento veloce» nei testi dell'interfaccia.
 - Ambiguità risolta: decisa in T8 (#46), come l'Aggiunta rapida di Todoist; Evento, Sveglia e Scrivi in blocco stanno nel suo menu [+].
