@@ -55,7 +55,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: vuota vale Elenco (#106). `raptor.projView` e `views` nelle preferenze dei progetti sono di prima: danno solo il valore di partenza.
 
 ## Naviga
-- Definizione: scheda della barra in basso dell'app Android che raccoglie Cerca, In arrivo, Filtri ed etichette, Report, i progetti, Modelli e Guida, con l'ingranaggio delle Impostazioni.
+- Definizione: scheda della barra in basso dell'app Android che raccoglie Cerca, In arrivo, Sveglie, Filtri ed etichette, Report, i progetti, Modelli e Guida, con l'ingranaggio delle Impostazioni.
 - Confine: esiste solo nell'app sotto i 1280px (T5, #43); sul PC la stessa funzione la fanno la barra laterale e l'intestazione.
 - Evita: «Menu», «Altro», «Sfoglia» come nome della scheda.
 - Ambiguità risolta: decisa in T6 (#44), come «Naviga» di Todoist.
@@ -96,8 +96,8 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: chiuderlo in qualsiasi modo (swipe, Indietro, tocco fuori) salva le modifiche, come in Todoist; Rimanda ed Elimina stanno nel menu ☰.
 
 ## Spiegazione
-- Definizione: testo che dice come funziona una cosa (es. i ruoli in Condividi, la firma dei webhook); nell'app Android sotto i 1280px sta dietro un'icona «?» che apre un foglio dal basso.
-- Confine: non è un avviso né un messaggio di stato (errori, «Copialo ora: non si potrà rivedere», «Un attimo…», liste vuote), che dice cosa succede ora e resta sempre visibile; non è la descrizione di una riga delle Impostazioni, che resta sotto il nome, al massimo una riga.
+- Definizione: testo che dice come funziona una cosa (es. i ruoli in Condividi, la firma dei webhook); nelle Impostazioni sta dietro «?» sia nell’app sia nel browser. Nelle altre pagine dell’app Android sotto i 1280px «?» apre un foglio dal basso.
+- Confine: non è un avviso né un messaggio di stato (errori, «Copialo ora: non si potrà rivedere», «Un attimo…», liste vuote), che dice cosa succede ora e resta sempre visibile; sotto il nome di una riga delle Impostazioni c’è un valore o uno stato, su una riga. Errori e avvisi possono andare a capo.
 - Evita: «tooltip» nei testi dell'interfaccia: sul touch non c'è il passaggio del mouse.
 - Ambiguità risolta: decisa in T11 (#49); la dichiarazione «Raptor non è creato, affiliato né supportato da Todoist» non è una Spiegazione e resta visibile.
 

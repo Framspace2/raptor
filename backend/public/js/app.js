@@ -78,8 +78,6 @@
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
-  // Impostazione acceso/spento di questo dispositivo (raptor.<pref>, accesa se manca).
-  const interruttore = (pref, nome, on = (localStorage.getItem('raptor.' + pref) || 'on') === 'on') => `<label class="swLab"><input type="checkbox" role="switch" class="sr" data-pref="${pref}" aria-label="${nome}" ${on ? 'checked' : ''}><span class="switch" aria-hidden="true"></span></label>`;
   const checkSvg = '<span><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>';
 
   // Raptor, la mascotte: una GIF per tema, il CSS mostra quella giusta.
@@ -1419,7 +1417,7 @@
     const projs = projTree().map(({ p, depth }) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name,
       `data-proj="${esc(p.id)}" style="--d:${depth}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
     return `<div class="list navPage">
-      <div class="navGroup">${navItem(ic('search'), 'Cerca', 'data-act="search"')}${navItem(ic('inbox'), 'In arrivo', 'data-act="inbox"', inbox)}${navItem(ic('tag'), 'Filtri ed etichette', 'data-act="navFilters"')}</div>
+      <div class="navGroup">${navItem(ic('search'), 'Cerca', 'data-act="search"')}${navItem(ic('inbox'), 'In arrivo', 'data-act="inbox"', inbox)}${navItem(ic('clock'), 'Sveglie', 'data-tab="sveglie"')}${navItem(ic('tag'), 'Filtri ed etichette', 'data-act="navFilters"')}</div>
       <section><h2 class="secTitle"><i></i>Report</h2><div class="navGroup">${navItem(ic('chart'), 'La tua settimana', 'data-act="stats"')}${navItem(ic('clock'), 'Registro attività', 'data-act="activity"')}${navItem(ic('people'), 'Carico di lavoro', 'data-act="workloadAll"')}</div></section>
       ${favs ? `<section><h2 class="secTitle amber"><i></i>Preferiti</h2><div class="navGroup">${favs}</div></section>` : ''}
       <section><h2 class="secTitle"><i></i>I miei progetti</h2><div class="navGroup">${projs || '<p class="hint">Nessun progetto</p>'}</div>
@@ -6056,10 +6054,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null;
     const draw = async (p) => {
-      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { if (here()) body.innerHTML = head('Notifiche via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { if (here()) body.innerHTML = head('Notifiche via email e calendari', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
       if (!here()) return;
       const chk = (k, l, d) => `<label class="chkRow"><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''} ${p.email ? '' : 'disabled'}> <span><b>${l}</b><br><small>${d}</small></span></label>`;
-      body.innerHTML = head('Notifiche via email', openSettings) + `<div class="setList">
+      body.innerHTML = head('Notifiche via email e calendari', openSettings) + `<div class="setList">
         ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
         ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn sm" data-mailoff="1">Togli</button></div>` : ''}
         ${p.pending ? `<p class="hint">Ti ho mandato un link di conferma a <b>${esc(p.pending)}</b> (vale 24 ore).</p>` : ''}
@@ -6089,7 +6087,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (e.target.closest('[data-mailoff]')) { try { await draw(await S.api('/api/me/email', { method: 'DELETE' })); } catch (err) { toast(err.message); } }
     };
     const here = sideHere();
-    body.innerHTML = head('Notifiche via email', openSettings) + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Notifiche via email e calendari', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -6477,140 +6475,178 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   window.raptorUpdateStatus = updateStatus;
 
+  function settingText(title, value = '', warning = false) {
+    return `<span class="txt"><b>${esc(title)}</b>${value ? `<small${warning ? ' class="warn"' : ''}>${esc(value)}</small>` : ''}</span>`;
+  }
+  function settingRow(title, value, actions = '', { stacked = false, warning = false } = {}) {
+    return `<div class="setRow${stacked ? ' setStack' : ''}">${settingText(title, value, warning)}${actions ? `<div class="setActions">${actions}</div>` : ''}</div>`;
+  }
+  const settingPage = (title, action, value) => `<button type="button" class="setRow setLink" data-s="${action}">${settingText(title, value)}<span aria-hidden="true">›</span></button>`;
+  const settingAction = (action, label, style = '') => `<button type="button" class="btn sm ${style}" data-s="${esc(action)}">${label}</button>`;
+  const settingExplain = (title, text) => `<button type="button" class="spiegBtn" data-setting-help="${esc(text)}" data-title="${esc(title)}" aria-label="Spiegazione: ${esc(title)}">?</button>`;
+  const settingSwitch = (title, action, checked, value) => `<button type="button" class="setRow setLink" role="switch" aria-label="${esc(title)}" aria-checked="${checked}" data-s="${action}">${settingText(title, value)}<span class="switch" aria-hidden="true"></span></button>`;
+
+  let serverVersion;
   function openSettings() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
     const theme = localStorage.getItem('raptor.theme') || 'auto';
-    const grp = (t) => `<h3 class="setGroup">${t}</h3>`;
-    // Aperte a pannello chiuso iniziano il percorso delle Impostazioni (pagina
-    // nell'app); dentro un foglio già aperto restano un foglio.
+    const grp = (title, rows) => rows ? `<h3 class="setGroup">${title}</h3>${rows}` : '';
+    // Dentro un foglio già aperto, le Impostazioni restano un foglio.
     if (!side.open) sidePath = true;
-    let html = head('Impostazioni') + '<div class="setList">';
+    let html = head('Impostazioni') + '<div class="setList settings">';
     const canUpdate = S.native?.canUpdate?.();
+    const hasServer = S.hasServer();
 
     if (canUpdate && S.native.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="openUpdateDetails" hidden>
       <span class="updateBannerIcon" aria-hidden="true">${ic('clock')}</span><span class="txt"><b>Aggiornamento disponibile</b><small class="updateVersion"></small></span><span aria-hidden="true">›</span></button>`;
-    html += grp('Account');
-    // Account / server
+
+    let account = '';
     if (S.isApp) {
       const srv = S.server();
       if (srv) {
         const st = S.status();
-        html += `<div class="setRow"><div class="txt"><b>Server collegato</b>${appNav() ? (st.error ? `<small>Errore: ${esc(st.error)}</small>` : `<small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small>`) : `<small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small><small>${st.error ? 'Errore: ' + esc(st.error) : st.lastSync ? 'Ultima sincronizzazione ' + new Date(st.lastSync).toLocaleString('it-IT') : 'Mai sincronizzato'}</small>`}</div>
-          <div class="btns">${ui.user ? '<button class="btn sm" data-s="profile">Profilo</button>' : ''}<button class="btn sm" data-s="syncNow">Sincronizza ora</button><button class="btn sm danger" data-s="unlink">Scollega</button></div></div>`;
+        account += settingRow('Server', srv.url, settingAction('unlink', 'Scollega', 'danger'));
+        account += settingRow('Sincronizzazione', st.error ? 'Errore: ' + st.error :
+          st.lastSync ? 'Ultima: ' + new Date(st.lastSync).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Mai',
+        settingAction('syncNow', 'Sincronizza'), { warning: !!st.error });
       } else {
-        html += `<div class="setRow"><div class="txt"><b>Server (facoltativo)</b><small>${appNav() ? 'Senza server i task restano sul telefono.' : 'Senza server i task restano solo su questo telefono. Collegalo per averli anche nel browser e sugli altri dispositivi.'}</small></div></div>
+        const title = "Codice dell'app (accesso SSO)";
+        account += settingRow('Server', 'Senza server i task restano sul telefono') + `
           <form class="setList" id="linkForm">
             <label class="field"><span>Indirizzo del server</span><input class="inp" name="url" type="url" placeholder="https://raptor.azienda.local:8443" required></label>
             <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="user" autocomplete="username"></label>
             <label class="field"><span>Password</span><input class="inp" name="pass" type="password" autocomplete="current-password"></label></div>
-            <label class="field"><span>Oppure codice dell'app (per chi entra con SSO)</span><input class="inp" name="token" autocomplete="off" aria-describedby="linkTokHint"></label>
-            <p class="hint" id="linkTokHint">Il codice si crea dal browser: Impostazioni › Collega l'app Android.</p>
+            <div class="setField"><label for="linkToken">${title}</label>${settingExplain(title, "Il codice si crea dal browser: Impostazioni › Collega l'app Android.")}</div>
+            <input id="linkToken" class="inp" name="token" autocomplete="off">
             <p class="hint warn" id="linkErr" hidden></p>
             <button class="btn primary" type="submit">Collega</button>
           </form>`;
       }
-    } else if (ui.user) {
-      html += `<div class="setRow"><div class="txt"><b>${esc(ui.user.displayName)}</b><small>${esc(ui.user.username)} · ${ui.user.source === 'oidc' ? 'SSO' : 'account locale'}</small></div><div class="btns"><button class="btn sm" data-s="profile">Profilo</button><button class="btn sm" data-s="logout">Esci</button></div></div>`;
     }
+    if (hasServer && ui.user) {
+      account += settingPage('Profilo', 'profile', ui.user.displayName);
+      if (!S.isApp) account += settingRow('Accesso', ui.user.username + ' · ' + (ui.user.source === 'oidc' ? 'SSO' : 'account locale'), settingAction('logout', 'Esci'));
+    }
+    html += grp('Account', account);
 
-    html += grp('Calendario e sveglie');
-    { const n = S.alarms().filter(alarmOn).length;
-      html += `<div class="setRow"><div class="txt"><b>Sveglie</b><small>${n ? (n === 1 ? '1 attiva' : n + ' attive') : 'Nessuna attiva'}${S.isApp ? '' : ' · suonano solo sul telefono'}</small></div><div class="btns"><button class="btn sm" data-s="alarms">Apri</button></div></div>`; }
-    html += grp('Notifiche');
-    // Notifiche
+    let notices = '';
     if (S.isApp) {
       const st = nativeStatus() || {};
-      const okPill = (l) => (appNav() ? `<span class="pill ok">✓ ${l}</span>` : `<span class="pill">${l}</span>`);
-      const row = (ok, title, desc, key, sys) => `<div class="setRow"><div class="txt"><b>${title}</b><small>${desc}</small></div>${ok ? okPill('Attivo') : `<button class="btn sm primary" data-s="perm-${key}">${appNav() && sys ? 'Impostazioni ↗' : 'Consenti'}</button>`}</div>`;
-      html += row(st.notifications, 'Notifiche', 'Per i promemoria dei task.', 'notifications', false);
-      html += row(st.exactAlarms, 'Sveglie e promemoria esatti', appNav() ? "All'orario preciso." : "Fanno partire il promemoria all'orario preciso.", 'exact', true);
-      html += row(st.fullScreen, 'Sveglia a schermo intero', appNav() ? 'Anche a telefono bloccato.' : 'Mostra la sveglia anche a telefono bloccato.', 'fullscreen', true);
-      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>${appNav() ? 'Per i promemoria per luogo.' : 'Per i promemoria per luogo (quando arrivi o esci). Meglio «sempre consentita».'}</small></div>${st.backgroundLocation ? okPill('Sempre') : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? (appNav() ? 'Sempre ↗' : 'Sempre') : 'Consenti'}</button>`}</div>`;
-      html += `<div class="setRow"><div class="txt"><b>Prova</b><small>Tra 10 secondi, anche ad app chiusa.</small></div><div class="btns"><button class="btn sm" data-s="testNotify">Notifica</button><button class="btn sm" data-s="testAlarm">Sveglia</button></div></div>`;
-    } else if (pushState.supported) {
-      html += `<div class="setRow"><div class="txt"><b>Notifiche su questo browser</b><small>${pushState.subscribed ? 'Attive: i promemoria arrivano anche a pagina chiusa.' : Notification.permission === 'denied' ? 'Bloccate nelle impostazioni del browser per questo sito.' : 'Spente: i promemoria arrivano solo a pagina aperta.'}</small></div>
-        <div class="btns">${pushState.subscribed ? '<button class="btn sm" data-s="pushTest">Prova</button><button class="btn sm" data-s="pushOff">Disattiva</button>' : '<button class="btn sm primary" data-s="pushOn">Attiva</button>'}</div></div>`;
-    } else if (!S.isApp) {
-      html += `<div class="setRow"><div class="txt"><b>Notifiche</b><small>Questo browser non supporta le notifiche push, oppure la pagina non è in HTTPS con un certificato valido.</small></div></div>`;
+      const permission = (ok, title, allowed, denied, key) =>
+        settingRow(title, ok ? allowed : denied, ok ? '' : settingAction('perm-' + key, 'Consenti', 'primary'));
+      notices += permission(st.notifications, 'Notifiche', 'Consentite', 'Non consentite: nessun avviso', 'notifications');
+      notices += permission(st.exactAlarms, 'Sveglie e promemoria esatti', 'Consentiti', 'Non consentiti: possono tardare', 'exact');
+      notices += permission(st.fullScreen, 'Sveglia a schermo intero', 'Consentita', 'Non consentita: solo una notifica', 'fullscreen');
+      notices += permission(st.backgroundLocation, 'Promemoria per luogo', 'Posizione consentita',
+        st.location ? 'Posizione solo ad app aperta' : 'Posizione non consentita', 'location');
+      notices += settingRow('Prova', 'Arriva dopo 10 secondi', settingAction('testNotify', 'Notifica') + settingAction('testAlarm', 'Sveglia'), { stacked: true });
+    } else {
+      const title = 'Notifiche su questo browser';
+      if (!pushState.supported) notices += settingRow(title, 'Non disponibili in questo browser',
+        settingExplain(title, 'Servono un browser con le notifiche push e una pagina in HTTPS con un certificato valido.'));
+      else if (Notification.permission === 'denied') notices += settingRow(title, 'Bloccate nelle impostazioni del browser', '', { warning: true });
+      else {
+        notices += settingSwitch(title, 'push', pushState.subscribed, pushState.subscribed ? 'Attive anche a pagina chiusa' : 'Solo a pagina aperta');
+        if (pushState.subscribed) notices += settingRow('Prova', '', settingAction('pushTest', 'Notifica'));
+      }
     }
+    if (hasServer) notices += settingPage('Notifiche via email e calendari', 'notifyMail');
+    html += grp('Notifiche', notices);
 
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Notifiche via email e calendari</b><small>${appNav() ? 'Mail e calendari esterni.' : 'Task assegnati, commenti, promemoria per mail; task ed eventi degli altri nel calendario.'}</small></div><button class="btn sm" data-s="notifyMail">Imposta</button></div>`;
-    html += grp('Aspetto');
-    // Aspetto
-    html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
-      ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div></div>`;
-    if (appNav()) html += `<div class="setRow"><div class="txt"><b>Barra di navigazione</b><small>${navbar.pulsanti.map((p) => RB.NOMI[p]).join(' · ')}</small></div><button class="btn sm" data-s="navbar">Personalizza</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div>${interruttore('intro', "Raptor all'apertura")}</div>`;
+    let appearance = settingRow('Tema', '', `<div class="seg" role="group" aria-label="Tema" id="themeSeg">
+      ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div>`, { stacked: true });
+    if (appNav()) appearance += settingPage('Barra di navigazione', 'navbar');
+    appearance += settingSwitch("Raptor all'apertura", 'intro', localStorage.getItem('raptor.intro') !== 'off');
     const zv = localStorage.getItem('raptor.zoom') || '1';
-    html += `<div class="setRow"><div class="txt"><b>Dimensione del testo</b></div><div class="seg" role="group" aria-label="Dimensione del testo" id="zoomSeg">
-      ${[['0.9', 'Piccolo'], ['1', 'Normale'], ['1.12', 'Grande'], ['1.25', 'Più grande']].map(([v, l]) => `<button data-zoom-v="${v}" aria-pressed="${zv === v}">${l}</button>`).join('')}</div></div>`;
-    if (S.native?.vibrate || 'vibrate' in navigator) html += `<div class="setRow"><div class="txt"><b>Vibrazione</b><small>${appNav() ? 'Negli swipe e nel trascinamento.' : 'Un piccolo colpo negli swipe, nel trascinamento e nella selezione.'}</small></div>${interruttore('haptics', 'Vibrazione')}</div>`;
-    html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
-    html += grp('Organizza');
-    { const na = S.archivedRoots().length, nt = S.trashedRoots().length;
-      html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${projTree().length} ${projTree().length === 1 ? 'progetto' : 'progetti'}${na ? ` · ${na} archiviati` : ''}${nt ? ` · ${nt} nel cestino` : ''}</small></div><button class="btn sm" data-s="projects">Apri</button>${na ? '<button class="btn sm" data-s="archive">Archiviati</button>' : ''}${nt ? '<button class="btn sm" data-s="trash">Cestino</button>' : ''}</div>`; }
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b>${appNav() ? '' : '<small>Gruppi di persone con cui condividere i progetti.</small>'}</div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
-    // Nell'app sotto i 1280px Report, Scrivi in blocco e Guida stanno in Naviga (#92).
-    if (!appNav()) {
-      if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
-      html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
-      html += `<div class="setRow"><div class="txt"><b>Scrivi in blocco</b><small>Tanti task in una volta, uno per riga, o quelli esistenti da modificare come testo.</small></div><button class="btn sm" data-s="bulk">Apri</button></div>`;
-      html += `<div class="setRow"><div class="txt"><b>Registro attività</b><small>Cosa è stato creato, modificato, completato o eliminato, e quando. Si scarica in CSV.</small></div><button class="btn sm" data-s="activity">Apri</button></div>`;
-    }
-    if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
-    html += grp('Integrazioni');
-    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>${appNav() ? 'Link .ics per altre app di calendario.' : 'Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.'}</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
-    if (S.hasServer()) html += '<div id="calProviders"></div>';
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Chiavi API</b><small>${appNav() ? 'Per script e automazioni.' : 'Per script e automazioni: leggere e creare task con /api/v1.'}</small></div><button class="btn sm" data-s="apiKeys">Gestisci</button></div>`;
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>${appNav() ? "L'oggetto della mail diventa il task." : 'Scrivi o inoltra una mail a Raptor: l\'oggetto diventa il task.'}</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
-    // Collega l'app (dal browser)
-    if (!S.isApp && ui.user) {
-      html += `<div class="setRow"><div class="txt"><b>Collega l'app Android</b><small>Nell'app: Impostazioni › Server. Con un account locale bastano utente e password; con SSO crea qui un codice e incollalo nell'app.</small></div><button class="btn sm" data-s="newDevice">Crea codice</button></div><div id="deviceOut"></div><div id="devices"></div>`;
-    }
+    appearance += settingRow('Dimensione del testo', '', `<div class="seg" role="group" aria-label="Dimensione del testo" id="zoomSeg">
+      ${[['0.9', 'Piccolo'], ['1', 'Normale'], ['1.12', 'Grande'], ['1.25', 'Più grande']].map(([v, l]) => `<button data-zoom-v="${v}" aria-pressed="${zv === v}">${l}</button>`).join('')}</div>`, { stacked: true });
+    if (S.native?.vibrate || 'vibrate' in navigator) appearance += settingSwitch('Vibrazione', 'haptics', localStorage.getItem('raptor.haptics') !== 'off', 'Swipe, trascinamento e selezione');
+    appearance += settingPage('Gesti e scorciatoie', 'tips');
+    html += grp('Aspetto', appearance);
 
-    html += grp('I tuoi dati');
-    { const c = copyState();
-      html += `<div class="setRow"><div class="txt"><b>Esporta i miei dati</b><small>${appNav() ? '' : `Task, progetti, eventi, sveglie${S.hasServer() ? ', commenti e allegati' : ''} in un file da conservare. `}${c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : 'Nessuna copia fatta da qui.'}</small></div><button class="btn sm" data-s="export">Esporta</button></div>
-      <div class="setRow"><div class="txt"><b>Ripristina da una copia</b><small>${appNav() ? 'Prima vedi cosa cambierà.' : 'Prima vedi cosa cambierà. Non elimina nulla.'}</small></div><button class="btn sm" data-s="restore">Ripristina</button></div>`; }
-    html += grp('Sistema');
-    const versionRow = `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div>
-      ${canUpdate && S.native.checkUpdate ? '<button class="btn sm" data-s="checkUpdate">Controlla aggiornamenti</button>' : ''}</div>`;
-    if (canUpdate) html += versionRow;
-    if (canUpdate && S.native.automaticUpdates) {
-      const automatic = S.native.automaticUpdates();
-      html += `<div class="setRow"><div class="txt"><b>Aggiornamenti automatici</b><small>Controlla all’apertura dell’app.</small></div>
-        ${interruttore('autoUpdate', 'Aggiornamenti automatici', automatic)}</div>`;
+    let organize = hasServer ? settingPage('Team', 'teams') : '';
+    if (!appNav()) {
+      if (shared()) organize += settingPage('Carico di lavoro', 'workload');
+      organize += settingPage('La tua settimana', 'stats') + settingPage('Scrivi in blocco', 'bulk') + settingPage('Registro attività', 'activity');
     }
-    if (!appNav()) html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
-    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
-    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Statistiche e log</b><small>Chi usa Raptor e quanto, tempi ed errori del server, se la configurazione basta. Si scarica tutto in CSV.</small></div><button class="btn sm" data-s="usage">Apri</button></div>`;
-    if (!canUpdate && S.native?.appVersion) html += versionRow;
-    html += '</div>';
+    if (!S.isApp) organize += settingPage('Scorciatoie da tastiera', 'keys');
+    html += grp('Organizza', organize);
+
+    let integrations = '';
+    if (!S.isApp || hasServer) {
+      const title = 'Link calendario (sola lettura)';
+      integrations += `<div id="calLink">${settingRow(title, 'Un attimo…', settingExplain(title, "Un indirizzo .ics da aggiungere in un'altra app come calendario da Internet. Contiene i task con una data e gli eventi.") + '<span id="calBtns"></span>', { stacked: true })}</div><div id="calOut"></div>`;
+    }
+    if (hasServer) integrations += '<div id="calProviders"></div>' + settingPage('Chiavi API', 'apiKeys') + settingPage('Task via email', 'mail');
+    integrations += settingPage('Importa da Todoist', 'import');
+    if (!S.isApp && ui.user) {
+      const title = "Collega l'app Android";
+      integrations += settingRow(title, 'Il codice serve solo con SSO',
+        settingExplain(title, "Nell'app: Impostazioni › Server. Con un account locale bastano utente e password. Con SSO crea qui un codice e incollalo nell'app.") + settingAction('newDevice', 'Crea codice'),
+        { stacked: true }) + '<div id="deviceOut"></div><div id="devices"></div>';
+    }
+    html += grp('Integrazioni', integrations);
+
+    const c = copyState();
+    html += grp('I tuoi dati',
+      settingPage('Esporta i miei dati', 'export', c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) : 'Nessuna copia da questo dispositivo') +
+      settingPage('Ripristina da una copia', 'restore', 'Non elimina nulla'));
+
+    let system = '';
+    const version = S.isApp ? S.native?.appVersion?.() : serverVersion;
+    if (version) system += settingRow('Versione', version, canUpdate && S.native.checkUpdate ? settingAction('checkUpdate', 'Controlla aggiornamenti') : '', { stacked: true });
+    const releases = 'https://github.com/ranzaWARE/raptor/releases';
+    system += `<a class="setRow setLink" href="${releases + (S.isApp ? '?q=android-v&amp;expanded=true' : '/latest')}"${S.isApp ? '' : ' target="_blank" rel="noopener"'}>${settingText('Novità')}<span aria-hidden="true">↗</span></a>`;
+    if (canUpdate && S.native.automaticUpdates) system += settingSwitch('Aggiornamenti automatici', 'autoUpdate', S.native.automaticUpdates(), "All'apertura dell'app");
+    if (!appNav()) system += settingPage('Guida', 'guide');
+    if (!S.isApp && ui.user?.isAdmin) system += settingPage('Utenti', 'users') + settingPage('Statistiche e log', 'usage');
+    html += grp('Sistema', system) + '</div>';
+
     body.innerHTML = html;
     updateStatus();
     if (!side.open) side.showModal();
 
-    if (!S.isApp && ui.user) loadDevices();
-    if ($('#calBtns', body)) S.api('/api/calendar').then((r) => { if (r.active) $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>'; }).catch(() => {});
+    const calendar = $('#calLink', body);
+    if (calendar) S.api('/api/calendar').then((r) => {
+      if (calendar.isConnected) paintCalendarLink(calendar, r.active);
+    }).catch((err) => {
+      if (!calendar.isConnected) return;
+      const status = $('small', calendar);
+      status.textContent = err.message;
+      status.className = 'warn';
+    });
     if ($('#calProviders', body)) loadCalendars(body);
+    if ($('#devices', body)) loadDevices();
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
+      const help = e.target.closest('[data-setting-help]');
+      if (help) {
+        $('#spiegTitle').textContent = help.dataset.title;
+        spiegBody.innerHTML = `<p>${esc(help.dataset.settingHelp)}</p>`;
+        spiegSheet.showModal();
+        return;
+      }
       const tb = e.target.closest('[data-theme-v]');
       if (tb) { setTheme(tb.dataset.themeV); setSeg2($('#themeSeg', body), tb.dataset.themeV); return; }
       const zb = e.target.closest('[data-zoom-v]');
       if (zb) { setZoom(zb.dataset.zoomV); for (const x of $$('[data-zoom-v]', body)) x.setAttribute('aria-pressed', String(x === zb)); return; }
-      const sw = e.target.closest('input[data-pref]');
-      if (sw?.dataset.pref === 'autoUpdate') return S.native.setAutomaticUpdates(sw.checked);
-      if (sw) { localStorage.setItem('raptor.' + sw.dataset.pref, sw.checked ? 'on' : 'off'); if (sw.dataset.pref === 'haptics') buzz(15); return; }
       const rd = e.target.closest('[data-revoke]');
-      if (rd) { try { await S.api('/api/devices/' + rd.dataset.revoke, { method: 'DELETE' }); loadDevices(); } catch (err) { toast(err.message); } return; }
+      const here = sideHere();
+      if (rd) { try { await S.api('/api/devices/' + rd.dataset.revoke, { method: 'DELETE' }); if (here()) loadDevices(); } catch (err) { toast(err.message); } return; }
       const b = e.target.closest('[data-s]');
       if (!b) return;
       const s = b.dataset.s;
       try {
+        const checked = b.getAttribute('aria-checked') === 'true';
+        if (s === 'intro' || s === 'haptics' || s === 'autoUpdate') {
+          if (s === 'autoUpdate') S.native.setAutomaticUpdates(!checked);
+          else localStorage.setItem('raptor.' + s, checked ? 'off' : 'on');
+          b.setAttribute('aria-checked', String(!checked));
+          if (s === 'haptics') buzz(15);
+          return;
+        }
         if (s === 'logout') {
           // Prima le ultime modifiche vanno al server: uscendo i dati locali spariscono.
           try { await S.syncAll(); } catch { /* si chiede qui sotto */ }
@@ -6621,16 +6657,26 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner', 'raptor.copy']) localStorage.removeItem(k);
           location.href = '/login.html';
         }
-        if (s === 'alarms') return showAlarms();
-        if (s === 'syncNow') { await S.sync(); openSettings(); }
-        if (s === 'tips') { side.close(); openTips(); }
+        if (s === 'syncNow') { await S.sync(); if (here()) openSettings(); }
+        if (s === 'tips') { side.close(); openTips('Gesti e scorciatoie'); }
         if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) {
           // Il server dimentica questo telefono; se non risponde si può revocare dal browser.
           const revoked = await S.api('/api/logout', { body: {}, timeout: 8000 }).then(() => true, (e) => e.status === 401);
           if (!revoked) toast('Server non raggiunto: revoca questo telefono da Impostazioni › Collega l’app Android, nel browser');
           S.setServer(null); openSettings(); }
-        if (s === 'pushOn') { await enablePush(); openSettings(); toast('Notifiche attivate'); }
-        if (s === 'pushOff') { await disablePush(); openSettings(); }
+        if (s === 'push') {
+          b.disabled = true;
+          try {
+            if (checked) await disablePush(); else await enablePush();
+          } finally {
+            b.disabled = false;
+            if (here()) {
+              openSettings();
+              const next = $('[data-s="push"]', body);
+              (next || $('[data-side-close]', body)).focus();
+            }
+          }
+        }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
         if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? chiediNotifiche() : k === 'location' ? S.native.requestLocation() : openPerm([k]); }
         if (s === 'checkUpdate') S.native.checkUpdate();
@@ -6638,13 +6684,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'testNotify' || s === 'testAlarm') { S.native.test(s === 'testAlarm'); toast('Arriva tra 10 secondi'); }
         if (s === 'newDevice') {
           const r = await S.api('/api/devices', { body: { name: 'Android' } });
+          if (!here()) return;
           $('#deviceOut', body).innerHTML = `<p class="hint">Indirizzo del server: <b>${esc(location.origin)}</b><br>Codice da incollare nell'app (si vede solo ora):</p><div class="token">${esc(r.token)}</div>`;
           loadDevices();
         }
         if (s === 'navbar') openNavbar();
-        if (s === 'projects') { side.close(); go('progetti'); }
-        if (s === 'archive') openArchive(openSettings);
-        if (s === 'trash') openTrash(openSettings);
         if (s === 'stats') openStats();
         if (s === 'bulk') openBulk();
         if (s === 'activity') openActivity();
@@ -6658,16 +6702,34 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'guide') openGuide();
         if (s === 'calNew') {
           const r = await S.api('/api/calendar', { body: {} });
-          $('#calOut', body).innerHTML = `<p class="hint">Copia questo indirizzo. Outlook: Aggiungi calendario › Da Internet. Google: Altri calendari › Da URL (serve un server raggiungibile da Internet). Un nuovo link annulla il precedente.</p><div class="token cal">${esc(r.url)}</div>`;
+          if (!here()) return;
+          $('#calOut', body).innerHTML = `<div class="token cal">${esc(r.url)}</div>`;
           navigator.clipboard?.writeText(r.url).then(() => toast('Link copiato')).catch(() => {});
-          $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>';
+          paintCalendarLink(calendar, true);
         }
-        if (s === 'calOff') { await S.api('/api/calendar', { method: 'DELETE' }); $('#calOut', body).innerHTML = ''; $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Crea link</button>'; toast('Link del calendario disattivato'); }
+        if (s === 'calOff') {
+          await S.api('/api/calendar', { method: 'DELETE' });
+          if (!here()) return;
+          $('#calOut', body).innerHTML = '';
+          paintCalendarLink(calendar, false);
+          toast('Link del calendario disattivato');
+        }
         if (s.startsWith('cal:')) {
           const [, act, id] = s.split(':');
           if (act === 'on') location.href = '/auth/cal/' + id;
           if (act === 'form') { const f = $('#calForm-' + id, body); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('input').focus(); }
-          if (act === 'sync') { b.disabled = true; $('#calTxt-' + id, body).textContent = 'Sincronizzo…'; await S.api(`/api/calendars/${id}/sync`, { body: {} }); await S.sync(); loadCalendars(body); }
+          if (act === 'sync') {
+            b.disabled = true;
+            b.textContent = 'Sincronizzo…';
+            try {
+              await S.api(`/api/calendars/${id}/sync`, { body: {} });
+              await S.sync();
+              if (here()) loadCalendars(body);
+            } finally {
+              b.disabled = false;
+              b.textContent = 'Sincronizza';
+            }
+          }
           if (act === 'pick') await pickCalendars(body, id);
           if (act === 'setup') { const f = $('#calSetup-' + id, body); f.hidden = !f.hidden; b.setAttribute('aria-expanded', String(!f.hidden)); }
           if (act === 'copy') await copyField($(`#calSetup-${id} [name=redirect]`, body), 'Indirizzo copiato');
@@ -6686,6 +6748,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const here = sideHere(), was = pushState.subscribed;
     refreshPush().then(() => { if (pushState.subscribed !== was && here()) openSettings(); });
   }
+  function paintCalendarLink(row, active) {
+    const status = $('small', row);
+    status.textContent = active ? 'Attivo · Un nuovo link annulla questo' : 'Non attivo';
+    status.className = active ? 'warn' : '';
+    $('#calBtns', row).innerHTML = settingAction('calNew', active ? 'Nuovo link' : 'Crea link') +
+      (active ? settingAction('calOff', 'Disattiva', 'danger') : '');
+  }
+
   // Attivare un servizio per tutto il server: lo fa un amministratore, dal browser (ADR 0021).
   function calSetupHtml(s) {
     const link = (url, l) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${l}</a>`;
@@ -6730,10 +6800,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Di un account si scelgono i calendari; quelli .ics si seguono in sola lettura (ADR 0020).
   // saved: il servizio appena configurato. Quello che si stava scrivendo per un altro resta.
   async function loadCalendars(body, saved = null) {
-    let r;
-    try { r = await S.api('/api/calendars'); } catch { return; }
     const box = $('#calProviders', body);
     if (!box) return;
+    let r;
+    try { r = await S.api('/api/calendars'); } catch { return; }
+    if (!box.isConnected) return;
     const drafts = $$('.calSetup', box).filter((f) => !f.hidden && f.id !== 'calSetup-' + saved).map((f) => [f.id, [...new FormData(f)].filter(([k]) => k !== 'redirect')]);
     const list = r.calendars || [];
     const calRow = (c) => `<div class="setRow calRow"><input type="color" class="calDot" data-cal-color="${esc(c.id)}" value="${esc(c.color || EV_COLOR)}" aria-label="Colore di ${esc(calName(c))}">
@@ -6742,37 +6813,42 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Un amministratore, dal browser, vede anche i servizi ancora da attivare. Gli altri, se
     // non c'è niente di attivo, sanno a chi chiederlo. Un server più vecchio non manda setup.
     const setup = S.isApp ? [] : r.setup || [], active = r.providers || [];
-    const off = (s) => `<div class="setRow"><div class="txt"><b>${esc(s.label)}</b><small>Non attivo su questo server.</small></div><div class="btns"><button class="btn sm" data-s="cal:setup:${s.id}" aria-expanded="false">Configura</button></div></div>${calSetupHtml(s)}`;
-    const none = active.length || setup.length || !('setup' in r) ? '' : `<div class="setRow"><div class="txt"><b>Outlook, Google e CalDAV</b><small>Non attivi su questo server: ${r.setup ? 'si configurano da qui, aprendo Raptor nel browser' : 'chiedi all’amministratore'}.</small></div></div>`;
+    const configure = (id) => `<button type="button" class="btn sm" data-s="cal:setup:${id}" aria-expanded="false">Configura</button>`;
+    const off = (s) => settingRow(s.label, 'Non attivo su questo server', configure(s.id)) + calSetupHtml(s);
+    const noneTitle = 'Outlook, Google e CalDAV';
+    const none = active.length || setup.length || !('setup' in r) ? '' : settingRow(noneTitle, 'Non attivi su questo server',
+      settingExplain(noneTitle, r.setup ? 'Si configurano da qui, aprendo Raptor nel browser.' : 'Li attiva l’amministratore del server.'));
     box.innerHTML = none + (setup.length ? setup.map((s) => active.find((p) => p.id === s.id) || { todo: s }) : active).map((p) => {
       if (p.todo) return off(p.todo);
       const conf = setup.find((s) => s.id === p.id && s.source !== 'env');
       const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
-      const txt = p.connected ? `${esc(p.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${p.error ? `<br><span class="warn">${esc(p.error)}</span>` : ''}${p.warning ? `<br><span class="warn">${esc(p.warning)}</span>` : ''}` : esc(p.hint);
+      const inBrowser = S.isApp && p.kind !== 'password';
+      const link = (label) => settingAction('cal:' + (p.kind === 'password' ? 'form:' : 'on:') + p.id, label, 'primary');
+      const warnings = [p.error, p.warning, p.stopped && inBrowser && 'Si ricollega dal browser.'].filter(Boolean).join(' ');
+      const txt = p.connected ? warnings || (p.account || 'Collegato') + (when ? ' · aggiornato alle ' + when : '')
+        : inBrowser ? 'Si collega dal browser' : 'Non collegato';
       // Accesso rifiutato: ricollegando lo stesso account gli eventi restano.
-      const again = !p.stopped ? '' : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Ricollega</button>` : S.isApp ? '<small>Ricollega dal browser</small>' : `<button class="btn sm primary" data-s="cal:on:${p.id}">Ricollega</button>`;
-      const btns = p.off || again ? `${again}<button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>` : p.connected
-        ? `${r.calendars ? `<button class="btn sm" data-s="cal:pick:${p.id}">Calendari…</button>` : ''}<button class="btn sm" data-s="cal:sync:${p.id}">Sincronizza</button><button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>`
-        : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Collega</button>`
-        : S.isApp ? '<small>Collega dal browser</small>' : `<button class="btn sm primary" data-s="cal:on:${p.id}">Collega</button>`;
+      const btns = !p.connected ? (inBrowser ? '' : link('Collega'))
+        : (p.stopped ? (inBrowser ? '' : link('Ricollega')) : p.off ? ''
+          : (r.calendars ? settingAction('cal:pick:' + p.id, 'Calendari…') : '') + settingAction('cal:sync:' + p.id, 'Sincronizza'))
+          + settingAction('cal:off:' + p.id, 'Scollega', 'danger');
       const form = p.kind === 'password' && (!p.connected || p.stopped) ? `<form class="calForm" id="calForm-${p.id}" hidden>
         <input class="inp" name="url" type="url" required placeholder="Indirizzo (es. https://caldav.icloud.com)" autocomplete="url">
         <input class="inp" name="username" required placeholder="Utente o email" autocomplete="username">
         <input class="inp" name="password" type="password" required placeholder="Password (per iCloud: specifica per app)" autocomplete="current-password">
         <input class="inp" name="calendar" placeholder="Nome del calendario (vuoto = il primo)">
         <div class="btns"><button class="btn sm primary">Collega</button></div><p class="hint" hidden></p></form>` : '';
-      return `<div class="setRow"><div class="txt"><b>${esc(p.label)}</b><small id="calTxt-${p.id}">${txt}</small></div><div class="btns">${btns}${conf ? `<button class="btn sm" data-s="cal:setup:${p.id}" aria-expanded="false">Configura</button>` : ''}</div></div>${form}${conf ? calSetupHtml(conf) : ''}
+      return `${settingRow(p.label, txt, btns + (conf ? configure(p.id) : ''), { stacked: p.connected, warning: !!(p.connected && warnings) })}${form}${conf ? calSetupHtml(conf) : ''}
         ${p.connected ? `<div class="calList">${list.filter((c) => c.service === p.id).map(calRow).join('')}</div><form class="calPick" id="calPick-${p.id}" hidden></form>` : ''}`;
     }).join('')
-      + (r.subscribe ? `<div class="setRow"><div class="txt"><b>Abbonamenti (.ics)</b><small>Un calendario pubblicato, da seguire in sola lettura: festività, turni, squadra.</small></div><div class="btns"><button class="btn sm primary" data-s="cal:form:ics">Aggiungi</button></div></div>
+      + (r.subscribe ? `${settingRow('Abbonamenti (.ics)', 'Sola lettura', settingExplain('Abbonamenti (.ics)', 'Un calendario pubblicato, da seguire in sola lettura: festività, turni, squadra.') + settingAction('cal:form:ics', 'Aggiungi', 'primary'))}
         <form class="calForm" id="calForm-ics" hidden>
           <input class="inp" name="url" inputmode="url" required placeholder="Indirizzo (https:// o webcal://)" aria-label="Indirizzo del calendario">
           <input class="inp" name="name" maxlength="100" placeholder="Nome (vuoto = quello del calendario)" aria-label="Nome del calendario">
           <div class="btns"><button class="btn sm primary">Aggiungi</button></div><p class="hint" hidden></p></form>
         <div class="calList">${list.filter((c) => c.service === 'ics').map(calRow).join('')}</div>
-        <div class="setRow"><div class="txt"><b>Importa un file .ics</b><small>Gli eventi del file diventano tuoi. Gli invitati non si importano, così non partono inviti.</small></div>
-          <div class="btns">${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">${list.some((c) => c.main && !c.readonly && c.service !== 'ics') ? 'Raptor e principali' : 'Raptor'}</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
-          <label class="btn sm fileBtn"><input type="file" id="icsFile" ${S.isApp ? '' : 'accept=".ics,text/calendar"'} class="sr">Scegli il file</label></div></div><p class="hint" id="icsMsg" role="status" hidden></p>` : '');
+        ${settingRow('Importa un file .ics', 'Senza gli invitati', `${settingExplain('Importa un file .ics', 'Gli eventi del file diventano tuoi. Gli invitati non si importano, così non partono inviti.')}${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">${list.some((c) => c.main && !c.readonly && c.service !== 'ics') ? 'Raptor e principali' : 'Raptor'}</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
+          <label class="btn sm fileBtn"><input type="file" id="icsFile" ${S.isApp ? '' : 'accept=".ics,text/calendar"'} class="sr">Scegli il file</label>`, { stacked: true })}<p class="hint" id="icsMsg" role="status" hidden></p>` : '');
     for (const [id, values] of drafts) {
       const f = document.getElementById(id);
       if (!f) continue;
@@ -6860,7 +6936,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!el) return;
     try {
       const { devices } = await S.api('/api/devices');
-      el.innerHTML = devices.map((d) => `<div class="setRow"><div class="txt"><b>${esc(d.name)}</b><small>Collegato il ${new Date(d.created_at).toLocaleDateString('it-IT')}${d.last_seen ? ' · visto ' + new Date(d.last_seen).toLocaleString('it-IT') : ''}</small></div><button class="btn sm danger" data-revoke="${d.id}">Revoca</button></div>`).join('');
+      el.innerHTML = devices.map((d) => settingRow(d.name,
+        d.last_seen ? 'Ultimo accesso ' + new Date(d.last_seen).toLocaleDateString('it-IT') : 'Mai usato',
+        `<button type="button" class="btn sm danger" data-revoke="${esc(d.id)}">Revoca</button>`)).join('');
     } catch { el.innerHTML = ''; }
   }
 
@@ -8158,7 +8236,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function openKeys() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
-    body.innerHTML = head('Scorciatoie') + `<div class="keys">${KEYS.map(([k, l]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(l)}</span>`).join('')}</div>`;
+    body.innerHTML = head('Scorciatoie da tastiera') + `<div class="keys">${KEYS.map(([k, l]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(l)}</span>`).join('')}</div>`;
     if (!side.open) side.showModal();
   }
   document.addEventListener('keydown', (e) => {
@@ -8438,7 +8516,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (k === 'type') return `<div class="dType"><span class="dTxt">domani alle 9 chiama Rossi #lavoro p1</span></div><div class="dChips"><span>${ic('cal')}Domani 09:00</span><span>${ic('folder')}Lavoro</span><span>${ic('flag')}Alta</span></div>`;
     return `<div class="dCmd"><div class="dCmdIn">${ic('search')}rimanda</div><div class="dCmdOn">${ic('later')}Rimanda a domani</div><div>${ic('later')}Rimanda a lunedì</div></div>`;
   }
-  function openTips() {
+  function openTips(title) {
     localStorage.setItem('raptor.tips', '2');
     // Con il solo mouse gli swipe non ci sono: niente consigli sugli swipe,
     // e la selezione multipla si fa con Ctrl+clic.
@@ -8448,8 +8526,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let i = 0;
     const draw = () => {
       const t = list[i], last = i === list.length - 1;
-      tipsDlg.innerHTML = `<div class="tipDemo d-${t.demo}" aria-hidden="true">${tipDemo(t.demo)}</div>
-        <h2>${t.title}</h2><p>${t.text}</p>
+      tipsDlg.innerHTML = `${title ? `<h2>${esc(title)}</h2>` : ''}<div class="tipDemo d-${t.demo}" aria-hidden="true">${tipDemo(t.demo)}</div>
+        ${title ? `<h3>${t.title}</h3>` : `<h2>${t.title}</h2>`}<p>${t.text}</p>
         <div class="tipDots" aria-hidden="true">${list.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('')}</div>
         <div class="tipBtns"><button type="button" class="btn" data-tip="${i ? 'prev' : 'skip'}">${i ? 'Indietro' : 'Salta'}</button><button type="button" class="btn primary" data-tip="next">${last ? 'Inizia' : 'Avanti'}</button></div>`;
     };
@@ -9205,7 +9283,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let startSync = () => S.start();
     if (!S.isApp) {
       const whoami = async () => {
-        const { user } = await S.api('/api/me', { anyUser: true });
+        const { user, version } = await S.api('/api/me', { anyUser: true });
         const before = localStorage.getItem('raptor.owner');
         // Sessione scaduta con modifiche in coda, ed entra un altro: non partono con il suo account.
         if (before && before !== String(user.id) && S.unsent() && !await dropOthers()) {
@@ -9214,6 +9292,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           throw new Error('Rientra con l\'account di prima');
         }
         ui.user = user;
+        serverVersion = typeof version === 'string' ? version : undefined;
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.copy']) localStorage.removeItem(k); localStorage.setItem('raptor.owner', String(user.id)); }
         S.setOwner(String(user.id));
       };

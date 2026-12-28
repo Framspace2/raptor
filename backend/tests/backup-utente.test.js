@@ -13,6 +13,7 @@ process.env.DB_PATH = path.join(dir, 'raptor.db');
 process.env.SESSION_SECRET = 'x'.repeat(32);
 process.env.CERT_PATH = path.join(dir, 'none.crt');
 process.env.API_RATE_PER_MIN = '100000';
+process.env.RAPTOR_VERSIONE = 'v0.9.0';
 
 const { app } = require('../server');
 const db = require('../db');
@@ -746,7 +747,7 @@ test('elenco degli allegati mancanti assente o rovinato: la copia si legge lo st
 });
 
 test('il file dice quale Raptor l\'ha fatto: quella dell\'app, o dal browser quella del server', async () => {
-  const S = device(newcomer('versione')), { version } = require('../package.json');
+  const S = device(newcomer('versione')), version = '0.9.0';
   const written = async (store, opts) => JSON.parse(await (await (await B.unpack((await B.exportAll(store, opts)).blob)).get('raptor.json')()).text()).version;
   assert.equal(await written(S), version);
   assert.equal(await written(S, { version: '9.9.9' }), '9.9.9');

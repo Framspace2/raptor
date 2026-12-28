@@ -507,7 +507,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h2>Schermate</h2>
   <p>Le schermate di questa guida sono fatte sull’app vera, con dati di esempio.</p>
   {fig("oggi-scuro", "Oggi nel tema scuro.")}
-  {fig("impostazioni", "Impostazioni: account, sveglie, notifiche, aspetto, Organizza, integrazioni, guida.", 560)}
+  {fig("impostazioni", "Impostazioni nel browser.", 560)}
 </section>
 
 <section id="problemi">
@@ -516,10 +516,10 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <p>Il server usa un certificato creato da sé (self-signed). Si può proseguire con <em>Avanzate › Procedi</em>, ma le notifiche push del browser restano spente:
     serve un certificato valido (vedi <a href="#configurare">Configurare</a>).</p></details>
   <details><summary>Le notifiche nel browser non arrivano</summary>
-    <p>Impostazioni › Notifiche › Attiva, e il permesso del sito deve essere «Consenti». Servono HTTPS e un certificato valido per il browser.
+    <p>In Impostazioni › Notifiche accendi «Notifiche su questo browser» e consenti le notifiche per il sito. Servono HTTPS e un certificato valido per il browser.
     L’app Android non ne ha bisogno.</p></details>
   <details><summary>La sveglia sul telefono non suona</summary>
-    <p>Nell’app, Impostazioni › Notifiche: «Sveglie e promemoria esatti» e «Sveglia a schermo intero» devono essere attivi. Il pulsante Prova la fa suonare tra 10 secondi.
+    <p>Nell’app, Impostazioni › Notifiche: «Sveglie e promemoria esatti» e «Sveglia a schermo intero» devono essere attivi. Nella riga «Prova», il pulsante «Sveglia» la fa suonare dopo 10 secondi.
     Le sveglie suonano solo sul telefono, non nel browser.</p></details>
   <details><summary>Non vedo un progetto che un collega dice di avermi condiviso</summary>
     <p>Sincronizza: nel browser barra comandi › Sincronizza ora, o riapri la pagina; nell’app tira giù l’elenco. Se manca ancora, chiedi a chi l’ha condiviso di controllare il tuo nome utente nel progetto.</p></details>

@@ -8,6 +8,8 @@ COPY . .
 RUN mkdir -p /app/data /app/certs /app/backups
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+ARG RAPTOR_VERSIONE
+ENV RAPTOR_VERSIONE=${RAPTOR_VERSIONE}
 ENV NODE_ENV=production DB_PATH=/app/data/raptor.db
 EXPOSE 3000 3443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

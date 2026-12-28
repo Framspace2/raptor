@@ -1676,10 +1676,8 @@ body.pDragging :is(.prow, .railItem):not(.dropIn) :is(small, .ptw, .pmore, .pgri
 .tglRow small{ font-size: 13px; color: var(--text-muted); }
 .switch{ position: relative; flex: none; display: inline-block; width: 46px; height: 28px; border-radius: 8px; background: var(--surface-sunken); border: 1px solid var(--border-strong); }
 .switch::after{ content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 5px; background: var(--text-muted); transition: left var(--auror-dur-fast, .12s) ease; }
-.swLab{ position: relative; flex: none; display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; }
-.swLab input:focus-visible + .switch{ box-shadow: var(--focus-ring); }
-.tglRow[aria-pressed="true"] .switch, .swLab input:checked + .switch, .switch.on{ background: var(--accent); border-color: var(--accent); }
-.tglRow[aria-pressed="true"] .switch::after, .swLab input:checked + .switch::after, .switch.on::after{ left: 21px; background: var(--state-text); }
+.tglRow[aria-pressed="true"] .switch, .setLink[aria-checked="true"] .switch, .switch.on{ background: var(--accent); border-color: var(--accent); }
+.tglRow[aria-pressed="true"] .switch::after, .setLink[aria-checked="true"] .switch::after, .switch.on::after{ left: 21px; background: var(--state-text); }
 .pFoot{ display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
 .pFoot .grow{ flex: 1; }
 .pFoot .btn svg.i{ width: 16px; height: 16px; }
@@ -1783,6 +1781,8 @@ a.btn.evJoin{ display:flex; align-items:center; justify-content:center; margin:0
 .evAdd .inp{ flex:1; min-width:0; }
 /* Calendari collegati, nelle Impostazioni. */
 #calProviders .btns{ flex-wrap:wrap; }
+#calProviders .setActions{ display:flex; flex-wrap:wrap; justify-content:flex-end; margin:0 0 -6px; }
+#calProviders .setActions > *{ margin:0 0 6px 6px; }
 #calProviders .btn{ white-space:nowrap; }
 .calList{ padding:0 0 8px; }
 .calRow{ padding:4px 0; border-top:0; flex-wrap:nowrap; }
@@ -1800,3 +1800,24 @@ a.btn.evJoin{ display:flex; align-items:center; justify-content:center; margin:0
 .filterRow .navItem { flex: 1; min-width: 0; }
 /* Una colonna per ogni parte della query: alta quanto i suoi task. */
 .filterBoard{ min-height: 0; position: relative; } /* i testi .sr restano dentro lo scorrimento */
+
+/* Impostazioni: nome, stato e comandi della riga. */
+.settings .setRow{ display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:4px 8px; min-height:44px; }
+.settings .setRow .txt{ display:grid; gap:2px; grid-column:1; }
+.settings .setRow .txt small{ display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+html .settings .setRow .txt small.warn{ color:var(--warn); white-space:normal; overflow:visible; overflow-wrap:anywhere; }
+.settings .calRow{ display:flex; gap:0; }
+.settings .calRow > * + *{ margin-left:10px; }
+.settings .setStack .txt{ grid-column:1 / -1; }
+.settings .setStack .setActions{ grid-column:1 / -1; justify-self:end; }
+.settings .setActions, .settings .setField, .settings #calBtns{ display:grid; grid-auto-flow:column; justify-content:start; align-items:center; gap:6px; }
+.settings #calBtns:empty{ display:none; }
+.settings .setField{ justify-content:space-between; }
+.settings .setLink{ width:100%; border:0; border-top:1px solid var(--border-soft); background:transparent; color:inherit; font:inherit; text-align:left; text-decoration:none; }
+.settings .setGroup + .setLink{ border-top:0; }
+.settings .setLink > span[aria-hidden]{ justify-self:end; }
+.settings .spiegBtn{ display:inline-grid; place-items:center; width:28px; height:28px; margin:0; border:1px solid var(--border); border-radius:50%; background:var(--surface-raised); color:var(--text-secondary); font-size:14px; font-weight:700; line-height:1; }
+.settings .updateBanner .updateVersion{ white-space:nowrap; }
+@media (max-width: 430px){
+  .settings .seg button{ padding:0 6px; }
+}
