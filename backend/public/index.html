@@ -20,7 +20,8 @@
     if (t === 'auto') t = (window.RaptorNative && RaptorNative.isNight ? RaptorNative.isNight() : matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
     document.documentElement.dataset.theme = t;
     var z = localStorage.getItem('raptor.zoom');
-    if (z && z !== '1') document.documentElement.style.zoom = z;
+    // --zoom: vh, dvh e vw non seguono lo zoom, quindi il CSS li divide per lui.
+    if (z && z !== '1') { document.documentElement.style.zoom = z; document.documentElement.style.setProperty('--zoom', z); }
   })();
 </script>
 </head>
@@ -28,12 +29,14 @@
 <div class="app">
   <div class="dsHeaderRail" id="deskHead">
     <header class="dsHeader">
+      <div class="dsLeft">
       <button class="dsBrand" data-tab="oggi" aria-label="Raptor: vai a Oggi">
         <span class="dsBrandMark" aria-hidden="true"><i class="markFoot"></i></span>
         <span class="dsBrandWord">Raptor</span>
         <span class="dsPage" id="deskPage"></span>
       </button>
       <span class="dsPageAct" id="deskPageAct"></span>
+      </div>
       <nav id="deskNav" aria-label="Sezioni"></nav>
       <div class="dsHeaderRight">
         <div class="hCal" id="deskCal" role="group" aria-label="Mese del calendario"></div>
@@ -100,7 +103,7 @@
     <label class="sr" for="fTitle">Titolo</label>
     <div class="titleRow">
       <button type="button" class="check sq" id="fgCheck" hidden></button>
-      <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 chiama Mario #lavoro" required maxlength="500" autocomplete="off" enterkeyhint="done">
+      <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 dentista" required maxlength="500" autocomplete="off" enterkeyhint="done">
       <button type="button" class="iconBtn mic" id="fMic" aria-label="Detta il task" hidden><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
     </div>
     <div class="fgAttr" id="fgAttr" hidden></div>

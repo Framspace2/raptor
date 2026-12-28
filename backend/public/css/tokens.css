@@ -163,16 +163,25 @@
      passaggio del mouse. I figli (icone, small, contatori) ereditano il
      colore del testo. Gli hover stanno dentro @media (hover: hover),
      così al tocco sul telefono non restano accesi. Azioni distruttive:
-     sfondo --danger pieno e testo bianco. */
+     sfondo --danger-fill pieno e testo bianco. */
   --state-bg:           var(--accent);
   --state-text:         #111827;
 
   /* Status */
-  --success:            var(--auror-success);
-  --warn:               var(--auror-warn);
+  --success:            #13743a;   /* un filo più scuri di --auror-*: si leggono anche sui riquadri grigi */
+  --warn:               #a64b08;
   --danger:             var(--auror-danger);
   --danger-soft:        var(--auror-danger-soft);
   --info:               var(--auror-info);
+  /* Fondi pieni con testo bianco: scuri in tutti i temi (--danger e --success
+     nel tema scuro si schiariscono, perché lì sono testo). */
+  --danger-fill:        var(--auror-danger);
+  --success-fill:       var(--auror-success);
+
+  /* Priorità come testo e bordo */
+  --prio-1:             #c43030;
+  --prio-2:             #946000;
+  --prio-3:             #2f6f9f;
 
   /* Capture — live voice recording. Not a status: it marks a running
      capture, so it stays saturated in every theme. */
@@ -192,7 +201,7 @@
   --inverse-text-muted: rgba(255,255,255,.35);
 
   /* Etichette in maiuscoletto: ambra scura leggibile sul chiaro */
-  --kick:               #a86b00;
+  --kick:               #946000;
 
   color-scheme: light;
 }
@@ -299,6 +308,16 @@
   --inverse-border:     rgba(255,255,255,.08);
 
   --kick:               #f5a000;
+
+  /* Stati e priorità come testo: chiari abbastanza sul fondo scuro */
+  --success:            #6cc48a;
+  --warn:               #f0a54a;
+  --danger:             #f87171;
+  --danger-soft:        rgba(248,113,113,.18);
+  --info:               #7fb3dc;
+  --prio-1:             #f07a7a;
+  --prio-2:             #f0a54a;
+  --prio-3:             #7fb3dc;
 
   color-scheme: dark;
 }

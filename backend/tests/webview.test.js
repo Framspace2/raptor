@@ -16,6 +16,11 @@ test('solo sintassi che la WebView 80 legge', () => {
   assert.deepEqual(found, []);
 });
 
+test('dvh solo dove è definita --vh: altrove una WebView vecchia perde la misura', () => {
+  const css = fs.readFileSync(path.join(dir, '../css/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.deepEqual(css.split('\n').filter((r) => /\d[dsl]v[hw]\b/.test(r)), ['@supports (height: 1dvh){ :root{ --vh: 1dvh; } }']);
+});
+
 test('il calendario a ore non usa proprietà arrivate dopo la WebView 80', () => {
   const css = fs.readFileSync(path.join(dir, '../css/app.css'), 'utf8').split('\n').filter((line) => line.includes('.hour') || /^\s+(?:left|inset)/.test(line));
   assert.deepEqual(css.filter((line) => /[ ;{](?:inset(?:-[a-z-]+)?|margin-block|margin-inline|padding-block|padding-inline)\s*:/.test(line)), []);

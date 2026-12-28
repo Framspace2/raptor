@@ -7,6 +7,7 @@
   if (node) module.exports = picker;
   else root.RaptorSelettoreData = picker;
 })(typeof self !== 'undefined' ? self : this, function (M, R, P) {
+  const icona = (d) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad = (n) => String(n).padStart(2, '0');
   const label = (fields) => M.repeatLabel(fields.repeat, fields);
@@ -137,7 +138,7 @@
     root.innerHTML = `${task ? '<div class="dateText"><label class="field"><span>Data o ricorrenza</span><input class="inp" data-date-text maxlength="200" placeholder="Es. venerdì, ogni 2 venerdì"></label><button type="button" class="btn" data-date-apply>Applica</button><p class="hint warn" data-date-error role="status" hidden></p></div>' : ''}
       <div class="pickList">${quickDates.map(({ label, sub }, i) => `<button type="button" class="btn" data-date-quick="${i}"><span>${esc(label)}</span><small>${esc(sub)}</small></button>`).join('')}</div>
       <div class="dateCalendar" data-date-calendar></div>
-      ${setTime ? `<div class="dateRepeatBar"><button type="button" class="btn dateRepeatToggle" data-time-pick aria-haspopup="dialog"><span>Ora</span><small data-time-value></small></button><button type="button" class="iconBtn" data-time-clear>×</button></div>` : ''}${task ? '<div class="dateRepeat" data-date-repeat></div>' : ''}`;
+      ${setTime ? `<div class="dateRepeatBar"><button type="button" class="btn dateRepeatToggle" data-time-pick aria-haspopup="dialog"><span>Ora</span><small data-time-value></small></button><button type="button" class="iconBtn" data-time-clear>${icona('M6 6l12 12M18 6 6 18')}</button></div>` : ''}${task ? '<div class="dateRepeat" data-date-repeat></div>' : ''}`;
 
     const drawCalendar = () => {
       const [y, m] = month.split('-').map(Number);
@@ -146,7 +147,7 @@
         const d = month + '-' + pad(day);
         cells += `<button type="button" data-date-day="${d}" class="${d === M.today() ? 'oggi' : ''}" aria-pressed="${d === getDate()}" aria-label="${esc(dateLabel(d))}">${day}</button>`;
       }
-      root.querySelector('[data-date-calendar]').innerHTML = `<div class="dateMonth"><button type="button" class="iconBtn" data-date-month="-1" aria-label="Mese precedente">‹</button><b>${M.MONTH_IT[m - 1]} ${y}</b><button type="button" class="iconBtn" data-date-month="1" aria-label="Mese successivo">›</button></div>
+      root.querySelector('[data-date-calendar]').innerHTML = `<div class="dateMonth"><button type="button" class="iconBtn" data-date-month="-1" aria-label="Mese precedente">${icona('m15 6-6 6 6 6')}</button><b>${M.MONTH_IT[m - 1]} ${y}</b><button type="button" class="iconBtn" data-date-month="1" aria-label="Mese successivo">${icona('m9 6 6 6-6 6')}</button></div>
         <div class="dateDays" aria-hidden="true">${M.DAY_IT.map((d) => '<span>' + d.slice(0, 3) + '</span>').join('')}</div><div class="dateDays">${cells}</div>`;
     };
 

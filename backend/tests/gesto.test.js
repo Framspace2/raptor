@@ -3,7 +3,7 @@
 // scorrimento del contenuto → nuovo stato, chiusura o scorrimento.
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { esito, prendi, velocita, tiraGiu, SOGLIA } = require('../public/js/gesto.js');
+const { esito, prendi, velocita, tiraGiu, spinta, SOGLIA } = require('../public/js/gesto.js');
 
 const SU = -(SOGLIA + 20), GIU = SOGLIA + 20;
 const conMeta = (x) => esito({ meta: true, ...x });
@@ -112,4 +112,26 @@ test('prendi: sotto PRESA aspetta, orizzontale e multilinea lasciano al browser,
   assert.strictEqual(prendi({ dx: 0, dy: 12 }), 'si');
   assert.strictEqual(prendi({ dx: 2, dy: -12, campo: true, rigaSingola: true }), 'si');
   assert.strictEqual(prendi({ dx: 2, dy: 12, campo: true, rigaSingola: false }), 'no');
+});
+
+// Contenitore fra 100 e 700, fascia di 56 px: in basso comincia a 644.
+const inBasso = (x) => spinta({ a: 100, b: 700, ...x });
+
+test('bordo: chi prende vicino al bordo e sta fermo, o trema, non fa scorrere', () => {
+  for (const p of [690, 695, 680]) assert.deepStrictEqual(inBasso({ da: 690, p }), { v: 0, libero: false });
+  assert.deepStrictEqual(inBasso({ da: 105, p: 102 }), { v: 0, libero: false });
+});
+
+test('bordo: verso il bordo di 16 px scorre, nella direzione giusta', () => {
+  assert.ok(inBasso({ da: 670, p: 686 }).v > 0);
+  assert.ok(inBasso({ da: 140, p: 124 }).v < 0);
+  assert.strictEqual(inBasso({ da: 670, p: 685 }).v, 0);
+});
+
+test('bordo: uscito una volta dalla fascia, al ritorno scorre subito e più forte sul bordo', () => {
+  const fuori = inBasso({ da: 690, p: 400 });
+  assert.deepStrictEqual(fuori, { v: 0, libero: true });
+  const poco = inBasso({ da: 690, p: 650, libero: true }).v, tanto = inBasso({ da: 690, p: 690, libero: true }).v;
+  assert.ok(poco > 0 && tanto > poco);
+  assert.strictEqual(inBasso({ da: 690, p: 900, libero: true }).v, 0.7);
 });

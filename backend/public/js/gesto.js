@@ -86,5 +86,18 @@
     return dy >= TIRA ? 'sincronizza' : 'tira';
   }
 
-  return { esito, prendi, velocita, tiraGiu, PRESA, SOGLIA, VELOCE, SCATTO, PAUSA, TIRA };
+  // Trascinando vicino a un bordo il contenitore scorre da solo. Chi prende
+  // qualcosa che sta già lì non chiede di scorrere: su ogni asse si comincia
+  // solo quando il dito esce dalla fascia, o fa almeno USCITA px verso il bordo.
+  const USCITA = 16;
+  // p: dove sta il dito; da: dove ha preso; a, b: gli estremi del contenitore
+  // libero: true se in questo trascinamento lo scorrimento è già permesso
+  // Torna { v, libero }: v in px/ms, 0 lontano dai bordi, negativa verso a.
+  function spinta({ p, da, a, b, largo = 56, libero = false }) {
+    const f = p < a + largo ? p - a - largo : p > b - largo ? p - b + largo : 0;
+    if (!libero && f && (p - da) * Math.sign(f) < USCITA) return { v: 0, libero: false };
+    return { v: Math.max(-1, Math.min(1, f / largo)) * 0.7, libero: true };
+  }
+
+  return { esito, prendi, velocita, tiraGiu, spinta, USCITA, PRESA, SOGLIA, VELOCE, SCATTO, PAUSA, TIRA };
 });

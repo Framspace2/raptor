@@ -78,6 +78,8 @@
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
+  // Impostazione acceso/spento di questo dispositivo (raptor.<pref>, accesa se manca).
+  const interruttore = (pref, nome, on = (localStorage.getItem('raptor.' + pref) || 'on') === 'on') => `<label class="swLab"><input type="checkbox" role="switch" class="sr" data-pref="${pref}" aria-label="${nome}" ${on ? 'checked' : ''}><span class="switch" aria-hidden="true"></span></label>`;
   const checkSvg = '<span><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>';
 
   // Raptor, la mascotte: una GIF per tema, il CSS mostra quella giusta.
@@ -319,12 +321,12 @@
       const quando = d ? `<span class="dt ${d.tono}">${ic(d.soloOra ? 'clock' : 'cal')}${esc(d.testo)}</span>` : '';
       const scad = dl ? `<span class="dl ${dl}" title="Scadenza ${esc(longDate(t.deadline))}">${ic('flag')}<span class="sr">Scadenza </span>${esc(relDate(t.deadline))}</span>` : '';
       const luogo = posto ? `<span title="${esc(posto)}">${ic('pin')}<span class="sr">${esc(posto)}</span></span>` : '';
-      const sx = quando + rip + al + nt + scad + sub + luogo + blk;
+      const sx = quando + rip + al + nt + scad + sub + luogo + blk || labs;
       // Senza progetto, a destra «In arrivo» come in Todoist; non dove il
       // progetto è nascosto (project: false), come nella vista del progetto.
       if (!dove && project && !p) dove = `<span><i class="pdot" style="background:${NO_PROJECT}"></i>${esc(noProjectName('Senza progetto'))}</span>`;
       return (sx || dove ? `<span class="meta l2"><span class="sx">${sx}</span>${dove ? `<span class="dx">${dove}</span>` : ''}</span>` : '')
-        + (labs || who ? `<span class="meta l3">${labs}${who}</span>` : '');
+        + (labs && sx !== labs || who ? `<span class="meta l3">${sx === labs ? '' : labs}${who}</span>` : '');
     }
     const late = isLate(t);
     const parts = [];
@@ -616,8 +618,9 @@
           calApp.vista = win.settimane[i].lunedi;
           aggiornaBarra(RC.meseSettimana(calApp.vista, ui.sel).testo, RC.mostraTornaOggi({ settimanaVista: calApp.vista, oggi: M.today(), sel: ui.sel, espanso: false }));
           clearTimeout(calApp.timer);
-          calApp.timer = setTimeout(() => {
+          calApp.timer = setTimeout(function ricentra() {
             if (!strip.isConnected || calApp.exp || calApp.drag || !strip.clientWidth) return;
+            if (presa.on) { calApp.timer = setTimeout(ricentra, 150); return; }   // come nel mese, qui sotto
             const cur = Math.max(0, Math.min(win.settimane.length - 1, Math.round(strip.scrollLeft / strip.clientWidth)));
             if (RC.serveRicentrare(cur, win.settimane.length, 3)) {
               calApp.vista = win.settimane[cur].lunedi;
@@ -646,8 +649,11 @@
           calApp.vista = win.settimane[iAlto].lunedi;
           aggiornaBarra(RC.meseGriglia(win.settimane, iAlto, RC.RIGHE_GRIGLIA).testo, RC.mostraTornaOggi({ settimanaVista: calApp.vista, oggi: M.today(), sel: ui.sel, espanso: true, visibili: RC.RIGHE_GRIGLIA }));
           clearTimeout(calApp.timer);
-          calApp.timer = setTimeout(() => {
+          calApp.timer = setTimeout(function ricentra() {
             if (!grid.isConnected || !calApp.exp || calApp.drag || !calApp.rowH) return;
+            // Col dito giù render() aspetta: cambiare centro adesso mescolerebbe la finestra
+            // nuova con lo scorrimento di quella vecchia.
+            if (presa.on) { calApp.timer = setTimeout(ricentra, 180); return; }
             const cur = Math.max(0, Math.min(maxIdx, Math.round(grid.scrollTop / calApp.rowH)));
             if (RC.serveRicentrare(cur, win.settimane.length, 4)) {
               const lun = win.settimane[cur].lunedi;
@@ -1011,7 +1017,7 @@
       const bl = blockedBy(t).length;
       return `<div class="gName ${done ? 'done' : ''} ${bl ? 'blocked' : ''}" data-gname="${t.id}" style="--c:${esc(color(t))}">
         <button class="check" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}">${checkSvg}</button>
-        <button class="open" data-open="${t.id}"><span class="ttl">${bl ? ic('lock') : ''}${esc(t.title || 'Senza titolo')}</span><small class="${isLate(t) ? 'late' : ''}">${sp ? esc(spanLabel(sp)) : 'Senza data'}</small></button></div>`;
+        <button class="open" data-open="${t.id}"><span class="ttl">${bl ? ic('lock') : ''}<span>${esc(t.title || 'Senza titolo')}</span></span><small class="${isLate(t) ? 'late' : ''}">${sp ? esc(spanLabel(sp)) : 'Senza data'}</small></button></div>`;
     }).join('');
     const bars = order.map((t, i) => {
       const sp = st(t);
@@ -1128,6 +1134,7 @@
     if (tmp) tmp.setAttribute('hidden', '');
     $('.gTarget')?.classList.remove('gTarget');
     const was = gd.on;
+    if (was) scorriAlBordo();
     Object.assign(gd, { el: null, on: false });
     if (was && renderLater) render();
   }
@@ -1143,8 +1150,8 @@
     const w = $('#gWrap'), lanes = $('#gLanes');
     if (!w || !lanes || !gd.el) return;
     const r = w.getBoundingClientRect();
-    if (x > r.right - 40) w.scrollLeft += 12; else if (x < r.left + 40 + (narrowMq.matches ? 128 : 220) * zoom()) w.scrollLeft -= 12;
-    if (y > r.bottom - 30) w.scrollTop += 8; else if (y < r.top + 60) w.scrollTop -= 8;
+    // I giorni cominciano dopo la colonna dei nomi e sotto la riga delle date, che restano ferme.
+    scorriAlBordo([[w, spinta('x', x, r.left + (narrowMq.matches ? 128 : 220) * zoom(), r.right, 40), spinta('y', y, r.top + 30 * zoom(), r.bottom, 30)]], () => { if (gd.on) gMove(x, y); });
     const dw = gDW();
     if (gd.mode === 'link') {
       const lr = lanes.getBoundingClientRect();
@@ -1177,7 +1184,7 @@
   }
   document.addEventListener('pointerdown', (e) => {
     const bar = e.target.closest('.gBar');
-    if (!bar || e.button > 0 || sel.size) return;
+    if (!bar || !e.isPrimary || e.button > 0 || sel.size) return;
     const t = S.task(bar.dataset.gbar), sp = t && PL.span(t);
     if (!sp) return;
     const h = e.target.closest('[data-gh]');
@@ -1186,7 +1193,7 @@
     if (e.pointerType !== 'mouse') gd.timer = setTimeout(gStart, 300);
   });
   document.addEventListener('pointermove', (e) => {
-    if (!gd.el) return;
+    if (!gd.el || !e.isPrimary) return;
     if (!gd.on) {
       const m = Math.hypot(e.clientX - gd.x, e.clientY - gd.y);
       if (gd.pt === 'mouse' && m > 4) gStart();
@@ -1198,7 +1205,7 @@
   document.addEventListener('touchmove', (e) => { if (gd.on) e.preventDefault(); }, { passive: false });
   document.addEventListener('contextmenu', (e) => { if (e.target.closest('.gBar') && e.pointerType !== 'mouse') e.preventDefault(); });
   document.addEventListener('pointerup', (e) => {
-    if (!gd.el) return;
+    if (!gd.el || !e.isPrimary) return;
     const { id, mode, k, on } = gd;
     const over = on && mode === 'link' ? document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-gbar], [data-gname], [data-gplan]') : null;
     gEnd();
@@ -1212,7 +1219,7 @@
     }
     gCommit(id, mode, k);
   });
-  document.addEventListener('pointercancel', () => { if (gd.el) gEnd(); });
+  document.addEventListener('pointercancel', (e) => { if (gd.el && e.isPrimary) gEnd(); });
   // Task senza data: un clic sul giorno lo pianifica.
   document.addEventListener('click', (e) => {
     const lane = e.target.closest('[data-gplan]');
@@ -1416,7 +1423,7 @@
       <section><h2 class="secTitle"><i></i>Report</h2><div class="navGroup">${navItem(ic('chart'), 'La tua settimana', 'data-act="stats"')}${navItem(ic('clock'), 'Registro attività', 'data-act="activity"')}${navItem(ic('people'), 'Carico di lavoro', 'data-act="workloadAll"')}</div></section>
       ${favs ? `<section><h2 class="secTitle amber"><i></i>Preferiti</h2><div class="navGroup">${favs}</div></section>` : ''}
       <section><h2 class="secTitle"><i></i>I miei progetti</h2><div class="navGroup">${projs || '<p class="hint">Nessun progetto</p>'}</div>
-        <div class="projAdd"><button class="addCol" data-act="newProject">+ Nuovo progetto</button><button class="addCol" data-act="templates">${ic('copy')}Da un modello</button></div></section>
+        <div class="projAdd"><button class="addCol" data-act="newProject">${ic('plus')}Nuovo progetto</button><button class="addCol" data-act="templates">${ic('copy')}Da un modello</button></div></section>
       ${nArch || nTrash ? `<div class="navGroup">${nArch ? navItem(ic('archive'), 'Progetti archiviati', 'data-act="archive"', nArch) : ''}${nTrash ? navItem(ic('trash'), 'Cestino dei progetti', 'data-act="trash"', nTrash) : ''}</div>` : ''}
       <div class="navGroup">${navItem(ic('copy'), 'Modelli', 'data-act="templates"')}${navItem(ic('notes'), 'Guida', 'data-act="guide"')}${navItem(ic('hand'), 'Gesti e scorciatoie', 'data-act="tips"')}</div></div>`;
   }
@@ -1454,15 +1461,25 @@
     const body = $('#sideBody');
     body.innerHTML = head(filter ? 'Modifica filtro' : 'Nuovo filtro') + `<form class="setList">
       <label class="field"><span>Nome</span><input class="inp" name="name" required maxlength="120" value="${esc(filter?.name || '')}"></label>
-      <label class="field"><span>Query</span><textarea class="inp" name="query" rows="3" required maxlength="1000">${esc(filter?.query || query)}</textarea></label>
-      <label class="field"><span>Colore</span><input name="color" type="color" value="${esc(filter?.color || '#2f6f9f')}"></label>
+      <label class="field"><span>Query</span><textarea class="inp" name="query" rows="2" required maxlength="1000" placeholder="Es. scaduta &amp; %casa">${esc(filter?.query || query)}</textarea></label>
+      <div class="field"><span>Colore</span><div id="fltColore"></div></div>
       <label class="field"><span>Descrizione</span><textarea class="inp" name="description" rows="2" maxlength="1000">${esc(filter?.description || '')}</textarea></label>
-      <label class="chkRow"><input type="checkbox" name="favorite" ${filter?.favorite ? 'checked' : ''}> Preferito</label>
+      <button type="button" class="tglRow" data-flt-fav aria-pressed="${!!filter?.favorite}"><span class="txt"><b>Preferito</b><small>In cima ai filtri salvati</small></span><span class="switch" aria-hidden="true"></span></button>
       ${filter ? `<label class="field"><span>Ordine</span><input class="inp" name="position" type="number" step="any" value="${filter.position}"></label>` : ''}
-      <p class="hint" role="alert"></p>
+      <p class="hint warn" role="alert" hidden></p>
       <button class="btn primary" type="submit">Salva filtro</button>
       ${filter ? '<button class="btn danger" type="button" data-delete-filter>Elimina filtro</button>' : ''}</form>`;
     const form = $('form', body);
+    let colore = String(filter?.color || SWATCHES[0]).toLowerCase();
+    const colori = (c) => { colore = c; $('#fltColore', body).innerHTML = swatchesHtml(c); };
+    colori(colore);
+    // I gestori di #sideBody restano da un pannello all'altro: qui i suoi.
+    body.oninput = null;
+    body.onchange = (e) => { if (e.target.matches('[data-swother]')) colori(e.target.value.toLowerCase()); };
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-sw], [data-flt-fav]');
+      if (b?.dataset.sw) { colori(b.dataset.sw); $(`[data-sw="${b.dataset.sw}"]`, body).focus(); } else if (b) b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+    };
     form.onsubmit = (e) => {
       e.preventDefault();
       const f = new FormData(form), name = f.get('name').trim();
@@ -1470,11 +1487,11 @@
         const { query } = compiledFilter(f.get('query'), true);
         if (!name || query.length > 1000) throw new Error('Nome o query non validi');
         const row = S.saveFilter({ ...(filter ? { id: filter.id, position: Number(f.get('position')) } : {}), name, query,
-          color: f.get('color'), description: f.get('description'), favorite: Number(f.has('favorite')) });
+          color: colore, description: f.get('description'), favorite: Number($('[data-flt-fav]', form).getAttribute('aria-pressed') === 'true') });
         side.close();
         closeSearch();
         go('filtro', { savedFilter: row.id, filter: '' });
-      } catch (error) { $('[role="alert"]', form).textContent = error.message; }
+      } catch (error) { const p = $('[role="alert"]', form); p.hidden = false; p.textContent = error.message; }
     };
     if (filter) $('[data-delete-filter]', form).onclick = () => {
       if (!confirm('Eliminare il filtro?')) return;
@@ -1563,15 +1580,15 @@
       const crumb = mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : '';
       const about = `${real && p.description ? `<p class="pDesc">${esc(p.description)}</p>` : ''}${info}
         ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}
-          ${canWriteP(p) && depthOf(p.id) < 4 ? `<button class="chip dashed" data-act="newSub">${ic('plus')}Sottoprogetto</button>` : ''}
-          <button class="chip subsTgl" data-psubs="${esc(p.id)}" aria-pressed="${withSubs(p.id)}" title="Mostra qui anche i task dei sottoprogetti">${withSubs(p.id) ? ic('check') : ''}Con i sottoprogetti</button></div>` : ''}`;
+          <button class="chip subsTgl" data-psubs="${esc(p.id)}" aria-pressed="${withSubs(p.id)}" title="Mostra qui anche i task dei sottoprogetti">${withSubs(p.id) ? ic('check') : ''}Con i sottoprogetti</button>
+          ${canWriteP(p) && depthOf(p.id) < 4 ? `<button class="chip dashed" data-act="newSub">${ic('plus')}Sottoprogetto</button>` : ''}</div>` : ''}`;
       if (desk()) return crumb + about;
       return riga(`<div class="hLeft">${backIconBtn()}<h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div>`, searchBtn() + menuBtn())
         + crumb + about + sotto(seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt'], ['calendar', 'Calendario']], ui.projView));
     }
     const week = () => (ui.cal === 'month' && !desk() ? monthHtml() : weekHtml());
     if (desk()) {
-      const right = ui.tab === 'filtro' ? filterViews() : ui.tab === 'progetti' && !ui.reorder ? `<button class="btn sm hNewProj" data-act="newProject">${ic('plus')}Progetto</button>` : '';
+      const right = ui.tab === 'filtro' ? filterViews() : '';
       return (right ? `<div class="hRow">${right}</div>` : '') + (ui.tab === 'prossimi' && !hourOn() ? week() : '');
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti', naviga: 'Naviga', filtri: 'Filtri ed etichette', filtro: esc(filtroName()) }[ui.tab];
@@ -1702,11 +1719,12 @@
       }
     }
     const bar = `<div class="hourBar">${desk() && hourChoice() ? `<button class="btn sm" data-act="hourToggle">${ic('left')}${hourBack()}</button>` : ''}
-      <button class="btn sm" data-hour-nav="-1" aria-label="Periodo precedente" ${ui.tab === 'oggi' ? 'hidden' : ''}>${ic('left')}</button>
+${ui.tab === 'oggi' ? '' : `
+      <button class="btn sm" data-hour-nav="-1" aria-label="Periodo precedente">${ic('left')}</button>
       <button class="btn sm" data-hour-nav="0">Oggi</button>
-      <button class="btn sm" data-hour-nav="1" aria-label="Periodo successivo" ${ui.tab === 'oggi' ? 'hidden' : ''}>${ic('right')}</button>
+      <button class="btn sm" data-hour-nav="1" aria-label="Periodo successivo">${ic('right')}</button>
       <b>${esc(mode === 'month' ? MESI[d.getMonth()] + ' ' + d.getFullYear() : days.length === 1 ? cap(longDate(day)) : cap(longDate(from)) + ' – ' + longDate(end))}</b>
-      ${ui.tab === 'oggi' ? '' : `<label class="sr" for="hourMode">Periodo</label><select class="inp" id="hourMode">
+      <label class="sr" for="hourMode">Periodo</label><select class="inp" id="hourMode">
         ${[['1','Giorno'],['3','3 giorni'],['7','Settimana'],['month','Mese']].filter(([v]) => v === mode || (v === 'month' ? desk() : v !== '7' || desk() || matchMedia('(orientation: landscape)').matches)).map(([v, label]) => `<option value="${v}" ${v === mode ? 'selected' : ''}>${label}</option>`).join('')}</select>`}
       <button class="btn sm" data-act="hourMenu">Visualizza</button>
       ${desk() ? '' : `<button class="btn sm" data-act="hourUndated" aria-expanded="${hourView.undated}">Senza data</button>`}</div>`;
@@ -1783,6 +1801,7 @@
     const g = hourDrag.pending;
     if (!g) return;
     clearTimeout(g.timer);
+    if (hourDrag.active) scorriAlBordo();
     g.el.classList.remove('hourDragging');
     g.target?.col.classList.remove('hourOver');
     hourDrag.pending = null;
@@ -1828,19 +1847,20 @@
       if (g.touch) return hourClear();
       hourStart(g);
     }
-    if (!hourDrag.active) return;
+    if (hourDrag.active) hourMove(g, ev.clientX, ev.clientY);
+  });
+  function hourMove(g, x, y) {
     const scroller = $('.hourScroll');
     if (scroller) {
-      const r = scroller.getBoundingClientRect();
-      if (ev.clientY > r.bottom - 28) scroller.scrollTop += 12;
-      if (ev.clientY < r.top + 28) scroller.scrollTop -= 12;
-      if (ev.clientX > r.right - 28) scroller.scrollLeft += 12;
-      if (ev.clientX < r.left + 28) scroller.scrollLeft -= 12;
+      // «Tutto il giorno» in testa resta ferma e riceve i task: si scorre solo sotto di lei.
+      const r = scroller.getBoundingClientRect(), testa = $('.hourHead', scroller)?.getBoundingClientRect(), b = mainVisibile();
+      const su = Math.max(r.top, testa ? testa.bottom : r.top), sopra = y > su || g.resize;
+      scorriAlBordo([[scroller, g.resize ? 0 : spinta('x', x, r.left, r.right, 28), sopra ? spinta('y', y, su, Math.min(r.bottom, b.bottom), 32) : 0]], () => { if (hourDrag.active && hourDrag.pending === g) hourMove(g, x, y); });
     }
     g.target?.col.classList.remove('hourOver');
-    g.target = hourTarget(ev.clientX, ev.clientY, g.offset);
+    g.target = hourTarget(x, y, g.offset);
     if (g.target && (g.kind !== 'task' || RC.canDropTask(S.task(g.id), g.target.minute))) g.target.col.classList.add('hourOver');
-  });
+  }
   document.addEventListener('touchmove', (ev) => { if (hourDrag.active) ev.preventDefault(); }, { passive: false });
   document.addEventListener('contextmenu', (ev) => {
     if (ev.target.closest('[data-hour-item], .hourCol') && (hourDrag.active || hourDrag.pending)) ev.preventDefault();
@@ -1905,8 +1925,34 @@
   let renderLater = false;
   // Lista tirata giù per sincronizzare (#93): neanche allora si ridisegna.
   const tira = { on: false };
+  const boardVista = { chiave: '' };
+  // Con un dito sulla pagina, o mentre scorre ancora per inerzia, una
+  // sincronizzazione in arrivo non ridisegna: rifare bacheca e liste sotto il dito
+  // fermerebbe lo scorrimento a metà, e fra pressione e rilascio perderebbe il tocco.
+  // pointerup arriva solo se il browser non sta scorrendo (se no manda pointercancel).
+  const presa = { on: false, giu: false, t: 0 };
+  const presaFine = (ms) => {
+    clearTimeout(presa.t);
+    presa.t = setTimeout(() => { presa.on = presa.giu = false; if (renderLater) render(); }, ms);
+  };
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button > 0 || !e.target.closest('#main, #headMain')) return;
+    presa.on = presa.giu = true;
+    // Se il rilascio non arrivasse mai, la pagina non deve restare ferma.
+    presaFine(4000);
+  }, true);
+  document.addEventListener('touchmove', () => { if (presa.giu) presaFine(4000); }, { capture: true, passive: true });
+  document.addEventListener('scroll', () => { if (presa.on && !presa.giu) presaFine(160); }, { capture: true, passive: true });
+  for (const ev of ['touchend', 'touchcancel']) document.addEventListener(ev, (e) => {
+    if (presa.on && !e.touches.length) { presa.giu = false; presaFine(160); }
+  }, { capture: true, passive: true });
+  // Un menu a tendina si prende il rilascio, e chi sceglie o scrive non deve aspettare.
+  for (const ev of ['change', 'input', 'keydown', 'click']) document.addEventListener(ev, () => { presa.on = presa.giu = false; }, true);
+  // Un tocco o un trascinamento finito: quello che chiede si disegna subito, il resto dopo il clic.
+  document.addEventListener('pointerup', (e) => { if (presa.on && e.isPrimary) { presa.on = presa.giu = false; presaFine(60); } }, true);
   function render() {
-    if ((sw.row && sw.on) || drag.active || sd.on || gd.on || tira.on || piu.on || calApp.drag || hourDrag.active || hourDrag.pending) { renderLater = true; return; }
+    // sw.bg: la riga sta ancora tornando al suo posto dopo il rilascio.
+    if ((sw.row && sw.on) || sw.bg || drag.active || sd.on || gd.on || tira.on || piu.on || pd.on || presa.on || calApp.drag || hourDrag.active || hourDrag.pending) { renderLater = true; return; }
     clearTimeout(calApp.timer);
     calApp.timer = null;
     renderLater = false;
@@ -1928,6 +1974,10 @@
     if (fuoco) $(`[data-act="${fuoco}"]`, testa)?.focus({ preventScroll: true });
     const main = $('#main');
     const scroll = main.scrollTop;
+    // Anche la bacheca resta sulla colonna che si stava guardando (con le corsie ce n'è una per persona).
+    const chiaveBoard = [ui.tab, ui.project, ui.projView, ui.savedFilter, ui.filter, !!ui.swim].join();
+    const oldBoard = chiaveBoard === boardVista.chiave ? $$('.board', main).map((b) => b.scrollLeft) : [];
+    boardVista.chiave = chiaveBoard;
     const oldHour = $('.hourScroll', main);
     if (oldHour) hourView.scroll = { top: oldHour.scrollTop, left: oldHour.scrollLeft };
     const vista = () => ui.q ? renderSearch()
@@ -1946,9 +1996,10 @@
     if (skipNest.size) corpo = vista();
     main.innerHTML = conflictBarHtml() + corpo + syncHtml();
     main.scrollTop = scroll;
+    if (oldBoard.some(Boolean)) $$('.board', main).forEach((b, i) => { b.scrollLeft = oldBoard[i] || 0; });
     const hs = $('.hourScroll', main);
     if (hs) {
-      hs.scrollTop = hourView.scroll?.top ?? Math.max(0, ((RC.minutes(M.nowHm()) / 60) - 2) * 52);
+      hs.scrollTop = hourView.scroll?.top ?? Math.max(0, ((RC.minutes(M.nowHm()) / 60) - 2) * 52 - 8);
       hs.scrollLeft = hourView.scroll?.left || 0;
     }
     if (refocusTwisty) { $(`#main [data-twisty="${refocusTwisty}"]`)?.focus(); refocusTwisty = null; }
@@ -2007,6 +2058,7 @@
     save('raptor.tab', tab === 'filtri' || tab === 'filtro' ? 'naviga' : tab);
     if (ui.project) save('raptor.openProject', ui.project);
     $('#main').scrollTop = 0;
+    presa.on = presa.giu = false;   // chiesto adesso: non aspetta l'inerzia
     render();
   }
 
@@ -2670,13 +2722,14 @@
     return el?.closest('#headMain [data-day], #main .row') || null;
   }
   fab.addEventListener('pointerdown', (e) => {
-    if (!appNav() || ui.tab === 'sveglie' || e.button > 0) return;
+    if (!appNav() || ui.tab === 'sveglie' || !e.isPrimary || e.button > 0) return;
     Object.assign(piu, { x: e.clientX, y: e.clientY, on: false, su: null, line: null, spot: null });
     fab.setPointerCapture(e.pointerId);
     clearTimeout(piu.timer);
     piu.timer = setTimeout(() => { piu.on = true; fab.classList.add('trascina'); buzz(15); }, 350);
   });
-  fab.addEventListener('pointermove', (e) => {
+  fab.addEventListener('pointermove', (e) => { if (e.isPrimary) piuMuovi(e); });
+  function piuMuovi(e) {
     if (!piu.on) { if (Math.hypot(e.clientX - piu.x, e.clientY - piu.y) > 10) clearTimeout(piu.timer); return; }
     fab.style.transform = `translate(${(e.clientX - piu.x) / zoom()}px, ${(e.clientY - piu.y) / zoom()}px)`;
     // In progetto e In arrivo il + porta la linea del livello (A3, #119): il
@@ -2705,13 +2758,14 @@
       else lineEl.hidden = true;
     }
     if (t !== piu.su) { piu.su?.classList.remove('piuSu'); t?.classList.add('piuSu'); piu.su = t; if (t) buzz(5); }
-    const main = $('#main'), m = main.getBoundingClientRect();
-    if (e.clientY > m.bottom - 50) main.scrollTop += 12;
-    else if (e.clientY > m.top && e.clientY < m.top + 40) main.scrollTop -= 12;
-  });
+    // Sopra la testata il + sceglie un giorno della striscia: lì la pagina sta ferma.
+    scorriAlBordo(e.clientY > $('#main').getBoundingClientRect().top ? [passoMain(e.clientY)] : [], () => { if (piu.on) piuMuovi(e); });
+  }
   function piuFine(e) {
+    if (!e.isPrimary) return;
     clearTimeout(piu.timer);
     if (!piu.on) return;
+    scorriAlBordo();
     const t = piu.su;
     const def = composeDefaults();
     if (piu.spot) {
@@ -2874,20 +2928,66 @@
       label: titolo(p), sub: S.ancestors(p.id).reverse().map(titolo).join(' › '), run: () => nestUnder(id, p.id) })));
   }
 
+  // ── Scorrere trascinando ────────────────────────────────────
+  // Vicino a un bordo il contenitore scorre da solo, più in fretta quanto più il
+  // dito è sul bordo. Il passo si fa a ogni fotogramma, non a ogni movimento:
+  // a dito fermo il browser non manda pointermove, e la pagina si fermerebbe.
+  const bordo = { raf: 0, t: 0, passi: [], ancora: null, x: null, y: null };
+  // Dove il dito ha preso, per asse: la regola che ne dipende è RaptorGesto.spinta.
+  document.addEventListener('pointerdown', (e) => {
+    if (e.isPrimary) Object.assign(bordo, { x: { da: e.clientX, libero: false }, y: { da: e.clientY, libero: false } });
+  }, true);
+  // Velocità in px/ms sull'asse 'x' o 'y' col dito in p, fra gli estremi a e b del contenitore.
+  const spinta = (asse, p, a, b, largo) => {
+    const m = bordo[asse] || { da: p, libero: true }, r = G.spinta({ p, a, b, largo, ...m });
+    m.libero = r.libero;
+    return r.v;
+  };
+  // passi: [elemento, vx, vy]; ancora() rifà la mossa, perché sotto il dito
+  // adesso c'è altro, e se serve richiama scorriAlBordo: così il giro continua.
+  // Senza passi si ferma: la chiama così ogni trascinamento che finisce.
+  function scorriAlBordo(passi = [], ancora = null) {
+    bordo.passi = passi.filter(([el, vx, vy]) => el && (vx || vy));
+    bordo.ancora = ancora;
+    if (!bordo.passi.length) { cancelAnimationFrame(bordo.raf); bordo.raf = bordo.t = 0; return; }
+    if (bordo.raf) return;
+    bordo.raf = requestAnimationFrame((ora) => {
+      const ms = bordo.t ? Math.min(40, ora - bordo.t) : 16;
+      bordo.raf = 0;
+      bordo.t = ora;
+      let mosso = false;
+      for (const [el, vx, vy] of bordo.passi) {
+        const l = el.scrollLeft, t = el.scrollTop;
+        if (vx) el.scrollLeft += Math.sign(vx) * Math.max(1, Math.abs(vx) * ms);
+        if (vy) el.scrollTop += Math.sign(vy) * Math.max(1, Math.abs(vy) * ms);
+        mosso = mosso || el.scrollLeft !== l || el.scrollTop !== t;
+      }
+      if (mosso) bordo.ancora(); else bordo.t = 0;
+    });
+  }
+  // La parte di #main che si vede: sul telefono la barra in basso ci sta sopra.
+  function mainVisibile() {
+    const r = $('#main').getBoundingClientRect(), b = $('.tabs').getBoundingClientRect();
+    return { top: r.top, bottom: b.height && b.top < r.bottom ? b.top : r.bottom, left: r.left, right: r.right };
+  }
+  const passoMain = (y) => { const r = mainVisibile(); return [$('#main'), 0, spinta('y', y, r.top, r.bottom)]; };
+
   // ── Trascinamento (Kanban → stato, calendario → giorno) ─────
   // Con il mouse parte dopo pochi pixel; col dito dopo una pressione lunga,
   // così lo scorrimento della pagina resta normale.
   const drag = { el: null, id: null, ghost: null, active: false, timer: null, x: 0, y: 0, over: null, justDropped: false };
   const gd = { el: null, on: false };   // trascinamento sul Gantt
   const sd = { el: null, id: null, on: false, timer: null, x: 0, y: 0, pointerType: '', at: null };   // sezioni nell'Elenco
+  // Conta solo il primo dito (isPrimary): un secondo dito appoggiato per sbaglio
+  // non sposta né lascia cadere quello che il primo sta portando.
   document.addEventListener('pointerdown', (e) => {
     const el = e.target.closest('[data-drag]');
-    if (!el || e.button > 0) return;
+    if (!el || !e.isPrimary || e.button > 0) return;
     Object.assign(drag, { el, id: el.dataset.drag, x: e.clientX, y: e.clientY, active: false, pointerType: e.pointerType, moved: 0 });
     if (e.pointerType !== 'mouse') drag.timer = setTimeout(() => beginDrag(e.clientX, e.clientY), 350);
   });
   document.addEventListener('pointermove', (e) => {
-    if (!drag.el) return;
+    if (!drag.el || !e.isPrimary) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.active) {
       if (drag.pointerType === 'mouse' && Math.hypot(dx, dy) > 6) beginDrag(e.clientX, e.clientY);
@@ -2899,20 +2999,20 @@
   document.addEventListener('touchmove', (e) => { if (drag.active) e.preventDefault(); }, { passive: false });
   document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-drag]') && e.pointerType !== 'mouse') e.preventDefault(); });
   document.addEventListener('pointerup', (e) => {
-    if (!drag.el) return;
+    if (!drag.el || !e.isPrimary) return;
     if (drag.active) {
       const target = drag.over;
       const id = drag.id;
       // Pressione lunga senza spostarsi: seleziona il task.
-      const still = drag.pointerType !== 'mouse' && drag.moved < 16;
+      const still = drag.pointerType !== 'mouse' && drag.moved < 16, inLista = !!drag.el.closest('#main');
       const L = drag.line, spot = L && L.spot, D = drag.dl, K = drag.kb;
       endDrag();
       drag.justDropped = true;
       setTimeout(() => { drag.justDropped = false; }, 80);
-      if (target) { buzz(12); dropOn(id, target.dataset.drop, K); } else if (spot && !still) lineDrop(id, spot, L); else if (D && D.spot && !still) dayDrop(id, D); else if (still) pick(id, true);
+      if (still) { if (inLista) pick(id, true); } else if (target) { buzz(12); dropOn(id, target.dataset.drop, K); } else if (spot) lineDrop(id, spot, L); else if (D && D.spot) dayDrop(id, D);
     } else cancelDrag();
   });
-  document.addEventListener('pointercancel', () => { if (drag.el) { drag.active ? endDrag() : cancelDrag(); } });
+  document.addEventListener('pointercancel', (e) => { if (drag.el && e.isPrimary) { drag.active ? endDrag() : cancelDrag(); } });
 
   function beginDrag(x, y) {
     clearTimeout(drag.timer);
@@ -2940,6 +3040,9 @@
     const col0 = ui.tab === 'progetto' && ui.projView === 'kanban' && !ui.q && t && t.status !== 'done' && !readOnly(t.project_id) && S.manualSupported() ? drag.el.closest('#main section.col[data-drop]') : null;
     drag.kb = col0 && M.isViewKey(projKey(ui.project)) ? { from: { key: projKey(ui.project), ...cardIds(col0, null) }, spot: null } : null;
     if (drag.kb) drag.kb.from.index = drag.kb.from.ids.indexOf(t.id);
+    // La bacheca si aggancia alle colonne: durante il trascinamento no, o ogni passo tornerebbe indietro.
+    drag.board = drag.el.closest('#main .board');
+    drag.board?.classList.add('libera');
     buzz(15);
     moveDrag(x, y);
   }
@@ -2972,17 +3075,25 @@
     // Oggi e Prossimi (F1): fra le righe di un giorno; sopra un altro bersaglio (un giorno del calendario) vince quello.
     if (drag.dl) { const box = under ? null : dayBox(document.elementFromPoint(x, y)); drag.dl.spot = box ? rowSpot(box, y, drag.id) : null; }
     if (!drag.line?.spot && !drag.kb?.spot && !drag.dl?.spot) lineEl.hidden = true;
-    const main = $('#main');
-    const r = main.getBoundingClientRect();
-    if (y > r.bottom - 50) main.scrollTop += 12; else if (y < r.top + 40) main.scrollTop -= 12;
+    const b = drag.board?.isConnected ? drag.board.getBoundingClientRect() : null;
+    scorriAlBordo([passoMain(y), b ? [drag.board, spinta('x', x, Math.max(0, b.left), Math.min(innerWidth, b.right)), 0] : []], () => { if (drag.active) moveDrag(x, y); });
   }
   function endDrag() {
     drag.ghost?.remove();
     drag.el?.classList.remove('dragging');
     drag.over?.classList.remove('over');
     drag.line?.sub?.classList.remove('dragging');
+    if (drag.board) {
+      // Tolta la classe il browser tornerebbe alla colonna di prima: si va su quella
+      // dove la card è entrata, se si vede a metà, o si resta sulla più vicina.
+      const b = drag.board.getBoundingClientRect(), c = drag.over?.classList.contains('col') ? drag.over.getBoundingClientRect() : null;
+      const l = drag.board.scrollLeft + (c && (c.left < b.left || c.right > b.right) ? (c.left - b.left) / zoom() : 0);
+      drag.board.classList.remove('libera');
+      drag.board.scrollLeft = l;
+    }
     lineEl.hidden = true;
-    Object.assign(drag, { el: null, ghost: null, active: false, over: null, line: null, dl: null, kb: null });
+    scorriAlBordo();
+    Object.assign(drag, { el: null, ghost: null, active: false, over: null, line: null, dl: null, kb: null, board: null });
     if (renderLater) render();
   }
   // ── Linea del livello (A3, #119) ──
@@ -3175,12 +3286,12 @@
   // L'intestazione è trascinabile solo con il permesso di scrittura.
   document.addEventListener('pointerdown', (e) => {
     const h = e.target.closest('#main [data-secdrag]');
-    if (!h || e.button > 0 || e.target.closest('[data-secmenu]')) return;
+    if (!h || !e.isPrimary || e.button > 0 || e.target.closest('[data-secmenu]')) return;
     Object.assign(sd, { el: h, id: h.dataset.secdrag, on: false, x: e.clientX, y: e.clientY, pointerType: e.pointerType, at: null });
     if (e.pointerType !== 'mouse') sd.timer = setTimeout(secDragStart, 350);
   });
   document.addEventListener('pointermove', (e) => {
-    if (!sd.el) return;
+    if (!sd.el || !e.isPrimary) return;
     if (!sd.on) {
       const d = Math.hypot(e.clientX - sd.x, e.clientY - sd.y);
       if (sd.pointerType === 'mouse' && d > 6) secDragStart();
@@ -3191,8 +3302,8 @@
   });
   document.addEventListener('touchmove', (e) => { if (sd.on) e.preventDefault(); }, { passive: false });
   document.addEventListener('contextmenu', (e) => { if (e.target.closest('#main [data-secdrag]') && e.pointerType !== 'mouse') e.preventDefault(); });
-  document.addEventListener('pointerup', () => { if (sd.el) secDragEnd(true); });
-  document.addEventListener('pointercancel', () => { if (sd.el) secDragEnd(false); });
+  document.addEventListener('pointerup', (e) => { if (sd.el && e.isPrimary) secDragEnd(true); });
+  document.addEventListener('pointercancel', (e) => { if (sd.el && e.isPrimary) secDragEnd(false); });
   function secDragStart() {
     clearTimeout(sd.timer);
     if (!sd.el || !sd.el.isConnected) return secDragStop();
@@ -3221,8 +3332,7 @@
     const top = ra && rb ? (ra.bottom + rb.top) / 2 : ra ? ra.bottom + 3 : rb ? rb.top - 3 : b.top;
     Object.assign(lineEl.style, { top: top / z - 1.5 + 'px', left: b.left / z + 'px', width: b.width / z + 'px' });
     lineEl.hidden = false;
-    const main = $('#main'), r = main.getBoundingClientRect();
-    if (y > r.bottom - 50) main.scrollTop += 12; else if (y < r.top + 40) main.scrollTop -= 12;
+    scorriAlBordo([passoMain(y)], () => { if (sd.on) secDragMove(y); });
   }
   function secDragEnd(drop) {
     const { id, on, at } = sd;
@@ -3242,7 +3352,7 @@
     }
     render();
   }
-  function secDragStop() { clearTimeout(sd.timer); Object.assign(sd, { el: null, on: false }); }
+  function secDragStop() { clearTimeout(sd.timer); if (sd.on) scorriAlBordo(); Object.assign(sd, { el: null, on: false }); }
   // K: il trascinamento nel Kanban (F1), con la colonna di partenza e il punto fra le card.
   function dropOn(id, target, K) {
     const t = S.task(id);
@@ -3531,7 +3641,7 @@
   const sw = { row: null, id: null, x: 0, y: 0, dx: 0, on: false, bg: null };
   const swLimit = (row) => Math.min(110, row.offsetWidth * 0.3);
   document.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' || sw.bg || sel.size) return;
+    if (e.pointerType === 'mouse' || !e.isPrimary || sw.bg || sel.size) return;
     const row = e.target.closest('.list .row');
     if (!row || row.closest('dialog')) return;
     const id = row.querySelector('[data-toggle]')?.dataset.toggle;
@@ -3552,7 +3662,7 @@
     sw.bg = bg;
   }
   document.addEventListener('pointermove', (e) => {
-    if (!sw.row || drag.active) return;
+    if (!sw.row || !e.isPrimary || drag.active) return;
     const dx = (e.clientX - sw.x) / zoom(), dy = (e.clientY - sw.y) / zoom();
     if (!sw.on) {
       if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { sw.row = null; return; }
@@ -3597,8 +3707,8 @@
     setTimeout(clean, 220);
     if (go) openSnooze(S.task(id));
   }
-  document.addEventListener('pointerup', () => endSwipe(true));
-  document.addEventListener('pointercancel', () => endSwipe(false));
+  document.addEventListener('pointerup', (e) => { if (e.isPrimary) endSwipe(true); });
+  document.addEventListener('pointercancel', (e) => { if (e.isPrimary) endSwipe(false); });
 
   // Rimanda veloce, dallo swipe: le stesse scelte del pannello del task.
   function openSnooze(t) {
@@ -4890,7 +5000,10 @@
     const scorrevole = () => dlg !== qa;
     const extra = dlg === qa ? $('#qaExtra') : null;
     const resetExtra = () => { if (extra) extra.style.transition = extra.style.maxHeight = extra.style.opacity = extra.style.visibility = extra.style.marginTop = ''; };
+    const aPosto = () => { resetExtra(); dlg.style.transition = ''; dlg.style.transform = ''; };
     dlg.addEventListener('touchstart', (e) => {
+      // Un secondo dito a metà gesto: il foglio torna al suo posto, non resta spostato.
+      if (d?.preso && !d.sfondo) aPosto();
       d = null;
       if (desk() || !foglioBasso.matches || e.touches.length !== 1 || dlg.classList.contains('pagina')) return;
       // Il menu dell’Aggiunta rapida scorre per conto suo quando supera la sua altezza massima.
@@ -4907,9 +5020,10 @@
       let scrollTop = 0;
       for (let el = e.target; el; el = el === dlg ? null : el.parentElement) scrollTop += el.scrollTop;
       const t = e.touches[0];
-      const campoEl = !e.target.closest('.grab') ? e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') : null;
+      const presa = e.target.closest('.grab, .sheetHead');
+      const campoEl = !presa ? e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') : null;
       d = { x0: t.clientX, y0: t.clientY, y: t.clientY, ts: e.timeStamp, dy: 0, vy: 0, preso: false, scrollTop,
-        origine: e.target.closest('.grab') ? 'maniglia' : 'contenuto',
+        origine: presa ? 'maniglia' : 'contenuto',
         campo: !!campoEl,
         // Solo nell'Aggiunta rapida: negli altri fogli il gesto da un campo resta del campo.
         rigaSingola: dlg === qa && campoEl?.tagName === 'INPUT' };
@@ -4924,7 +5038,7 @@
         return;
       }
       // Trascinamento a pressione lunga di un task in corso: il foglio resta al suo posto.
-      if (drag.active) { d = null; resetExtra(); dlg.style.transition = ''; dlg.style.transform = ''; return; }
+      if (drag.active) { d = null; aPosto(); return; }
       const t = e.touches[0];
       const dx = t.clientX - d.x0, dy = t.clientY - d.y0;
       if (!d.preso) {
@@ -4946,7 +5060,7 @@
         dlg.style.transform = '';
       } else {
         resetExtra();
-        dlg.style.transform = `translateY(${Math.max(0, dy)}px)`;
+        dlg.style.transform = `translateY(${Math.max(0, dy) / zoom()}px)`;
       }
     }, { passive: false });
     // Al rilascio l'esito; un gesto interrotto dal sistema riporta il foglio com'era.
@@ -4960,8 +5074,7 @@
       resetExtra();
       if (es === 'chiudi') { if (dlg === qa) qaChiudi(); else dlg.close(); }
       else if (es === 'meta' || es === 'tutto') { if (dlg === qa) qaStato(es); else if (meta()) fgStato(es); }
-      dlg.style.transition = '';
-      dlg.style.transform = '';
+      aPosto();
     };
     dlg.addEventListener('touchend', end);
     dlg.addEventListener('touchcancel', end);
@@ -5004,7 +5117,7 @@
         if (p.esito === 'no') { p = null; return; }
         p.preso = tira.on = true;
         if (S.hasServer()) {
-          pull.style.top = mainEl.getBoundingClientRect().top + 'px';
+          pull.style.top = mainEl.getBoundingClientRect().top / zoom() + 'px';
           pull.hidden = false;
         }
       }
@@ -5034,6 +5147,12 @@
 
   const SWATCHES = ['#2f6f9f', '#5b8c5a', '#b15a3c', '#6b4f9c', '#d98c00', '#c0392b', '#0f766e', '#6b7280'];
   const SWATCH_NAMES = ['Blu', 'Verde', 'Terracotta', 'Viola', 'Ambra', 'Rosso', 'Petrolio', 'Grigio'];
+  // Scelta del colore di progetti e filtri: data-sw è un colore pronto, data-swother uno qualsiasi.
+  function swatchesHtml(color, dis = '') {
+    const other = !SWATCHES.includes(color);
+    return `<div class="swatches" role="radiogroup" aria-label="Colore">${SWATCHES.map((c, i) => `<button type="button" class="swb" role="radio" data-sw="${c}" aria-checked="${color === c}" aria-label="${SWATCH_NAMES[i]}" style="background:${c}" ${dis}>${color === c ? ic('check') : ''}</button>`).join('')}
+      <label class="swOther ${other ? 'on' : ''}" title="Un altro colore">${other ? `<i style="background:${esc(color)}">${ic('check')}</i>` : ''}<input type="color" value="${esc(color)}" data-swother ${dis}><span>Altro…</span></label></div>`;
+  }
 
   // ── Progetti: nuovo, impostazioni, menu ─────────────────────
   // Tutto parte dal progetto: il menu ☰ (o il tasto destro sul PC, la
@@ -5075,11 +5194,6 @@
     const dis = can ? '' : 'disabled';
     const seg = (key, items, cur, off = false) => `<div class="seg mini" role="group">${items.map(([k, l]) => `<button type="button" data-${key}="${k}" aria-pressed="${cur === k}" ${off ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
     const tgl = (k, title, sub, on) => `<button type="button" class="tglRow" data-ptgl="${k}" aria-pressed="${on}"><span class="txt"><b>${title}</b><small>${sub}</small></span><span class="switch" aria-hidden="true"></span></button>`;
-    const swatches = () => {
-      const other = !SWATCHES.includes(v.color);
-      return `<div class="swatches" role="radiogroup" aria-label="Colore">${SWATCHES.map((c, i) => `<button type="button" class="swb" role="radio" data-sw="${c}" aria-checked="${v.color === c}" aria-label="${SWATCH_NAMES[i]}" style="background:${c}" ${dis}>${v.color === c ? ic('check') : ''}</button>`).join('')}
-        <label class="swOther ${other ? 'on' : ''}" title="Un altro colore">${other ? `<i style="background:${esc(v.color)}">${ic('check')}</i>` : ''}<input type="color" value="${esc(v.color)}" data-swother ${dis}><span>Altro…</span></label></div>`;
-    };
     const grab = () => {
       const f = $('#pForm', body);
       if (!f) return;
@@ -5092,7 +5206,7 @@
         ${!isNew && !can ? `<p class="hint">${p.owner ? `Condiviso da ${esc(p.owner)} · ` : ''}${esc(ROLE_LABEL[p.role] || '')}. Nome, colore e stato li cambia chi gestisce il progetto.</p>` : ''}
         <div class="grid2 pG"><label class="field"><span>Nome</span><input class="inp" name="name" maxlength="120" required value="${esc(v.name)}" ${dis} placeholder="Es. Ristrutturazione cucina" autocomplete="off"></label>
           <label class="field"><span>Dentro a</span><select class="inp" name="parent" ${dis}><option value="">In cima</option>${parents.map((x) => `<option value="${esc(x.p.id)}" ${x.p.id === v.parent ? 'selected' : ''}>${esc(x.path)}</option>`).join('')}</select></label></div>
-        <div class="field"><span>Colore</span>${swatches()}</div>
+        <div class="field"><span>Colore</span>${swatchesHtml(v.color, dis)}</div>
         <div class="field"><span>Vista</span>${seg('pview', PROJ_VIEWS, v.view)}${!isNew && readOnly(p.id) ? '<small class="hint">Solo per te, su questo dispositivo.</small>' : p?.people?.length > 1 ? '<small class="hint">Uguale per tutti quelli del progetto.</small>' : ''}</div>
         ${isNew ? '' : `<label class="field"><span>Obiettivo (facoltativo)</span><input class="inp" type="date" name="target" value="${esc(v.target)}" ${dis}></label>
         <div class="field"><span>Stato</span>${seg('pstatus', Object.entries(PSTATUS), v.status, !can)}</div>
@@ -5381,7 +5495,7 @@
   const pd = { el: null, id: null, on: false, x: 0, y: 0, ghost: null, over: null, zone: null };
   document.addEventListener('pointerdown', (e) => {
     const h = e.target.closest('[data-pdrag]');
-    if (!h || e.button > 0 || e.target.closest('[data-pmore], [data-ptw]')) return;
+    if (!h || !e.isPrimary || e.button > 0 || e.target.closest('[data-pmore], [data-ptw]')) return;
     const grip = h.classList.contains('pgrip');
     if (!grip && e.pointerType !== 'mouse') return;
     Object.assign(pd, { el: grip ? h.closest('[data-preo]') : h, id: h.dataset.pdrag, on: false, x: e.clientX, y: e.clientY });
@@ -5389,9 +5503,11 @@
   });
   function pdClear() { $$('.dropBefore, .dropAfter, .dropIn').forEach((x) => x.classList.remove('dropBefore', 'dropAfter', 'dropIn')); }
   document.addEventListener('pointermove', (e) => {
-    if (!pd.el) return;
+    if (pd.el && e.isPrimary) pdMove(e.clientX, e.clientY);
+  });
+  function pdMove(x, y) {
     if (!pd.on) {
-      if (Math.hypot(e.clientX - pd.x, e.clientY - pd.y) < 6) return;
+      if (Math.hypot(x - pd.x, y - pd.y) < 6) return;
       pd.on = true;
       const r = pd.el.getBoundingClientRect();
       const g = pd.el.cloneNode(true);
@@ -5409,23 +5525,24 @@
       closeCtx();
       buzz(15);
     }
-    pd.ghost.style.left = (e.clientX - pd.dx) / zoom() + 'px';
-    pd.ghost.style.top = (e.clientY - pd.dy) / zoom() + 'px';
-    const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-preo]');
+    pd.ghost.style.left = (x - pd.dx) / zoom() + 'px';
+    pd.ghost.style.top = (y - pd.dy) / zoom() + 'px';
+    const under = document.elementFromPoint(x, y)?.closest('[data-preo]');
     pdClear();
     pd.over = null; pd.zone = null;
     if (under && under !== pd.el && !S.family(pd.id).includes(under.dataset.preo)) {
-      const r = under.getBoundingClientRect(), f = (e.clientY - r.top) / r.height;
+      const r = under.getBoundingClientRect(), f = (y - r.top) / r.height;
       pd.zone = f < 0.28 ? 'before' : f > 0.72 ? 'after' : 'inside';
       pd.over = under;
       under.classList.add({ before: 'dropBefore', after: 'dropAfter', inside: 'dropIn' }[pd.zone]);
     }
     const box = pd.el.closest('#rail') || $('#main');
     const br = box.getBoundingClientRect();
-    if (e.clientY > br.bottom - 40) box.scrollTop += 10; else if (e.clientY < br.top + 40) box.scrollTop -= 10;
-  });
+    scorriAlBordo([box.id === 'rail' ? [box, 0, spinta('y', y, br.top, br.bottom, 40)] : passoMain(y)], () => { if (pd.on) pdMove(x, y); });
+  }
   document.addEventListener('touchmove', (e) => { if (pd.on) e.preventDefault(); }, { passive: false });
   function pdEnd() {
+    if (pd.on) scorriAlBordo();
     pd.ghost?.remove();
     pd.el?.classList.remove('dragging');
     document.body.classList.remove('pDragging');
@@ -5435,19 +5552,20 @@
     if (renderLater) render();
     return r;
   }
-  document.addEventListener('pointerup', () => {
-    if (!pd.el) return;
+  document.addEventListener('pointerup', (e) => {
+    if (!pd.el || !e.isPrimary) return;
     const r = pdEnd();
     if (!r.on) return;
     drag.justDropped = true;
     setTimeout(() => { drag.justDropped = false; }, 80);
     if (r.over && r.zone) moveProject(r.id, r.over.dataset.preo, r.zone);
   });
-  document.addEventListener('pointercancel', () => { if (pd.el) pdEnd(); });
+  document.addEventListener('pointercancel', (e) => { if (pd.el && e.isPrimary) pdEnd(); });
 
   // Telefono: pressione lunga su un progetto dell'elenco = il suo menu.
   let lp = null;
   document.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) { if (lp) { clearTimeout(lp.t); lp = null; } return; }
     const row = e.target.closest('.prow[data-prow], .navItem[data-proj]');
     if (!row || e.pointerType === 'mouse' || ui.reorder || row.dataset.prow === 'none' || e.target.closest('[data-pmore], [data-ptw], [data-pdrag]')) return;
     const id = row.dataset.prow || row.dataset.proj;
@@ -6305,8 +6423,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         const dy = Math.max(box[0].top - box[da].top, Math.min(box[box.length - 1].top - box[da].top, ev.clientY - y0));
         // Il posto nuovo lo decide il dito: le righe con la metà sopra di lui.
         a = box.filter((b, j) => j !== da && b.top + b.height / 2 < ev.clientY).length;
-        riga.style.transform = `translateY(${dy}px)`;
-        righe.forEach((el, j) => { if (j !== da) el.style.transform = da < j && j <= a ? `translateY(${-h}px)` : a <= j && j < da ? `translateY(${h}px)` : ''; });
+        riga.style.transform = `translateY(${dy / zoom()}px)`;
+        righe.forEach((el, j) => { if (j !== da) el.style.transform = da < j && j <= a ? `translateY(${-h / zoom()}px)` : a <= j && j < da ? `translateY(${h / zoom()}px)` : ''; });
       };
       const fine = (ev) => {
         g.removeEventListener('pointermove', muovi);
@@ -6423,13 +6541,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
       ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div></div>`;
     if (appNav()) html += `<div class="setRow"><div class="txt"><b>Barra di navigazione</b><small>${navbar.pulsanti.map((p) => RB.NOMI[p]).join(' · ')}</small></div><button class="btn sm" data-s="navbar">Personalizza</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div><div class="seg" role="group" aria-label="Raptor all'apertura" id="introSeg">
-      ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-intro-v="${v}" aria-pressed="${(localStorage.getItem('raptor.intro') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
+    html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div>${interruttore('intro', "Raptor all'apertura")}</div>`;
     const zv = localStorage.getItem('raptor.zoom') || '1';
     html += `<div class="setRow"><div class="txt"><b>Dimensione del testo</b></div><div class="seg" role="group" aria-label="Dimensione del testo" id="zoomSeg">
       ${[['0.9', 'Piccolo'], ['1', 'Normale'], ['1.12', 'Grande'], ['1.25', 'Più grande']].map(([v, l]) => `<button data-zoom-v="${v}" aria-pressed="${zv === v}">${l}</button>`).join('')}</div></div>`;
-    if (S.native?.vibrate || 'vibrate' in navigator) html += `<div class="setRow"><div class="txt"><b>Vibrazione</b><small>${appNav() ? 'Negli swipe e nel trascinamento.' : 'Un piccolo colpo negli swipe, nel trascinamento e nella selezione.'}</small></div><div class="seg" role="group" aria-label="Vibrazione" id="hapSeg">
-      ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-hap-v="${v}" aria-pressed="${(localStorage.getItem('raptor.haptics') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
+    if (S.native?.vibrate || 'vibrate' in navigator) html += `<div class="setRow"><div class="txt"><b>Vibrazione</b><small>${appNav() ? 'Negli swipe e nel trascinamento.' : 'Un piccolo colpo negli swipe, nel trascinamento e nella selezione.'}</small></div>${interruttore('haptics', 'Vibrazione')}</div>`;
     html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
     html += grp('Organizza');
     { const na = S.archivedRoots().length, nt = S.trashedRoots().length;
@@ -6465,15 +6581,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (canUpdate && S.native.automaticUpdates) {
       const automatic = S.native.automaticUpdates();
       html += `<div class="setRow"><div class="txt"><b>Aggiornamenti automatici</b><small>Controlla all’apertura dell’app.</small></div>
-        <div class="seg" role="group" aria-label="Aggiornamenti automatici" id="automaticUpdates">
-          <button data-auto-update="yes" aria-pressed="${automatic}">Sì</button>
-          <button data-auto-update="no" aria-pressed="${!automatic}">No</button>
-        </div></div>`;
+        ${interruttore('autoUpdate', 'Aggiornamenti automatici', automatic)}</div>`;
     }
     if (!appNav()) html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Statistiche e log</b><small>Chi usa Raptor e quanto, tempi ed errori del server, se la configurazione basta. Si scarica tutto in CSV.</small></div><button class="btn sm" data-s="usage">Apri</button></div>`;
-    if (!canUpdate) html += versionRow;
+    if (!canUpdate && S.native?.appVersion) html += versionRow;
     html += '</div>';
     body.innerHTML = html;
     updateStatus();
@@ -6485,20 +6598,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
-      const auto = e.target.closest('[data-auto-update]');
-      if (auto) {
-        S.native.setAutomaticUpdates(auto.dataset.autoUpdate === 'yes');
-        for (const button of $$('[data-auto-update]', body)) button.setAttribute('aria-pressed', String(button === auto));
-        return;
-      }
       const tb = e.target.closest('[data-theme-v]');
       if (tb) { setTheme(tb.dataset.themeV); setSeg2($('#themeSeg', body), tb.dataset.themeV); return; }
       const zb = e.target.closest('[data-zoom-v]');
       if (zb) { setZoom(zb.dataset.zoomV); for (const x of $$('[data-zoom-v]', body)) x.setAttribute('aria-pressed', String(x === zb)); return; }
-      const hb = e.target.closest('[data-hap-v]');
-      if (hb) { localStorage.setItem('raptor.haptics', hb.dataset.hapV); for (const x of $$('[data-hap-v]', body)) x.setAttribute('aria-pressed', String(x === hb)); buzz(15); return; }
-      const iv = e.target.closest('[data-intro-v]');
-      if (iv) { localStorage.setItem('raptor.intro', iv.dataset.introV); for (const x of $$('[data-intro-v]', body)) x.setAttribute('aria-pressed', String(x === iv)); return; }
+      const sw = e.target.closest('input[data-pref]');
+      if (sw?.dataset.pref === 'autoUpdate') return S.native.setAutomaticUpdates(sw.checked);
+      if (sw) { localStorage.setItem('raptor.' + sw.dataset.pref, sw.checked ? 'on' : 'off'); if (sw.dataset.pref === 'haptics') buzz(15); return; }
       const rd = e.target.closest('[data-revoke]');
       if (rd) { try { await S.api('/api/devices/' + rd.dataset.revoke, { method: 'DELETE' }); loadDevices(); } catch (err) { toast(err.message); } return; }
       const b = e.target.closest('[data-s]');
@@ -6740,6 +6846,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function setZoom(v) {
     localStorage.setItem('raptor.zoom', v);
     document.documentElement.style.zoom = v === '1' ? '' : v;
+    document.documentElement.style.setProperty('--zoom', v);
   }
   function setTheme(v) {
     localStorage.setItem('raptor.theme', v);
@@ -8571,7 +8678,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       offs.hidden = evForm.remind === 'none';
       offs.innerHTML = M.OFFSETS.map(([o, l]) => `<button type="button" class="chip" data-ev-off="${o}" aria-pressed="${o === evForm.offset}">${o ? l : "All'orario dell'evento"}</button>`).join('');
       const own = S.calendar(f.calendar?.value)?.color || EV_COLOR;
-      $('#evColors', body).innerHTML = [null, ...SWATCHES.filter((c) => c !== EV_COLOR)].map((c) => `<button type="button" class="swatch" data-ev-color="${c || ''}" style="--c:${c || own}" aria-pressed="${(c || null) === evForm.color}" aria-label="${c ? 'Colore ' + c : 'Colore predefinito'}"></button>`).join('');
+      $('#evColors', body).innerHTML = [null, ...SWATCHES.filter((c) => c !== EV_COLOR)].map((c) => `<button type="button" class="swb" data-ev-color="${c || ''}" style="background:${esc(c || own)}" aria-pressed="${(c || null) === evForm.color}" aria-label="${c ? SWATCH_NAMES[SWATCHES.indexOf(c)] : 'Colore predefinito'}">${(c || null) === evForm.color ? ic('check') : ''}</button>`).join('');
       const list = $('.evGuests', body);
       if (!list) return;
       const fixed = M.attendeesOf(v).filter((a) => (a.organizer || a.self) && (lock || evForm.people.length));
@@ -9191,6 +9298,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     // Tasto indietro di Android: chiude prima pannelli e ricerca
     window.raptorBack = () => {
+      presa.on = presa.giu = false;
+      if (ctxEl) { closeCtx(); return true; }
       const open = [...document.querySelectorAll('dialog[open]')].pop();
       if (open === side && side.classList.contains('pagina')) { sideBack(); return true; }
       if (open === qa) { qaChiudi(true); return true; }

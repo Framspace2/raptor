@@ -21,8 +21,9 @@
   .shList{ display: flex; flex-direction: column; gap: 8px; }
   .shTask{ border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); }
   .shRow{ display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
-  .shRow .ck{ width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--border); background: none; flex: none; cursor: pointer; display: grid; place-items: center; color: var(--surface-raised); }
-  .shRow .ck[aria-pressed="true"]{ background: var(--text); border-color: var(--text); }
+  .shRow .ck{ width: 24px; height: 24px; padding: 0; border-radius: 6px; border: 2px solid var(--text-muted); background: none; flex: none; cursor: pointer; display: grid; place-items: center; color: var(--surface-raised); }
+  .shRow .ck[aria-pressed="true"]{ background: var(--text-muted); }
+  .shRow .ck svg{ width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
   .shRow .ck:disabled{ cursor: default; }
   .shRow .tt{ flex: 1; min-width: 0; background: none; border: 0; text-align: left; font: inherit; color: var(--text); cursor: pointer; padding: 4px 0; }
   .shRow .tt small{ display: block; color: var(--text-muted); font-size: 13px; }
@@ -83,7 +84,7 @@
     const done = t.status === 'done';
     const meta = [t.due_date ? day(t.due_date) + (t.due_time ? ' ' + t.due_time : '') : '', t.deadline ? 'entro ' + day(t.deadline) : '', t.assignees.length ? 'a ' + t.assignees.join(', ') : '', t.status === 'doing' ? 'in corso' : ''].filter(Boolean).join(' · ');
     return `<div class="shTask ${done ? 'done' : ''}"><div class="shRow">
-      <button class="ck" data-ck="${esc(t.id)}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}" ${W() ? '' : 'disabled'}>${done ? '✓' : ''}</button>
+      <button class="ck" data-ck="${esc(t.id)}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}" ${W() ? '' : 'disabled'}>${done ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>' : ''}</button>
       <button class="tt" data-open="${esc(t.id)}" aria-expanded="${open === t.id}"><b>${esc(t.title || 'Senza titolo')}</b>${meta ? `<small>${esc(meta)}</small>` : ''}</button></div>
       ${open === t.id ? `<div class="shMore">${t.notes ? `<div class="nt">${esc(t.notes)}</div>` : ''}<div id="cm"><p class="hint">Commenti…</p></div>
         ${W() ? `<form class="shAdd" id="cf"><label class="sr" for="cb">Commento</label><textarea class="inp" id="cb" rows="2" maxlength="5000" placeholder="Scrivi un commento…" required></textarea><button class="btn sm" type="submit">Invia</button></form>` : ''}</div>` : ''}</div>`;

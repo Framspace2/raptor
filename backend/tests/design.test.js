@@ -28,3 +28,36 @@ test('REGOLA AUROR: niente strisce colorate sul bordo di card, righe e avvisi', 
   }
   assert.deepEqual(bad, [], 'strisce colorate sul bordo: usa il quadratino (.pdot) o un badge');
 });
+
+// Colori di tokens.css risolti per tema: valore diretto o var() verso un altro token.
+const colori = (tema) => {
+  const css = fs.readFileSync(path.join(pub, 'css', 'tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const blocco = (sel) => css.slice(css.indexOf(sel + '{') + sel.length + 1).split('\n}')[0];
+  const v = {};
+  for (const b of [blocco(':root'), ...(tema ? [blocco(`[data-theme="${tema}"]`)] : [])]) for (const m of b.matchAll(/(--[\w-]+):\s*([^;]+);/g)) v[m[1]] = m[2].trim();
+  return (n) => { let c = v[n]; while (/^var\(/.test(c)) c = v[c.slice(4, -1)]; return c; };
+};
+const luce = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrasto = (a, b) => { const [x, y] = [luce(a), luce(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+test('i colori usati come testo si leggono su tutti i fondi, nel tema chiaro e in quello scuro', () => {
+  const male = [];
+  for (const tema of ['', 'dark']) {
+    const c = colori(tema);
+    for (const t of ['--text', '--text-secondary', '--text-muted', '--kick', '--success', '--warn', '--danger', '--info', '--prio-1', '--prio-2', '--prio-3']) for (const f of ['--surface', '--surface-raised', '--surface-sunken']) {
+      const k = contrasto(c(t), c(f));
+      if (k < 4.5) male.push(`${tema || 'chiaro'}: ${t} su ${f} ${k.toFixed(2)}`);
+    }
+    for (const f of ['--danger-fill', '--success-fill']) { const k = contrasto('#ffffff', c(f)); if (k < 4.5) male.push(`${tema || 'chiaro'}: bianco su ${f} ${k.toFixed(2)}`); }
+  }
+  assert.deepEqual(male, [], 'contrasto sotto 4,5:1');
+});
+
+test('testo bianco solo su fondi pieni scuri in ogni tema (--danger-fill, --success-fill)', () => {
+  const css = fs.readFileSync(path.join(pub, 'css', 'app.css'), 'utf8');
+  const male = [...css.matchAll(/\{[^{}]*background(-color)?:\s*var\(--(danger|success|warn|info)\)[^{}]*;\s*color:\s*(#fff|white|var\(--ink-on-dark\))[^{}]*\}/g)].map((m) => m[0]);
+  assert.deepEqual(male, [], 'nel tema scuro questi colori sono chiari: il bianco sopra non si legge');
+});
