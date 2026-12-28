@@ -138,10 +138,10 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: un ricorrente spuntato avanza la data e tiene la Scadenza (D3, #77).
 
 ## Calendario
-- Definizione: i giorni con le ore, dove Task ed Eventi si trascinano e si allungano. Sul PC largo è una scheda accanto a Prossimi; altrove è il modo di vedere una pagina (Oggi e Prossimi sul telefono, un progetto, In arrivo).
+- Definizione: il modo di vedere una pagina (Oggi, Prossimi, un progetto, In arrivo) come giorni con le ore, dove Task ed Eventi si trascinano e si allungano.
 - Confine: non è il mese a destra su PC largo, né un Calendario collegato, né il link `.ics`.
 - Evita: «griglia» e «time blocking» nei testi dell'interfaccia.
-- Ambiguità risolta: nella scheda un posto vuoto crea un Evento, altrove un Task; il mese a destra resta in Oggi e Prossimi (D4, #112).
+- Ambiguità risolta: convive col mese a destra, che resta visibile (D4, #112).
 
 ## Calendario collegato
 - Definizione: un calendario di Google, Outlook o CalDAV i cui Eventi stanno anche in Raptor, in tutte e due le direzioni. Il primo di ogni account è il *Calendario principale*; gli altri si scelgono da Impostazioni › Integrazioni (ADR 0020).

@@ -51,7 +51,7 @@ def rows(items, code=False):
 
 SHORTCUTS = [
     (("Ctrl", "K"), "Barra comandi: cerca, crea, sposta"), (("N",), "Nuovo task"), (("E",), "Nuovo evento"),
-    (("A",), "Sveglie"), (("/",), "Cerca"), (("1", "2", "3", "4"), "Oggi, Prossimi, Progetti, Calendario"),
+    (("A",), "Sveglie"), (("/",), "Cerca"), (("1", "2", "3"), "Oggi, Prossimi, Progetti"),
     (("T",), "Modifica come testo i task della vista (Scrivi in blocco)"), (("S",), "La tua settimana"),
     (("P",), "Ferma o riprendi il pomodoro"), (("G",), "Vai a oggi nel calendario"),
     (("Ctrl", "clic"), "Seleziona più task"),
@@ -254,13 +254,13 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   Sul PC a destra c’è il calendario del mese: si trascinano i task da un giorno all’altro e quelli senza data dalla riga «Senza data».</p>
   {fig("oggi", "Oggi sul PC: progetti e sveglie a sinistra, la giornata al centro, il mese a destra.")}
   <h3>Calendario a ore</h3>
-  <p>Sul PC è la scheda <strong>Calendario</strong>, accanto a Prossimi (<kbd>4</kbd>): giorno, tre giorni, settimana o mese a tutta larghezza.
-  Un clic su un posto vuoto apre un evento nuovo di un’ora; trascinando dura quanto hai tirato. A sinistra si mostrano o si nascondono i task e i calendari collegati.</p>
-  <p>Sul telefono, in Oggi e Prossimi, si apre e si chiude dal simbolo del calendario accanto al titolo: giorno o tre giorni, settimana in orizzontale.
-  In un progetto, in In arrivo o in un filtro è la vista <strong>Calendario</strong>: lì un posto vuoto crea un task.</p>
+  <p>In un progetto, in In arrivo o in un filtro è la vista <strong>Calendario</strong>. In Oggi e Prossimi si apre sul telefono dal simbolo
+  del calendario accanto al titolo, sul PC dalla barra comandi (<kbd>Ctrl</kbd>+<kbd>K</kbd>, «Calendario a ore»). Oggi ha un giorno.
+  Su schermo largo puoi scegliere settimana, tre giorni o mese e tenere visibile il mese laterale.
+  Su schermo stretto scegli giorno o tre giorni, oppure settimana in orizzontale. Per tornare ai task, sul PC c’è <strong>Elenco</strong> (in Prossimi <strong>Agenda</strong>) in testa al calendario, sul telefono lo stesso simbolo.</p>
   <p>Un task alle 09:00 con durata di 90 minuti occupa fino alle 10:30. Senza durata occupa 15 minuti solo nella griglia.
   Task senza ora, durate in giorni e scadenze stanno in alto. La linea tratteggiata apre la sveglia.
-  Da <strong>Visualizza</strong>, fuori dalla scheda Calendario, puoi mostrare le occorrenze future, i task completati e i calendari collegati.</p>
+  Da <strong>Visualizza</strong> puoi mostrare le occorrenze future e i task completati, e nascondere i calendari collegati.</p>
   <p>Trascina un blocco per spostarlo e il suo bordo inferiore per cambiarne la durata. Sul telefono tieni premuto il blocco per spostarlo
   e usa <strong>Pianifica</strong> per i task senza data. Clicca uno spazio libero per aprire un nuovo task con quel giorno e quell’ora; nell’app tienilo premuto e si apre l’Aggiunta rapida.
   Lo spostamento di una ricorrenza cambia la singola volta. Un progetto in sola lettura permette di aprire task ed eventi.</p>
