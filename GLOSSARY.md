@@ -48,6 +48,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «chiudere una sezione», «nascondere» per archiviare.
 - Ambiguità risolta: «comprimere» è personale, «archiviare» è comune a tutto il progetto (B3, #71; B4, #107).
 
+## Permesso
+- Definizione: che cosa una persona può fare in un progetto condiviso: Sola lettura, Lettura e scrittura, Admin, oppure Proprietario.
+- Confine: arriva di persona, da un team o da un progetto padre, e vale il più alto. «Lascia» toglie solo quello dato di persona. Chi possiede il progetto padre gestisce anche i sottoprogetti di altri, ma non li elimina. Non è l'amministratore del server né l'admin di un team.
+- Evita: «ruolo» nei testi dell'interfaccia.
+- Ambiguità risolta: la tabella completa è in `backend/tests/permessi.test.js` (#245).
+
 ## Vista del progetto
 - Definizione: come si apre un progetto: Elenco, Kanban, Gantt o Calendario (`projects.view`: `list`, `kanban`, `gantt`, `calendar`). Un progetto nuovo parte da Elenco.
 - Confine: è del progetto e comune a chi lo vede; la cambia chi può scrivere. Con la sola lettura si cambia solo per sé, sul dispositivo, senza scrivere sul progetto. Non è l'Ordinamento, che è di ognuno.

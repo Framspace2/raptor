@@ -74,7 +74,6 @@
     archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
     tpl: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11"/>',
-    exit: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
@@ -5322,7 +5321,7 @@ ${ui.tab === 'oggi' ? '' : `
         ${kids.length ? tgl('subs', 'Mostra i task dei sottoprogetti', `Kanban, Elenco e Gantt di ${esc(p.name)} includono ${esc(kids.map((k) => k.name).join(', '))}`, v.subs) : ''}
         ${tgl('fav', 'Preferito', "In cima alla barra e all'elenco dei progetti", v.fav)}
         <div class="pFoot">${isNew ? `<button type="button" class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>`
-          : `${can ? `<button type="button" class="btn sm" data-parch="1">${ic('archive')}Archivia</button>` : ''}${S.owns(p) ? `<button type="button" class="btn sm danger" data-pdel="1">${ic('trash')}Elimina…</button>` : S.hasServer() && p.role !== 'owner' ? `<button type="button" class="btn sm danger" data-pleave="1">${ic('exit')}Lascia</button>` : ''}`}
+          : `${can ? `<button type="button" class="btn sm" data-parch="1">${ic('archive')}Archivia</button>` : ''}${S.owns(p) ? `<button type="button" class="btn sm danger" data-pdel="1">${ic('trash')}Elimina…</button>` : ''}`}
           <span class="grow"></span><button class="btn primary" type="submit">${isNew ? 'Crea progetto' : 'Salva'}</button></div>
       </form>`;
       $('#pForm', body).onsubmit = submit;
@@ -5367,14 +5366,13 @@ ${ui.tab === 'oggi' ? '' : `
     };
     body.onchange = (e) => { if (e.target.matches('[data-swother]')) { grab(); v.color = e.target.value.toLowerCase(); draw(); } };
     body.onclick = (e) => {
-      const b = e.target.closest('[data-sw],[data-pview],[data-pstatus],[data-ptgl],[data-ptab],[data-ptpls],[data-parch],[data-pdel],[data-pleave]');
+      const b = e.target.closest('[data-sw],[data-pview],[data-pstatus],[data-ptgl],[data-ptab],[data-ptpls],[data-parch],[data-pdel]');
       if (!b || b.disabled) return;
       const d = b.dataset;
       if (d.ptab) return d.ptab === 'general' ? null : openProjectSettings(p.id, d.ptab);
       if (d.ptpls) return openTemplates(() => openProjectForm(null, { parent }));
       if (d.parch) { side.close(); return archiveWithUndo(p.id); }
       if (d.pdel) return openDeleteProject(p.id);
-      if (d.pleave) return leaveProject(p.id);
       grab();
       if (d.sw) v.color = d.sw;
       if (d.pview) v.view = d.pview;
@@ -5408,12 +5406,20 @@ ${ui.tab === 'oggi' ? '' : `
     const np = S.duplicateProject(pid);
     if (np) toast(`Creato «${np.name}»`, 'Apri', () => go('progetto', { project: np.id }));
   }
-  async function leaveProject(pid) {
-    const p = S.project(pid), me = S.me() || ui.user?.id;
-    if (!p || !me || !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
+  // Da dove una persona vede un progetto, se non è stata aggiunta di persona. people: quelle
+  // di «Condividi»; un server vecchio non le manda.
+  const accessFrom = (x) => (x.team ? `dal team ${x.team}` : x.parent ? `dal progetto ${x.parent}` : 'da un progetto padre');
+  const otherAccess = (people, id) => (people?.find((u) => u.id === id)?.from || []).filter((x) => !x.direct).map(accessFrom).join(' e ');
+  async function leaveProject(pid, people) {
+    const p = S.project(pid), me = S.me() || ui.user?.id, still = otherAccess(people, me);
+    if (!p || !me || !confirm(`Lasciare il progetto «${p.name}»? ${still ? `Lo vedrai ancora ${still}.` : 'Non vedrai più i suoi task.'}`)) return;
     try {
-      await S.api(`/api/projects/${encodeURIComponent(pid)}/members/${me}`, { method: 'DELETE' });
+      const r = await S.api(`/api/projects/${encodeURIComponent(pid)}/members/${me}`, { method: 'DELETE' });
       await S.sync();
+      if (!r.left) {
+        toast(`Non sei più aggiunto di persona, ma vedi ancora il progetto ${otherAccess(r.people, me) || 'da un team o da un progetto padre'}`);
+        return openShare(pid);
+      }
       if (side.open) side.close();
       if (ui.tab === 'progetto' && ui.project === pid) go('progetti');
       toast('Hai lasciato il progetto');
@@ -5533,9 +5539,8 @@ ${ui.tab === 'oggi' ? '' : `
       { key: 'tpl', label: 'Salva come modello…', icon: 'tpl', run: () => saveAsTemplate(p.id) },
       { sep: 1 },
       ...(m ? [{ key: 'arch', label: 'Archivia', icon: 'archive', run: () => archiveWithUndo(p.id) }] : []),
-      ...(own ? [{ key: 'del', label: 'Elimina…', icon: 'trash', danger: true, run: () => openDeleteProject(p.id) }]
-        // Il progetto di un altro dentro uno mio: lo vedo dalla madre, non c'è niente da lasciare.
-        : S.hasServer() && p.role !== 'owner' ? [{ key: 'leave', label: 'Lascia il progetto', icon: 'exit', danger: true, run: () => leaveProject(p.id) }] : []),
+      // «Lascia» sta in Persone: solo il server sa se sono stato aggiunto di persona.
+      ...(own ? [{ key: 'del', label: 'Elimina…', icon: 'trash', danger: true, run: () => openDeleteProject(p.id) }] : []),
     ]);
   }
   // Dal ☰: sul PC il menu sotto il pulsante, al tocco il foglio dal basso.
@@ -5930,6 +5935,7 @@ PATCH  /projects/:id   {"view": "kanban"}: la vista è la stessa per tutti
 GET    /tasks?project_id=&amp;section_id=&amp;status=&amp;label=&amp;assignee=me&amp;due_before=&amp;updated_since=
                        section_id=none: i task senza sezione
                        filter=: la stessa sintassi dei filtri salvati
+                       updated_since: non riporta un assegnato tolto perché uscito dal progetto
 GET    /tasks/:id
 POST   /tasks          {"text": "domani alle 9 chiama Mario #progetto /sezione %etichetta"}
                        oppure {"title": "…", "due_date": "2026-12-31", "section_id": "…", …}
@@ -6086,16 +6092,17 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
 
   // Condividi un progetto (come Vikunja): con persone o team dello stesso
   // server, ognuno con sola lettura, lettura e scrittura o admin. Il
-  // proprietario e gli admin gestiscono; gli altri possono solo lasciarlo.
+  // proprietario e gli admin gestiscono; chi è stato aggiunto di persona può
+  // lasciarlo. Di ognuno si dice da dove viene il permesso che vale.
   const HOOK_EV = { 'task.created': 'Task creato', 'task.updated': 'Task modificato', 'task.done': 'Task fatto', 'task.deleted': 'Task eliminato', 'comment.created': 'Nuovo commento' };
   async function openShare(pid, tab = 'people') {
     const body = $('#sideBody');
     const p = S.project(pid);
     if (!p) return;
     body.onchange = null; body.oninput = null;
-    let enc;
+    let enc, info;
     const draw = async () => {
-      let info, users = [], teams = [], links = [], hooks = [];
+      let users = [], teams = [], links = [], hooks = [];
       try {
         // Prima dell'invio l'id può ancora cambiare; dopo, il progetto è sul server.
         await S.syncAll();
@@ -6113,13 +6120,22 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const tIn = new Set(info.teams.map((t) => t.id));
       const name = (u) => esc(u.display_name || u.username);
       const me = S.me() || ui.user?.id;
+      const via = (info.people || []).filter((u) => !inside.has(u.id)), mine = info.people?.find((u) => u.id === me)?.from || [];
+      // Il permesso che vale è il primo; con di persona non c'è altro da dire.
+      const rights = (x) => esc(ROLE_LABEL[x.role] + (x.direct ? '' : ' ' + accessFrom(x)));
+      const memberRight = (m) => {
+        const top = info.people?.find((u) => u.id === m.id)?.from[0] || { role: m.role, direct: 1 };
+        return !info.canManage ? ' · ' + rights(top) : top.direct ? '' : ' · vale ' + rights(top);
+      };
       const people = () => `<p class="hint spieg">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto, lo rinomina e lo archivia.</p>
         <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
-        ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[m.role])}</small></div>
+        ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${memberRight(m)}</small></div>
           ${info.canManage ? roleSelect(m.role, `data-mrole="${m.id}" aria-label="Permesso di ${name(m)}"`) : ''}
-          ${info.canManage ? `<button class="btn sm danger" data-unshare="${m.id}">Togli</button>` : m.id === me ? `<button class="btn sm danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
+          ${info.canManage ? `<button class="btn sm danger" data-unshare="${m.id}">${m.id === me ? 'Lascia' : 'Togli'}</button>` : m.id === me ? `<button class="btn sm danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
         ${info.teams.map((t) => `<div class="setRow shareRow"><div class="txt"><b>${ic('people')} ${esc(t.name)}</b><small>Team · ${t.size} ${t.size === 1 ? 'persona' : 'persone'}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[t.role])}</small></div>
           ${info.canManage ? roleSelect(t.role, `data-trole="${t.id}" aria-label="Permesso del team ${esc(t.name)}"`) + `<button class="btn sm danger" data-unteam="${t.id}">Togli</button>` : ''}</div>`).join('')}
+        ${via.map((u) => `<div class="setRow shareRow"><div class="txt"><b>${esc(u.name)}</b><small>${esc(u.username)} · ${rights(u.from[0])}</small></div></div>`).join('')}
+        ${mine.length && !mine.some((x) => x.direct || x.role === 'owner') ? `<p class="hint">Vedi questo progetto ${esc(otherAccess(info.people, me))}: per lasciarlo devi uscire da lì.</p>` : ''}
         ${info.canManage ? `<form class="projRow shareRow" id="shareForm"><label class="sr" for="shareUser">Persona o team</label>
           <select class="inp" id="shareUser" required><option value="">Aggiungi una persona o un team…</option>
             ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="u:${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}
@@ -6176,11 +6192,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         } catch (err) { toast(err.message); }
       }));
     };
+    // Un permesso cambiato può far valere quello di un team o del padre: si riscrive, tenendo il fuoco.
+    const redraw = async (sel) => { await draw(); if (here()) $(sel, body)?.focus(); };
     body.onchange = async (e) => {
       const m = e.target.closest('[data-mrole]'), t = e.target.closest('[data-trole]');
       try {
-        if (m) { await S.api(`/api/projects/${enc}/members/${m.dataset.mrole}`, { method: 'PATCH', body: { role: m.value } }); toast('Permesso cambiato'); }
-        if (t) { await S.api(`/api/projects/${enc}/teams`, { body: { teamId: Number(t.dataset.trole), role: t.value } }); toast('Permesso cambiato'); }
+        if (m) { await S.api(`/api/projects/${enc}/members/${m.dataset.mrole}`, { method: 'PATCH', body: { role: m.value } }); toast('Permesso cambiato'); await redraw(`[data-mrole="${m.dataset.mrole}"]`); }
+        if (t) { await S.api(`/api/projects/${enc}/teams`, { body: { teamId: Number(t.dataset.trole), role: t.value } }); toast('Permesso cambiato'); await redraw(`[data-trole="${t.dataset.trole}"]`); }
       } catch (err) { toast(err.message); await draw(); }
     };
     body.onclick = async (e) => {
@@ -6199,7 +6217,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (tm) { try { await S.api(`/api/projects/${enc}/teams/${tm.dataset.unteam}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } return; }
       const u = e.target.closest('[data-unshare]');
       if (!u) return;
-      if (Number(u.dataset.unshare) === (S.me() || ui.user?.id)) return leaveProject(p.id);
+      if (Number(u.dataset.unshare) === (S.me() || ui.user?.id)) return leaveProject(p.id, info.people);
       try { await S.api(`/api/projects/${enc}/members/${u.dataset.unshare}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); }
     };
     const here = sideHere();

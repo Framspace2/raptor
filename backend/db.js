@@ -1522,13 +1522,15 @@ const activeCountQ = db.prepare('SELECT COUNT(*) AS n FROM sections WHERE projec
 const activeCount = (pid, except = '') => activeCountQ.get(pid, except).n;
 // Gli assegnati delle regole di una sezione sono solo persone che vedono il progetto.
 function keepSectionAudience(row) {
-  const cfg = parseJson(row.config);
-  const a = cfg && cfg.rules && cfg.rules.assign;
-  if (!a || !Array.isArray(a.to)) return;
-  const who = new Set(projectCan(row.project_id, 'assign') ? projectAudience(row.project_id) : []);
+  row.config = seenInRule(row.config, new Set(projectCan(row.project_id, 'assign') ? projectAudience(row.project_id) : [])) || row.config;
+}
+// La configurazione senza gli assegnati che non sono in who; null se non cambia.
+function seenInRule(config, who) {
+  const cfg = parseJson(config), a = cfg && cfg.rules && cfg.rules.assign;
+  if (!a || !Array.isArray(a.to) || a.to.every((u) => who.has(u))) return null;
   a.to = a.to.filter((u) => who.has(u));
   if (!a.to.length && a.add) delete cfg.rules.assign;
-  row.config = JSON.stringify(cfg);
+  return JSON.stringify(cfg);
 }
 // Il task e i suoi discendenti passano al progetto pid (section_id resta a chi
 // è radice). Chi li ha scritti e non vede pid li lascia al proprietario di pid.
@@ -1669,6 +1671,26 @@ function directRight(userId, pid) {
     WHERE pt.project_id = ? AND tm.user_id = ?`).all(pid, userId)) r = Math.max(r, RANK[t.role] || 0);
   return r;
 }
+// Da dove una persona vede un progetto, dal permesso più alto: direct (di persona), team o
+// parent (un progetto padre, che chi legge può non vedere: allora senza nome).
+function accessSources(userId, pid, viewer) {
+  const out = [];
+  for (const a of ancestors(pid)) {
+    if (a !== pid) {
+      const r = directRight(userId, a);
+      if (r) out.push({ role: roleName(r), parent: canAccessProject(viewer, a) ? db.prepare('SELECT name FROM projects WHERE id = ?').get(a).name : null });
+      continue;
+    }
+    if (projectOwner(pid) === userId) out.push({ role: 'owner', direct: 1 });
+    const m = db.prepare('SELECT role FROM project_members WHERE project_id = ? AND user_id = ?').get(pid, userId);
+    if (m) out.push({ role: m.role, direct: 1 });
+    for (const t of db.prepare(`SELECT t.name, pt.role FROM project_teams pt JOIN teams t ON t.id = pt.team_id JOIN team_members tm ON tm.team_id = t.id
+      WHERE pt.project_id = ? AND tm.user_id = ? ORDER BY t.name`).all(pid, userId)) out.push({ role: t.role, team: t.name });
+  }
+  const rank = (x) => RANK[x.role] || 4;
+  return out.sort((a, b) => rank(b) - rank(a));
+}
+const projectPeople = (pid, viewer) => projectAudience(pid).map((u) => ({ ...personOf(u), from: accessSources(u, pid, viewer) }));
 // Chi vede i task di un progetto: il proprietario, i membri e i membri dei team.
 // Il primo è il proprietario del progetto (lo usa exportSnapshot in backup.js).
 function projectAudience(pid, withDeleted = false) {
@@ -1824,6 +1846,41 @@ function repairLeft() {
   })();
 }
 
+// Chi non vede più un progetto esce dagli assegnati dei suoi task e dalle regole
+// «assegna a» delle sue sezioni (ADR 0012). who: chi lo vede. updated_at resta com'è:
+// non è una modifica di qualcuno, e quelle in coda senza rete devono ancora valere.
+// Torna le righe com'erano.
+function dropUnseen(pid, who) {
+  const was = { tasks: [], sections: [] };
+  for (const t of db.prepare('SELECT id, assignees, assigned_by FROM tasks WHERE project_id = ? AND assignees IS NOT NULL').all(pid)) {
+    const prev = cleanAssignees(t.assignees), next = prev.filter((u) => who.has(u));
+    if (next.length === prev.length) continue;
+    db.prepare('UPDATE tasks SET assignees = ?, assigned_by = ?, rev = ? WHERE id = ?').run(next.length ? JSON.stringify(next) : null, next.length ? t.assigned_by : null, nextRev(), t.id);
+    was.tasks.push(t);
+  }
+  for (const x of db.prepare("SELECT id, config FROM sections WHERE project_id = ? AND config LIKE '%assign%'").all(pid)) {
+    const config = seenInRule(x.config, who);
+    if (!config) continue;
+    db.prepare('UPDATE sections SET config = ?, rev = ? WHERE id = ?').run(config, nextRev(), x.id);
+    was.sections.push(x);
+  }
+  return was;
+}
+// All'avvio, dopo repairLeft: chi era uscito prima di questa regola. Ripetibile.
+function repairAssigned() {
+  return db.transaction(() => {
+    const fixed = [];
+    for (const { pid } of db.prepare(`SELECT id AS pid FROM projects WHERE deleted = 0 AND (id IN (SELECT project_id FROM tasks WHERE assignees IS NOT NULL)
+      OR id IN (SELECT project_id FROM sections WHERE config LIKE '%assign%'))`).all()) {
+      const was = dropUnseen(pid, new Set(projectAudience(pid)));
+      if (was.tasks.length || was.sections.length) fixed.push({ project: pid, ...was });
+    }
+    // Resta l'elenco con i valori di prima, per poter rimettere a posto a mano un caso sbagliato.
+    if (fixed.length) setSetting(`assegnati-usciti:${Date.now()}`, JSON.stringify(fixed));
+    return fixed.reduce((n, x) => n + x.tasks.length + x.sections.length, 0);
+  })();
+}
+
 // Cambia chi vede uno o più progetti (condivisioni, team, utenti eliminati):
 // chi perde l'accesso riceve le righe come «non più visibili», chi lo
 // acquista le riceve tutte al prossimo sync, gli altri il nuovo permesso.
@@ -1845,6 +1902,8 @@ function applyReshare(before) {
   for (const pid of before.keys()) {
     const after = new Set(projectAudience(pid, true));
     const owner = projectOwner(pid);
+    // In un invio a fine invio: fra due spostamenti un progetto può sparire e tornare a chi lo vedeva.
+    if ([...before.get(pid)].some((u) => !after.has(u))) { if (batch) batch.unseen.add(pid); else dropUnseen(pid, after); }
     for (const u of before.get(pid)) {
       if (after.has(u) || !getUser(u)) continue;
       if (owner && before.get(pid).owners.has(u)) takeBack(pid, u, new Set([...before.get(pid), ...after]));
@@ -2059,6 +2118,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     if (!row.name) row.name = cur?.name || 'Sezione';
     // Il limite di 20 attive non vale nel sync (B3): non tronca dati già oltre; resta in UI e API v1.
     keepSectionAudience(row);
+    for (const b of bases) keepSectionAudience(b); // come per gli assegnati dei task
   } else if (cur) {
     const mine = cur.user_id === userId;
     const r = cur.project_id ? projectRight(userId, cur.project_id) : 0;
@@ -2091,7 +2151,11 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     // Un task di un utente eliminato resta senza autore anche se poi qualcuno lo modifica.
     row.created_by = cur ? cur.created_by : userId;
     row.assigned_by = cur?.assigned_by ?? null;
-    for (const b of bases) { b.created_by = row.created_by; b.assigned_by = row.assigned_by; }
+    for (const b of bases) {
+      b.created_by = row.created_by; b.assigned_by = row.assigned_by;
+      // Chi intanto è uscito dal progetto non c'è più nemmeno nella riga di qui: non è un conflitto.
+      if (b.assignees) keepAudience(b);
+    }
     // Solo le radici stanno in una sezione; fuori da un invio una sezione assente, eliminata o di un altro progetto vale come nessuna.
     // In un invio decide fixSections: il padre può arrivare, o sparire, più avanti.
     if (!batch && hasParent(row)) row.section_id = null;
@@ -2146,6 +2210,9 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     // nuovo così gli torna indietro quella giusta.
     if (!resend && cols.every((c) => c === 'updated_at' || (same(m[c], cur[c]) && same(row[c], cur[c])))) return false;
     Object.assign(row, m);
+    // L'unione può mettere insieme il progetto di uno e gli assegnati di un altro.
+    if (table === 'tasks') keepAudience(row);
+    if (table === 'sections') keepSectionAudience(row);
   } else if (cur && cur.updated_at >= row.updated_at) {
     if (!click) { if (resend) bump(table, cur.id); return false; }
     for (const c of cols) row[c] = cur[c];
@@ -2565,6 +2632,7 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   fixTrees(userId);
   fixSections(userId);
   // I promemoria per ultimi: chi vede ogni task è deciso, e quelli nuovi citano task già scritti.
+  for (const pid of batch.unseen) dropUnseen(pid, new Set(projectAudience(pid, true)));
   for (const [id, inherit] of batch.moved) settleReminders(id, inherit);
   if (old) reminders = old.map(([row, bases]) => bases && legacyRow(userId, row, bases, !!rejected, current)).filter(Boolean);
   // Le righe nuove dopo le altre: un'eliminazione nello stesso invio fa posto.
@@ -2625,7 +2693,7 @@ function columnFor(t, col) {
 }
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
-  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), external: !!changes.external, oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), reminders: new Map(), precise: new Set(), spared: [] };
+  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), external: !!changes.external, oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), unseen: new Set(), reminders: new Map(), precise: new Set(), spared: [] };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
@@ -3137,11 +3205,8 @@ const dropUser = db.transaction((id) => {
     // L'utente non è più fra gli assegnati delle regole di nessuna sezione.
     // Un config malformato (to non è una lista) si lascia com'è: lo ripara cleanSectionConfig a chi lo legge.
     for (const x of db.prepare("SELECT id, config FROM sections WHERE config LIKE '%assign%'").all()) {
-      const cfg = parseJson(x.config), a = cfg && cfg.rules && cfg.rules.assign;
-      if (!a || !Array.isArray(a.to) || !a.to.includes(id)) continue;
-      a.to = a.to.filter((u) => u !== id);
-      if (!a.to.length && a.add) delete cfg.rules.assign;
-      setConfig.run(JSON.stringify(cfg), Date.now(), nextRev(), x.id);
+      const config = seenInRule(x.config, { has: (u) => u !== id });
+      if (config) setConfig.run(config, Date.now(), nextRev(), x.id);
     }
     db.prepare('DELETE FROM teams WHERE id IN (SELECT team_id FROM team_members WHERE user_id = ?) AND id NOT IN (SELECT team_id FROM team_members WHERE user_id != ?)').run(id, id);
     // Team rimasto senza admin: diventa admin il membro più vecchio.
@@ -3643,10 +3708,10 @@ module.exports = {
   filtersFor, getFilter, writeFilter, cleanTask, cleanEvent, cleanAlarm, applyChanges, createSection, updateSection, archiveSection, unarchiveSection, deleteSection, enterSection, createTaskWithReminders, personalReminders, activityFor, liveEventsWithReminders, userAlarms, changesSince, liveProjects, liveSections, liveTask, liveBranch, liveWithDeps, liveLabels, liveTasks, visibleSections, isSectionCollapsed, currentRev, getTask, visibleTask, descendantsOf, inTx, canNestUnder, taskCycle, patchTask, dueReminders, markReminded, snoozeReminders,
   savePushSub, pushSubsFor, deletePushSub,
   canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
-  projectOwner, projectMembers, projectTeams,
+  projectOwner, projectMembers, projectTeams, projectPeople,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairMissing, repairLeft, visibleTaskCount, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
+  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, repairMissing, repairLeft, repairAssigned, visibleTaskCount, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
   listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calendarsOf, calEventsAfter, eventHidden, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,

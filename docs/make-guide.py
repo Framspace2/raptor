@@ -149,8 +149,8 @@ SYNTAX = [
 syntax_rows = "".join(f"<tr><td><code>{E(a)}</code></td><td>{b}</td></tr>" for a, b in SYNTAX)
 
 ROLES = [
-    ("Sola lettura", "Vede task ed eventi del progetto, commenta."),
-    ("Lettura e scrittura", "Aggiunge, modifica, completa e sposta i task; cambia le sezioni."),
+    ("Sola lettura", "Vede task, eventi, commenti e allegati del progetto, senza cambiarli."),
+    ("Lettura e scrittura", "Aggiunge, modifica, completa e sposta i task; commenta; cambia le sezioni."),
     ("Admin", "In più gestisce chi è nel progetto, rinomina il progetto, crea link senza account e webhook."),
 ]
 
@@ -578,10 +578,11 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h3>Condividere un progetto</h3>
   <p>Dal menu del progetto scegli <strong>Condividi</strong>, aggiungi una persona o un team e decidi che cosa può fare:</p>
   <table><tr><th>Permesso</th><th>Che cosa può fare</th></tr>{rows(ROLES)}</table>
-  <p>Se una persona ha più permessi, vale il più alto. Chi è stato aggiunto può lasciare il progetto quando vuole.</p>
+  <p>Se una persona ha più permessi, vale il più alto; accanto al nome c’è scritto se le viene da un team o dal progetto padre.</p>
+  <p>Chi è stato aggiunto di persona può lasciare il progetto: menu del progetto › Persone › <strong>Lascia</strong>. Chi non vede più il progetto non resta fra gli assegnati dei suoi task.</p>
   {fig("condividi", "Le persone di un progetto e i loro permessi.")}
   <h3>Team</h3>
-  <p>Un team è un gruppo di persone con cui condividere in una volta sola. Chiunque ne crea uno da Impostazioni › Team. Chi entra dopo vede subito i progetti del team, chi esce li perde.</p>
+  <p>Un team è un gruppo di persone con cui condividere in una volta sola. Chiunque ne crea uno da Impostazioni › Team. Chi entra dopo vede subito i progetti del team, chi esce li perde, se non li vede anche da un’altra parte.</p>
   <h3>Assegnare un task</h3>
   <p>Scegli la persona nel task, o scrivi <code>+nome</code>: riceve una notifica. I promemoria sono personali: ognuno aggiunge i suoi, anche con la sola lettura. Tutti nel progetto li vedono, ma li cambia solo chi li riceve o chi li ha messi.</p>
   <h3>Commenti e storico</h3>

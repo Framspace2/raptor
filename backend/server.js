@@ -433,7 +433,7 @@ function shareInfo(req) {
   const o = db.getUser(db.projectOwner(pid(req)));
   const right = db.projectRight(req.user.id, pid(req));
   return { owner: { id: o.id, username: o.username, display_name: o.display_name }, members: db.projectMembers(pid(req)), teams: db.projectTeams(pid(req)),
-    mine: o.id === req.user.id, canManage: right >= 3, role: ['', 'read', 'write', 'admin', 'owner'][right] };
+    people: db.projectPeople(pid(req), req.user.id), mine: o.id === req.user.id, canManage: right >= 3, role: ['', 'read', 'write', 'admin', 'owner'][right] };
 }
 const notFound = (res) => res.status(404).json({ error: 'Progetto non trovato sul server: sincronizza e riprova' });
 // Rotte di chi gestisce il progetto: per gli altri il progetto non esiste.
@@ -457,7 +457,12 @@ app.patch('/api/projects/:id/members/:uid', manageProject, or400((req, res) => {
 app.delete('/api/projects/:id/members/:uid', requireAuth, (req, res) => {
   const uid = Number(req.params.uid);
   if (!db.canManageProject(req.user.id, pid(req)) && uid !== req.user.id) return notFound(res);
-  db.unshareProject(pid(req), uid);
+  const left = db.unshareProject(pid(req), uid);
+  // Chi vede il progetto da un team o da un progetto padre non lo lascia da qui: altrimenti
+  // l'app direbbe che è uscito, e lo vedrebbe ancora.
+  if (!left && uid === req.user.id && db.canAccessProject(uid, pid(req))) {
+    return res.status(409).json({ error: db.projectOwner(pid(req)) === uid ? 'Il proprietario non può lasciare il progetto' : 'Non sei stato aggiunto di persona: vedi il progetto da un team o da un progetto padre' });
+  }
   res.json(db.canAccessProject(req.user.id, pid(req)) ? shareInfo(req) : { left: true });
 });
 app.post('/api/projects/:id/teams', manageProject, or400((req, res) => {
@@ -1089,6 +1094,7 @@ function start() {
   try { const n = db.repairOrphans(); if (n) console.log(`[raptor] ${n} progetti eliminati: sottoprogetti e task rimasti dentro sistemati`); } catch (e) { console.error('[raptor] riparazione progetti:', e.message); }
   try { db.repairMissing(); } catch (e) { console.error('[raptor] riparazione righe senza progetto:', e.message); }
   try { const n = db.repairLeft(); if (n) console.log(`[raptor] persone uscite da un progetto: ${n}; quello che vi avevano creato è passato al proprietario`); } catch (e) { console.error('[raptor] riparazione condivisioni:', e.message); }
+  try { const n = db.repairAssigned(); if (n) console.log(`[raptor] ${n} task e sezioni avevano fra gli assegnati persone uscite dal progetto: tolte`); } catch (e) { console.error('[raptor] riparazione assegnati:', e.message); }
   push.init();
   push.startScheduler();
   mailer.senderError().then((e) => { if (e) console.error('[mail]', e); });
