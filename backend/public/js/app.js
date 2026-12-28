@@ -859,7 +859,7 @@
     if (loose && !reo) html += `<section><div class="pcardList"><div class="prow inbox" data-prow="none"><span class="ptw" aria-hidden="true"></span><button class="pmain" data-proj="none">${ic('inbox', 'pin')}<span class="ptxt"><b>Senza progetto</b><small>Task che non stanno in un progetto</small></span><span class="pnum">${loose}</span></button><span class="pmore" aria-hidden="true"></span></div></div></section>`;
     if (favs.length && !reo) html += `<section><h2 class="secTitle amber"><i></i>Preferiti</h2><div class="pcardList">${favs.map((p) => projRowHtml(p, { fav: true })).join('')}</div></section>`;
     if (tree.length) {
-      html += `<section><div class="secRow"><h2 class="secTitle"><i></i>${reo ? 'Riordina' : 'Tutti i progetti'}</h2>${reo ? '<button class="btn sm primary" data-act="reorder">Fatto</button>' : tree.length > 1 ? `<button class="linkBtn" data-act="reorder">${ic('grip')}Riordina</button>` : ''}</div>
+      html += `<section><div class="secRow"><h2 class="secTitle"><i></i>${reo ? 'Riordina' : 'Tutti i progetti'}</h2>${reo ? '<button class="btn primary" data-act="reorder">Fatto</button>' : tree.length > 1 ? `<button class="linkBtn" data-act="reorder">${ic('grip')}Riordina</button>` : ''}</div>
         ${reo ? '<p class="hint">Trascina la maniglia. Lascia sopra la metà alta o bassa di un progetto per metterlo prima o dopo, al centro per metterlo dentro.</p>' : ''}
         <div class="pcardList">${rows}</div></section>`;
     } else html += emptyHtml('aspetta', 'Nessun progetto', 'I progetti raggruppano i task: lavoro, casa, un cliente.');
@@ -988,7 +988,7 @@
     const order = [...dated, ...rows.filter((t) => !st(t)).sort(byDue)];
     const doneN = mine.filter((t) => t.status === 'done').length;
     const tools = `<div class="gTools">
-      <button class="btn sm" data-act="gToday">Oggi</button>
+      <button class="btn" data-act="gToday">Oggi</button>
       <div class="seg mini" role="group" aria-label="Scala"><button data-act="gDay" aria-pressed="${ui.gZoom === 'day'}">Giorni</button><button data-act="gWeek" aria-pressed="${ui.gZoom === 'week'}">Settimane</button></div>
       ${doneN ? `<button class="chip" data-act="gDone" aria-pressed="${ui.gDone}">Fatti · ${doneN}</button>` : ''}
       <span class="gHelp">Trascina una barra per spostarla, un bordo per cambiare la durata, il pallino su un altro task: viene dopo.</span></div>`;
@@ -1715,17 +1715,17 @@
         }
       }
     }
-    const bar = `<div class="hourBar">${desk() && hourChoice() ? `<button class="btn sm" data-act="hourToggle">${ic('left')}${hourBack()}</button>` : ''}
+    const bar = `<div class="hourBar">${desk() && hourChoice() ? `<button class="btn" data-act="hourToggle">${ic('left')}${hourBack()}</button>` : ''}
 ${ui.tab === 'oggi' ? '' : `
-      <button class="btn sm" data-hour-nav="-1" aria-label="Periodo precedente">${ic('left')}</button>
-      <button class="btn sm" data-hour-nav="0">Oggi</button>
-      <button class="btn sm" data-hour-nav="1" aria-label="Periodo successivo">${ic('right')}</button>
+      <button class="btn" data-hour-nav="-1" aria-label="Periodo precedente">${ic('left')}</button>
+      <button class="btn" data-hour-nav="0">Oggi</button>
+      <button class="btn" data-hour-nav="1" aria-label="Periodo successivo">${ic('right')}</button>
       <b>${esc(mode === 'month' ? MESI[d.getMonth()] + ' ' + d.getFullYear() : days.length === 1 ? cap(longDate(day)) : cap(longDate(from)) + ' – ' + longDate(end))}</b>
       <label class="sr" for="hourMode">Periodo</label><select class="inp" id="hourMode">
         ${[['1','Giorno'],['3','3 giorni'],['7','Settimana'],['month','Mese']].filter(([v]) => v === mode || (v === 'month' ? desk() : v !== '7' || desk() || matchMedia('(orientation: landscape)').matches)).map(([v, label]) => `<option value="${v}" ${v === mode ? 'selected' : ''}>${label}</option>`).join('')}</select>`}
-      <button class="btn sm" data-act="hourMenu">Visualizza</button>
-      ${desk() ? '' : `<button class="btn sm" data-act="hourUndated" aria-expanded="${hourView.undated}">Senza data</button>`}</div>`;
-    const undated = hourView.undated && !desk() ? `<section class="hourUndated">${tasks.filter((t) => !t.due_date).map((t) => `<div>${hourItem(t, 'task', day, { locked: t.status === 'done' })}${!readOnly(t.project_id) && t.status !== 'done' ? `<button class="btn sm" data-hour-plan="${esc(t.id)}">Pianifica</button>` : ''}</div>`).join('') || '<p>Tutto ha una data</p>'}</section>` : '';
+      <button class="btn" data-act="hourMenu">Visualizza</button>
+      ${desk() ? '' : `<button class="btn" data-act="hourUndated" aria-expanded="${hourView.undated}">Senza data</button>`}</div>`;
+    const undated = hourView.undated && !desk() ? `<section class="hourUndated">${tasks.filter((t) => !t.due_date).map((t) => `<div>${hourItem(t, 'task', day, { locked: t.status === 'done' })}${!readOnly(t.project_id) && t.status !== 'done' ? `<button class="btn" data-hour-plan="${esc(t.id)}">Pianifica</button>` : ''}</div>`).join('') || '<p>Tutto ha una data</p>'}</section>` : '';
     const dayLabel = (date) => `<button class="hourDate ${date === now ? 'today' : ''}" data-hour-date="${date}">${esc(cap(longDate(date)))}</button>`;
     if (mode === 'month') {
       return bar + undated + `<div class="hourMonth" style="--lead:${M.isoDow(M.parseYmd(from)) - 1}">${days.map((date) => {
@@ -3565,7 +3565,7 @@ ${ui.tab === 'oggi' ? '' : `
         <h3 class="setGroup">Raccogli qui da sola</h3>
         <label class="field"><span class="sr">Raccogli qui da sola</span><select class="inp" name="pull">${opt([['', 'No'], ['late', 'I task in ritardo'], ['today', 'I task di oggi o in ritardo']], c.pull)}</select></label>
         <p class="hint spieg">Le regole valgono quando sposti un task qui, quando lo crei con «+ Aggiungi» in questa sezione e quando la sezione lo raccoglie da sola.</p>
-        <div class="colMove"><button type="button" class="btn sm grow" data-cmove="-1" ${i === 0 ? 'disabled' : ''}>${ic('left')}${ui.projView === 'kanban' ? 'A sinistra' : 'Più su'}</button><button type="button" class="btn sm grow" data-cmove="1" ${i === list.length - 1 ? 'disabled' : ''}>${ui.projView === 'kanban' ? 'A destra' : 'Più giù'}${ic('right')}</button></div>
+        <div class="colMove"><button type="button" class="btn grow" data-cmove="-1" ${i === 0 ? 'disabled' : ''}>${ic('left')}${ui.projView === 'kanban' ? 'A sinistra' : 'Più su'}</button><button type="button" class="btn grow" data-cmove="1" ${i === list.length - 1 ? 'disabled' : ''}>${ui.projView === 'kanban' ? 'A destra' : 'Più giù'}${ic('right')}</button></div>
         <button type="button" class="btn danger" data-cdel>Elimina sezione</button>
       </form>`;
     };
@@ -4229,7 +4229,7 @@ ${ui.tab === 'oggi' ? '' : `
     const n = S.children(editing.id).length;
     $('#fExplodeAsk').hidden = false;
     $('#fExplodeAsk').innerHTML = `<p class="hint">${n === 1 ? 'Il sottotask diventa un task singolo' : `I ${n} sottotask diventano task singoli`}. E «${esc(editing.title || 'Senza titolo')}»?</p>
-      <div class="btns"><button type="button" class="btn sm" data-explode="keep">Tienilo</button><button type="button" class="btn sm danger" data-explode="drop">Eliminalo</button><button type="button" class="btn sm" data-explode="no">Annulla</button></div>`;
+      <div class="btns"><button type="button" class="btn" data-explode="keep">Tienilo</button><button type="button" class="btn danger" data-explode="drop">Eliminalo</button><button type="button" class="btn" data-explode="no">Annulla</button></div>`;
   });
   $('#fExplodeAsk').addEventListener('click', (e) => {
     const b = e.target.closest('[data-explode]');
@@ -5320,8 +5320,8 @@ ${ui.tab === 'oggi' ? '' : `
         <label class="field"><span>Descrizione</span><textarea class="inp" name="desc" maxlength="4000" rows="2" ${dis} placeholder="A cosa serve, link utili…">${esc(v.desc)}</textarea></label>`}
         ${kids.length ? tgl('subs', 'Mostra i task dei sottoprogetti', `Kanban, Elenco e Gantt di ${esc(p.name)} includono ${esc(kids.map((k) => k.name).join(', '))}`, v.subs) : ''}
         ${tgl('fav', 'Preferito', "In cima alla barra e all'elenco dei progetti", v.fav)}
-        <div class="pFoot">${isNew ? `<button type="button" class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>`
-          : `${can ? `<button type="button" class="btn sm" data-parch="1">${ic('archive')}Archivia</button>` : ''}${S.owns(p) ? `<button type="button" class="btn sm danger" data-pdel="1">${ic('trash')}Elimina…</button>` : S.hasServer() && p.role !== 'owner' ? `<button type="button" class="btn sm danger" data-pleave="1">${ic('exit')}Lascia</button>` : ''}`}
+        <div class="pFoot">${isNew ? `<button type="button" class="btn" data-ptpls="1">${ic('copy')}Da un modello</button>`
+          : `${can ? `<button type="button" class="btn" data-parch="1">${ic('archive')}Archivia</button>` : ''}${S.owns(p) ? `<button type="button" class="btn danger" data-pdel="1">${ic('trash')}Elimina…</button>` : S.hasServer() && p.role !== 'owner' ? `<button type="button" class="btn danger" data-pleave="1">${ic('exit')}Lascia</button>` : ''}`}
           <span class="grow"></span><button class="btn primary" type="submit">${isNew ? 'Crea progetto' : 'Salva'}</button></div>
       </form>`;
       $('#pForm', body).onsubmit = submit;
@@ -5473,7 +5473,7 @@ ${ui.tab === 'oggi' ? '' : `
         <p class="hint">Nascosti da barra, elenchi, ricerca e promemoria, con i loro task. Ripristinati tornano come prima.</p>
         ${list.map((p) => { const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id && t.status !== 'done').length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>Archiviato ${esc(relDate(M.ymd(new Date(p.archived_at))).toLowerCase())} · ${n} task aperti${fam.size > 1 ? ` · ${fam.size - 1} sottoprogetti` : ''}</small></div>
-          ${S.manages(p) ? `<button class="btn sm" data-unarch="${esc(p.id)}">Ripristina</button>` : ''}${S.owns(p) ? `<button class="iconBtn" data-adel="${esc(p.id)}" aria-label="Elimina ${esc(p.name)}">${ic('trash')}</button>` : ''}</div>`; }).join('') || '<p class="hint">Nessun progetto archiviato.</p>'}</div>`;
+          ${S.manages(p) ? `<button class="btn" data-unarch="${esc(p.id)}">Ripristina</button>` : ''}${S.owns(p) ? `<button class="iconBtn" data-adel="${esc(p.id)}" aria-label="Elimina ${esc(p.name)}">${ic('trash')}</button>` : ''}</div>`; }).join('') || '<p class="hint">Nessun progetto archiviato.</p>'}</div>`;
     };
     body.onclick = (e) => {
       const u = e.target.closest('[data-unarch]'), d = e.target.closest('[data-adel]');
@@ -5493,7 +5493,7 @@ ${ui.tab === 'oggi' ? '' : `
         <p class="hint">I progetti eliminati restano qui ${S.TRASH_DAYS} giorni con i loro task, poi spariscono per sempre.</p>
         ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.doomed(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>${n} task · sparisce ${left <= 1 ? 'domani' : `tra ${left} giorni`}</small></div>
-          <button class="btn sm" data-untrash="${esc(p.id)}">Ripristina</button><button class="btn sm ${sure === p.id ? 'dangerFill' : 'danger'}" data-tkill="${esc(p.id)}">${sure === p.id ? 'Conferma' : 'Elimina ora'}</button></div>`; }).join('') || '<p class="hint">Il cestino è vuoto.</p>'}</div>`;
+          <button class="btn" data-untrash="${esc(p.id)}">Ripristina</button><button class="btn ${sure === p.id ? 'dangerFill' : 'danger'}" data-tkill="${esc(p.id)}">${sure === p.id ? 'Conferma' : 'Elimina ora'}</button></div>`; }).join('') || '<p class="hint">Il cestino è vuoto.</p>'}</div>`;
     };
     body.onclick = (e) => {
       const u = e.target.closest('[data-untrash]'), k = e.target.closest('[data-tkill]');
@@ -5913,8 +5913,8 @@ ${ui.tab === 'oggi' ? '' : `
       if (!here()) return;
       const url = (S.server()?.url || location.origin) + '/api/v1';
       body.innerHTML = head('Chiavi API', openSettings) + `<div class="setList">
-        ${token ? `<p class="hint">Chiave creata. Copiala ora: non si potrà rivedere.</p><div class="projRow"><input class="inp" readonly id="keyTok" value="${esc(token)}"><button type="button" class="btn sm" data-kcopy="1">Copia</button></div>` : ''}
-        ${keys.map((k) => `<div class="setRow"><div class="txt"><b>${esc(k.name)}</b><small>${k.scope === 'write' ? 'Lettura e scrittura' : 'Sola lettura'} · usata ${esc(when(k.last_used))}${k.expires_at ? ' · scade ' + esc(when(k.expires_at)) : ''}</small></div><button class="btn sm danger" data-kdel="${k.id}">Revoca</button></div>`).join('') || '<p class="hint">Nessuna chiave.</p>'}
+        ${token ? `<p class="hint">Chiave creata. Copiala ora: non si potrà rivedere.</p><div class="projRow"><input class="inp" readonly id="keyTok" value="${esc(token)}"><button type="button" class="btn" data-kcopy="1">Copia</button></div>` : ''}
+        ${keys.map((k) => `<div class="setRow"><div class="txt"><b>${esc(k.name)}</b><small>${k.scope === 'write' ? 'Lettura e scrittura' : 'Sola lettura'} · usata ${esc(when(k.last_used))}${k.expires_at ? ' · scade ' + esc(when(k.expires_at)) : ''}</small></div><button class="btn danger" data-kdel="${k.id}">Revoca</button></div>`).join('') || '<p class="hint">Nessuna chiave.</p>'}
         <form class="setList" id="keyForm">
           <label class="field"><span>Nome (a cosa serve)</span><input class="inp" name="name" maxlength="80" required placeholder="Es. Script di backup"></label>
           <div class="grid2"><label class="field"><span>Permesso</span><select class="inp" name="scope"><option value="read">Sola lettura</option><option value="write">Lettura e scrittura</option></select></label>
@@ -6116,9 +6116,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
         ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[m.role])}</small></div>
           ${info.canManage ? roleSelect(m.role, `data-mrole="${m.id}" aria-label="Permesso di ${name(m)}"`) : ''}
-          ${info.canManage ? `<button class="btn sm danger" data-unshare="${m.id}">Togli</button>` : m.id === me ? `<button class="btn sm danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
+          ${info.canManage ? `<button class="btn danger" data-unshare="${m.id}">Togli</button>` : m.id === me ? `<button class="btn danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
         ${info.teams.map((t) => `<div class="setRow shareRow"><div class="txt"><b>${ic('people')} ${esc(t.name)}</b><small>Team · ${t.size} ${t.size === 1 ? 'persona' : 'persone'}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[t.role])}</small></div>
-          ${info.canManage ? roleSelect(t.role, `data-trole="${t.id}" aria-label="Permesso del team ${esc(t.name)}"`) + `<button class="btn sm danger" data-unteam="${t.id}">Togli</button>` : ''}</div>`).join('')}
+          ${info.canManage ? roleSelect(t.role, `data-trole="${t.id}" aria-label="Permesso del team ${esc(t.name)}"`) + `<button class="btn danger" data-unteam="${t.id}">Togli</button>` : ''}</div>`).join('')}
         ${info.canManage ? `<form class="projRow shareRow" id="shareForm"><label class="sr" for="shareUser">Persona o team</label>
           <select class="inp" id="shareUser" required><option value="">Aggiungi una persona o un team…</option>
             ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="u:${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}
@@ -6127,20 +6127,20 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}`;
       const linksHtml = () => `<p class="hint spieg">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
           ${links.map((l) => `<div class="setRow shareRow"><div class="txt"><b>${esc(l.name)}</b><small>${l.role === 'write' ? 'Lettura e scrittura' : 'Sola lettura'}${l.password ? ' · con password' : ''}${l.expires_at ? ' · scade ' + esc(relDate(M.ymd(new Date(l.expires_at))).toLowerCase()) : ''}${l.created_by ? ' · di ' + esc(l.created_by) : ''}</small></div>
-            <button class="btn sm danger" data-unlink="${esc(l.id)}">Revoca</button></div>`).join('')}
+            <button class="btn danger" data-unlink="${esc(l.id)}">Revoca</button></div>`).join('')}
           <form class="setList" id="linkForm">
             <div class="grid2"><label class="field"><span>Nome (es. Cliente Rossi)</span><input class="inp" name="name" maxlength="60" required></label>
             <label class="field"><span>Permesso</span><select class="inp" name="role"><option value="read">Sola lettura</option><option value="write">Lettura e scrittura</option></select></label></div>
             <div class="grid2"><label class="field"><span>Password (facoltativa, min 8)</span><input class="inp" name="password" type="password" minlength="8" autocomplete="new-password"></label>
             <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="0">Mai</option><option value="7">7 giorni</option><option value="30" selected>30 giorni</option><option value="90">90 giorni</option></select></label></div>
-            <button class="btn sm" type="submit">Crea link</button><div id="linkOut"></div></form>`;
+            <button class="btn" type="submit">Crea link</button><div id="linkOut"></div></form>`;
       const hooksHtml = () => `<p class="hint spieg">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
           ${hooks.map((h) => `<div class="setRow shareRow"><div class="txt"><b class="hookUrl">${esc(h.url)}</b><small>${h.events.map((x) => esc(HOOK_EV[x] || x)).join(', ')}${h.last_status ? ' · ultima: ' + esc(h.last_status) : ''}${!h.active ? ' · <span class="warn">spento' + (h.failures >= 10 ? ' dopo 10 errori' : '') + '</span>' : ''}</small></div>
-            <button class="btn sm" data-hping="${h.id}">Prova</button><button class="btn sm" data-hon="${h.id}" data-v="${h.active ? 0 : 1}">${h.active ? 'Spegni' : 'Accendi'}</button><button class="btn sm danger" data-hdel="${h.id}">Togli</button></div>`).join('')}
+            <button class="btn" data-hping="${h.id}">Prova</button><button class="btn" data-hon="${h.id}" data-v="${h.active ? 0 : 1}">${h.active ? 'Spegni' : 'Accendi'}</button><button class="btn danger" data-hdel="${h.id}">Togli</button></div>`).join('')}
           <form class="setList" id="hookForm">
             <label class="field"><span>Indirizzo</span><input class="inp" name="url" type="url" maxlength="500" placeholder="https://…" required></label>
             <div class="chips wrap">${Object.entries(HOOK_EV).map(([k, l]) => `<label class="chkRow inline"><input type="checkbox" name="ev" value="${k}" ${k === 'task.created' || k === 'task.done' ? 'checked' : ''}> ${l}</label>`).join('')}</div>
-            <button class="btn sm" type="submit">Aggiungi webhook</button><div id="hookOut"></div></form>`;
+            <button class="btn" type="submit">Aggiungi webhook</button><div id="hookOut"></div></form>`;
       body.innerHTML = projSheetHead(p, tab) + `<div class="setList">${tab === 'links' ? linksHtml() : tab === 'hooks' ? hooksHtml() : people()}</div>`;
       $('#hookForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
@@ -6160,7 +6160,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           const r = await S.api(`/api/projects/${enc}/links`, { body: { name: f.name.value.trim(), role: f.role.value, password: f.password.value, days: Number(f.days.value) } });
           await draw();
           if (!here()) return;
-          $('#linkOut', body).innerHTML = `<p class="hint">Link creato. Copialo ora: per sicurezza non si potrà rivedere.</p><input class="inp" readonly id="linkUrl" value="${esc(r.url)}"><button type="button" class="btn sm" data-copylink="1">Copia</button>`;
+          $('#linkOut', body).innerHTML = `<p class="hint">Link creato. Copialo ora: per sicurezza non si potrà rivedere.</p><input class="inp" readonly id="linkUrl" value="${esc(r.url)}"><button type="button" class="btn" data-copylink="1">Copia</button>`;
           $('#linkUrl', body).select();
         } catch (err) { toast(err.message); }
       }));
@@ -6219,7 +6219,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const chk = (k, l, d) => `<label class="chkRow"><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''} ${p.email ? '' : 'disabled'}> <span><b>${l}</b><br><small>${d}</small></span></label>`;
       body.innerHTML = head('Notifiche via email e calendari', openSettings) + `<div class="setList">
         ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
-        ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn sm" data-mailoff="1">Togli</button></div>` : ''}
+        ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn" data-mailoff="1">Togli</button></div>` : ''}
         ${p.pending ? `<p class="hint">Ti ho mandato un link di conferma a <b>${esc(p.pending)}</b> (vale 24 ore).</p>` : ''}
         ${p.smtp ? `<form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" maxlength="200" placeholder="${p.email ? 'Cambia indirizzo' : 'Il tuo indirizzo email'}" required autocomplete="email"><button class="btn primary sm" type="submit">Conferma</button></form>` : ''}
         <b>Mandami una mail quando</b>
@@ -6289,7 +6289,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       body.innerHTML = head('Team', openSettings) + `<div class="setList">
         <p class="hint spieg">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
         ${teams.map((t) => `<div class="setRow"><div class="txt"><b>${esc(t.name)}</b><small>${t.size} ${t.size === 1 ? 'persona' : 'persone'}${t.admin ? ' · sei admin' : t.member ? '' : ' · non ne fai parte'}${t.description ? ' · ' + esc(t.description) : ''}</small></div>
-          <button class="btn sm" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
+          <button class="btn" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
         <form class="projRow" id="newTeam"><label class="sr" for="nt">Nuovo team</label><input class="inp" id="nt" placeholder="Nome del nuovo team" maxlength="80" required><button class="btn primary sm" type="submit">Crea</button></form>
         <button class="btn" data-back="1">Indietro</button></div>`;
       $('#newTeam', body).addEventListener('submit', once(async (e) => {
@@ -6325,11 +6325,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       body.innerHTML = head(esc(t.name), openTeams) + `<div class="setList">
         ${adm ? `<form class="setList" id="teamEdit"><label class="field"><span>Nome</span><input class="inp" name="name" maxlength="80" required value="${esc(t.name)}"></label>
           <label class="field"><span>Descrizione</span><input class="inp" name="description" maxlength="500" value="${esc(t.description || '')}"></label>
-          <button class="btn sm" type="submit">Salva</button></form>` : t.description ? `<p class="hint">${esc(t.description)}</p>` : ''}
+          <button class="btn" type="submit">Salva</button></form>` : t.description ? `<p class="hint">${esc(t.description)}</p>` : ''}
         <b>Persone · ${info.members.length}</b>
         ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}${m.id === me ? ' (tu)' : ''}</b><small>${esc(m.username)}${m.is_admin ? ' · admin del team' : ''}</small></div>
-          ${adm ? `<button class="btn sm" data-tadmin="${m.id}" data-on="${m.is_admin ? 0 : 1}">${m.is_admin ? 'Togli admin' : 'Rendi admin'}</button>` : ''}
-          ${adm || m.id === me ? `<button class="btn sm danger" data-tout="${m.id}">${m.id === me ? 'Esci' : 'Togli'}</button>` : ''}</div>`).join('')}
+          ${adm ? `<button class="btn" data-tadmin="${m.id}" data-on="${m.is_admin ? 0 : 1}">${m.is_admin ? 'Togli admin' : 'Rendi admin'}</button>` : ''}
+          ${adm || m.id === me ? `<button class="btn danger" data-tout="${m.id}">${m.id === me ? 'Esci' : 'Togli'}</button>` : ''}</div>`).join('')}
         ${adm ? `<form class="projRow" id="teamAdd"><label class="sr" for="tu">Persona</label><select class="inp" id="tu" required><option value="">Aggiungi una persona…</option>
           ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
@@ -6380,8 +6380,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           : `<p class="hint warn">Non ancora attivo su questo server. ${ui.user?.isAdmin ? "Compila MAIL_IMAP_HOST, MAIL_IMAP_USER e MAIL_IMAP_PASS nel file .env (vedi .env.example) e riavvia." : "Chiedi all'amministratore di attivarlo."}</p>`}
         ${st.error ? `<p class="hint warn">Errore IMAP: ${esc(st.error)}</p>` : ''}
         <b>I tuoi indirizzi</b>
-        ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo confermato: le mail non verranno accettate.</p>'}
-        ${(st.pending || []).map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b><small>In attesa di conferma: apri il link nella mail che hai ricevuto</small></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('')}
+        ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo confermato: le mail non verranno accettate.</p>'}
+        ${(st.pending || []).map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b><small>In attesa di conferma: apri il link nella mail che hai ricevuto</small></div><button class="btn danger" data-unsend="${esc(a)}">Togli</button></div>`).join('')}
         <form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" placeholder="nome@azienda.it" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
       </div>`;
       $('#mailForm', body).addEventListener('submit', once(async (e) => {
@@ -6546,9 +6546,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const item = (p, i) => {
         const nome = RB.NOMI[p];
         const voci = p === menu ? [
-          i > 0 ? `<button type="button" class="btn sm" data-nbsu="${p}">Sposta su</button>` : '',
-          i < scelti.length - 1 ? `<button type="button" class="btn sm" data-nbgiu="${p}">Sposta giù</button>` : '',
-          RB.puoTogliere(navbar, p) ? `<button type="button" class="btn sm danger" data-nbvia="${p}">Togli</button>` : `<small class="hint">Servono almeno ${RB.MIN} pulsanti: non se ne possono togliere altri.</small>`,
+          i > 0 ? `<button type="button" class="btn" data-nbsu="${p}">Sposta su</button>` : '',
+          i < scelti.length - 1 ? `<button type="button" class="btn" data-nbgiu="${p}">Sposta giù</button>` : '',
+          RB.puoTogliere(navbar, p) ? `<button type="button" class="btn danger" data-nbvia="${p}">Togli</button>` : `<small class="hint">Servono almeno ${RB.MIN} pulsanti: non se ne possono togliere altri.</small>`,
         ].join('') : '';
         return `<div class="nbItem" data-nb="${p}">${p === 'naviga' ? '<span class="nbGrip"></span>' : `<span class="nbGrip" data-grip="${p}" aria-hidden="true">${ic('grip')}</span>`}${ic(NAV_IC[p])}<span class="grow">${esc(nome)}</span>${p === 'naviga' ? '' : `<button type="button" class="iconBtn" data-nbmenu="${p}" aria-expanded="${p === menu}" aria-label="Menu per ${esc(nome)}">${ic('menu')}</button>`}</div>${voci ? `<div class="nbMenu" role="group" aria-label="Azioni per ${esc(nome)}">${voci}</div>` : ''}`;
       };
@@ -6557,7 +6557,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <div class="nbPos" role="radiogroup" aria-labelledby="nbPosT">${RB.POSIZIONI.map((v) => `<label class="nbOpt"><span class="nbMini" data-piu="${v}" aria-hidden="true"><b>+</b></span><span class="nbRadio"><input type="radio" name="nbPiu" value="${v}"${navbar.piu === v ? ' checked' : ''}>${PIU_NOMI[v]}</span></label>`).join('')}</div>
         <h3 class="setGroup">Pulsanti</h3>
         <div class="navGroup nbList" id="nbList">${navbar.pulsanti.map(item).join('')}</div>
-        ${RB.puoAggiungere(navbar) ? `<button type="button" class="btn sm nbAdd" data-nbadd aria-expanded="${adding}">${ic('plus')}Aggiungi</button>
+        ${RB.puoAggiungere(navbar) ? `<button type="button" class="btn nbAdd" data-nbadd aria-expanded="${adding}">${ic('plus')}Aggiungi</button>
           ${adding ? `<div class="navGroup" role="group" aria-label="Pulsanti da aggiungere">${RB.mancanti(navbar).map((p) => `<button type="button" class="navItem" data-nbput="${p}">${ic(NAV_IC[p])}<span class="grow">${esc(RB.NOMI[p])}</span></button>`).join('')}</div>` : ''}` : ''}
       </div>`;
       $('#nbList', body).addEventListener('pointerdown', trascina);
@@ -6642,7 +6642,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     return `<div class="setRow${stacked ? ' setStack' : ''}">${settingText(title, value, warning)}${actions ? `<div class="setActions">${actions}</div>` : ''}</div>`;
   }
   const settingPage = (title, action, value) => `<button type="button" class="setRow setLink" data-s="${action}">${settingText(title, value)}<span aria-hidden="true">›</span></button>`;
-  const settingAction = (action, label, style = '') => `<button type="button" class="btn sm ${style}" data-s="${esc(action)}">${label}</button>`;
+  const settingAction = (action, label, style = '') => `<button type="button" class="btn ${style}" data-s="${esc(action)}">${label}</button>`;
   const settingExplain = (title, text) => `<button type="button" class="spiegBtn" data-setting-help="${esc(text)}" data-title="${esc(title)}" aria-label="Spiegazione: ${esc(title)}">?</button>`;
   const settingSwitch = (title, action, checked, value) => `<button type="button" class="setRow setLink" role="switch" aria-label="${esc(title)}" aria-checked="${checked}" data-s="${action}">${settingText(title, value)}<span class="switch" aria-hidden="true"></span></button>`;
 
@@ -6920,7 +6920,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Attivare un servizio per tutto il server: lo fa un amministratore, dal browser (ADR 0021).
   function calSetupHtml(s) {
     const link = (url, l) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${l}</a>`;
-    const redirect = `<div class="calCopy"><input class="inp" name="redirect" readonly value="${esc(s.redirect || '')}" aria-label="Indirizzo di ritorno"><button type="button" class="btn sm" data-s="cal:copy:${s.id}">Copia</button></div>
+    const redirect = `<div class="calCopy"><input class="inp" name="redirect" readonly value="${esc(s.redirect || '')}" aria-label="Indirizzo di ritorno"><button type="button" class="btn" data-s="cal:copy:${s.id}">Copia</button></div>
       ${s.problem ? `<p class="hint warn">${esc(s.problem)}</p>` : s.fixed ? '' : '<p class="hint">È l’indirizzo con cui stai aprendo Raptor adesso: vale per chi lo apre allo stesso modo.</p>'}`;
     const steps = s.id === 'google' ? [
       `In ${link('https://console.cloud.google.com/', 'Google Cloud')} crea un progetto e attiva «Google Calendar API».`,
@@ -6943,7 +6943,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${on ? '<p class="hint">Se cambi Client ID, chi è già collegato dovrà ricollegarsi.</p>' : ''}`
       : '<p class="hint">Ognuno potrà collegare il suo calendario con indirizzo, utente e password, e il server si collegherà a quegli indirizzi. Per quelli nella rete interna serve anche <code>CALDAV_ALLOW_PRIVATE=true</code> nel file <code>.env</code>.</p>'}
       <p class="hint" data-setup-msg role="status" hidden></p>
-      <div class="btns">${on ? `<button type="button" class="btn sm danger" data-s="cal:unset:${s.id}">Spegni</button>` : ''}${s.kind === 'oauth' || !on ? `<button class="btn sm primary">${on ? 'Salva' : 'Attiva'}</button>` : ''}</div></form>`;
+      <div class="btns">${on ? `<button type="button" class="btn danger" data-s="cal:unset:${s.id}">Spegni</button>` : ''}${s.kind === 'oauth' || !on ? `<button class="btn primary">${on ? 'Salva' : 'Attiva'}</button>` : ''}</div></form>`;
   }
   async function saveCalSetup(e, body) {
     e.preventDefault();
@@ -6970,11 +6970,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const list = r.calendars || [];
     const calRow = (c) => `<div class="setRow calRow"><input type="color" class="calDot" data-cal-color="${esc(c.id)}" value="${esc(c.color || EV_COLOR)}" aria-label="Colore di ${esc(calName(c))}">
       <label class="chkRow"><input type="checkbox" data-cal-on="${esc(c.id)}" ${c.hidden ? '' : 'checked'}><span>${esc(calName(c))}<small>${c.readonly ? 'Sola lettura' : ''}</small></span></label>
-      ${c.main ? '' : `<button class="btn sm" data-s="cal:${c.service === 'ics' ? 'off' : 'drop'}:${esc(c.id)}">Togli</button>`}</div>${!c.main && (c.error || c.warning) ? `<p class="hint warn">${esc([c.error, c.warning].filter(Boolean).join(' '))}</p>` : ''}`;
+      ${c.main ? '' : `<button class="btn" data-s="cal:${c.service === 'ics' ? 'off' : 'drop'}:${esc(c.id)}">Togli</button>`}</div>${!c.main && (c.error || c.warning) ? `<p class="hint warn">${esc([c.error, c.warning].filter(Boolean).join(' '))}</p>` : ''}`;
     // Un amministratore, dal browser, vede anche i servizi ancora da attivare. Gli altri, se
     // non c'è niente di attivo, sanno a chi chiederlo. Un server più vecchio non manda setup.
     const setup = S.isApp ? [] : r.setup || [], active = r.providers || [];
-    const configure = (id) => `<button type="button" class="btn sm" data-s="cal:setup:${id}" aria-expanded="false">Configura</button>`;
+    const configure = (id) => `<button type="button" class="btn" data-s="cal:setup:${id}" aria-expanded="false">Configura</button>`;
     const off = (s) => settingRow(s.label, 'Non attivo su questo server', configure(s.id)) + calSetupHtml(s);
     const noneTitle = 'Outlook, Google e CalDAV';
     const none = active.length || setup.length || !('setup' in r) ? '' : settingRow(noneTitle, 'Non attivi su questo server',
@@ -6998,7 +6998,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <input class="inp" name="username" required placeholder="Utente o email" autocomplete="username">
         <input class="inp" name="password" type="password" required placeholder="Password (per iCloud: specifica per app)" autocomplete="current-password">
         <input class="inp" name="calendar" placeholder="Nome del calendario (vuoto = il primo)">
-        <div class="btns"><button class="btn sm primary">Collega</button></div><p class="hint" hidden></p></form>` : '';
+        <div class="btns"><button class="btn primary">Collega</button></div><p class="hint" hidden></p></form>` : '';
       return `${settingRow(p.label, txt, btns + (conf ? configure(p.id) : ''), { stacked: p.connected, warning: !!(p.connected && warnings) })}${form}${conf ? calSetupHtml(conf) : ''}
         ${p.connected ? `<div class="calList">${list.filter((c) => c.service === p.id).map(calRow).join('')}</div><form class="calPick" id="calPick-${p.id}" hidden></form>` : ''}`;
     }).join('')
@@ -7006,10 +7006,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <form class="calForm" id="calForm-ics" hidden>
           <input class="inp" name="url" inputmode="url" required placeholder="Indirizzo (https:// o webcal://)" aria-label="Indirizzo del calendario">
           <input class="inp" name="name" maxlength="100" placeholder="Nome (vuoto = quello del calendario)" aria-label="Nome del calendario">
-          <div class="btns"><button class="btn sm primary">Aggiungi</button></div><p class="hint" hidden></p></form>
+          <div class="btns"><button class="btn primary">Aggiungi</button></div><p class="hint" hidden></p></form>
         <div class="calList">${list.filter((c) => c.service === 'ics').map(calRow).join('')}</div>
         ${settingRow('Importa un file .ics', 'Senza gli invitati', `${settingExplain('Importa un file .ics', 'Gli eventi del file diventano tuoi. Gli invitati non si importano, così non partono inviti.')}${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">${list.some((c) => c.main && !c.readonly && c.service !== 'ics') ? 'Raptor e principali' : 'Raptor'}</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
-          <label class="btn sm fileBtn"><input type="file" id="icsFile" ${S.isApp ? '' : 'accept=".ics,text/calendar"'} class="sr">Scegli il file</label>`, { stacked: true })}<p class="hint" id="icsMsg" role="status" hidden></p>` : '');
+          <label class="btn fileBtn"><input type="file" id="icsFile" ${S.isApp ? '' : 'accept=".ics,text/calendar"'} class="sr">Scegli il file</label>`, { stacked: true })}<p class="hint" id="icsMsg" role="status" hidden></p>` : '');
     for (const [id, values] of drafts) {
       const f = document.getElementById(id);
       if (!f) continue;
@@ -7059,7 +7059,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     try {
       const { calendars } = await S.api(`/api/calendars/${id}/available`, { timeout: 60000 });
       f.innerHTML = calendars.map((c) => `<label class="chkRow"><input type="checkbox" name="cal" value="${esc(c.id)}" ${c.linked ? 'checked' : ''} ${c.main ? 'disabled' : ''}><span>${esc(c.name)}<small>${c.main ? 'Principale: sempre collegato' : c.readonly ? 'Sola lettura' : ''}</small></span></label>`).join('')
-        + '<div class="btns"><button class="btn sm primary">Salva</button></div><p class="hint" hidden></p>';
+        + '<div class="btns"><button class="btn primary">Salva</button></div><p class="hint" hidden></p>';
     } catch (err) { f.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`; return; }
     f.onsubmit = async (e) => {
       e.preventDefault();
@@ -7099,7 +7099,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const { devices } = await S.api('/api/devices');
       el.innerHTML = devices.map((d) => settingRow(d.name,
         d.last_seen ? 'Ultimo accesso ' + new Date(d.last_seen).toLocaleDateString('it-IT') : 'Mai usato',
-        `<button type="button" class="btn sm danger" data-revoke="${esc(d.id)}">Revoca</button>`)).join('');
+        `<button type="button" class="btn danger" data-revoke="${esc(d.id)}">Revoca</button>`)).join('');
     } catch { el.innerHTML = ''; }
   }
 
@@ -7170,7 +7170,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <form class="usagePeriod" id="usagePeriod">
         <label class="field"><span>Dal</span><input class="inp" type="date" name="from" value="${esc(s.from)}"></label>
         <label class="field"><span>Al</span><input class="inp" type="date" name="to" value="${esc(s.to)}"></label>
-        <button class="btn sm" type="button" data-u-days="7">7 giorni</button><button class="btn sm" type="button" data-u-days="30">30 giorni</button>
+        <button class="btn" type="button" data-u-days="7">7 giorni</button><button class="btn" type="button" data-u-days="30">30 giorni</button>
       </form>
       <div class="usageCap ${lv}">Configurazione attuale: <span class="lvl">${esc(s.capacity.label)}</span><ul>${s.capacity.reasons.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>
       <div class="statGrid">
@@ -7204,7 +7204,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       </tbody></table></div>
       <b>Ultimi errori del server</b>
       ${s.errors.length ? `<div class="usageLog">${s.errors.map((e) => `<div class="error">${esc(new Date(e.at).toLocaleString('it-IT'))}  ${esc(e.message)}</div>`).join('')}</div>` : '<p class="hint">Nessun errore nel periodo.</p>'}
-      <div class="btns"><button class="btn sm" data-u-log="">Log del server</button><button class="btn sm" data-u-log="error">Solo errori</button></div>
+      <div class="btns"><button class="btn" data-u-log="">Log del server</button><button class="btn" data-u-log="error">Solo errori</button></div>
       <b>Esporta per l'analisi</b>
       <p class="hint">Un .zip con riepilogo e CSV per Excel: giorni, persone, richieste, tempi, stato del server ogni 5 minuti, log, registro attività (solo i campi cambiati). Anonimizzato: persone come «utente N», senza titoli né email.</p>
       <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="usageAnon"> Anonimizza</label>
@@ -7233,7 +7233,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.innerHTML = head(level === 'error' ? 'Errori del server' : 'Log del server') + `<div class="stats">
       <p class="hint">${r.entries.length === 1 ? "L'ultima riga" : `Le ultime ${r.entries.length} righe, le più recenti in alto`}. Le stesse di «docker logs raptor», tenute 180 giorni.</p>
       <div class="usageLog">${r.entries.map((x) => `<div class="${x.level}">${esc(new Date(x.at).toLocaleString('it-IT'))}  ${esc(x.message)}</div>`).join('') || 'Vuoto'}</div>
-      <div class="btns"><button class="btn sm" data-u-back="1">Statistiche</button>${level ? '<button class="btn sm" data-u-lv="">Tutto</button>' : '<button class="btn sm" data-u-lv="error">Solo errori</button>'}</div></div>`;
+      <div class="btns"><button class="btn" data-u-back="1">Statistiche</button>${level ? '<button class="btn" data-u-lv="">Tutto</button>' : '<button class="btn" data-u-lv="error">Solo errori</button>'}</div></div>`;
   }
 
   async function openUsers() {
@@ -7270,13 +7270,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       users = lu.users;
       body.innerHTML = head('Utenti', openSettings) + `<div class="setList">
         ${users.map((u) => `<div class="setRow"><div class="txt"><b>${esc(u.display_name || u.username)}${u.is_admin ? ' · admin' : ''}</b><small>${esc(u.username)}${u.first_name || u.last_name ? ' · ' + esc([u.first_name, u.last_name].filter(Boolean).join(' ')) : ''}${u.email ? ' · ' + esc(u.email) : ''} · ${u.source === 'oidc' ? 'SSO' : 'locale'}${u.is_active ? '' : ' · disattivato'}</small></div>
-          <div class="btns"><button class="btn sm" data-uedit="${u.id}">Modifica</button>${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button><button class="btn sm danger" data-udel="${u.id}" data-name="${esc(u.display_name || u.username)}">Elimina</button>` : ''}</div></div>`).join('')}
+          <div class="btns"><button class="btn" data-uedit="${u.id}">Modifica</button>${u.source === 'local' ? `<button class="btn" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button><button class="btn danger" data-udel="${u.id}" data-name="${esc(u.display_name || u.username)}">Elimina</button>` : ''}</div></div>`).join('')}
         <form class="setList" id="newInvite"><b>Invita</b>
           <p class="hint">Un link valido 7 giorni: la persona sceglie nome utente e password. ${inv.smtp ? "Con l'indirizzo la mail parte da sola." : 'Copia il link e mandalo tu (per la mail automatica compila SMTP_HOST e SMTP_FROM nel file .env).'}</p>
           <label class="field"><span>Email (facoltativa)</span><input class="inp" name="email" type="email" maxlength="200" autocomplete="off"></label>
           <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" name="isAdmin"> Amministratore</label>
           <button class="btn primary" type="submit">Crea invito</button><div id="inviteOut"></div></form>
-        ${inv.invites.length ? `<b>Inviti in attesa</b>${inv.invites.map((i) => `<div class="setRow"><div class="txt"><b>${esc(i.email || 'Senza email')}${i.is_admin ? ' · admin' : ''}</b><small>Scade ${esc(relDate(M.ymd(new Date(i.expires_at))).toLowerCase())}</small></div><button class="btn sm danger" data-invdel="${esc(i.id)}">Revoca</button></div>`).join('')}` : ''}
+        ${inv.invites.length ? `<b>Inviti in attesa</b>${inv.invites.map((i) => `<div class="setRow"><div class="txt"><b>${esc(i.email || 'Senza email')}${i.is_admin ? ' · admin' : ''}</b><small>Scade ${esc(relDate(M.ymd(new Date(i.expires_at))).toLowerCase())}</small></div><button class="btn danger" data-invdel="${esc(i.id)}">Revoca</button></div>`).join('')}` : ''}
         <form class="setList" id="newUser"><b>Nuovo utente</b>
           <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="username" required></label><label class="field"><span>Nome visualizzato</span><input class="inp" name="displayName" placeholder="Vuoto: Nome Cognome"></label></div>
           <div class="grid2"><label class="field"><span>Nome</span><input class="inp" name="firstName" maxlength="100"></label><label class="field"><span>Cognome</span><input class="inp" name="lastName" maxlength="100"></label></div>
@@ -7296,7 +7296,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           const r = await S.api('/api/admin/invites', { body: { email: f.email.value.trim(), isAdmin: f.isAdmin.checked } });
           await draw();
           if (!here()) return;
-          $('#inviteOut', body).innerHTML = `<p class="hint">${r.sent ? 'Mail inviata. ' : r.error ? `Mail non partita (${esc(r.error)}). ` : ''}Link dell'invito:</p><input class="inp" readonly value="${esc(r.url)}" id="invUrl"><button type="button" class="btn sm" data-copyinv="1">Copia</button>`;
+          $('#inviteOut', body).innerHTML = `<p class="hint">${r.sent ? 'Mail inviata. ' : r.error ? `Mail non partita (${esc(r.error)}). ` : ''}Link dell'invito:</p><input class="inp" readonly value="${esc(r.url)}" id="invUrl"><button type="button" class="btn" data-copyinv="1">Copia</button>`;
           $('#invUrl', body).select();
         } catch (err) { toast(err.message); }
       }));
@@ -7724,7 +7724,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const api = S.hasServer();
     body.innerHTML = head('Importa da Todoist', openSettings) + `<div class="setList copia">
       <div class="setRow"><div class="txt"><b>Da file CSV</b><small>In Todoist apri un progetto › ⋯ › Esporta come modello › File CSV. Puoi scegliere più file: ognuno diventa un progetto.</small></div>
-        <label class="btn sm primary fileBtn"><input type="file" id="impCsv" accept=".csv,text/csv" multiple class="sr">Scegli file</label></div>
+        <label class="btn primary fileBtn"><input type="file" id="impCsv" accept=".csv,text/csv" multiple class="sr">Scegli file</label></div>
       ${api ? `<div class="setRow"><div class="txt"><b>Tutto, dall'account</b><small>Todoist › Impostazioni › Integrazioni › Sviluppatore › Token API. Il token serve solo ora e non viene salvato.</small></div></div><form class="setList" id="impApi">
         <label class="sr" for="impTok">Token API di Todoist</label><input class="inp" id="impTok" placeholder="Token API di Todoist" autocomplete="off" required>
         <button class="btn primary" type="submit">Importa tutto</button></form>` : ''}
@@ -7764,7 +7764,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const c = copyState();
     if ((c.at && c.complete !== false) || (c.later || 0) > Date.now() || !S.allTasks().length) return '';
     return `<section class="copyCard" aria-label="Copia dei dati"><div class="txt"><b>Fai una copia dei tuoi dati</b><small>Scarica un file con task, promemoria personali, progetti, sezioni, eventi e sveglie.</small></div>
-      <div class="btns"><button class="btn sm" data-act="copyLater">Più tardi</button><button class="btn sm primary" data-act="copyNow">Esporta</button></div></section>`;
+      <div class="btns"><button class="btn" data-act="copyLater">Più tardi</button><button class="btn primary" data-act="copyNow">Esporta</button></div></section>`;
   }
   // Salva il file dove sceglie l'utente. Nell'app lo scrive Android, a pezzi:
   // la WebView non sa scaricare un file creato dalla pagina. false: annullato.
@@ -7840,7 +7840,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <p class="hint">Nel file non ci sono password, chiavi o collegamenti ad altri servizi, ma i tuoi dati sono leggibili da chi lo apre: conservalo in un posto sicuro.</p>
       <div class="btns"><button type="button" class="btn" data-exp="back">Indietro</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
       <p class="hint" id="expOut" role="status" hidden></p>
-      <div class="btns" id="expLess" hidden><button type="button" class="btn sm" data-exp="less">Esporta i dati di questo dispositivo</button></div></div>`;
+      <div class="btns" id="expLess" hidden><button type="button" class="btn" data-exp="less">Esporta i dati di questo dispositivo</button></div></div>`;
     const back = $('[data-exp="back"]', body);
     let working = false;
     const out = (msg, warn = false) => { const o = $('#expOut', body); if (!o) return; o.hidden = false; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
@@ -7880,7 +7880,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // salvato con un altro tipo: si può scegliere qualsiasi file.
     body.innerHTML = head('Ripristina da una copia', openSettings) + `<div class="setList copia">
       <div class="setRow"><div class="txt"><b>File della copia</b><small>Il file raptor-….zip esportato da Raptor.</small></div>
-        <label class="btn sm primary fileBtn"><input type="file" id="resFile" ${S.isApp ? '' : 'accept=".zip,application/zip"'} class="sr">Scegli file</label></div>
+        <label class="btn primary fileBtn"><input type="file" id="resFile" ${S.isApp ? '' : 'accept=".zip,application/zip"'} class="sr">Scegli file</label></div>
       <p class="hint" id="resOut" role="status" hidden></p><div class="setList" id="resPrev"></div>
       <div class="btns"><button type="button" class="btn" data-res="back">Indietro</button></div></div>`;
     const out = (msg, warn = false) => { const o = $('#resOut', body); if (!o) return; o.hidden = !msg; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
@@ -8006,9 +8006,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.innerHTML = head('Registro attività') + `<div class="setList">
       <p class="hint spieg">Task, progetti, eventi e sveglie creati, modificati, completati o eliminati${S.hasServer() ? ', da tutti i dispositivi' : ' su questo telefono'}. Si tiene un anno.</p>
       <div class="seg" role="group" aria-label="Mostra" id="actSeg">${ACT_KINDS.map(([k, l]) => `<button type="button" data-act-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join('')}</div>
-      <div class="btns"><button type="button" class="btn sm" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn sm" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
+      <div class="btns"><button type="button" class="btn" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
       <div class="actList" id="actList" aria-live="polite"></div>
-      <button type="button" class="btn sm" id="actMore" hidden>Carica le precedenti</button></div>`;
+      <button type="button" class="btn" id="actMore" hidden>Carica le precedenti</button></div>`;
     const out = $('#actList', body), next = $('#actMore', body);
     const dayLabel = (ms) => { const d = M.ymd(new Date(ms)); return d === M.today() ? 'Oggi' : d === M.addDays(M.today(), -1) ? 'Ieri' : cap(longDate(d)); };
     const draw = () => {
@@ -8094,7 +8094,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       Nelle righe con <b>{id}</b> il titolo è a sinistra di «|». A destra puoi cambiare anche i tuoi anticipi. Per gli istanti precisi apri il task.</p>
       <label class="sr" for="bkText">Task, uno per riga</label>
       <textarea class="inp bkText" id="bkText" spellcheck="false" autocapitalize="sentences" placeholder="Comprare toner domani #ufficio&#10;Rinnovo licenze 2027-01-15 p1&#10;Riunione fornitori venerdì alle 10&#10;  Preparare listino">${esc(start)}</textarea>
-      <div class="btns"><button type="button" class="btn sm" data-bk="view">+ Task di questa vista</button></div>
+      <div class="btns"><button type="button" class="btn" data-bk="view">+ Task di questa vista</button></div>
       <label class="bkDel" id="bkDelBox" hidden><input type="checkbox" id="bkDel"> <span id="bkDelTxt"></span></label>
       <div class="bkPrev" id="bkPrev" aria-live="polite"></div>
       <div class="btns"><button type="button" class="btn primary grow" id="bkApply" disabled>Applica</button></div></div>`;
@@ -8375,7 +8375,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         return `<div class="cfItem"><div class="cfHead"><b>${esc(row?.title || row?.name || row?.label || row?.time || 'Senza titolo')}</b><span>${esc(cap((c.kind === 'projects' && c.field === 'parent_id' && 'progetto che lo contiene') || CF_LABEL[c.field] || window.RaptorActivity.LABEL[c.field] || c.field))}</span></div>
           <div class="cfVals"><div class="cfVal on"><small>Rimasta · ${where(c.kept)}</small><span>${cfHtml(c, kept)}</span></div>
           <div class="cfVal"><small>Altra · ${where(c.kept === 'mine' ? 'theirs' : 'mine')}</small><span>${cfHtml(c, other)}</span></div></div>
-          <div class="cfAct"><button class="btn sm" data-cf="${i}" data-use="0">Tieni questa</button><button class="btn sm" data-cf="${i}" data-use="1">Metti l'altra</button></div></div>`;
+          <div class="cfAct"><button class="btn" data-cf="${i}" data-use="0">Tieni questa</button><button class="btn" data-cf="${i}" data-use="1">Metti l'altra</button></div></div>`;
       }).join('')}</div>`;
     body.onclick = (e) => {
       const b = e.target.closest('[data-cf]');
@@ -8770,7 +8770,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     return `<div class="row evRow ${now ? 'now' : ''} ${evState(e)}" style="--c:${esc(evColor(e))}">
       <span class="evMark ${inkOn(evColor(e))}" aria-hidden="true">${ic('cal')}</span>
       <button class="open" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}"><span class="ttl">${esc(e.title || 'Evento')}${now ? '<span class="nowPill">Adesso</span>' : ''}</span><span class="meta">${parts.join('')}</span></button>
-      ${url ? `<a class="btn sm evJoin" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Entra</a>` : ''}
+      ${url ? `<a class="btn evJoin" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Entra</a>` : ''}
     </div>`;
   }
   const eventsSection = (label, list, cls = '') => list.length ? `<section><h2 class="secTitle ${cls}"><i class="ev"></i>${label}</h2>
@@ -9196,8 +9196,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (!days) skip = [];
       const next = M.nextAlarm(draft());
       const nextS = next && M.ymd(new Date(next));
-      $('#alSkip', body).innerHTML = al && days ? skip.map((d) => `<button type="button" class="btn sm" data-al-unskip="${d}">Non saltare ${esc(longDate(d))}</button>`).join('')
-        + (next ? `<button type="button" class="btn sm" data-al-skip="${nextS}">Salta la prossima (${esc(longDate(nextS))})</button>` : '') : '';
+      $('#alSkip', body).innerHTML = al && days ? skip.map((d) => `<button type="button" class="btn" data-al-unskip="${d}">Non saltare ${esc(longDate(d))}</button>`).join('')
+        + (next ? `<button type="button" class="btn" data-al-skip="${nextS}">Salta la prossima (${esc(longDate(nextS))})</button>` : '') : '';
       const at = M.nextAlarm(draft());
       $('#alHint', body).textContent = at ? `Suona ${inLabel(at)}.` : '';
     };

@@ -128,8 +128,8 @@
         <button type="button" class="iconBtn" id="fSubAdd" aria-label="Aggiungi sottotask"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <div class="parsed" id="fSubParsed" aria-live="polite" hidden></div>
-      <button type="button" class="btn sm" id="fSubQa"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Aggiungi sottotask</button>
-      <button type="button" class="btn sm" id="fExplode" hidden>Rendi i sottotask task singoli</button>
+      <button type="button" class="btn" id="fSubQa"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Aggiungi sottotask</button>
+      <button type="button" class="btn" id="fExplode" hidden>Rendi i sottotask task singoli</button>
       <div id="fExplodeAsk" hidden></div>
     </div>
     <div class="field" id="fDepsBox" hidden>
@@ -183,7 +183,7 @@
     </div>
     <div class="field" id="fPomoBox" hidden>
       <span class="lbl">Pomodoro</span>
-      <div class="pomoRow"><span id="fSpent" class="hint"></span><button type="button" class="btn sm" id="fPomo">Avvia 25 min</button></div>
+      <div class="pomoRow"><span id="fSpent" class="hint"></span><button type="button" class="btn" id="fPomo">Avvia 25 min</button></div>
     </div>
     <div class="field more-status">
       <span class="lbl" id="lblStatus">Stato</span>
@@ -196,14 +196,14 @@
     <div class="field more-remind">
       <span class="lbl" id="lblRemind">Promemoria</span>
       <div class="files" role="group" aria-labelledby="lblRemind" id="fRems"></div>
-      <button type="button" class="btn sm" id="fRemAdd" aria-haspopup="dialog">+ Aggiungi promemoria</button>
+      <button type="button" class="btn" id="fRemAdd" aria-haspopup="dialog">+ Aggiungi promemoria</button>
       <p class="hint" id="fHint" hidden></p>
     </div>
     <label class="field more-notes"><span>Note</span><textarea class="inp" id="fNotes" maxlength="20000"></textarea></label>
     <div class="field more-notes" id="fFilesBox" hidden>
       <span class="lbl" id="lblFiles">Allegati</span>
       <div class="files" id="fFiles"></div>
-      <label class="btn sm fileBtn"><input type="file" id="fFileIn" multiple class="sr">+ Aggiungi file o foto</label>
+      <label class="btn fileBtn"><input type="file" id="fFileIn" multiple class="sr">+ Aggiungi file o foto</label>
     </div>
     <div class="field" id="fTalkBox" hidden>
       <div class="seg mini talkSeg" role="group" aria-label="Commenti e storico" id="fTalkSeg"><button type="button" data-talk="comments" aria-pressed="true">Commenti</button><button type="button" data-talk="activity" aria-pressed="false">Storico</button></div>
@@ -212,7 +212,7 @@
         <label class="sr" for="fComment">Nuovo commento</label>
         <textarea class="inp" id="fComment" rows="2" maxlength="5000" placeholder="Scrivi un commento… @nome per citare"></textarea>
         <div class="mentList" id="fMention" hidden></div>
-        <button type="button" class="btn sm" id="fCommentSend">Invia</button>
+        <button type="button" class="btn" id="fCommentSend">Invia</button>
       </div>
     </div>
     <button type="button" class="btn primary" id="fDone" hidden>Segna come fatto</button>
@@ -246,7 +246,7 @@
       </div>
     </div>
     <div class="qaChips" id="qaChips"></div>
-    <div class="qaChiedi" id="qaChiedi" role="alert" hidden><span>Vuoi chiudere? Il testo scritto andrà perso</span><button type="button" class="btn sm" data-qa="continua">Continua</button><button type="button" class="btn sm danger" data-qa="chiudi">Chiudi</button></div>
+    <div class="qaChiedi" id="qaChiedi" role="alert" hidden><span>Vuoi chiudere? Il testo scritto andrà perso</span><button type="button" class="btn" data-qa="continua">Continua</button><button type="button" class="btn danger" data-qa="chiudi">Chiudi</button></div>
   </div>
 </dialog>
 

@@ -87,7 +87,7 @@
       <button class="ck" data-ck="${esc(t.id)}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}" ${W() ? '' : 'disabled'}>${done ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>' : ''}</button>
       <button class="tt" data-open="${esc(t.id)}" aria-expanded="${open === t.id}"><b>${esc(t.title || 'Senza titolo')}</b>${meta ? `<small>${esc(meta)}</small>` : ''}</button></div>
       ${open === t.id ? `<div class="shMore">${t.notes ? `<div class="nt">${esc(t.notes)}</div>` : ''}<div id="cm"><p class="hint">Commenti…</p></div>
-        ${W() ? `<form class="shAdd" id="cf"><label class="sr" for="cb">Commento</label><textarea class="inp" id="cb" rows="2" maxlength="5000" placeholder="Scrivi un commento…" required></textarea><button class="btn sm" type="submit">Invia</button></form>` : ''}</div>` : ''}</div>`;
+        ${W() ? `<form class="shAdd" id="cf"><label class="sr" for="cb">Commento</label><textarea class="inp" id="cb" rows="2" maxlength="5000" placeholder="Scrivi un commento…" required></textarea><button class="btn" type="submit">Invia</button></form>` : ''}</div>` : ''}</div>`;
   }
   function draw() {
     const v = view;

@@ -55,8 +55,13 @@
   --auror-info:         #1d4ed8;
 
   /* ---- Radius ----
-     Single radius for the whole system. No pills, no varied corners. */
+     10 per controlli, Righe e Riquadri; gli altri solo per la forma indicata. */
   --auror-r:            10px;
+  --auror-r-2:          2px;    /* quadratino del dato */
+  --auror-r-3:          3px;    /* quadratino del nome */
+  --auror-r-5:          5px;    /* Distintivo */
+  --auror-r-8:          8px;    /* Interruttore, Voce di menu, interno del Selettore */
+  --auror-r-20:         20px;   /* Fogli */
   /* Legacy aliases — all map to the single radius for backward compat */
   --auror-r-sm:         10px;
   --auror-r-md:         10px;
@@ -200,10 +205,24 @@
   --inverse-text:       #e8e8f0;
   --inverse-text-muted: rgba(255,255,255,.35);
 
+  /* Forme base (#225): una misura sola per ogni forma, più alta col dito.
+     Sono altezze minime: se il testo va a capo la forma cresce. */
+  --h-control:          40px;   /* Pulsante, Pulsante icona, Selettore, campo di una riga */
+  --h-chip:             36px;
+  --h-menu:             44px;   /* Voce di menu */
+  --h-row:              52px;   /* Riga */
+  --h-badge:            20px;   /* Distintivo */
+  --sq-name:            12px;   /* quadratino accanto al nome del progetto */
+  --sq-data:            8px;    /* quadratino fra i dati di un task o davanti a un titolo */
+
   /* Etichette in maiuscoletto: ambra scura leggibile sul chiaro */
   --kick:               #946000;
 
   color-scheme: light;
+}
+/* Sul PC le forme sono più basse. Un tablet largo si usa col dito: tiene le misure sopra. */
+@media (min-width: 1280px) and (pointer: fine), (min-width: 1280px) and (pointer: none){
+  :root{ --h-control: 32px; --h-chip: 32px; --h-menu: 36px; }
 }
 
 /* =========================================================
