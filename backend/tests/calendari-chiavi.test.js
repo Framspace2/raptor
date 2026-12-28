@@ -100,6 +100,7 @@ test('il file .env vince, e dalle Impostazioni non si tocca', async () => {
   // A metà non vale: restano quelle salvate.
   delete process.env.GOOGLE_CLIENT_SECRET;
   assert.equal(chiavi.get('google').clientId, KEYS.clientId);
+  assert.deepEqual([of(await list(), 'google').missing, of(await list(), 'outlook').missing], [['Client secret'], []]);
 });
 
 test('Outlook: Microsoft dice quale chiave è sbagliata', async () => {
@@ -134,7 +135,10 @@ test('dalle chiavi salvate al calendario collegato; spento si ferma, riacceso ri
   assert.deepEqual(g.in('primary').map((o) => o.summary), ['Sopralluogo']);
 
   let r = await call('DELETE', '/api/admin/calendars/google');
-  assert.deepEqual([r.body.providers, r.body.calendars, of(r.body, 'google').source], [[], [], null]);
+  assert.deepEqual([r.body.providers.map((p) => [p.id, p.connected, p.off]), r.body.calendars, of(r.body, 'google').source], [[['google', true, true]], [], null]);
+  assert.match(r.body.providers[0].error, /Spento su questo server/);
+  // Dal servizio spento non partono inviti né risposte.
+  assert.deepEqual(db.calendarsOf(bossId).map((c) => [c.id, c.invites]), [['google', 0]]);
   const edit = (title) => { const { rev, user_id, ...cur } = db.raw.prepare('SELECT * FROM events WHERE id = ?').get(e.id); db.applyChanges(bossId, { events: [{ ...cur, title, _base: cur, updated_at: cur.updated_at + 10 }] }); };
   edit('Sopralluogo 2');
   await cal.syncUser(bossId);
@@ -145,6 +149,75 @@ test('dalle chiavi salvate al calendario collegato; spento si ferma, riacceso ri
   await call('PUT', '/api/admin/calendars/google', { ...KEYS, clientId: 'client-nuovo' });
   await cal.syncUser(bossId);
   assert.deepEqual([g.in('primary').map((o) => o.summary), [...new Set(sent)]], [['Sopralluogo 2'], ['client-nuovo']]);
+});
+
+test('una risposta che non parla delle chiavi non le fa salvare', async () => {
+  answers({ error: 'invalid_grant' });
+  await call('PUT', '/api/admin/calendars/google', KEYS);
+  const html = (status) => async () => ({ ok: status < 400, status, headers: new Headers(), json: async () => JSON.parse('<html>'), text: async () => '<html>' });
+  const outlook = { tenant: 'azienda.it', clientId: 'app-1', secret: 'valore' };
+  for (const f of [html(503), html(403), html(200), async () => res(500, { error: 'internal_failure' }), async () => res(429, { error: 'rate_limit_exceeded' }), async () => res(200, null)]) {
+    cal._setFetch(f);
+    for (const [id, keys] of [['google', { ...KEYS, clientId: 'sbagliato' }], ['outlook', outlook]]) {
+      const r = await call('PUT', '/api/admin/calendars/' + id, keys);
+      assert.deepEqual([r.status, /riprova tra poco/.test(r.body.error)], [502, true]);
+    }
+  }
+  assert.deepEqual([chiavi.get('google').clientId, chiavi.get('outlook').source], [KEYS.clientId, null]);
+  for (const error of ['deleted_client', 'disabled_client', 'unauthorized_client']) { answers({ error }, 401); assert.equal((await call('PUT', '/api/admin/calendars/google', KEYS)).status, 400); }
+  answers({ error: 'unauthorized_client', error_description: 'AADSTS7000112: Application is disabled.' });
+  assert.match((await call('PUT', '/api/admin/calendars/outlook', outlook)).body.error, /disattivata/);
+});
+
+test('con un altro Client ID chi era collegato lo sa, e ricollegandosi tiene i suoi eventi', async () => {
+  const g = fakeGoogle('capo@gmail.com'), day = M.addDays(M.today(), 4);
+  // Google: un accesso dato con un Client ID non vale con un altro.
+  let owner = KEYS.clientId;
+  cal._setFetch(async (url, o) => {
+    const q = String(url).includes('/token') && new URLSearchParams(o.body);
+    if (q && q.get('grant_type') === 'refresh_token' && q.get('client_id') !== owner) return res(401, { error: 'unauthorized_client', error_description: 'Unauthorized' });
+    return g.fetch(url, o);
+  });
+  await call('PUT', '/api/admin/calendars/google', KEYS);
+  await cal.finishOAuth(bossId, { provider: 'google', verifier: 'v', redirectUri: 'https://x/cb' }, 'code');
+  g.add('primary', { id: 'P1', summary: 'Dentista', start: { dateTime: `${day}T09:00:00`, timeZone: 'Europe/Rome' }, end: { dateTime: `${day}T10:00:00`, timeZone: 'Europe/Rome' } });
+  await cal.syncUser(bossId);
+  const mine = () => db.raw.prepare("SELECT id, color FROM events WHERE user_id = ? AND deleted = 0 AND title = 'Dentista'").all(bossId);
+  const [e] = mine();
+  db.raw.prepare("UPDATE events SET color = '#123456' WHERE id = ?").run(e.id);
+  const google = () => list().then((r) => r.providers[0]);
+
+  await call('PUT', '/api/admin/calendars/google', { ...KEYS, clientId: 'client-nuovo' });
+  await cal.syncUser(bossId);
+  let p = await google();
+  assert.deepEqual([p.stopped, /Ricollega il calendario/.test(p.error)], [true, true]);
+  // Rimesso quello di prima, riparte da solo.
+  await call('PUT', '/api/admin/calendars/google', KEYS);
+  await cal.syncUser(bossId);
+  p = await google();
+  assert.deepEqual([p.stopped, p.error], [false, null]);
+  await call('PUT', '/api/admin/calendars/google', { ...KEYS, clientId: 'client-nuovo' });
+  await cal.syncUser(bossId);
+  owner = 'client-nuovo';
+  await cal.finishOAuth(bossId, { provider: 'google', verifier: 'v', redirectUri: 'https://x/cb' }, 'code');
+  await cal.syncUser(bossId);
+  p = await google();
+  assert.deepEqual([p.stopped, p.error, mine()], [false, null, [{ id: e.id, color: '#123456' }]]);
+});
+
+test('a un invito di un calendario spento non si risponde, e il server non lo contatta', async () => {
+  const g = fakeGoogle('capo@gmail.com'), day = M.addDays(M.today(), 5), at = (h) => ({ dateTime: `${day}T${h}:00`, timeZone: 'Europe/Rome' });
+  cal._setFetch(g.fetch);
+  await call('PUT', '/api/admin/calendars/google', KEYS);
+  await cal.finishOAuth(bossId, { provider: 'google', verifier: 'v', redirectUri: 'https://x/cb' }, 'code');
+  g.add('primary', { id: 'I1', summary: 'Invito', start: at('09:00'), end: at('10:00'), organizer: { email: 'rossi@example.com' }, attendees: [{ email: 'rossi@example.com', organizer: true, responseStatus: 'accepted' }, { email: 'capo@gmail.com', self: true, responseStatus: 'needsAction' }] });
+  await cal.syncUser(bossId);
+  const id = db.raw.prepare("SELECT id FROM events WHERE title = 'Invito' AND user_id = ?").get(bossId).id;
+  await call('DELETE', '/api/admin/calendars/google');
+  let calls = 0;
+  cal._setFetch(async (...a) => { calls++; return g.fetch(...a); });
+  const r = await call('POST', `/api/events/${id}/rsvp`, { response: 'accepted' });
+  assert.deepEqual([r.status, /spento/.test(r.body.error), calls], [409, true, 0]);
 });
 
 test('CalDAV si accende e si spegne senza chiavi', async () => {

@@ -20,7 +20,8 @@ const authBase = (tenant = cfg().tenant) => `https://login.microsoftonline.com/$
 const WRONG = [
   [/AADSTS(90002|900023)\b/, 'Microsoft non trova questo Tenant ID'],
   [/AADSTS700016\b/, 'Microsoft non trova questo Client ID nella tua organizzazione'],
-  [/AADSTS7000215\b/, 'Client secret sbagliato: serve la colonna «Value», non «Secret ID»'],
+  [/AADSTS7000112\b/, 'Questa applicazione è disattivata nella tua organizzazione'],
+  [/AADSTS7000215\b/, 'Client secret sbagliato: serve la colonna «Value», non «Secret ID». Se l’hai appena creato, aspetta un minuto e riprova'],
   [/AADSTS7000222\b/, 'Questo Client secret è scaduto: creane uno nuovo'],
 ];
 
@@ -202,7 +203,7 @@ module.exports = {
     // Le chiavi si provano chiedendo un token dell'applicazione, che poi si butta. Con un
     // tenant generico Microsoft non lo dà: lì non si prova.
     probe: (k, post) => (/^(common|organizations|consumers)$/i.test(k.tenant) ? null : post(authBase(k.tenant) + '/token', { client_id: k.clientId, client_secret: k.secret, grant_type: 'client_credentials', scope: 'https://graph.microsoft.com/.default' })),
-    wrongKeys: (j) => WRONG.find(([re]) => re.test(j.error_description || ''))?.[1] || (j.error === 'invalid_client' ? 'Microsoft non accetta queste chiavi: ricontrollale' : null),
+    wrongKeys: (j) => WRONG.find(([re]) => re.test(j.error_description || ''))?.[1] || (['invalid_client', 'unauthorized_client'].includes(j.error) ? 'Microsoft non accetta queste chiavi: ricontrollale' : null),
   },
   async authHeaders(ctx) { return { Authorization: 'Bearer ' + await ctx.token(), Accept: 'application/json', Prefer: PREFER }; },
   async account(ctx) { const me = await graph(ctx, 'GET', '/me?$select=mail,userPrincipalName'); return me?.mail || me?.userPrincipalName || ''; },

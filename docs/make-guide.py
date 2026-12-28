@@ -95,7 +95,7 @@ ENV = [
     ("SMTP_*", "Mail in uscita: inviti, notifiche via email, riepilogo del mattino (<code>DIGEST_HOUR</code>)."),
     ("MAIL_IMAP_*", "Casella da cui leggere i task via email."),
     ("OIDC_*", "Accesso SSO con un provider OIDC esistente."),
-    ("MS_*, GOOGLE_*, CALDAV_*", "Calendari esterni in tutte e due le direzioni (facoltativi). Si attivano anche da Impostazioni › Integrazioni; quelli scritti qui vincono."),
+    ("MS_*, GOOGLE_*, CALDAV_*", "Calendari esterni in tutte e due le direzioni (facoltativi). Si attivano anche da Impostazioni › Integrazioni; le chiavi scritte qui vincono."),
     ("CALDAV_ALLOW_PRIVATE", "true per calendari CalDAV in LAN (es. Nextcloud o un NAS)."),
     ("ICS_ENABLED", "false per non lasciare aggiungere abbonamenti a calendari .ics (attivi di serie)."),
     ("MAIL_REQUIRE_AUTH, MAIL_AUTHSERV_ID", "true: task via email solo da mittenti verificati (DMARC, o DKIM del loro dominio). Nome del tuo server di posta in Authentication-Results."),

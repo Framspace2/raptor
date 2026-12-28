@@ -50,8 +50,11 @@ function read(id, input) {
 function save(id, keys) { db().setSetting(place(id), seal(keys)); saved.delete(id); }
 function clear(id) { db().raw.prepare('DELETE FROM settings WHERE key = ?').run(place(id)); saved.delete(id); }
 
-// Per il modulo: mai il segreto.
-const describe = (id) => { const { source, broken, tenant, clientId } = get(id); return { source, broken: !!broken, ...(source === 'settings' && { tenant, clientId }) }; };
+// Per il modulo: mai il segreto. missing: che cosa manca nel .env, se lì c'è solo una parte.
+function describe(id) {
+  const { source, broken, tenant, clientId } = get(id), fixed = SERVICES[id].env(), gaps = fixed ? Object.keys(fixed).filter((k) => !fixed[k]) : [];
+  return { source, broken: !!broken, missing: source !== 'env' && gaps.length < Object.keys(fixed || {}).length ? gaps.map((k) => SERVICES[id].fields[k]) : [], ...(source === 'settings' && { tenant, clientId }) };
+}
 
 // Perché un indirizzo di ritorno sarà rifiutato, o null.
 function redirectProblem(id, url) {
@@ -59,7 +62,7 @@ function redirectProblem(id, url) {
   try { u = new URL(url); } catch { return 'L’indirizzo di Raptor non è valido: controlla PUBLIC_URL nel file .env.'; }
   const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (host === 'localhost' || host === '127.0.0.1') return null;
-  if (u.protocol !== 'https:') return 'Serve un indirizzo che inizia con https://.';
+  if (u.protocol !== 'https:') return 'Serve un indirizzo che inizia con https://. Se Raptor sta dietro un proxy, scrivi il suo indirizzo in PUBLIC_URL nel file .env.';
   if (id === 'google' && (net.isIP(host) || !host.includes('.') || /\.(local|localdomain|lan|home|internal|intranet|corp|arpa)$/.test(host))) {
     return 'Google non accetta un indirizzo IP né un nome che vale solo nella rete interna: serve un nome di dominio pubblico, per esempio raptor.azienda.it. Può anche puntare a un indirizzo interno.';
   }

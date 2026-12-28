@@ -220,7 +220,11 @@ module.exports = {
     refresh: (rt, post) => post(TOKEN, { client_id: cfg().clientId, client_secret: cfg().secret, grant_type: 'refresh_token', refresh_token: rt }),
     // Le chiavi si provano con un codice finto: Google guarda prima il client, poi il codice.
     probe: (k, post) => post(TOKEN, { client_id: k.clientId, client_secret: k.secret, grant_type: 'authorization_code', code: 'prova', redirect_uri: 'https://localhost' }),
-    wrongKeys: (j) => (j.error !== 'invalid_client' ? null : /not found/i.test(j.error_description) ? 'Google non conosce questo Client ID: ricopialo dalla pagina delle credenziali' : 'Google non accetta questo Client secret per questo Client ID'),
+    wrongKeys: (j) => (j.error === 'deleted_client' ? 'Questo Client ID è stato eliminato da Google Cloud'
+      : j.error === 'disabled_client' || j.error === 'unauthorized_client' ? 'Google non accetta questo Client ID: controlla che sia attivo e di tipo «Web application»'
+      : j.error !== 'invalid_client' ? null : /not found/i.test(j.error_description) ? 'Google non conosce questo Client ID: ricopialo dalla pagina delle credenziali' : 'Google non accetta questo Client secret per questo Client ID'),
+    // Così Google rifiuta un accesso dato con un altro Client ID: serve ricollegarsi.
+    otherClient: (err) => err.code === 'unauthorized_client',
   },
   async authHeaders(ctx) { return { Authorization: 'Bearer ' + await ctx.token(), Accept: 'application/json' }; },
   async account(ctx, tok) {

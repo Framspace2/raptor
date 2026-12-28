@@ -16,6 +16,7 @@ const Parse = require('./public/js/parse.js');
 const Templates = require('./public/js/templates.js');
 const Model = require('./public/js/model.js');
 const Board = require('./public/js/board.js');
+const calendarKeys = require('./calsync/chiavi');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -3204,7 +3205,9 @@ function eventFor(userId, r) {
   if (r.user_id !== userId) Object.assign(e, { calendar: null, attendees: [], others: 1, ...(lockOf(r, userId) && { locked: 1 }) });
   return e;
 }
-const calendarsOf = (userId) => db.prepare('SELECT provider AS id, account, name, color, hidden, readonly, invites FROM cal_links WHERE user_id = ? ORDER BY created_at, rowid').all(userId);
+// I calendari di una persona, come li riceve un dispositivo. Da un servizio spento sul server non partono inviti.
+const calendarsOf = (userId) => db.prepare('SELECT provider AS id, account, name, color, hidden, readonly, invites FROM cal_links WHERE user_id = ? ORDER BY created_at, rowid').all(userId)
+  .map((c) => (c.invites && !calendarKeys.active(Model.calendarService(c.id)) ? { ...c, invites: 0 } : c));
 // I task come li vede una persona: nei campi del vecchio promemoria c'è il suo (ADR 0019).
 function personalReminders(userId, rows = null) {
   const mine = new Map();

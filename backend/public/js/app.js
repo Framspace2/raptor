@@ -6565,7 +6565,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (act === 'pick') await pickCalendars(body, id);
           if (act === 'setup') { const f = $('#calSetup-' + id, body); f.hidden = !f.hidden; b.setAttribute('aria-expanded', String(!f.hidden)); }
           if (act === 'copy') await copyField($(`#calSetup-${id} [name=redirect]`, body), 'Indirizzo copiato');
-          if (act === 'unset' && confirm('Spegnere questo servizio per tutti? Nessuno potrà più collegarlo o sincronizzarlo. Chi è già collegato tiene gli eventi che ha, e riprende da lì se lo riattivi.')) { await S.api('/api/admin/calendars/' + id, { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast('Servizio spento'); }
+          if (act === 'unset' && confirm('Spegnere questo servizio per tutti? Nessuno potrà più collegarlo o sincronizzarlo. Chi è già collegato tiene gli eventi che ha, e riprende da lì se lo riattivi.')) { await S.api('/api/admin/calendars/' + id, { method: 'DELETE' }); await S.sync(); loadCalendars(body, id); toast('Servizio spento'); }
           // off: tutto l'account (o un abbonamento); drop: uno solo dei suoi calendari.
           if ((act === 'off' || act === 'drop') && confirm(act === 'drop' ? 'Togliere questo calendario? Gli eventi arrivati da lì spariscono da Raptor e restano nel tuo account; quelli creati in Raptor restano anche qui.' : id.startsWith('ics') ? 'Togliere questo abbonamento? I suoi eventi spariscono da Raptor.' : 'Scollegare questo account, con tutti i suoi calendari? I loro eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + encodeURIComponent(id), { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast(act === 'drop' || id.startsWith('ics') ? 'Calendario tolto' : 'Account scollegato'); }
         }
@@ -6587,9 +6587,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       ${s.problem ? `<p class="hint warn">${esc(s.problem)}</p>` : s.fixed ? '' : '<p class="hint">È l’indirizzo con cui stai aprendo Raptor adesso: vale per chi lo apre allo stesso modo.</p>'}`;
     const steps = s.id === 'google' ? [
       `In ${link('https://console.cloud.google.com/', 'Google Cloud')} crea un progetto e attiva «Google Calendar API».`,
-      'Nella schermata di consenso scegli «Internal» se hai Google Workspace. Altrimenti «External», e poi pubblica l’app: lasciata in «Testing», il collegamento scade dopo 7 giorni. Aggiungi gli ambiti <code>calendar.events</code> e <code>calendar.calendarlist.readonly</code>.',
+      'Nella schermata di consenso scegli «Internal» se hai Google Workspace. Altrimenti «External», e poi pubblica l’app: lasciata in «Testing», il collegamento scade dopo 7 giorni. Chi si collega vedrà l’avviso di app non verificata, e possono farlo al massimo 100 persone. Aggiungi gli ambiti <code>calendar.events</code> e <code>calendar.calendarlist.readonly</code>.',
       `Crea un «OAuth client ID» di tipo «Web application», con questo «Authorized redirect URI»:${redirect}`,
-      'Copia qui sotto Client ID e Client secret.',
+      'Copia subito qui sotto Client ID e Client secret: il secondo dopo non si vede più.',
     ] : [
       `Nel ${link('https://portal.azure.com/', 'portale di Azure')} apri «App registrations» e crea una registrazione, con questo «Redirect URI» di tipo «Web»:${redirect}`,
       'In «API permissions» aggiungi i permessi delegati di Microsoft Graph <code>Calendars.ReadWrite</code>, <code>User.Read</code>, <code>offline_access</code>, <code>openid</code> ed <code>email</code>, poi «Grant admin consent».',
@@ -6599,7 +6599,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const field = (name, label, value) => `<label class="field"><span>${label}</span><input class="inp" name="${name}" required maxlength="500" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(value || '')}"></label>`;
     const on = s.source === 'settings';
     return `<form class="calSetup" id="calSetup-${s.id}" hidden>
-      ${s.broken ? '<p class="hint warn">Le chiavi salvate non si leggono più, per esempio dopo un ripristino del server: riscrivile.</p>' : ''}
+      ${s.broken ? '<p class="hint warn">Le chiavi salvate non si leggono più, per esempio dopo un ripristino del server: riscrivile.</p>' : ''}${s.missing?.length ? `<p class="hint warn">Nel file .env del server c’è solo una parte delle chiavi. Manca: ${esc(s.missing.join(', '))}. Completale lì, oppure scrivile tutte qui.</p>` : ''}
       ${s.kind === 'oauth' ? `<ol>${steps.map((x) => `<li>${x}</li>`).join('')}</ol>
         ${s.id === 'outlook' ? field('tenant', 'Directory (tenant) ID', s.tenant) : ''}${field('clientId', s.id === 'outlook' ? 'Application (client) ID' : 'Client ID', s.clientId)}
         <label class="field"><span>Client secret</span><input class="inp" type="password" name="secret" ${on ? 'placeholder="Vuoto: resta quello salvato"' : 'required'} maxlength="500" autocomplete="new-password"></label>
@@ -6616,17 +6616,19 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const { redirect, ...keys } = Object.fromEntries(new FormData(f));
       await S.api('/api/admin/calendars/' + id, { method: 'PUT', body: keys, timeout: 30000 });
       toast('Attivo: ora ognuno può collegare il suo calendario');
-      loadCalendars(body);
+      loadCalendars(body, id);
     } catch (err) { msg.className = 'hint warn'; msg.textContent = err.message; btn.disabled = false; }
   }
   // Calendari esterni (Outlook, Google, CalDAV): solo quelli attivi sul server.
   // Outlook e Google si collegano dal browser (accesso al servizio), CalDAV con utente e password.
   // Di un account si scelgono i calendari; quelli .ics si seguono in sola lettura (ADR 0020).
-  async function loadCalendars(body) {
+  // saved: il servizio appena configurato. Quello che si stava scrivendo per un altro resta.
+  async function loadCalendars(body, saved = null) {
     let r;
     try { r = await S.api('/api/calendars'); } catch { return; }
     const box = $('#calProviders', body);
     if (!box) return;
+    const drafts = $$('.calSetup', box).filter((f) => !f.hidden && f.id !== 'calSetup-' + saved).map((f) => [f.id, [...new FormData(f)].filter(([k]) => k !== 'redirect')]);
     const list = r.calendars || [];
     const calRow = (c) => `<div class="setRow calRow"><input type="color" class="calDot" data-cal-color="${esc(c.id)}" value="${esc(c.color || EV_COLOR)}" aria-label="Colore di ${esc(calName(c))}">
       <label class="chkRow"><input type="checkbox" data-cal-on="${esc(c.id)}" ${c.hidden ? '' : 'checked'}><span>${esc(calName(c))}<small>${c.readonly ? 'Sola lettura' : ''}</small></span></label>
@@ -6634,18 +6636,20 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Un amministratore, dal browser, vede anche i servizi ancora da attivare. Gli altri, se
     // non c'è niente di attivo, sanno a chi chiederlo. Un server più vecchio non manda setup.
     const setup = S.isApp ? [] : r.setup || [], active = r.providers || [];
-    const off = (s) => `<div class="setRow"><div class="txt"><b>${esc(s.label)}</b><small>Non ancora attivo su questo server.</small></div><div class="btns"><button class="btn sm" data-s="cal:setup:${s.id}" aria-expanded="false">Configura</button></div></div>${calSetupHtml(s)}`;
-    const none = active.length || setup.length || !('setup' in r) ? '' : `<div class="setRow"><div class="txt"><b>Outlook, Google e CalDAV</b><small>Non ancora attivi su questo server: ${r.setup ? 'si configurano da qui, aprendo Raptor nel browser' : 'chiedi all’amministratore'}.</small></div></div>`;
-    box.innerHTML = none + (setup.length ? setup.map((s) => active.find((p) => p.id === s.id) || { off: s }) : active).map((p) => {
-      if (p.off) return off(p.off);
-      const conf = setup.find((s) => s.id === p.id && s.source === 'settings');
+    const off = (s) => `<div class="setRow"><div class="txt"><b>${esc(s.label)}</b><small>Non attivo su questo server.</small></div><div class="btns"><button class="btn sm" data-s="cal:setup:${s.id}" aria-expanded="false">Configura</button></div></div>${calSetupHtml(s)}`;
+    const none = active.length || setup.length || !('setup' in r) ? '' : `<div class="setRow"><div class="txt"><b>Outlook, Google e CalDAV</b><small>Non attivi su questo server: ${r.setup ? 'si configurano da qui, aprendo Raptor nel browser' : 'chiedi all’amministratore'}.</small></div></div>`;
+    box.innerHTML = none + (setup.length ? setup.map((s) => active.find((p) => p.id === s.id) || { todo: s }) : active).map((p) => {
+      if (p.todo) return off(p.todo);
+      const conf = setup.find((s) => s.id === p.id && s.source !== 'env');
       const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
       const txt = p.connected ? `${esc(p.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${p.error ? `<br><span class="warn">${esc(p.error)}</span>` : ''}${p.warning ? `<br><span class="warn">${esc(p.warning)}</span>` : ''}` : esc(p.hint);
-      const btns = p.connected
+      // Accesso rifiutato: ricollegando lo stesso account gli eventi restano.
+      const again = !p.stopped ? '' : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Ricollega</button>` : S.isApp ? '<small>Ricollega dal browser</small>' : `<button class="btn sm primary" data-s="cal:on:${p.id}">Ricollega</button>`;
+      const btns = p.off || again ? `${again}<button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>` : p.connected
         ? `${r.calendars ? `<button class="btn sm" data-s="cal:pick:${p.id}">Calendari…</button>` : ''}<button class="btn sm" data-s="cal:sync:${p.id}">Sincronizza</button><button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>`
         : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Collega</button>`
         : S.isApp ? '<small>Collega dal browser</small>' : `<button class="btn sm primary" data-s="cal:on:${p.id}">Collega</button>`;
-      const form = p.kind === 'password' && !p.connected ? `<form class="calForm" id="calForm-${p.id}" hidden>
+      const form = p.kind === 'password' && (!p.connected || p.stopped) ? `<form class="calForm" id="calForm-${p.id}" hidden>
         <input class="inp" name="url" type="url" required placeholder="Indirizzo (es. https://caldav.icloud.com)" autocomplete="url">
         <input class="inp" name="username" required placeholder="Utente o email" autocomplete="username">
         <input class="inp" name="password" type="password" required placeholder="Password (per iCloud: specifica per app)" autocomplete="current-password">
@@ -6663,6 +6667,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <div class="setRow"><div class="txt"><b>Importa un file .ics</b><small>Gli eventi del file diventano tuoi. Gli invitati non si importano, così non partono inviti.</small></div>
           <div class="btns">${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">${list.some((c) => c.main && !c.readonly && c.service !== 'ics') ? 'Raptor e principali' : 'Raptor'}</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
           <label class="btn sm fileBtn"><input type="file" id="icsFile" ${S.isApp ? '' : 'accept=".ics,text/calendar"'} class="sr">Scegli il file</label></div></div><p class="hint" id="icsMsg" role="status" hidden></p>` : '');
+    for (const [id, values] of drafts) {
+      const f = document.getElementById(id);
+      if (!f) continue;
+      f.hidden = false;
+      $(`[data-s="cal:setup:${id.slice(9)}"]`, box)?.setAttribute('aria-expanded', 'true');
+      for (const [k, v] of values) if (f[k]) f[k].value = v;
+    }
     for (const f of $$('.calSetup', box)) f.addEventListener('submit', (e) => saveCalSetup(e, body));
     for (const f of $$('.calForm', box)) f.addEventListener('submit', async (e) => {
       e.preventDefault();

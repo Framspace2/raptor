@@ -43,6 +43,7 @@ const q = {
   link: db.raw.prepare('SELECT * FROM cal_links WHERE user_id = ? AND provider = ?'),
   linksOf: db.raw.prepare('SELECT * FROM cal_links WHERE user_id = ? ORDER BY created_at, rowid'),
   all: db.raw.prepare('SELECT user_id, provider, last_sync FROM cal_links'),
+  holders: db.raw.prepare('SELECT * FROM cal_links WHERE provider = ?'),
   insLink: db.raw.prepare(`INSERT INTO cal_links (user_id, provider, account, secret, state, created_at) VALUES (@user_id, @provider, @account, @secret, @state, @created_at)
     ON CONFLICT(user_id, provider) DO UPDATE SET account = excluded.account, secret = excluded.secret, state = excluded.state, last_error = NULL`),
   addLink: db.raw.prepare(`INSERT INTO cal_links (user_id, provider, account, secret, state, created_at, calendar, name, color, readonly, invites)
@@ -169,7 +170,7 @@ async function postForm(url, params) {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: new URLSearchParams(params),
   });
-  return { res, j: await res.json().catch(() => ({})) };
+  return { res, j: (await res.json().catch(() => null)) || {} };
 }
 async function oauthPost(url, params) {
   const { res, j } = await postForm(url, params);
@@ -897,7 +898,7 @@ const paused = (userId, providerId) => (pauses.get(`${userId}:${providerId}`)?.u
 // Credenziali rifiutate: riprovare non serve, e molti servizi bloccano l'account.
 // Resta scritto finché non si ricollega. In un campo dello stato, senza ctx:
 // può mancare, se le credenziali non sono leggibili.
-const refused = (err) => err.status === 401 && err.code !== 'invalid_client' && err.code !== 'unauthorized_client' || err.code === 'invalid_grant';
+const refused = (err, p) => err.status === 401 && err.code !== 'invalid_client' && err.code !== 'unauthorized_client' || err.code === 'invalid_grant' || !!p.oauth?.otherClient?.(err);
 const stopped = (link) => { try { return !!JSON.parse(link.state || '{}').stopped; } catch { return false; } };
 const holderOf = (link) => (link.secret == null && !isMain(link.provider) ? q.link.get(link.user_id, serviceOf(link.provider)) : link);
 // I calendari di uno stesso account uno alla volta: hanno lo stesso token.
@@ -937,7 +938,7 @@ function syncLink(userId, providerId) {
       console.warn(`[calendari] ${providerId} utente ${userId}:`, err.message);
       // Collegamento nuovo mentre girava quello vecchio: tocca a lui.
       if (ctx && !ctx.live()) return kick(userId, 0);
-      const stop = ctx && refused(err);
+      const stop = ctx && refused(err, p);
       if (stop && holder === link) ctx.saveState({ stopped: true });
       else if (stop) setLink(userId, holder.provider, { state: JSON.stringify({ ...JSON.parse(holder.state || '{}'), stopped: true }), last_error: `${err.message}. Ricollega il calendario` });
       const n = (pauses.get(k)?.n || 0) + 1;
@@ -997,16 +998,21 @@ async function configure(service, input) {
   if (input) {
     const keys = chiavi.read(service, input);
     if (p.oauth) {
-      let answer;
-      try { answer = (await p.oauth.probe(keys, postForm))?.j; } catch { throw new HttpError(502, `Il server non riesce a contattare ${p.label}: controlla la sua rete e riprova`); }
-      const wrong = answer && p.oauth.wrongKeys(answer);
+      let r;
+      try { r = await p.oauth.probe(keys, postForm); } catch { throw new HttpError(502, `Il server non riesce a contattare ${p.label}: controlla la sua rete e riprova`); }
+      const wrong = r && p.oauth.wrongKeys(r.j);
       if (wrong) throw new HttpError(400, wrong);
+      // Un guasto, un limite o la pagina di un proxy non dicono niente sulle chiavi: non si
+      // salvano, o coprirebbero quelle buone.
+      if (r && !r.j.access_token && !(r.res.status >= 400 && r.res.status < 500 && r.res.status !== 429 && typeof r.j.error === 'string')) throw new HttpError(502, `${p.label} non ha detto se le chiavi vanno bene: riprova tra poco`);
     }
     chiavi.save(service, keys);
   } else chiavi.clear(service);
   // I token e le attese erano delle chiavi di prima.
   for (const k of tokens.keys()) if (k.endsWith(':' + service)) tokens.delete(k);
   for (const k of pauses.keys()) if (serviceOf(k.slice(k.indexOf(':') + 1)) === service) pauses.delete(k);
+  // Chi era fermo per un accesso rifiutato riprova una volta: con queste chiavi può andare.
+  if (p.oauth) for (const l of q.holders.all(service)) if (stopped(l)) setLink(l.user_id, service, { state: JSON.stringify({ ...JSON.parse(l.state), stopped: undefined }) });
 }
 
 // Eventi ripetuti che nel calendario collegato non ci sono, o sono diversi.
@@ -1033,10 +1039,13 @@ function warningOf(userId, p) {
   ].filter(Boolean).join(' ') || null;
 }
 
+// Un servizio spento a cui si era collegati resta nell'elenco, per dirlo e per scollegarsi.
+const OFF = 'Spento su questo server: gli eventi restano fermi finché un amministratore non lo riattiva';
 function status(userId) {
-  return enabledProviders().filter((p) => !p.subscribe).map((p) => {
+  return [...providers.values()].filter((p) => !p.subscribe && (p.enabled() || q.link.get(userId, p.id))).map((p) => {
     const l = q.link.get(userId, p.id);
-    return { id: p.id, label: p.label, kind: p.oauth ? 'oauth' : 'password', hint: p.hint || '', connected: !!l, account: l?.account || null, lastSync: l?.last_sync || null, error: l?.last_error || null, warning: l ? warningOf(userId, p) : null };
+    if (!p.enabled()) return { id: p.id, label: p.label, kind: p.oauth ? 'oauth' : 'password', hint: '', connected: true, off: true, account: l.account, lastSync: l.last_sync, error: OFF, warning: null };
+    return { stopped: !!l && stopped(l), id: p.id, label: p.label, kind: p.oauth ? 'oauth' : 'password', hint: p.hint || '', connected: !!l, account: l?.account || null, lastSync: l?.last_sync || null, error: l?.last_error || null, warning: l ? warningOf(userId, p) : null };
   });
 }
 // Tutti i calendari collegati, uno per uno (Impostazioni › Integrazioni).
@@ -1105,6 +1114,7 @@ async function respond(userId, eventId, response, all = false) {
   return inLane(userId, first.calendar, async () => {
     const link = first.calendar && q.link.get(userId, first.calendar), m = link && q.byEvent.get(userId, first.calendar, eventId);
     if (!m || !link.invites || !M.isGuest(first)) throw new HttpError(409, 'A questo evento non si può rispondere da qui');
+    if (!providerOf(link.provider)?.enabled()) throw new HttpError(409, 'Questo calendario è spento sul server: la risposta non partirebbe');
     const ctx = makeCtx(link), r = await ctx.p.respond(ctx, m, response, all);
     // Subito in Raptor; il resto (chi altro ha risposto) si rilegge.
     const cur = q.event.get(eventId), sent = m.raptor_updated === cur.updated_at;
