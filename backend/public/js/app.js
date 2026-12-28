@@ -9097,7 +9097,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const list = S.alarms();
     return `${list.map((a) => { const at = M.nextAlarm(a); return `<div class="alRow ${at ? '' : 'off'}">
           <button class="alOpen" data-al-open="${esc(a.id)}"><span class="alTime">${esc(a.time)}</span><span class="alTxt"><b>${esc(a.label || 'Sveglia')}</b><small>${esc(M.daysLabel(a.days))}${at ? ' · ' + esc(inLabel(at)) : ' · spenta'}${a.skip ? ' · salta ' + esc(M.skipList(a.skip).map(longDate).join(', ')) : ''}</small></span></button>
-          <label class="aurorSwitch"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span class="track"><span class="thumb"></span></span></label>
+          <label class="alSw"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span class="switch"></span></label>
         </div>`; }).join('') || `<div class="empty">${rap('dorme')}<b>Nessuna sveglia</b>Aggiungine una: suona a schermo intero anche a telefono bloccato.</div>`}`;
   }
   const alarmHint = () => (S.isApp ? 'Le sveglie suonano dal telefono anche ad app chiusa, senza rete e in modalità silenziosa.' : "Le sveglie suonano solo sul telefono, nell'app Android collegata a questo server. Da qui le prepari e le cambi.");

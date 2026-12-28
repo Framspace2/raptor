@@ -226,66 +226,6 @@
 }
 
 /* =========================================================
-   AUROR Switch — single source of truth.
-   Used in design-system.html (Components) and settings.html.
-   Markup:
-     <label class="aurorSwitch">
-       <input type="checkbox">
-       <span class="track"><span class="thumb"></span></span>
-       <span>Label</span>           // optional, only when inline next to text
-     </label>
-   ========================================================= */
-.aurorSwitch{
-  --aurorSw-w: 44px;
-  --aurorSw-h: 24px;
-  --aurorSw-pad: 3px;
-  --aurorSw-thumb: 16px;
-  position: relative;
-  display: inline-flex; align-items: center; gap: 10px;
-  cursor: pointer; user-select: none;
-  font-size: 12px; color: var(--text-secondary);
-}
-.aurorSwitch input{
-  position: absolute; opacity: 0; pointer-events: none;
-  width: 0; height: 0;
-}
-.aurorSwitch .track{
-  box-sizing: border-box;
-  width: var(--aurorSw-w); height: var(--aurorSw-h);
-  flex-shrink: 0;
-  border-radius: 7px;
-  background: var(--surface-sunken);
-  border: 1px solid var(--border);
-  position: relative;
-  transition:
-    background var(--auror-dur-base) var(--auror-ease),
-    border-color var(--auror-dur-base) var(--auror-ease);
-}
-.aurorSwitch .thumb{
-  box-sizing: border-box;
-  position: absolute;
-  top: var(--aurorSw-pad);
-  left: var(--aurorSw-pad);
-  width: var(--aurorSw-thumb); height: var(--aurorSw-thumb);
-  border-radius: 4px;
-  background: var(--text-muted);
-  transition:
-    left var(--auror-dur-base) var(--auror-ease),
-    background var(--auror-dur-base) var(--auror-ease);
-}
-.aurorSwitch input:checked + .track{
-  background: var(--state-bg);
-  border-color: var(--state-bg);
-}
-.aurorSwitch input:checked + .track .thumb{
-  left: calc(var(--aurorSw-w) - var(--aurorSw-thumb) - var(--aurorSw-pad) - 2px);
-  background: var(--state-text);
-}
-.aurorSwitch input:focus-visible + .track{
-  box-shadow: var(--focus-ring);
-}
-
-/* =========================================================
    DARK THEME — set <html data-theme="dark"> to activate
    ========================================================= */
 [data-theme="dark"]{
@@ -438,28 +378,3 @@
   transition: none !important;
   animation: none !important;
 }
-
-/* Switch in e-ink: outlined track, solid ink thumb when on.
-   State is also spelled out with I / O — the thumb covers the inactive
-   letter, so the visible glyph is always the current state. */
-[data-theme="eink"] .aurorSwitch .track{ background: #fff; border-color: #000; }
-[data-theme="eink"] .aurorSwitch .thumb{
-  background: #fff; border: 1px solid #000;
-  top: calc(var(--aurorSw-pad) + 1px); left: calc(var(--aurorSw-pad) + 1px);
-  width: calc(var(--aurorSw-thumb) - 2px); height: calc(var(--aurorSw-thumb) - 2px);
-  border-radius: 3px;
-}
-[data-theme="eink"] .aurorSwitch input:checked + .track .thumb{
-  left: calc(var(--aurorSw-w) - var(--aurorSw-thumb) - var(--aurorSw-pad) - 1px);
-}
-[data-theme="eink"] .aurorSwitch input:checked + .track{ background: #fff; border-color: #000; }
-[data-theme="eink"] .aurorSwitch input:checked + .track .thumb{ background: #000; }
-[data-theme="eink"] .aurorSwitch .track::before,
-[data-theme="eink"] .aurorSwitch .track::after{
-  position: absolute; top: 0; bottom: 0; width: calc(var(--aurorSw-w) / 2);
-  display: flex; align-items: center; justify-content: center;
-  font: 700 11px/1 var(--auror-font);
-  color: #000;
-}
-[data-theme="eink"] .aurorSwitch .track::before{ content: "I"; left: 0; }
-[data-theme="eink"] .aurorSwitch .track::after{ content: "O"; left: calc(var(--aurorSw-w) / 2); }
