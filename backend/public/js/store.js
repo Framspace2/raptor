@@ -303,6 +303,7 @@
       ensureLocalInbox(); // senza server l'app torna ad avere il suo In arrivo
     }
     tellNativeServer();
+    tellWidget(); // cambiato il server il telefono svuota i widget: qui i task ci sono ancora
     emit();
   }
   const hasServer = () => !!server();
@@ -981,7 +982,7 @@
     }
     if (onShift) onShift(moved, before, { id: prev.id, start_date: prev.start_date || null, due_date: prev.due_date || null, due_time: prev.due_time || null });
   }
-  function toggleDone(id) {
+  function toggleDone(id, now = Date.now(), day) {
     const t = data.tasks[id];
     if (!t) return;
     if (!canEdit(t.project_id)) return deny(t);
@@ -992,11 +993,11 @@
       return saved;
     }
     const kids = descendants(id);
-    const next = { ...t, ...M.nextAfterDone(t) };
+    const next = { ...t, ...M.nextAfterDone(t, now, day) };
     // Ricorrenza spuntata: cambia data e si ripiazza nel progetto.
     if (M.needsPlace(t, next)) place(next);
     const saved = touch('tasks', next);
-    for (const c of M.childrenAfterDone(t, kids)) touch('tasks', { ...data.tasks[c.id], ...c });
+    for (const c of M.childrenAfterDone(t, kids, now, next.status !== 'done')) touch('tasks', { ...data.tasks[c.id], ...c });
     return saved;
   }
   function deleteTask(id) {
@@ -2210,6 +2211,7 @@
         if (link === from) syncing = null;
         return;
       }
+      const asked = new Set(waitingTicks);
       // Un avviso di «non più visibile» (vedi isRow) non è un'eliminazione: non si manda.
       // Si tolgono tutti insieme, o un task tornato visibile sembrerebbe senza il suo progetto.
       for (const k of KINDS) for (const id in data.dirty[k]) {
@@ -2557,6 +2559,7 @@
           // Sul disco c'è ancora la coda di prima: riaprendo l'app si ricontrolla.
           if (!storageFull) localStorage.setItem(SERVER_KEY, JSON.stringify(cfg));
         }
+        takeNativeActions(asked);
         emit();
         scheduleNative();
         if (more || (data.again != null && !queued())) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 0); }
@@ -2635,19 +2638,45 @@
         .map((t) => ({ id: t.id, title: t.title || 'Task', name: t.place.name || '', lat: t.place.lat, lng: t.place.lng, radius: t.place.radius || 200, arrive: t.place.on !== 'leave' }));
       try { native.setPlaces(JSON.stringify(places)); } catch (e) { console.warn('setPlaces', e); }
     }
-    if (native.setWidget) {
-      try { native.setWidget(JSON.stringify({ days: M.widgetDays(tasks(), events(), now) })); } catch (e) { console.warn('setWidget', e); }
-    }
+    tellWidget(now);
+  }
+
+  // I dati dei widget. clean: qui non c'è niente da inviare, quindi ad app chiusa il telefono può
+  // chiedere al server elenchi più nuovi. Con l'ultimo sync riconosce chi dei due è più indietro.
+  function tellWidget(now = Date.now()) {
+    if (!native?.setWidget) return;
+    try {
+      const clean = !!data.since && !server()?.linking && !KINDS.some((k) => Object.keys(data.dirty[k]).length);
+      native.setWidget(JSON.stringify(M.widgetData({ tasks: tasks(), events: events(), projects: projects(), sections: allSections(),
+        filters: filters(), reminders: Object.values(data.reminders), me: data.me, manual: (key) => sortMode(key) === 'manual', clean },
+      window.RaptorFiltri.compile, new Date(now))), String(data.lastSync || 0));
+    } catch (e) { console.warn('setWidget', e); }
   }
 
   // Azioni fatte dalla notifica o dalla sveglia dell'app mentre l'interfaccia
   // era chiusa (Fatto, Posticipa).
-  function takeNativeActions() {
+  // waitingTicks: le spunte dei widget che aspettano un sync. asked: quelle che aspettavano già
+  // quando è partito il sync appena finito.
+  const waitingTicks = new Set();
+  function takeNativeActions(asked) {
     if (!native?.takeActions) return;
     let actions = [];
     try { actions = JSON.parse(native.takeActions() || '[]'); } catch {}
+    const widgetKeys = [];
     for (const a of actions) {
       const moves = recentMoves(), to = (x) => (moves[x] ? moves[x].to : x);
+      if (a.widget) {
+        const t = data.tasks[to(a.task)], matches = M.widgetMatches(t, a);
+        // Il server ha già una versione più nuova di questa: la spunta l'ha confermata lui, o il
+        // widget mostrava una volta non ancora arrivata qui. Si decide dopo un sync che parte da adesso:
+        // uno già in viaggio può portare ancora la volta di prima.
+        const behind = a.confirmed ? matches : !matches && (!t || t.updated_at < a.updated);
+        if (behind && hasServer() && !asked?.has(a.key)) { waitingTicks.add(a.key); continue; }
+        waitingTicks.delete(a.key);
+        widgetKeys.push(a.key);
+        if (matches && !a.confirmed) toggleDone(t.id, a.at, a.day);
+        continue;
+      }
       // L'avviso ha l'id di un promemoria; quello del task se il promemoria non c'è più,
       // se è per luogo o se viene dalla 0.6.1.
       const from = data.reminders[to(a.id)] ? a.id : a.task || a.id, moved = moves[from], now = data.tasks[from];
@@ -2666,6 +2695,11 @@
       // Un id cambiato può essere passato a un altro promemoria del task: decide l'ora a cui è suonato.
       const rang = alerts(0, Infinity, [t]).find((x) => x.at === a.rang)?.reminders.map((x) => x.id);
       snoozeUntil(t.id, a.at, a.reminders?.length && !(rang && a.reminders.some((x) => moves[x])) ? a.reminders.map(to) : rang);
+    }
+    if (widgetKeys.length && native.ackWidgetActions) {
+      persist();
+      if (!storageFull) native.ackWidgetActions(JSON.stringify(widgetKeys));
+      changed();
     }
   }
 
@@ -2758,7 +2792,7 @@
     prefs, setPrefs, snapshot: () => data, putRows, resend, putBackupLocal, syncAll, pending, unsent, takeLost, link: () => link,
     takeNativeActions, scheduleNative, activity, READ_TIMEOUT,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }, onMove,
-    resetLocal() { localStorage.removeItem(KEY); data = load(); byTask = null; ensureLocalInbox(); emit(); },
+    resetLocal() { native?.clearWidget?.(); localStorage.removeItem(KEY); data = load(); byTask = null; ensureLocalInbox(); emit(); },
     // Chi è entrato in questo browser. Se in memoria c'erano i dati di un altro, si rileggono.
     setOwner(id) {
       if (owner === id) return;

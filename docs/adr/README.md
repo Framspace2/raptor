@@ -25,3 +25,4 @@ Una riga per ADR: il titolo e quando leggerlo. Che cosa è stato deciso sta solo
 | [0019 · Promemoria personali in una tabella propria](0019-promemoria-personali.md) | i promemoria dei task: dati, permessi, sync, o quando avvisano |
 | [0020 · Più calendari per account, inviti e abbonamenti](0020-piu-calendari-e-inviti.md) | i calendari collegati, a quale va un evento, partecipanti e risposte, gli abbonamenti e i file `.ics` |
 | [0021 · Chiavi dei calendari anche dalle Impostazioni](0021-chiavi-dei-calendari-dalle-impostazioni.md) | come si attivano Google, Outlook e CalDAV sul server, o dove stanno le loro chiavi |
+| [0022 · Widget Android: elenchi pronti e completamento ad app chiusa](0022-widget-android.md) | i widget Android, `widgetData`, `/api/widget` o la coda delle azioni fatte ad app chiusa |

@@ -46,7 +46,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStream
 import java.lang.ref.WeakReference
@@ -158,8 +160,22 @@ class MainActivity : ComponentActivity() {
         refreshUi()
     }
 
-    // Aperta dal + del widget: si apre subito il pannello per scrivere
-    @Volatile var pendingCompose = false
+    // Il comando del widget da cui si è aperta, finché la pagina non lo prende
+    @Volatile private var pendingWidget: String? = null
+
+    @Synchronized
+    fun takeWidgetCommand(): String {
+        val command = pendingWidget
+        pendingWidget = null
+        return command ?: ""
+    }
+
+    private fun widgetCommand(intent: Intent?): String? {
+        if (intent?.action != Widget.ACTION_COMPOSE) return null
+        val uri = intent.data
+        return JSONObject().put("command", uri?.authority ?: "add")
+            .put("value", uri?.lastPathSegment ?: if (uri == null) "today" else "").toString()
+    }
 
     private var askedAt = 0L
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -272,8 +288,9 @@ class MainActivity : ComponentActivity() {
         web.addJavascriptInterface(Bridge(this), "RaptorNative")
 
         // Riaperta dai recenti o ricreata dal sistema, l'activity ha ancora l'intent del + di allora.
-        pendingCompose = savedInstanceState == null && intent?.action == Widget.ACTION_COMPOSE &&
-            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            pendingWidget = widgetCommand(intent)
+        }
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl("$ORIGIN/index.html")
 
         onBackPressedDispatcher.addCallback(this) {
@@ -294,10 +311,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action != Widget.ACTION_COMPOSE) return
-        // Se la pagina non è ancora caricata lo chiede lei quando è pronta (takeCompose).
-        pendingCompose = true
-        evaluate("window.raptorCompose ? (raptorCompose(), true) : false") { if (it == "true") pendingCompose = false }
+        pendingWidget = widgetCommand(intent) ?: return
+        // Se la pagina non è ancora pronta, legge il comando al suo avvio.
+        js("window.raptorWidget && raptorWidget()")
     }
 
     fun listen() {
@@ -526,7 +542,13 @@ class Bridge(activity: MainActivity) {
     }
 
     @JavascriptInterface
-    fun takeActions(): String = if (active() != null) Reminders.takeActions(ctx) else "[]"
+    fun takeActions(): String {
+        val a = active() ?: return "[]"
+        // In secondo piano le spunte dei widget le manda WidgetSync: Android può fermare la pagina prima
+        // che torni la rete. La pagina le riprende quando torna davanti.
+        val page = a.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || AlarmSync.server(ctx) == null
+        return Reminders.takeActions(ctx, page)
+    }
 
     /** Server collegato: serve per scaricare le sveglie ad app chiusa. */
     @JavascriptInterface
@@ -583,10 +605,20 @@ class Bridge(activity: MainActivity) {
     fun vibrate(ms: Int) = ui { it.buzz(ms.toLong()) }
 
     @JavascriptInterface
-    fun setWidget(json: String) { if (active() != null) Widget.save(ctx, json) }
+    fun setWidget(json: String, synced: String) { if (active() != null) Widget.save(ctx, json, synced.toLongOrNull() ?: 0) }
 
     @JavascriptInterface
-    fun takeCompose(): Boolean = active()?.let { a -> val v = a.pendingCompose; a.pendingCompose = false; v } ?: false
+    fun takeWidgetCommand(): String = active()?.takeWidgetCommand() ?: ""
+
+    @JavascriptInterface
+    fun ackWidgetActions(json: String) {
+        if (active() == null) return
+        val a = JSONArray(json)
+        Reminders.ackWidgetActions(ctx, (0 until a.length()).map(a::getString).toSet())
+    }
+
+    @JavascriptInterface
+    fun clearWidget() { if (active() != null) Widget.newScope(ctx) }
 
     @JavascriptInterface
     fun listen() = ui { it.listen() }

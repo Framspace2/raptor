@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Raptor</string>
-    <string name="widget_desc">I task di oggi e un + per aggiungerne uno</string>
+    <string name="widget_desc">Mostra e completa i task della vista che scegli</string>
+    <string name="widget_quick_desc">Apri Oggi, In arrivo, Dettatura o Aggiungi task</string>
+    <string name="widget_add_desc">Apri l’Aggiunta rapida</string>
+    <string name="widget_voice_desc">Aggiungi un task con la voce</string>
 </resources>

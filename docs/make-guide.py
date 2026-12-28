@@ -316,9 +316,20 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <li><strong>Tocca +</strong> e scrivi il primo task: «chiamare Mario domani alle 9».</li>
   </ol>
   <p>Gli altri permessi si controllano da Impostazioni › Notifiche: sveglie esatte, sveglia a schermo intero e posizione, che serve solo ai <a href="#quando">promemoria per luogo</a>.</p>
-  <p>Il widget <strong>Raptor · Oggi</strong> mette sulla schermata Home i task di oggi e quelli in ritardo, con un + per aggiungerne uno.</p>
   <p>Quando esce una versione nuova l’app te lo dice e mostra le novità. Se rimandi, l’aggiornamento resta in cima alle Impostazioni.</p>
   <div class="warn">Senza un server i dati esistono solo su questo telefono: <a href="#copia">fanne una copia</a> ogni tanto, oppure <a href="#collegare">collega un server</a>.</div>
+  <h3>Widget sulla schermata Home</h3>
+  <p>Tieni premuto un punto vuoto della Home, tocca Widget e cerca Raptor.</p>
+  <ul>
+    <li><strong>Elenco dei task</strong>: mostra Oggi, Prossimi (7 giorni), In arrivo, un progetto, un’etichetta o un filtro salvato. Tocca il nome in alto per cambiare vista, il cerchio per completare,
+      il testo per aprire il task, <strong>+</strong> o il microfono per aggiungerne uno. Con la vista Oggi il task nuovo ha la data di oggi; con un progetto o un’etichetta va lì.</li>
+    <li><strong>Azioni rapide</strong>: Oggi, In arrivo, Dettatura e Aggiungi task.</li>
+    <li><strong>Aggiungi task</strong> e <strong>Dettatura</strong>: un pulsante solo.</li>
+  </ul>
+  <p>L’Elenco dei task ha le sue <strong>Impostazioni widget</strong>: aspetto chiaro, scuro o automatico, dimensione del testo, opacità, modalità compatta (senza cerchio) e icona di Raptor.
+  Si aprono quando lo metti sulla Home; dopo, toccando il nome della vista › Impostazioni widget o, da Android 12, tenendo premuto il widget.</p>
+  <p>Un task completato dal widget sparisce subito, anche senza rete. Se hai collegato un server, l’app lo invia da sola e controlla le modifiche fatte altrove circa ogni 15 minuti; Android può ritardare.
+  Se nell’app sono rimaste modifiche da inviare, prima va riaperta. Per riaprire un task completato per sbaglio usa l’app.</p>
 </section>
 
 <section id="accesso">

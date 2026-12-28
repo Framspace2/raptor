@@ -89,6 +89,12 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Evita: «Quick Add», «Inserimento veloce» nei testi dell'interfaccia.
 - Ambiguità risolta: decisa in T8 (#46), come l'Aggiunta rapida di Todoist; Evento, Sveglia e Scrivi in blocco stanno nel suo menu [+].
 
+## Widget
+- Definizione: riquadro di Raptor sulla schermata Home di Android. Sono quattro: Elenco dei task (una vista a scelta: In arrivo, Oggi, Prossimi, un progetto, un'etichetta o un Filtro salvato), Azioni rapide, Aggiungi task e Dettatura.
+- Confine: esiste solo con l'app Android. L'Elenco dei task mostra, completa e apre; il resto si fa nell'app. Le Impostazioni widget sono di ogni widget e restano sul telefono. Gli Eventi si vedono ma non hanno il cerchio.
+- Evita: «Raptor · Oggi», il nome di quando il widget era uno solo; «gadget», «riquadro» nei testi dell'interfaccia.
+- Ambiguità risolta: Oggi, un progetto e i prossimi giorni sono viste dello stesso widget, non widget diversi (#244, ADR 0022).
+
 ## Foglio del task
 - Definizione: il foglio che si apre toccando un Task nell'app Android per vederlo e modificarlo: parte a metà schermo, si tira su a tutto schermo e giù per chiudere; in alto il progetto e ☰, poi la spunta col titolo, una riga per ogni attributo impostato, chip per quelli vuoti, sottotask e commenti. Si salva chiudendo.
 - Confine: esiste solo nell'app sotto i 1280px (deciso in T9, #47, sulle superfici di T5, #43); non è l'Aggiunta rapida (per creare) né il pannello con tutti i campi e Salva, che resta sul PC e fuori dall'app.

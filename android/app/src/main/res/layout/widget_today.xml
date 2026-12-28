@@ -1,63 +1,84 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:orientation="vertical"
-    android:padding="14dp">
+    android:layout_height="match_parent">
+
+    <!-- Lo sfondo a parte: colore e opacità si cambiano senza toccare le righe -->
+    <ImageView
+        android:id="@+id/w_surface"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_bg" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="8dp">
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Oggi"
-            android:fontFamily="@font/space_grotesk"
-            android:textColor="#FFFFFF"
-            android:textSize="20sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/w_count"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            <ImageView
+                android:id="@+id/w_icon"
+                android:layout_width="32dp"
+                android:layout_height="40dp"
+                android:contentDescription="Apri Raptor"
+                android:src="@mipmap/ic_launcher" />
+
+            <TextView
+                android:id="@+id/w_title"
+                style="@style/WidgetText"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Oggi ▾" />
+
+            <ImageView
+                android:id="@+id/w_mic"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="Dettatura"
+                android:scaleType="center"
+                android:src="@drawable/ic_widget_mic" />
+
+            <TextView
+                android:id="@+id/w_add"
+                style="@style/WidgetButton"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/widget_add_bg"
+                android:contentDescription="Aggiungi task"
+                android:gravity="center"
+                android:text="+"
+                android:textColor="#111827" />
+        </LinearLayout>
+
+        <ListView
+            android:id="@+id/w_list"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1"
-            android:paddingStart="8dp"
-            android:fontFamily="@font/space_grotesk"
-            android:textColor="#F5A000"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:divider="@null"
+            android:scrollbars="vertical" />
 
         <TextView
-            android:id="@+id/w_add"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/widget_add_bg"
-            android:contentDescription="Nuovo task"
-            android:gravity="center"
-            android:text="+"
-            android:fontFamily="@font/space_grotesk"
-            android:textColor="#111827"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+            android:id="@+id/w_empty"
+            style="@style/WidgetText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="8dp"
+            android:text="Apri Raptor per aggiornare" />
     </LinearLayout>
-
-    <TextView android:id="@+id/w_1" style="@style/WidgetRow" />
-    <TextView android:id="@+id/w_2" style="@style/WidgetRow" />
-    <TextView android:id="@+id/w_3" style="@style/WidgetRow" />
-    <TextView android:id="@+id/w_4" style="@style/WidgetRow" />
-    <TextView android:id="@+id/w_5" style="@style/WidgetRow" />
-
-    <TextView
-        android:id="@+id/w_empty"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingTop="10dp"
-        android:text="Apri Raptor per aggiornare"
-        android:textColor="#9CA3AF"
-        android:textSize="14sp" />
-</LinearLayout>
+</FrameLayout>

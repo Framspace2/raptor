@@ -896,17 +896,44 @@ function editableTask(req, res) {
   else if (!db.canEditTask(req.user.id, t.id)) res.status(403).json({ error: 'Puoi solo leggere questo task' });
   else return t;
 }
-app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
-  const t = editableTask(req, res);
-  if (!t) return;
-  const task = db.inTx(() => {
-    const done = db.patchTask(req.user.id, t.id, nextAfterDone(t), 'notifica');
-    for (const c of childrenAfterDone(t, db.descendantsOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c, 'notifica');
+function completeTask(userId, t, now = Date.now(), day) {
+  return db.inTx(() => {
+    const patch = nextAfterDone(t, now, day);
+    const done = db.patchTask(userId, t.id, patch, 'notifica');
+    for (const c of childrenAfterDone(t, db.descendantsOf(userId, t.id), now, patch.status !== 'done')) db.patchTask(userId, c.id, c, 'notifica');
     // Un ricorrente già fatto riparte da fare: si riaprono gli antenati chiusi (A2 §2).
-    if (t.status === 'done' && done.status !== 'done') for (const a of reopenAncestors(t, (x) => db.visibleTask(req.user.id, x))) db.patchTask(req.user.id, a.id, a, 'notifica');
+    if (t.status === 'done' && done.status !== 'done') for (const a of reopenAncestors(t, (x) => db.visibleTask(userId, x))) db.patchTask(userId, a.id, a, 'notifica');
     return done;
   });
-  res.json({ task });
+}
+app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
+  const t = editableTask(req, res);
+  if (t) res.json({ task: completeTask(req.user.id, t) });
+});
+
+// Widget dell'app Android ad app chiusa (ADR 0022): gli elenchi già pronti, e una spunta che
+// vale una volta sola anche se il telefono la rimanda. day e time sono quelli del telefono.
+const widgetFilter = require('./public/js/filtri.js');
+// Un giorno che esiste e, al più tardi, due giorni dopo quello del server (i fusi): con un anno
+// lontano le ricorrenze scorrerebbero fin lì, fermando il server.
+const widgetDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && ymd(new Date(d + 'T12:00')) === d && d <= addDays(ymd(new Date()), 2);
+app.get('/api/widget', requireAuth, fullSyncSlot, (req, res) => {
+  const { day, time } = req.query;
+  const now = widgetDay(day) && day >= addDays(ymd(new Date()), -2) && /^\d{2}:\d{2}$/.test(time) ? new Date(day + 'T' + time) : null;
+  if (!now || !Number.isFinite(+now)) return res.status(400).json({ error: 'Giorno del widget non valido' });
+  const all = db.changesSince(req.user.id, 0, true);
+  const manual = new Set(all.view_sort.filter((v) => v.mode === 'manual').map((v) => v.view_key));
+  res.json(widgetData({ ...all, manual: (key) => manual.has(key), clean: true }, widgetFilter.compile, now));
+});
+app.post('/api/widget', requireAuth, (req, res) => {
+  const a = req.body;
+  if (!a || !isId(a.task) || typeof a.occurrence !== 'string' || a.occurrence.length > 200 ||
+      !Number.isSafeInteger(a.at) || !widgetDay(a.day)) return res.status(400).json({ error: 'Completamento non valido' });
+  const user = req.user.id;
+  const t = db.visibleTask(user, a.task);
+  if (db.canEditTask(user, a.task) && widgetMatches(t, a)) completeTask(user, t, a.at, a.day);
+  // Anche una volta già chiusa, spostata o non più scrivibile si può togliere dalla coda.
+  res.json({ version: 1 });
 });
 // Posticipare tocca solo il proprio promemoria: basta vedere il task.
 app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
@@ -920,7 +947,7 @@ app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
 
 // Stessa regola del client (public/js/model.js): un task ricorrente fatto
 // passa alla prossima scadenza invece di chiudersi.
-const { nextAfterDone, childrenAfterDone, reopenAncestors } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone, reopenAncestors, widgetData, widgetMatches, isId, ymd, addDays } = require('./public/js/model.js');
 
 // ── Notifiche push ───────────────────────────────────────────
 app.get('/api/push/key', requireAuth, (req, res) => res.json({ key: push.publicKey() }));

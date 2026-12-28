@@ -348,19 +348,42 @@ object Reminders {
     }
 
     // ── Azioni da passare all'interfaccia (Fatto, Posticipa) ──────────
+    private fun actions(ctx: Context): List<JSONObject> = WidgetRules.objects(
+        runCatching { JSONArray(prefs(ctx).getString(KEY_ACTIONS, "[]")) }.getOrNull()
+    )
+
+    private fun saveActions(ctx: Context, actions: List<JSONObject>) {
+        prefs(ctx).edit().putString(KEY_ACTIONS, JSONArray(actions).toString()).commit()
+    }
+
+    /** Le spunte dei widget per il server e l'account di adesso. */
     @Synchronized
-    fun queueAction(ctx: Context, action: JSONObject) {
-        val p = prefs(ctx)
-        val arr = try { JSONArray(p.getString(KEY_ACTIONS, "[]")) } catch (e: Exception) { JSONArray() }
-        arr.put(action)
-        p.edit().putString(KEY_ACTIONS, arr.toString()).apply()
+    fun widgetActions(ctx: Context, scope: String) =
+        actions(ctx).filter { it.optBoolean("widget") && it.optString("scope") == scope }
+
+    /** Il server l'ha ricevuta: resta in coda finché anche la pagina ha i dati nuovi. */
+    @Synchronized
+    fun confirmWidgetAction(ctx: Context, key: String) {
+        val actions = actions(ctx)
+        actions.find { it.optString("key") == key }?.put("confirmed", true)
+        saveActions(ctx, actions)
     }
 
     @Synchronized
-    fun takeActions(ctx: Context): String {
-        val p = prefs(ctx)
-        val s = p.getString(KEY_ACTIONS, "[]") ?: "[]"
-        p.edit().remove(KEY_ACTIONS).apply()
-        return s
+    fun queueAction(ctx: Context, action: JSONObject) = saveActions(ctx, actions(ctx) + action)
+
+    /** Quelle delle notifiche escono dalla coda; quelle dei widget quando la pagina lo dice (ackWidgetActions). */
+    @Synchronized
+    fun takeActions(ctx: Context, widget: Boolean): String {
+        val all = actions(ctx)
+        val scope = Widget.scope(ctx)
+        val keep = all.filter { it.optBoolean("widget") && it.optString("scope") == scope }
+        if (keep.size != all.size) saveActions(ctx, keep)
+        return JSONArray(all.filterNot { it.optBoolean("widget") } + if (widget) keep else emptyList()).toString()
+    }
+
+    @Synchronized
+    fun ackWidgetActions(ctx: Context, keys: Set<String>) {
+        saveActions(ctx, actions(ctx).filterNot { it.optBoolean("widget") && it.optString("key") in keys })
     }
 }

@@ -440,8 +440,7 @@
   // e, se il task era scaduto, anche dopo oggi (#61). «Ogni settimana» o «ogni 3
   // giorni», senza un giorno scritto, da scaduti ripartono dal giorno della spunta.
   // Finita la serie è fatto.
-  function nextAfterDone(t, now = Date.now()) {
-    const day = ymd(new Date(now));
+  function nextAfterDone(t, now = Date.now(), day = ymd(new Date(now))) {
     const due = !isRepeat(t.repeat) ? null
       : (t.repeat_from === 'completion' && canFromDone(t.repeat)) || (t.due_date < day && ruleOf(t.repeat, t.due_date).plain) ? dueFromDone(day, t.repeat, stepOf(t))
         : nextDue(t.due_date || day, t.repeat, stepOf(t), day);
@@ -966,30 +965,103 @@
   // In ritardo: scaduto ieri o prima, oppure oggi con l'ora già passata.
   const isLate = (t, oggi = today(), ora = nowHm()) => t.status !== 'done' && !!t.due_date &&
     (t.due_date < oggi || (t.due_date === oggi && !!t.due_time && t.due_time < ora));
-  // Widget «Oggi» dell'app: ritardi, task ed eventi di oggi e dei giorni dopo,
+  // Oggi nel widget dell'app: ritardi, task ed eventi di oggi e dei giorni dopo,
   // già in ordine. I giorni dopo servono se l'app resta chiusa oltre mezzanotte.
-  function widgetDays(tasks, events, now = Date.now(), n = 7) {
+  const WIDGET_DAYS = 7;
+  function widgetDays(tasks, events, now = Date.now()) {
     const t0 = ymd(new Date(now));
-    const last = addDays(t0, n - 1);
+    const last = addDays(t0, WIDGET_DAYS - 1);
     const open = tasks.filter((t) => t.status !== 'done' && t.due_date && t.due_date <= last);
-    return Array.from({ length: n }, (_, k) => {
+    return Array.from({ length: WIDGET_DAYS }, (_, k) => {
       const day = addDays(t0, k);
       const hm = k ? '00:00' : new Date(now).toTimeString().slice(0, 5);
       const late = (t) => isLate(t, day, hm);
       const items = open.filter((t) => t.due_date <= day)
         .sort((a, b) => (late(b) - late(a)) || (a.due_time || '99').localeCompare(b.due_time || '99') || (a.priority || 9) - (b.priority || 9));
-      const rows = items.map((t) => ({ title: t.title || 'Senza titolo', time: t.due_date < day ? '' : t.due_time || '', late: late(t) }));
+      const rows = items.map((t) => ({ id: t.id, title: t.title || 'Senza titolo', time: t.due_date < day ? '' : t.due_time || '', late: late(t) }));
       // Gli eventi del giorno non ancora finiti, al loro orario.
       for (const e of events) {
         const o = occursOn(e, day);
-        if (!o || eventSpan(e, o.start).end < now) continue;
+        const end = o && eventSpan(e, o.start).end;
+        if (!o || end < now) continue;
         const time = o.first && e.start_time ? e.start_time : '';
         const i = time ? rows.findIndex((r) => !r.late && (!r.time || r.time > time)) : rows.findIndex((r) => !r.late);
-        rows.splice(i < 0 ? rows.length : i, 0, { title: '◷ ' + (e.title || 'Evento'), time, late: false });
+        rows.splice(i < 0 ? rows.length : i, 0, { id: e.id, event: true, title: '◷ ' + (e.title || 'Evento'), time, late: false, end: stamp(end) });
       }
-      return { date: day, count: items.length, items: rows.slice(0, 5) };
+      return { date: day, items: rows };
     });
   }
+  // La volta di un task che si vede nel widget: il completamento vale solo per lei,
+  // così lo stesso tocco mandato due volte non fa avanzare due volte un ricorrente.
+  const widgetOccurrence = (t) => JSON.stringify([t.created_at || 0, t.due_date || '', t.due_time || '', t.last_done_at || 0]);
+  const widgetMatches = (t, a) => !!t && !t.deleted && t.status !== 'done' && widgetOccurrence(t) === a.occurrence;
+
+  // Tutto ciò che i widget Android possono mostrare (ADR 0022). Le viste portano solo gli
+  // id e i dati di un task stanno una volta sola, in tasks. Il telefono sceglie la vista e
+  // il giorno anche ad app chiusa, quindi ciò che cambia a mezzanotte è già pronto: dates
+  // dice come si chiama ogni data in ognuno dei giorni, late fino a quando il task non è in
+  // ritardo, next dove passa un ricorrente spuntato in ognuno dei giorni. Le ore sono locali.
+  // manual(chiave): la vista di quel progetto è in ordine Manuale.
+  function widgetData({ tasks, projects = [], sections = [], events = [], calendars = [], reminders = [], filters = [], me, manual = () => false, clean = false }, compile, now = new Date()) {
+    const live = (x) => !x.deleted && !x.archived_at && !x.trashed_at;
+    const shown = new Map(projects.filter(live).map((p) => [p.id, p]));
+    const seen = (x) => live(x) && (!x.project_id || shown.has(x.project_id));
+    const all = new Map(tasks.filter(seen).map((t) => [t.id, t]));
+    const open = sortTasks([...all.values()].filter((t) => t.status !== 'done'));
+    const mine = new Map();
+    for (const r of reminders) if (!r.deleted && (r.user_id == null || r.user_id === me)) mine.set(r.task_id, [...(mine.get(r.task_id) || []), r]);
+    const hidden = new Set(calendars.filter((c) => c.hidden).map((c) => c.id));
+    const days = widgetDays(open, events.filter((e) => seen(e) && !hidden.has(e.calendar) && !declined(e)), +now);
+
+    const info = {}, dates = {};
+    const nameDate = (date) => { if (date && !dates[date]) dates[date] = days.map((d) => relDate(date, d.date)); };
+    for (const t of open) {
+      const p = shown.get(t.project_id);
+      const next = isRepeat(t.repeat) ? days.map((d) => nextAfterDone(t, +now, d.date).due_date || '') : null;
+      for (const date of [t.due_date, ...(next || [])]) nameDate(date);
+      info[t.id] = { title: t.title || 'Senza titolo', updated: t.updated_at || 0,
+        ...(p && { project: p.name, color: p.color }), ...(t.priority && { priority: PRIORITY_COLOR[t.priority] }),
+        ...(t.due_date && { due: t.due_date, time: taskTimeLabel(t), late: `${t.due_date}T${t.due_time || '23:59'}` }),
+        ...(mine.has(t.id) && { reminders: mine.get(t.id).length }),
+        ...(t.parent_id && { parents: ancestors(t, (id) => all.get(id)).map((a) => a.id) }),
+        ...(p?.role !== 'read' && { occurrence: widgetOccurrence(t) }), ...(next && { next }) };
+    }
+
+    const ids = (list) => list.map((t) => ({ id: t.id }));
+    const views = { inbox: { name: INBOX_NAME, items: [] }, today: { name: 'Oggi' }, upcoming: { name: 'Prossimi' } };
+    // Un progetto come nell'Elenco: prima i task senza sezione, poi le sezioni; i sottotask sotto il padre.
+    const projectItems = (list, projectId) => {
+      const own = new Set(list.map((t) => t.id)), kids = new Map();
+      for (const t of sortTasks(list, projectId && manual('project:' + projectId) ? 'manual' : 'auto')) {
+        const parent = own.has(t.parent_id) ? t.parent_id : null;
+        if (!kids.has(parent)) kids.set(parent, []);
+        kids.get(parent).push(t);
+      }
+      const branch = (t, depth) => [{ id: t.id, ...(depth && { depth }) }, ...(kids.get(t.id) || []).flatMap((c) => branch(c, depth + 1))];
+      const roots = kids.get(null) || [], active = projectId ? activeSections(sections, projectId) : [];
+      const inSection = new Set(active.map((s) => s.id));
+      return [...roots.filter((t) => !inSection.has(t.section_id)).flatMap((t) => branch(t, 0)),
+        ...active.flatMap((s) => [{ heading: s.name }, ...roots.filter((t) => t.section_id === s.id).flatMap((t) => branch(t, 0))])];
+    };
+    for (const p of [...shown.values()].sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))) {
+      const items = projectItems(open.filter((t) => t.project_id === p.id), p.id);
+      if (isInbox(p)) views.inbox.items.push(...items);
+      else views['project:' + p.id] = { name: p.name, items };
+    }
+    views.inbox.items.push(...projectItems(open.filter((t) => !t.project_id)));
+    for (const name of uniqueLabels([...all.values()].flatMap((t) => t.labels || [])).sort((a, b) => a.localeCompare(b))) {
+      const key = name.toLowerCase();
+      views['label:' + key] = { name, items: ids(open.filter((t) => (t.labels || []).some((l) => l.toLowerCase() === key))) };
+    }
+    const context = { projects: [...shown.values()], sections, me, reminders: (id) => mine.get(id) || [] };
+    for (const f of filters.filter(live).sort((a, b) => a.position - b.position)) {
+      views['filter:' + f.id] = { name: f.name, days: days.map((d, i) => ids(open.filter(compile(f.query, { ...context, now: i ? parseYmd(d.date) : now }).predicate))) };
+    }
+    return { version: 1, clean, tasks: info, dates, views,
+      days: days.map((d) => ({ date: d.date, items: d.items.map((r) => (r.event ? r : { id: r.id })),
+        upcoming: d.items.filter((r) => r.event || all.get(r.id).due_date === d.date).map((r) => (r.event ? r : { id: r.id })) })) };
+  }
+
   // Data e ora nella riga del task dell'app (variante B di T7, #45).
   // tono: «late» in ritardo (rosso), «today» oggi (verde), «tomorrow» domani
   // (arancione), «» altrimenti e per i task fatti. giorno: il giorno che la
@@ -1545,7 +1617,7 @@
   const padreDelPiu = (t, get) => (t && !t.deleted && level(t, get) < MAX_LEVEL ? t.id : null);
 
   return { RESPONSES, MAX_ATTENDEES, ATTENDEE_EMAIL, cleanAttendees, attendeesOf, selfOf, declined, isGuest, guestsOf, mergeAttendees, CALENDAR_KEY, calendarService, isMainCalendar, LOCK_FIELDS, eventLock, canMoveTo, isWebUrl, meetingUrl, splitSeries, shiftSeries, findEvents,
-    DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone, isId, uniqueLabels, settleWhen,
+    DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, widgetData, widgetMatches, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone, isId, uniqueLabels, settleWhen,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
     SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pullTarget, describeRules, explicitFields, changedFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,

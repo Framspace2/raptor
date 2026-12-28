@@ -2336,7 +2336,7 @@ ${ui.tab === 'oggi' ? '' : `
     const pl = placeValid(d, { due_date: due, parent_id: par ? par.id : null, project_id, section_id }) ? d.place : null;
     const pos = !pl && 'after' in d ? M.positionAfter(par ? par.id : null, d.after, S.tasks(), { projectId: project_id }) : null;
     const fields = { title: r.title, notes, due_date: due, due_time: due ? g.ora : null, project_id, parent_id: par ? par.id : null, deadline: r.deadline || d.deadline || null, ...M.settleDuration(r.duration ? r : d), status: d.status || 'todo',
-      ...M.settleRepeat(r), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, assignees, labels: r.labels || [],
+      ...M.settleRepeat(r), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : d.priority || 0, assignees, labels: M.uniqueLabels([...(d.labels || []), ...(r.labels || [])]),
       ...(section_id ? { section_id } : {}), ...(pos != null ? { position: pos } : {}) };
     const options = { ...scelti(fields, r.tokens.some((t) => t.kind === 'priority'), !!d.remind), written,
       ...(d.remind && { standard: 'none' }) };
@@ -2454,6 +2454,7 @@ ${ui.tab === 'oggi' ? '' : `
     const prio = r?.priority || s.priority || 0;
     $('#qaChips').innerHTML = `<button type="button" class="qaChip" id="qaPiu" data-qa="altro" aria-label="Altre azioni">${ic('plus')}</button>`
       + (par ? `<span class="qaChip on">${ic('sub')}Sotto «${esc(par.title)}»</span>` : '')
+      + (s.labels || []).map((l) => `<span class="qaChip on">%${esc(l)}</span>`).join('')
       + `<button type="button" class="qaChip${dr ? ' on ' + dr.tono : ''}" id="qaData" data-qa="data">${ic('cal')}${dr ? esc(dr.testo) : 'Data'}</button>`
       + `<button type="button" class="qaChip${remL ? ' on avviso' : ''}" id="qaPromemoria" data-qa="promemoria">${ic(tipoAvviso(reminders) === 'alarm' ? 'alarm' : 'bell')}${remL || 'Promemoria'}</button>`
       + `<button type="button" class="qaChip${prio ? ' on pr' + prio : ''}" id="qaPriorita" data-qa="priorita"${prio ? ` aria-label="Priorità ${M.PRIORITY_LABEL[prio].toLowerCase()}"` : ''}>${ic('flag')}${prio ? 'P' + prio : 'Priorità'}</button>`
@@ -2580,7 +2581,7 @@ ${ui.tab === 'oggi' ? '' : `
       const s = qaScelte, par = s.parent_id ? S.task(s.parent_id) : null;
       qa.close();
       openTask(null, { due_date: par ? null : qaGiorno(null, s).due ?? (s.remind && s.remind !== 'none' ? M.today() : null), project_id: par ? par.project_id : s.project_id ?? null,
-        due_time: par ? null : s.due_time, ...M.settleDuration(s), priority: s.priority, remind: s.remind, remind_offset: s.remind_offset, deadline: s.deadline });
+        due_time: par ? null : s.due_time, ...M.settleDuration(s), priority: s.priority, remind: s.remind, remind_offset: s.remind_offset, deadline: s.deadline, labels: s.labels });
       if (notes) { $('#fNotes').value = notes; sheet.classList.add('show-notes'); }
     } else {
       const saved = quickSave(true);
@@ -4079,7 +4080,7 @@ ${ui.tab === 'oggi' ? '' : `
     editing = t;
     newSection = t ? null : defaults.section || null;
     const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: defaults.due_time || null, ...M.settleDuration(defaults), project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none',
-      remind: defaults.remind || M.defaultRemind(defaults), remind_offset: defaults.remind_offset || 0, priority: defaults.priority || 0, deadline: defaults.deadline || null, assignees: defaults.assignees || [] };
+      remind: defaults.remind || M.defaultRemind(defaults), remind_offset: defaults.remind_offset || 0, priority: defaults.priority || 0, deadline: defaults.deadline || null, assignees: defaults.assignees || [], labels: defaults.labels || [] };
     const par = t && S.parent(t);
     sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew') + (par ? ' isSub' : '');
     for (const b of $$('[data-more]', sheet)) b.setAttribute('aria-expanded', 'false');
@@ -4380,7 +4381,7 @@ ${ui.tab === 'oggi' ? '' : `
   function testoDaCapo() {
     parsed = null; keepText = []; byHand = new Set();
     base = { title: $('#fTitle').value, due_date: $('#fDate').value, due_time: $('#fTime').value, deadline: $('#fDeadline').value, project_id: $('#fProject').value, ...fDuration, ...fRepeat, priority: fPriority, place: fPlace,
-      labels: editing ? [...fLabels] : [], assignees: editing ? [...fWho] : [] };
+      labels: [...fLabels], assignees: editing ? [...fWho] : [] };
     $('#fParsed').hidden = true;
     $('#fParsed').innerHTML = '';
     paintSpecchio($('#fTitle'), $('#fSpecchio'), []);
@@ -4409,7 +4410,7 @@ ${ui.tab === 'oggi' ? '' : `
     box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind === 'alarm' ? 'alarm' : 'cal')}${kind === 'alarm' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + (parsed ? (kind ? chipCapiti(r) : pezziCapiti(r)) : '')
       + (kind && otherTitle(testo) ? `<p class="ptitle">${kind === 'alarm' ? 'Nome' : 'Titolo'}: <b>${esc(otherTitle(testo))}</b></p>` : '');
     const v = editing ? M.applyText(base, r) : { due_date: r.due_date || base.due_date, due_time: r.due_time || base.due_time, deadline: r.deadline || base.deadline, project_id: r.project_id || base.project_id,
-      ...M.settleDuration(r.duration ? r : base), ...M.settleRepeat(M.isRepeat(r.repeat) ? r : base), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority, labels: r.labels, assignees: r.assignees };
+      ...M.settleDuration(r.duration ? r : base), ...M.settleRepeat(M.isRepeat(r.repeat) ? r : base), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority, labels: M.uniqueLabels([...base.labels, ...r.labels]), assignees: r.assignees };
     const set = (k, el, x) => { if (!byHand.has(k)) el.value = x || ''; };
     set('date', $('#fDate'), v.due_date);
     set('deadline', $('#fDeadline'), v.deadline);
@@ -7521,10 +7522,64 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     btn.classList.add('on');
     rec.start();
   }
-  // Dal + del widget Android
-  window.raptorCompose = () => {
-    if (appNav()) { if (!qa.open && !sheet.open) apriAggiunta({ due_date: M.today() }); return; }
-    if (!sheet.open) openTask(null, { due_date: M.today() });
+  // Comandi dei widget Android, al primo avvio o ad app già aperta.
+  let widgetReady = false;
+  let widgetDopo = null; // task o evento visto nel widget ma non ancora arrivato qui: si apre dopo il sync
+  // Come Indietro, finché non resta la pagina. Un task nuovo o in modifica fuori dal Foglio non si
+  // perde: resta aperto lui. Il Foglio si può tenere, perché openTask lo salva prima di cambiare task.
+  const bozzaAggiunta = () => qa.open && !!($('#quick').value + $('#qaNotes').value).trim();
+  function chiudiFogli(foglio = false) {
+    for (let i = 0; i < 9; i++) {
+      const alto = [...document.querySelectorAll('dialog[open]')].pop();
+      if (!alto || (foglio && alto === sheet && fg.on)) return true;
+      if ((sheet.open && !fg.on) || (alto === qa && bozzaAggiunta())) return false;
+      window.raptorBack();
+    }
+    return false;
+  }
+  function apriDalWidget(command, id) {
+    const task = command === 'task', x = task ? S.task(id) : S.event(id);
+    if (!x) return false;
+    // Dopo i «close» dei fogli appena chiusi.
+    if (!x.deleted && chiudiFogli(task)) setTimeout(() => (task ? openTask : openEvent)(x), 50);
+    return true;
+  }
+  S.onChange(() => {
+    const w = widgetDopo;
+    // Senza rete il sync può arrivare quando si sta già facendo altro.
+    if (w && Date.now() - w.at > 15000) widgetDopo = null;
+    if (!widgetDopo || (!apriDalWidget(w.command, w.value) && S.status().lastSync === w.sync)) return;
+    widgetDopo = null;
+  });
+  window.raptorWidget = () => {
+    if (!widgetReady) return false;
+    const raw = S.native?.takeWidgetCommand?.();
+    if (!raw) return false;
+    const { command, value } = JSON.parse(raw);
+    widgetDopo = null;
+    if (command === 'today' && chiudiFogli()) go('oggi', { sel: null });
+    if (command === 'inbox' && chiudiFogli()) go('progetto', { project: inboxKey() });
+    if ((command === 'task' || command === 'event') && !apriDalWidget(command, value) && S.hasServer()) widgetDopo = { command, value, at: Date.now(), sync: S.status().lastSync };
+    if (command === 'add' || command === 'voice') {
+      const defaults = {};
+      if (value === 'today') defaults.due_date = M.today();
+      if (value.startsWith('project:')) {
+        const p = S.project(value.slice(8));
+        if (p && !p.deleted && !readOnly(p.id)) defaults.project_id = p.id;
+      }
+      if (value.startsWith('label:')) {
+        const name = allLabels().find((l) => l.toLowerCase() === value.slice(6));
+        if (name) defaults.labels = [name];
+      }
+      if (appNav()) {
+        if (!sheet.open && !bozzaAggiunta()) apriAggiunta(defaults);
+        if (command === 'voice' && qa.open) startVoice('quick');
+      } else {
+        if (!sheet.open) openTask(null, defaults);
+        if (command === 'voice' && sheet.open) startVoice('sheet');
+      }
+    }
+    return true;
   };
 
   // ── Allegati (solo con il server) ───────────────────────────
@@ -9502,8 +9557,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     schedulePull();
     startSync();
     render();
-    if (S.native?.takeCompose?.()) setTimeout(() => window.raptorCompose(), 50);
-    else if (introOn()) playIntro();
+    widgetReady = true;
+    if (!window.raptorWidget() && introOn()) playIntro();
     const quandoLibero = (fn, ms) => setTimeout(function wait(n = 0) {
       if (!$('#intro').hidden || document.querySelector('dialog[open]')) { if (n < 20) setTimeout(() => wait(n + 1), 600); return; }
       fn();
@@ -9519,7 +9574,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       openPerm(mancano);
     }, introOn() ? 4000 : 1200);
     else consigli(introOn() ? 4000 : 1200);
-    if (window.raptorPendingCompose) { window.raptorPendingCompose = false; window.raptorCompose(); }
     setInterval(localReminders, 15000);
     setInterval(pomoTick, 1000);
     pomoTick();
