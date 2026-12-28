@@ -1,6 +1,6 @@
 // Modelli di progetto: sezioni, task con sottotask, etichette e
 // date relative al giorno di partenza. Alcuni pronti, gli altri si salvano da
-// un progetto esistente (sul server, per sé o per tutti).
+// un progetto esistente (sul telefono o sul server, per sé o per tutti).
 // Condiviso da app e server: il server pulisce i modelli con clean().
 (function (root, factory) {
   const node = typeof module === 'object' && module.exports;
@@ -8,7 +8,7 @@
   if (typeof module === 'object' && module.exports) module.exports = m;
   else root.RaptorTemplates = m;
 })(typeof self !== 'undefined' ? self : this, function (M, B) {
-  const MAX_TASKS = 300;
+  const MAX_TASKS = 300, MAX_TEMPLATES = 100, MAX_SIZE = 300000;
   const str = (v, n) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim().slice(0, n);
   const ymdOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
   const color = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#2f6f9f');
@@ -26,7 +26,7 @@
     for (const x of src.slice(0, M.SECTION_MAX)) {
       if (!x || typeof x !== 'object') continue;
       let id = secId(x.id) || 's' + out.length;
-      while (seen.has(id)) id = 's' + Math.random().toString(36).slice(2, 10);
+      for (let i = out.length; seen.has(id); i++) id = 's' + i;
       seen.add(id);
       const config = M.cleanSectionConfig(x.config);
       // Le regole «assegna a» valgono per le persone di un progetto: nel modello no.
@@ -54,6 +54,27 @@
     for (const x of tasks) if (!sections.some((c) => c.id === x.section)) x.section = null;
     const view = M.isProjectView(t.view) ? t.view : !Array.isArray(t.sections) && sections.length ? 'kanban' : null;
     return { name, description: str(t.description, 300), color: color(t.color), ...(view && { view }), sections, tasks };
+  }
+
+  // Identità di contenuto, anche per i modelli salvati con le vecchie colonne.
+  // Un secondo giro toglie gli spazi che il primo può aver lasciato tagliando un testo.
+  const key = (data) => JSON.stringify(clean(clean(data)));
+  function missing(list, known = []) {
+    const seen = new Set(known);
+    return list.filter((data) => {
+      const k = key(data);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+
+  const fits = (data) => JSON.stringify(data).length <= MAX_SIZE;
+  function checked(data) {
+    const t = clean(data);
+    if (!t) throw new Error('Modello non valido');
+    if (!fits(t)) throw new Error('Modello troppo grande');
+    return t;
   }
 
   // Dal progetto al modello: i task aperti (con i sottotask), le date come
@@ -145,5 +166,5 @@
       ] },
   ];
 
-  return { clean, fromProject, instantiate, BUILTIN };
+  return { clean, key, missing, checked, fits, MAX_TEMPLATES, fromProject, instantiate, BUILTIN };
 });

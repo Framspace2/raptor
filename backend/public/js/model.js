@@ -300,6 +300,26 @@
     return { ...f, due_date, due_time: due_date ? f.due_time : null,
       start_date: f.start_date && due_date && f.start_date >= due_date ? null : f.start_date };
   }
+  // Le parole scritte nel titolo di un task che c'è già (ADR 0007). r: quello che ne ha
+  // capito parse. Un giorno o una ripetizione prendono il posto di data, ora e ricorrenza
+  // insieme; un'ora da sola lascia la data e toglie la ricorrenza. Etichette e persone si
+  // aggiungono. Senza parole capite i valori restano quelli di t.
+  function applyText(t, r) {
+    const has = (...kinds) => r.tokens.some((x) => kinds.includes(x.kind));
+    const day = has('date', 'repeat'), series = isRepeat(r.repeat);
+    const labels = [...(t.labels || [])];
+    for (const l of r.labels) if (labels.length < 20 && !labels.some((x) => x.toLowerCase() === l.toLowerCase())) labels.push(l);
+    return {
+      due_date: (day || series ? r.due_date : t.due_date || r.due_date) || null,
+      due_time: r.due_time || (day ? null : t.due_time) || null,
+      ...settleRepeat(day || series || has('time', 'part') ? r : t),
+      ...settleDuration(r.duration ? r : t),
+      deadline: r.deadline || t.deadline || null,
+      project_id: r.project_id || t.project_id || null,
+      priority: has('priority') ? r.priority : t.priority || 0,
+      labels, assignees: [...new Set([...(t.assignees || []), ...r.assignees])],
+    };
+  }
   const sameRule = (a, b) => ['repeat', 'repeat_from', 'repeat_step'].every((k) => (a[k] || null) === (b[k] || null));
   // Regola cambiata senza una frase nuova: quella di prima non la descrive più (C4).
   const dropPhrase = (prev, row) => (prev && row.repeat_text && row.repeat_text === prev.repeat_text && !sameRule(prev, row) ? { ...row, repeat_text: null } : row);
@@ -1150,9 +1170,12 @@
   const EXPLICIT_FIELDS = ['status', 'due_date', 'due_time', 'priority', 'remind', 'assignees', 'labels'];
   function explicitFields(f) {
     const out = EXPLICIT_FIELDS.filter((k) => f[k] && f[k] !== 'none' && f[k] !== 'todo' && !(Array.isArray(f[k]) && !f[k].length));
-    if (out.includes('due_date') && !out.includes('due_time')) out.push('due_time');
-    return out;
+    return conOra(out);
   }
+  // Una data scelta senza ora vuol dire «senza ora».
+  const conOra = (keys) => (keys.includes('due_date') && !keys.includes('due_time') ? [...keys, 'due_time'] : keys);
+  // Lo stesso per una modifica: contano tutti i campi cambiati, anche svuotati.
+  const changedFields = (patch, others = []) => conOra([...Object.keys(patch), ...others]);
   // Una sezione cambia la regola di stato: la radice t porta lo stato nuovo e,
   // se si chiude, anche i suoi discendenti. Restituisce le modifiche [{ id, ... }].
   function alignStatus(t, status, descendants = [], now = Date.now()) {
@@ -1423,6 +1446,13 @@
     }
     return uniqueReminders(out);
   }
+  // L'Avviso di serie di un task che c'è già: nasce solo se nel suo titolo si scrive un'ora
+  // (r: quello che ne ha capito parse) e nessuno vi ha un promemoria. Come in creazione, un
+  // promemoria scritto per quell'ora prevale sulla regola della Sezione (standard).
+  function titleReminders(t, r, existing, me, now = Date.now(), standard) {
+    if (!r.due_time || !t.due_time || existing.length) return [];
+    return newReminders(t, me, [], now, standard && standardReminder(t, r.reminders, now, standard));
+  }
   // Gli avvisi da dare per un task fino a until (ms), dai promemoria di una persona: uno
   // per istante, in ordine. È una sveglia se lo è uno del gruppo. reminders sono le righe
   // da salvare quando l'avviso è dato: tutte quelle del gruppo risultano avvisate.
@@ -1517,9 +1547,9 @@
   return { RESPONSES, MAX_ATTENDEES, ATTENDEE_EMAIL, cleanAttendees, attendeesOf, selfOf, declined, isGuest, guestsOf, mergeAttendees, CALENDAR_KEY, calendarService, isMainCalendar, LOCK_FIELDS, eventLock, canMoveTo, isWebUrl, meetingUrl, splitSeries, shiftSeries, findEvents,
     DEFAULT_TIME, EXTERNAL_ID, MAX_QUICK_DURATION, longDuration, durationLabel, endOf, minutesBetween, taskTimeLabel, DURATION_FIELDS, hasDurationFields, settleDuration, durationError, uuid, remindHere, stamp, alarmBody, widgetDays, isLegacyRepeat, upgradeRepeat, everyRule, monthDay, pinned, readRule, cleanRepeat, isWeekdays, canFromDone, canStep, stepOf, repeatChoice, REPEAT_FIELDS, settleRepeat, dropPhrase, moveEventRepeat, repeatError, firstDue, isRepeat, repeatLabel, WEEKDAYS, FREQ, DAYS, DAY_IT, MONTH_IT, MAX_STEP, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, daysBetween, today, nowHm, relDate, isLate, dataRiga, padreDelPiu, GIORNI_B, MESI_B, computeRemindAt, defaultRemind, defaultRemindFields, remindsMe, remindOffset, nextDue, nextAfterDone, childrenAfterDone, isId, uniqueLabels, settleWhen,
     isInbox, projectAllows, INBOX_NAME, INBOX_COLOR, INBOX_LOCKED, PROJECT_VIEWS, isProjectView, projectView, MAX_LEVEL, ancestors, level, descendants, canNest, reopenAncestors, settleProject, treeFixes, repairTree, childIndex, byLevel, explodePatch,
-    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pullTarget, describeRules, explicitFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
+    SECTION_MAX, SECTION_NAME_MAX, sectionName, cleanRules, cleanSectionConfig, sortSections, activeSections, canAddSection, sectionSlot, settleSection, listGroups, sectionEnd, entryPatch, enterSection, newRemind, sectionReminder, sectionReminderChanges, pullTarget, describeRules, explicitFields, changedFields, alignStatus, legacyColOf, isDefaultBoard, sectionsFromBoard, colPrefix, colSectionId, colSectionIds,
     branchDepth, positionAfter, moveTo, outdentPatch, nestPatch, nestTargets, doneList, lineLevels, lineSpot, dropPatch,
     SORT_MODES, ORDER_SCOPES, isViewKey, byAuto, sortTasks, insertIndex, handOrdered, createdFrom, insertSlot, manualOrder, needsPlace, reorderable, viewOrder, sameSiblings, fillPositions,
-    MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, snoozedNew, staysAfterDone, firstReminder, heirReminder, sameReminder, uniqueReminders, standardReminder, newReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
+    applyText, MAX_REMINDERS, REMINDER_WHEN, REMINDER_STATE, isLocalTime, reminderId, reminderSlot, reminderAt, reminderFired, reminderSnoozed, lostReminders, snoozedNew, staysAfterDone, firstReminder, heirReminder, sameReminder, uniqueReminders, standardReminder, newReminders, titleReminders, reminderAlerts, LEGACY_REMIND, legacyFields, fromLegacy, legacyChange,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, OFFSETS, addSkip, alarmOn };
 });

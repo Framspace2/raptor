@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raptor-test-'));
+process.env.RAPTOR_VERSIONE = 'v0.9.0';
 process.env.DB_PATH = path.join(dir, 'raptor.db');
 process.env.SESSION_SECRET = 'x'.repeat(32);
 process.env.CERT_PATH = path.join(dir, 'none.crt');
@@ -54,8 +55,24 @@ test('primo avvio: setup crea l\'admin, poi non si ripete', async () => {
   assert.equal(r.json.user.isAdmin, true);
   r = await c('/api/me');
   assert.equal(r.json.user.username, 'marco');
+  assert.equal(r.json.device, null);
+  assert.equal(r.json.version, '0.9.0');
   r = await client()('/api/setup', { body: { username: 'altro', password: 'password-lunga' } });
   assert.equal(r.status, 409);
+});
+
+test('versione del server anche per un dispositivo collegato', async () => {
+  const c = client();
+  const login = await c('/api/devices/login', {
+    body: { username: 'marco', password: 'password-lunga', name: 'Telefono' },
+  });
+  assert.equal(login.status, 200);
+  const r = await c('/api/me', { headers: { Authorization: 'Bearer ' + login.json.token } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.user.username, 'marco');
+  assert.equal(r.json.device.name, 'Telefono');
+  assert.ok(r.json.device.id);
+  assert.equal(r.json.version, '0.9.0');
 });
 
 test('login errato e corretto', async () => {

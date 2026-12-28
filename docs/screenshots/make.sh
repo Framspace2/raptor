@@ -1,7 +1,7 @@
 #!/bin/sh
 # Rigenera le schermate della guida e del mockup, poi la guida stessa.
 # Servono: node con le dipendenze di backend/, Playwright con Chromium,
-# python3 con Pillow.
+# python3 con Pillow. CANALE=chrome usa il Chrome del sistema.
 #   sh docs/screenshots/make.sh
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)

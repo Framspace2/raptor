@@ -9,6 +9,8 @@ services:
   raptor:
     build:
       context: ./backend
+      args:
+        RAPTOR_VERSIONE: "${RAPTOR_VERSIONE:-}"
       labels:
         org.opencontainers.image.version: "${RAPTOR_VERSIONE:-}"
     image: raptor:local

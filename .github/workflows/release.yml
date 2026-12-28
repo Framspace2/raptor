@@ -37,7 +37,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: backend/package-lock.json
-      - run: npm ci && npm test
+      - run: npm ci --ignore-scripts && npm test
         env:
           TZ: Europe/Rome
 
@@ -65,7 +65,7 @@ jobs:
       - name: Avvio di prova dell'immagine
         if: env.PUBBLICA == 'si'
         run: |
-          docker build -t raptor:ci backend
+          docker build --build-arg RAPTOR_VERSIONE="$V" -t raptor:ci backend
           .github/scripts/avvio-di-prova.sh raptor:ci
       # Immagine Docker pronta (ghcr.io/ranzaware/raptor): per chi usa Portainer,
       # Watchtower o WUD invece di installa.sh.
@@ -82,6 +82,7 @@ jobs:
         with:
           context: backend
           push: true
+          build-args: RAPTOR_VERSIONE=${{ env.V }}
           # Manifest semplice, senza attestazioni: WUD confronta il digest di
           # :latest e con l'indice OCI + «unknown/unknown» non vede gli aggiornamenti.
           provenance: false

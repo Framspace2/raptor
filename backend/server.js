@@ -14,7 +14,8 @@ const push = require('./push');
 const calendars = require('./calsync');
 const mailer = require('./mailer');
 const usage = require('./usage');
-const { version } = require('./package.json');
+// Vuota se chi ha costruito l'immagine non l'ha passata: meglio di un numero sbagliato.
+const serverVersion = (process.env.RAPTOR_VERSIONE || '').replace(/^v(?=\d)/, '');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -249,7 +250,7 @@ app.post('/api/logout', (req, res) => {
   req.session.destroy(() => res.json({ ok: true }));
 });
 
-app.get('/api/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user), device: req.device ? { id: req.device.id, name: req.device.name } : null }));
+app.get('/api/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user), device: req.device ? { id: req.device.id, name: req.device.name } : null, version: serverVersion }));
 
 // Profilo: ognuno cambia il proprio nome visualizzato, nome e cognome.
 // Username ed email no: lo username lo cambia l'admin, l'email passa dalla
@@ -655,7 +656,7 @@ app.get('/api/backup', requireAuth, backupFormat('query'), fullSyncSlot, (req, r
   res.json({
     rev: news.rev, changed: ['projects', 'sections', 'tasks', 'events', 'alarms', 'filters', 'reminders'].some((k) => news[k].length > 0),
     user: { id: req.user.id, username: req.user.username, name: req.user.display_name || req.user.username },
-    version, // va nel file: il browser da solo non la sa
+    version: serverVersion, // va nel file: il browser da solo non la sa
     ...userBackup.extras(req.user.id),
   });
 });

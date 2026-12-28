@@ -83,6 +83,18 @@ test('indiceInizioMese: allinea alla prima settimana del mese o fa fallback vici
   assert.strictEqual(wCorto.settimane[idxFallback].lunedi, '2026-03-16');
 });
 
+test('settimanaAllaChiusura: torna alla settimana di partenza, se non si è toccato un giorno o scorso altrove', () => {
+  const { settimane } = RC.finestraSettimane('2026-12-21', 16, 24), alto = RC.indiceInizioMese(settimane, '2026-12-21');
+  assert.equal(settimane[alto].lunedi, '2026-11-30');
+  const chiudi = (o) => RC.settimanaAllaChiusura({ settimane, indiceAlto: alto, apertura: { lunedi: '2026-12-21', sel: null }, ...o });
+  assert.equal(chiudi({}), '2026-12-21');
+  assert.equal(chiudi({ sel: '2026-12-09' }), '2026-12-07'); // toccato nel mese
+  // Il giorno era scelto già prima, in un'altra settimana: non sposta quella in vista.
+  assert.equal(chiudi({ sel: '2026-12-09', apertura: { lunedi: '2026-12-21', sel: '2026-12-09' } }), '2026-12-21');
+  assert.equal(chiudi({ indiceAlto: alto + 9 }), settimane[alto + 11].lunedi); // scorso altrove
+  assert.equal(chiudi({ sel: '2026-12-09', apertura: null }), '2026-12-07');
+});
+
 test('mostraTornaOggi: chiuso ed espanso con e senza selezione', () => {
   const OGGI = '2026-12-15';
   // Chiuso sulla settimana corrente

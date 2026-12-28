@@ -62,6 +62,7 @@
   // Un gruppo con lo spazio iniziale: la sua lunghezza serve a lasciarla nel titolo.
   const PARTE = `(\\s+${PARTE_CONN}(?:${PARTI}))`;
   const TITLE_HEAD = new RegExp(`^(?:[,;:\\-–]\\s*|(?:e|ed|di(?!\\s+(?:${PARTI}))|che)\\s+)+`, 'i');
+  const TITLE_TAIL = /(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i;
   const PARTE_ORA = { mattina: [9, 0], pomeriggio: [12, 0], sera: [19, 0], notte: [22, 0] };
   const PARTE_CONN_HEAD = new RegExp(`^(?:${PARTE_CONN_LIST})\\s+`);
   const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(PARTE_CONN_HEAD, '').replace(/\.$/, ''); return { mattino: 'mattina', mattinata: 'mattina', pom: 'pomeriggio', serata: 'sera', nottata: 'notte' }[f] || f; };
@@ -219,7 +220,7 @@
     if (outside === text || parse(outside, { now: opts.now }).tokens.some((t) => t.kind === 'date' || t.kind === 'repeat')) return text;
     let used = false;
     return text.replace(QUOTED, (all, a, b, c) => {
-      const inner = a || b || c, r = used ? null : parse(inner, { now: opts.now });
+      const inner = a || b || c, r = used || (opts.titolo || '').includes(all) ? null : parse(inner, { now: opts.now });
       if (!r || r.title || !r.tokens.length || !r.tokens.every((t) => DATED.includes(t.kind) && !ignore.has(fold(t.text)))) return all;
       used = true;
       return ` ${inner} `;
@@ -410,6 +411,8 @@
    * opts.due_date, opts.due_time, opts.repeat: quelli che il task ha già, per «!30m».
    *   opts.chip: data e ora vengono dal chip Data e valgono se il testo non scrive un giorno.
    *   opts.chipTime: l'ora è stata scelta apposta, e vale anche con un giorno scritto.
+   *   opts.task: sono quelle di un task che c'è già: come dal chip, e l'ora vale finché
+   *   il testo non scrive un giorno o una ripetizione.
    *   opts.decided: { due_date, due_time } che prevalgono su quelli scritti.
    * opts.singleReminder: c'è posto per un promemoria solo e non per un istante preciso (gli eventi).
    * opts.dayRemind: «prima» vale anche senza un'ora.
@@ -606,7 +609,8 @@
     const clock = written.find((f) => f.v.hour);
     // Con un'ora scelta apposta, «!14:00» è solo l'avviso, come in «alle 15 !14:00».
     const own = opts.decided || {};
-    const chosen = 'due_time' in own ? own.due_time : opts.chipTime ? opts.due_time : null;
+    const chip = opts.chip || opts.task, chipTime = opts.chipTime || (opts.task && !first.date && !first.repeat);
+    const chosen = 'due_time' in own ? own.due_time : chipTime ? opts.due_time : null;
     const senzaOra = 'due_time' in own && !own.due_time;
     let T = first.time?.v || first.date?.v.hour || (chosen || senzaOra ? null : clock?.v.hour);
     const fromClock = !time && T && T === clock?.v.hour ? clock : null;
@@ -623,9 +627,9 @@
     if (!time && part) time = PARTE_ORA[fold(part)];
 
     // L'ora già scelta cade se il testo scrive un giorno, salvo una scelta esplicita.
-    const known = 'due_time' in own ? own.due_time : opts.chip && !opts.chipTime && (first.date || first.repeat) ? null : opts.due_time;
+    const known = 'due_time' in own ? own.due_time : chip && !chipTime && (first.date || first.repeat) ? null : opts.due_time;
     const day = 'due_date' in own ? own.due_date : opts.due_date;
-    const agenda = !!(date || time || known || (day && (opts.chip || 'due_date' in own || day !== ymd(now))));
+    const agenda = !!(date || time || known || (day && (chip || 'due_date' in own || day !== ymd(now))));
     const fromDelay = !agenda && !senzaOra && written.find((f) => f.v.delay != null);
     if (fromDelay) {
       const target = new Date(now.getTime() + fromDelay.v.delay * 60000);
@@ -640,7 +644,7 @@
     }
     const explicitTime = 'due_time' in own ? known : time ? hm(...time) : known;
     const baseDay = 'due_date' in own ? own.due_date
-      : date && (D || !opts.chip || !opts.due_date) ? ymd(date) : opts.due_date
+      : date && (D || !chip || !opts.due_date) ? ymd(date) : opts.due_date
         || ymd(at(now, explicitTime && explicitTime <= hm(now.getHours(), now.getMinutes()) ? 1 : 0));
     const series = !!(R || alarmRepeat || M.isRepeat(opts.repeat));
     // Una serie parte dalla sua prima data: «!02:30» si conta su quel giorno, non su oggi.
@@ -726,6 +730,8 @@
     if (time) out.due_time = hm(time[0], time[1]);
 
     // Pezzi riconosciuti, per mostrarli e per poterli tenere come testo.
+    // Su un task che c'è già un'ora da sola lascia la sua data.
+    const shown = opts.task && opts.due_date && !D && !R && !recurrence ? M.parseYmd(opts.due_date) : date;
     const relDay = (d) => {
       const diff = Math.round((at(d, 0) - today) / 86400000);
       return diff === 0 ? 'Oggi' : diff === 1 ? 'Domani' : `${GG[d.getDay()]} ${d.getDate()} ${MM[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : ''}`;
@@ -734,7 +740,7 @@
       duration: () => M.durationLabel(out),
       deadline: () => 'Scadenza ' + relDay(M.parseYmd(out.deadline)),
       date: () => relDay(date) + ((first.date.v.rel || (first.date.v.hour && !first.time)) && out.due_time ? ' ' + out.due_time : ''),
-      time: () => (first.date ? '' : relDay(date) + ' ') + M.taskTimeLabel(out),
+      time: () => (first.date ? '' : relDay(shown) + ' ') + M.taskTimeLabel(out),
       repeat: () => M.repeatLabel(out.repeat, { ...out, repeat_text: null }),
       priority: () => out.priority ? 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority] : 'Nessuna priorità',
       part: () => label.time(),
@@ -745,7 +751,7 @@
       },
     };
     // Già passata: la chip si colora come i task scaduti.
-    const due = date && new Date(date.getFullYear(), date.getMonth(), date.getDate(), ...(time || [23, 59]));
+    const due = shown && new Date(shown.getFullYear(), shown.getMonth(), shown.getDate(), ...(time || [23, 59]));
     const past = due && due < now;
     for (const k of ['date', 'time', 'part', 'repeat', 'priority', 'project', 'section', 'duration', 'deadline']) {
       const f = first[k];
@@ -767,14 +773,25 @@
     // Titolo: il testo senza i pezzi riconosciuti, ripulito.
     let t = '';
     let i = 0;
-    for (const k of out.tokens) { t += text.slice(i, k.start) + ' '; i = k.end; }
+    for (const k of out.tokens) { t += text.slice(i, k.start) + (opts.task ? '\u0003' : ' '); i = k.end; }
     t += text.slice(i);
     const literalsInTitle = [];
     t = t.replace(/\{[^]*?(?:\}|$)|(?<![^\s([{«"'])!(?:\s*\d)?\S*/g, (value) => '\u0001' + (literalsInTitle.push(value) - 1) + '\u0002');
     t = t.replace(/\s+/g, ' ').trim();
-    if (out.tokens.length) {
+    if (out.tokens.length && opts.task) {
+      // Di un task che c'è già si ripulisce solo dove è uscito un pezzo (\u0003): il resto l'ha scritto così chi lo ha creato.
+      const testa = /^\s*\u0003/.test(t), coda = /\u0003\s*$/.test(t);
+      t = t.replace(/[,;:]?(?:\s*\u0003)+\s*([,.;:?])/g, '$1').replace(/(?:\s*\u0003)+\s*/g, ' ').trim();
+      // Una parola per volta, fino alla prima o all'ultima del titolo di prima: quelle c'erano già.
+      const prima = fold(opts.titolo || '').trim().split(/\s+/), dopo = () => fold(t).split(' ');
+      if (testa) while (dopo()[0] !== prima[0] && TITLE_HEAD.test(t)) t = t.replace(/^(?:[,;:\-–]\s*|\S+\s+)/, '');
+      if (coda) while (dopo().pop() !== prima[prima.length - 1] && TITLE_TAIL.test(t)) t = t.replace(/(?:\s*[,;:\-–]|\s+[^\s,;:\-–]+)$/, '');
+      t = t.trim();
+      // «iPhone» ha già la sua maiuscola.
+      if (testa && t && !/^[\p{L}\p{N}]+\p{Lu}/u.test(t)) t = t.charAt(0).toUpperCase() + t.slice(1);
+    } else if (out.tokens.length) {
       t = t.replace(/\s+([,.;:?])/g, '$1').replace(/([,;:])(?=[,;:])/g, '');
-      t = t.replace(TITLE_HEAD, '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
+      t = t.replace(TITLE_HEAD, '').replace(TITLE_TAIL, '').trim();
       if (t) t = t.charAt(0).toUpperCase() + t.slice(1);
     }
     // Solo istruzioni: sveglie e promemoria hanno un titolo, il resto resta vuoto (non si crea).
@@ -795,5 +812,34 @@
     return text.replace(/\s{2,}/g, ' ').trimStart();
   }
 
-  return { parse, dropTime, findPerson, OFFSET_LABEL, PARTE_ORA };
+  // Quante volte un pezzo compare in un titolo come parola intera («alle 10» non sta in «alle 10:30»).
+  function volte(pezzo, titolo) {
+    const p = fold(pezzo).trim(), t = fold(titolo);
+    let n = 0;
+    for (let i = t.indexOf(p); p && i >= 0; i = t.indexOf(p, i + p.length)) {
+      const prima = t.slice(0, i), dopo = t.slice(i + p.length);
+      if (!(/^[\p{L}\p{N}_]/u.test(p) && /(?:[\p{L}\p{N}_]|\d[:.,])$/u.test(prima)) && !/^(?:[\p{L}\p{N}_]|[:.,]\d)/u.test(dopo)) n++;
+    }
+    return n;
+  }
+  // Il titolo di un task che c'è già, mentre si modifica (ADR 0007): le parole che erano
+  // nel titolo di partenza restano testo, tante volte quante c'erano, e contano solo
+  // quelle nuove. Si guarda il testo di adesso: togliendone o cambiando un campo, una
+  // parola di prima può diventare un pezzo che all'apertura non lo era.
+  function parseEdit(text, titolo, opts = {}) {
+    const ignore = [...(opts.ignore || [])], tenute = new Map();
+    for (;;) {
+      const r = parse(text, { ...opts, task: true, titolo, ignore });
+      const vecchie = r.tokens.filter((t) => {
+        const k = fold(t.text).trim(), n = tenute.get(k) || 0;
+        if (n >= volte(t.text, titolo)) return false;
+        tenute.set(k, n + 1);
+        return true;
+      });
+      if (!vecchie.length) return r;
+      ignore.push(...vecchie.map((t) => t.text));
+    }
+  }
+
+  return { parse, parseEdit, dropTime, findPerson, OFFSET_LABEL, PARTE_ORA };
 });

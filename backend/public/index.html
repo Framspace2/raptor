@@ -103,7 +103,7 @@
     <label class="sr" for="fTitle">Titolo</label>
     <div class="titleRow">
       <button type="button" class="check sq" id="fgCheck" hidden></button>
-      <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 dentista" required maxlength="500" autocomplete="off" enterkeyhint="done">
+      <span class="tCampo"><span class="tSpecchio" id="fSpecchio" aria-hidden="true"></span><input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 dentista" required maxlength="500" autocomplete="off" enterkeyhint="done"></span>
       <button type="button" class="iconBtn mic" id="fMic" aria-label="Detta il task" hidden><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
     </div>
     <div class="fgAttr" id="fgAttr" hidden></div>
@@ -127,6 +127,8 @@
         <input class="inp" id="fSubNew" placeholder="Aggiungi un sottotask" maxlength="500" autocomplete="off" enterkeyhint="send">
         <button type="button" class="iconBtn" id="fSubAdd" aria-label="Aggiungi sottotask"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
+      <div class="parsed" id="fSubParsed" aria-live="polite" hidden></div>
+      <button type="button" class="btn sm" id="fSubQa"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Aggiungi sottotask</button>
       <button type="button" class="btn sm" id="fExplode" hidden>Rendi i sottotask task singoli</button>
       <div id="fExplodeAsk" hidden></div>
     </div>

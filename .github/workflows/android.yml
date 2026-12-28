@@ -41,7 +41,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: backend/package-lock.json
-      - run: npm ci && npm test
+      - run: npm ci --ignore-scripts && npm test
         env:
           TZ: Europe/Rome
 

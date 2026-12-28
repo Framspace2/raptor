@@ -13,12 +13,14 @@ process.env.DB_PATH = path.join(dir, 'raptor.db');
 process.env.SESSION_SECRET = 'x'.repeat(32);
 process.env.CERT_PATH = path.join(dir, 'none.crt');
 process.env.API_RATE_PER_MIN = '100000';
+process.env.RAPTOR_VERSIONE = 'v0.9.0';
 
 const { app } = require('../server');
 const db = require('../db');
 const B = require('../public/js/backup.js');
 const Zip = require('../zip.js');
 const M = require('../public/js/model.js');
+const Templates = require('../public/js/templates.js');
 const Plan = require('../public/js/plan.js');
 const Activity = require('../public/js/activity.js');
 
@@ -31,7 +33,7 @@ const src = fs.readFileSync(path.join(__dirname, '../public/js/store.js'), 'utf8
 // mem: la memoria di un altro dispositivo, per riaprire l'app com'era.
 function device(userId = null, quota = Infinity, later = () => 0, mem = new Map()) {
   if (userId) mem.set('raptor.server', JSON.stringify({ url: base, token: db.createDevice(userId, 'prova') }));
-  const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorNative: {}, dispatchEvent() {}, addEventListener() {} };
+  const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorTemplates: Templates, RaptorNative: {}, dispatchEvent() {}, addEventListener() {} };
   const localStorage = {
     getItem: (k) => mem.get(k) ?? null,
     setItem(k, v) {
@@ -746,7 +748,7 @@ test('elenco degli allegati mancanti assente o rovinato: la copia si legge lo st
 });
 
 test('il file dice quale Raptor l\'ha fatto: quella dell\'app, o dal browser quella del server', async () => {
-  const S = device(newcomer('versione')), { version } = require('../package.json');
+  const S = device(newcomer('versione')), version = '0.9.0';
   const written = async (store, opts) => JSON.parse(await (await (await B.unpack((await B.exportAll(store, opts)).blob)).get('raptor.json')()).text()).version;
   assert.equal(await written(S), version);
   assert.equal(await written(S, { version: '9.9.9' }), '9.9.9');
@@ -4883,4 +4885,315 @@ test('ripristino su progetto condiviso non deve eliminare il promemoria di un’
   assert.equal(inDb('reminders',other.id).deleted,0);
   await B.restore(A,doc,{overwrite:true});
   assert.equal(inDb('reminders',other.id).deleted,0);
+});
+
+const modello = (name = 'Casa', title = 'Chiavi') => ({ name, tasks: [{ title }] });
+const treModelli = (S) => ['Casa', 'Viaggio', 'Lavoro'].forEach((name) => S.saveLocalTemplate(modello(name)));
+const propri = (uid) => db.listTemplates(uid).filter((t) => t.mine);
+
+test('modelli: Casa si salva e si usa senza server, poi si elimina', async () => {
+  const S = device();
+  const data = Templates.fromProject({ id: 'p', name: 'Casa' }, [
+    { id: 'a', title: 'Chiavi', section_id: 's', due_date: '2026-12-27', labels: ['casa'] },
+    { id: 'b', title: 'Spesa', due_date: '2026-12-30' },
+    { id: 'c', title: 'Copia', parent_id: 'a' },
+  ], '2026-12-27', '', [{ id: 's', project_id: 'p', name: 'Ingresso' }]);
+  const { id } = S.saveLocalTemplate(data);
+  const reopened = device(null, Infinity, undefined, S.mem);
+  const r = Templates.instantiate(reopened.localTemplates()[0].data, { start: '2027-01-01', uuid: M.uuid });
+  assert.equal(r.sections[0].name, 'Ingresso');
+  assert.equal(r.tasks[0].section_id, r.sections[0].id);
+  assert.deepEqual(r.tasks[0].labels, ['casa']);
+  assert.equal(r.tasks[1].parent_id, r.tasks[0].id);
+  assert.equal(r.tasks[2].due_date, '2027-01-04');
+  await reopened.deleteLocalTemplate(id);
+  assert.equal(reopened.localTemplates().length, 0);
+});
+
+test('modelli: il collegamento mette tre modelli privati sul server', async () => {
+  const S = device(), uid = user('tpl-tre');
+  treModelli(S);
+  connect(S, uid);
+  await S.syncAll();
+  assert.equal(S.localTemplates().length, 0);
+  assert.deepEqual(propri(uid).map((t) => [t.name, t.shared]), [['Casa', false], ['Lavoro', false], ['Viaggio', false]]);
+});
+
+test('modelli: persa la seconda risposta, il prossimo sync manda solo il terzo', async (t) => {
+  let posts = 0;
+  network(t, async (url, body, pass) => {
+    const res = await pass();
+    if (body && ++posts === 2) throw new TypeError('Risposta persa');
+    return res;
+  }, /\/api\/templates$/);
+  const S = device(), uid = user('tpl-risposta');
+  treModelli(S);
+  connect(S, uid);
+  await S.syncAll();
+  assert.equal(S.localTemplates().length, 2);
+  await S.syncAll();
+  assert.equal(S.localTemplates().length, 0);
+  assert.equal(posts, 3);
+  assert.equal(propri(uid).length, 3);
+});
+
+async function quasiPieno(name) {
+  const S = device(), uid = user(name);
+  for (let i = 0; i < 99; i++) db.saveTemplate(uid, modello('Modello ' + i));
+  treModelli(S);
+  connect(S, uid);
+  await S.syncAll();
+  return { S, uid };
+}
+
+test('modelli: con 99 sul server ne entra uno e due restano con il motivo', async () => {
+  const { S, uid } = await quasiPieno('tpl-pieno');
+  assert.equal(propri(uid).length, 100);
+  assert.deepEqual(Array.from(S.localTemplates(), (t) => t.error), ['Al massimo 100 modelli', 'Al massimo 100 modelli']);
+  assert.equal(S.takeTemplateNotice(), 2);
+  assert.equal(S.takeTemplateNotice(), 0);
+});
+
+test('modelli: riaprendo l’app un rifiuto già detto non si ripete', async () => {
+  const { S, uid } = await quasiPieno('tpl-riavvio');
+  assert.equal(S.takeTemplateNotice(), 2);
+  const riaperta = device(uid, Infinity, undefined, S.mem);
+  await riaperta.syncAll();
+  assert.equal(riaperta.takeTemplateNotice(), 0);
+  assert.equal(riaperta.localTemplates().length, 2);
+});
+
+test('modelli: mentre partono, un task salvato arriva lo stesso sul server', async (t) => {
+  const inizio = gate(), via = gate();
+  network(t, async (url, body, pass) => { inizio.open(); await via.wait; return pass(); }, /\/api\/templates$/);
+  const S = device(), uid = user('tpl-lento');
+  treModelli(S);
+  connect(S, uid);
+  const primo = S.sync();
+  await inizio.wait;
+  const task = S.saveTask({ title: 'Intanto' });
+  const secondo = S.sync();
+  for (let i = 0; i < 100 && !inDb('tasks', task.id); i++) await new Promise((r) => setTimeout(r, 20));
+  const arrivato = !!inDb('tasks', task.id);
+  via.open();
+  await Promise.all([primo, secondo]);
+  assert.ok(arrivato);
+  assert.equal(propri(uid).length, 3);
+});
+
+test('modelli: syncAll riporta i rifiuti anche del sync partito mentre si inviano', async (t) => {
+  const sent = [];
+  network(t, async (url, body, pass) => {
+    if (url.endsWith('/templates')) { await new Promise((r) => setTimeout(r, 100)); return pass(); }
+    const res = await (await pass()).json(), tasks = body?.tasks || [];
+    sent.push(tasks.length);
+    return new Response(JSON.stringify({ ...res, rejected: tasks.map((x) => ({ kind: 'tasks', id: x.id })) }), { headers: { 'Content-Type': 'application/json' } });
+  }, /\/api\/(sync|templates)$/);
+  // Timer veri: il lotto dopo parte da solo, mentre il primo sync aspetta i modelli.
+  let fine = false;
+  t.after(() => { fine = true; });
+  const S = device(null, Infinity, (fn, ms) => (fine ? 0 : setTimeout(() => fine || fn(), ms).unref())), uid = user('tpl-rifiuti');
+  treModelli(S);
+  const p = S.saveProject({ name: 'Nuovo' });
+  const task = S.saveTask({ title: 'Rifiutato', project_id: p.id });
+  connect(S, uid);
+  const { rejected } = await S.syncAll();
+  assert.ok(rejected.some((x) => x.id === task.id), JSON.stringify(sent));
+});
+
+test('modelli: dopo aver fatto posto sul server, aprire Modelli ne invia un altro', async () => {
+  const { S, uid } = await quasiPieno('tpl-posto');
+  db.deleteTemplate(uid, propri(uid).find((t) => t.name === 'Modello 0').id);
+  await S.sendTemplates(true);
+  assert.equal(propri(uid).length, 100);
+  assert.equal(S.localTemplates().length, 1);
+});
+
+test('modelli: due Casa con task diversi restano entrambi', async () => {
+  const S = device(), uid = user('tpl-omonimi');
+  db.saveTemplate(uid, modello());
+  S.saveLocalTemplate(modello('Casa', 'Finestre'));
+  connect(S, uid);
+  await S.syncAll();
+  assert.deepEqual(propri(uid).map((t) => t.data.tasks[0].title).sort(), ['Chiavi', 'Finestre']);
+});
+
+test('modelli: due locali uguali diventano uno solo sul server', async () => {
+  const S = device(), uid = user('tpl-uguali');
+  const data = modello('Casa', 'x'.repeat(499) + ' a');
+  S.saveLocalTemplate(data);
+  S.saveLocalTemplate(data);
+  assert.equal(S.localTemplates().length, 2);
+  connect(S, uid);
+  await S.syncAll();
+  assert.equal(propri(uid).length, 1);
+  assert.equal(S.localTemplates().length, 0);
+});
+
+async function vecchiaCopia() {
+  const { blob } = await B.exportAll(device());
+  const doc = await B.read(blob);
+  doc.format = 5;
+  doc.templates = ['Casa', 'Viaggio', 'Lavoro', 'Scuola'].map((name) => modello(name));
+  return B.read(await B.pack([{ name: 'raptor.json', data: JSON.stringify({ ...doc, app: 'raptor', kind: 'backup' }) }]));
+}
+
+test('modelli: quattro modelli da una copia precedente tornano senza server', async () => {
+  const S = device(), doc = await vecchiaCopia();
+  const p = (await B.check(S, doc)).preview(false);
+  assert.equal(p.templates.length, 4);
+  assert.equal(p.left, 0);
+  assert.equal((await B.restore(S, doc)).templates, 4);
+  assert.equal((await B.exportAll(S)).counts.templates, 4);
+});
+
+test('modelli: la seconda copia identica non aggiunge modelli', async () => {
+  const S = device(), doc = await vecchiaCopia();
+  await B.restore(S, doc);
+  assert.equal((await B.restore(S, doc)).templates, 0);
+  assert.equal(S.localTemplates().length, 4);
+});
+
+for (const status of [401, 429, 503]) test(`modelli: HTTP ${status} interrompe senza rifiuto e il sync riparte`, async (t) => {
+  let blocked = true;
+  network(t, (url, body, pass) => body && blocked ? Response.json({ error: 'Attendi' }, { status }) : pass(), /\/api\/templates$/);
+  const S = device(), uid = user('tpl-http-' + status);
+  treModelli(S);
+  connect(S, uid);
+  await S.syncAll();
+  assert.equal(S.localTemplates().length, 3);
+  assert.ok(S.localTemplates().every((t) => !t.error));
+  assert.equal(S.takeTemplateNotice(), 0);
+  blocked = false;
+  await S.syncAll();
+  assert.equal(propri(uid).length, 3);
+  assert.equal(S.localTemplates().length, 0);
+});
+
+for (const swap of [false, true]) test(`modelli: ${swap ? 'cambio server' : 'scollego'} durante il secondo invio`, async (t) => {
+  const started = gate(), reply = gate();
+  let posts = 0;
+  network(t, async (url, body, pass) => {
+    if (body && ++posts === 2) { started.open(); await reply.wait; }
+    return pass();
+  }, /\/api\/templates$/);
+  const S = device(), a = user('tpl-primo-' + swap), b = user('tpl-secondo-' + swap);
+  treModelli(S);
+  connect(S, a);
+  const first = S.syncAll().catch((e) => assert.match(e.message, /scollegato/));
+  await Promise.race([started.wait, first.then(() => assert.fail('Il secondo invio non è partito'))]);
+  if (swap) S.setServer({ url: base.replace('127.0.0.1', 'localhost'), token: db.createDevice(b, 'telefono') });
+  else S.setServer(null);
+  reply.open();
+  await first;
+  assert.deepEqual(Array.from(S.localTemplates(), (t) => t.data.name), ['Viaggio', 'Lavoro']);
+  assert.equal(propri(a).length, 2);
+  if (!swap) connect(S, b);
+  await S.syncAll();
+  assert.deepEqual(propri(b).map((t) => t.name), ['Lavoro', 'Viaggio']);
+  assert.equal(S.localTemplates().length, 0);
+});
+
+test('modelli: spazio esaurito, il salvataggio e il ripristino lasciano tutto com’era', async () => {
+  let full = false;
+  const S = device(null, (k) => full && k === 'raptor.data.v1');
+  S.saveLocalTemplate(modello('Originale'));
+  const doc = await vecchiaCopia();
+  doc.projects.push({ id: M.uuid(), name: 'Nuovo', color: '#112233' });
+  const before = [...S.mem];
+  full = true;
+  await assert.rejects(B.restore(S, doc), /non è stato cambiato nulla/);
+  assert.deepEqual([...S.mem], before);
+  const Q = device(null, (k) => k === 'raptor.templates');
+  assert.throws(() => Q.saveLocalTemplate(modello()), /spazio/);
+  assert.equal(Q.localTemplates().length, 0);
+});
+
+test('modelli: durante l’invio si aspetta e si elimina la riga arrivata sul server', async (t) => {
+  const started = gate(), reply = gate();
+  network(t, async (url, body, pass) => {
+    const res = await pass();
+    if (body) { started.open(); await reply.wait; }
+    return res;
+  }, /\/api\/templates$/);
+  const S = device(), uid = user('tpl-elimina');
+  const { id } = S.saveLocalTemplate(modello());
+  connect(S, uid);
+  const running = S.syncAll();
+  await Promise.race([started.wait, running.then(() => assert.fail('L’invio non è partito'))]);
+  const deleting = S.deleteLocalTemplate(id);
+  assert.equal(S.localTemplates().length, 1);
+  reply.open();
+  await Promise.all([running, deleting]);
+  assert.equal(propri(uid).length, 0);
+  assert.equal(S.localTemplates().length, 0);
+});
+
+test('modelli: un server vecchio che scarta un campo non riceve doppioni a ogni sync', async (t) => {
+  let posts = 0;
+  // Il server di prima non conosce la vista: la toglie da ciò che salva e risponde.
+  network(t, async (url, body, pass) => {
+    const res = await pass();
+    if (body) posts++;
+    const json = await res.json(), old = (x) => { if (x?.data) delete x.data.view; return x; };
+    old(json.template); json.templates.forEach(old);
+    return new Response(JSON.stringify(json), { status: res.status, headers: { 'Content-Type': 'application/json' } });
+  }, /\/api\/templates$/);
+  const S = device(), uid = user('tpl-vecchio');
+  S.saveLocalTemplate({ ...modello(), view: 'board' });
+  S.saveLocalTemplate(modello('Viaggio'));
+  connect(S, uid);
+  for (let i = 0; i < 3; i++) await S.syncAll();
+  assert.equal(posts, 2);
+  assert.deepEqual(propri(uid).map((x) => x.name).sort(), ['Casa', 'Viaggio']);
+  assert.equal(S.localTemplates().length, 0);
+});
+
+test('modelli: eliminando durante l’invio resta quello che c’era già sul server', async (t) => {
+  const started = gate(), reply = gate();
+  network(t, async (url, body, pass) => {
+    const res = await pass();
+    started.open(); await reply.wait;
+    return res;
+  }, /\/api\/templates$/);
+  const S = device(), uid = user('tpl-altrove');
+  db.saveTemplate(uid, modello(), true);
+  const { id } = S.saveLocalTemplate(modello());
+  connect(S, uid);
+  const running = S.syncAll();
+  await started.wait;
+  const deleting = S.deleteLocalTemplate(id);
+  reply.open();
+  await Promise.all([running, deleting]);
+  assert.equal(propri(uid).length, 1);
+  assert.equal(S.localTemplates().length, 0);
+});
+
+test('modelli: la copia con server unisce entrambi gli elenchi e usa lo stesso confronto in anteprima', async (t) => {
+  const title = 'x'.repeat(499) + ' a';
+  network(t, () => Response.json({}, { status: 429 }), /\/api\/templates$/);
+  const S = device(), uid = user('tpl-copia-unita');
+  S.saveLocalTemplate(modello('Casa', title));
+  S.saveLocalTemplate(modello('Viaggio'));
+  db.saveTemplate(uid, modello('Casa', title));
+  connect(S, uid);
+  const { blob } = await B.exportAll(S);
+  const doc = await B.read(blob);
+  assert.equal(doc.format, 6);
+  assert.equal(S.localTemplates().length, 2);
+  assert.deepEqual(doc.templates.map((t) => t.name), ['Casa', 'Viaggio']);
+  assert.deepEqual((await B.check(S, doc)).preview(false).templates.map((t) => t.name), ['Viaggio']);
+});
+
+test('modelli: il ripristino senza server conta quelli oltre il limite', async () => {
+  const S = device(), doc = await vecchiaCopia();
+  for (let i = 0; i < 99; i++) S.saveLocalTemplate(modello('Modello ' + i));
+  const result = await B.restore(S, doc);
+  assert.equal(result.templates, 1);
+  assert.match(result.failed.join(), /: 3$/);
+  assert.equal(S.localTemplates().length, 100);
+  assert.throws(() => S.saveLocalTemplate(modello()), /Al massimo 100/);
+  const Q = device();
+  assert.throws(() => Q.saveLocalTemplate({ name: 'Grande', tasks: Array.from({ length: 60 }, () => ({ title: 'Task', notes: 'x'.repeat(5000) })) }), /troppo grande/);
+  assert.equal(Q.localTemplates().length, 0);
 });

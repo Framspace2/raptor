@@ -78,8 +78,6 @@
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
-  // Impostazione acceso/spento di questo dispositivo (raptor.<pref>, accesa se manca).
-  const interruttore = (pref, nome, on = (localStorage.getItem('raptor.' + pref) || 'on') === 'on') => `<label class="swLab"><input type="checkbox" role="switch" class="sr" data-pref="${pref}" aria-label="${nome}" ${on ? 'checked' : ''}><span class="switch" aria-hidden="true"></span></label>`;
   const checkSvg = '<span><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>';
 
   // Raptor, la mascotte: una GIF per tema, il CSS mostra quella giusta.
@@ -118,7 +116,8 @@
   };
   { const d = new Date(); ui.month = { y: d.getFullYear(), m: d.getMonth() }; }
   // Stato effimero del calendario espandibile in Prossimi (solo app < 1280px, #103).
-  const calApp = { exp: false, centro: null, vista: null, idxAlto: 0, scrollY: null, drag: false, ingoia: false, syncing: false, timer: null, win: null, rowH: 48 };
+  // apertura: la settimana e il giorno scelto quando si è aperto il mese, per tornarci.
+  const calApp = { exp: false, apertura: null, centro: null, vista: null, idxAlto: 0, scrollY: null, drag: false, ingoia: false, syncing: false, timer: null, win: null, rowH: 48 };
   function resetCalApp(giorno) {
     if (!RC) return;
     clearTimeout(calApp.timer);
@@ -135,7 +134,8 @@
     if (!RC || !win) return 0;
     const maxIdx = Math.max(0, win.settimane.length - RC.RIGHE_GRIGLIA);
     if (calApp.scrollY !== null) return Math.max(0, Math.min(maxIdx, Math.round(calApp.scrollY / calApp.rowH)));
-    return RC.indiceInizioMese(win.settimane, calApp.vista, RC.RIGHE_GRIGLIA);
+    // Dalla settimana di partenza, non da vista: a mese aperto vista è la prima riga, che può cadere nel mese prima.
+    return RC.indiceInizioMese(win.settimane, calApp.apertura?.lunedi || calApp.vista, RC.RIGHE_GRIGLIA);
   }
   resetCalApp(M.today());
   const save = (k, v) => localStorage.setItem(k, v);
@@ -574,6 +574,7 @@
     if (!calApp.exp) {
       calApp.exp = true;
       calApp.centro = calApp.vista || RC.lunediDi(M.today());
+      calApp.apertura = { lunedi: calApp.centro, sel: ui.sel };
       calApp.scrollY = null;
       return render();
     }
@@ -581,11 +582,7 @@
     let target = calApp.vista || RC.lunediDi(M.today());
     if (win) {
       const idxAlto = calApp.scrollY !== null ? calIndiceAlto(win) : calApp.idxAlto;
-      const da = win.settimane[idxAlto]?.lunedi;
-      const fineIdx = Math.min(win.settimane.length - 1, idxAlto + RC.RIGHE_GRIGLIA - 1);
-      const a = win.settimane[fineIdx]?.giorni[6]?.ymd;
-      if (ui.sel && da && a && ui.sel >= da && ui.sel <= a) target = ui.sel;
-      else target = win.settimane[Math.min(win.settimane.length - 1, idxAlto + 2)]?.lunedi || target;
+      target = RC.settimanaAllaChiusura({ settimane: win.settimane, indiceAlto: idxAlto, sel: ui.sel, apertura: calApp.apertura }) || target;
     }
     calApp.exp = false;
     calApp.vista = RC.lunediDi(target);
@@ -1419,7 +1416,7 @@
     const projs = projTree().map(({ p, depth }) => navItem(`<i class="pdot" style="background:${esc(p.color)}"></i>`, p.name,
       `data-proj="${esc(p.id)}" style="--d:${depth}"`, open().filter((t) => inProject(t, p.id) && !isSub(t)).length)).join('');
     return `<div class="list navPage">
-      <div class="navGroup">${navItem(ic('search'), 'Cerca', 'data-act="search"')}${navItem(ic('inbox'), 'In arrivo', 'data-act="inbox"', inbox)}${navItem(ic('tag'), 'Filtri ed etichette', 'data-act="navFilters"')}</div>
+      <div class="navGroup">${navItem(ic('search'), 'Cerca', 'data-act="search"')}${navItem(ic('inbox'), 'In arrivo', 'data-act="inbox"', inbox)}${navItem(ic('clock'), 'Sveglie', 'data-tab="sveglie"')}${navItem(ic('tag'), 'Filtri ed etichette', 'data-act="navFilters"')}</div>
       <section><h2 class="secTitle"><i></i>Report</h2><div class="navGroup">${navItem(ic('chart'), 'La tua settimana', 'data-act="stats"')}${navItem(ic('clock'), 'Registro attività', 'data-act="activity"')}${navItem(ic('people'), 'Carico di lavoro', 'data-act="workloadAll"')}</div></section>
       ${favs ? `<section><h2 class="secTitle amber"><i></i>Preferiti</h2><div class="navGroup">${favs}</div></section>` : ''}
       <section><h2 class="secTitle"><i></i>I miei progetti</h2><div class="navGroup">${projs || '<p class="hint">Nessun progetto</p>'}</div>
@@ -2142,7 +2139,7 @@ ${ui.tab === 'oggi' ? '' : `
     if (a === 'toggleDone') { ui.showDone = !ui.showDone; render(); }
     if (a === 'toggleNoDate') { ui.showNoDate = !ui.showNoDate; save('raptor.noDate', ui.showNoDate ? '1' : '0'); render(); }
     if (a === 'calToggle') { if (calApp.ingoia) { calApp.ingoia = false; return; } calToggleApp(); }
-    if (a === 'calToday') { ui.sel = null; calApp.centro = calApp.vista = RC.lunediDi(M.today()); calApp.scrollY = null; render(); }
+    if (a === 'calToday') { ui.sel = null; calApp.centro = calApp.vista = RC.lunediDi(M.today()); calApp.apertura = { lunedi: calApp.vista, sel: null }; calApp.scrollY = null; render(); }
     if (a === 'calPrev' || a === 'calNext') { const d = new Date(ui.month.y, ui.month.m + (a === 'calNext' ? 1 : -1), 1); ui.month = { y: d.getFullYear(), m: d.getMonth() }; render(); }
     if (a === 'allDays') { ui.sel = null; render(); }
     if (a === 'gToday') gToToday();
@@ -2172,7 +2169,7 @@ ${ui.tab === 'oggi' ? '' : `
       pickSheet('Menu', [...(k ? [sortItem(k)] : []),
         ...(p && canSwim(p) ? [{ label: 'Corsie per persona', sub: ui.swim ? 'Mostrate' : 'Nascoste', run: toggleSwim }] : []),
         ...(p?.people?.length > 1 ? [{ label: 'Carico di lavoro', sub: `${p.people.length} persone`, run: () => openWorkload(pid) }] : []),
-        ...(prog || ui.tab === 'oggi' || ui.tab === 'prossimi' ? [{ label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore }] : []),
+        ...(prog || ui.tab === 'oggi' || ui.tab === 'prossimi' ? [{ label: 'Modifica come testo', run: editAsText }, { label: 'Seleziona più task', run: selectMore }, { label: 'Registro attività', run: () => openActivity() }] : []),
         ...(ui.tab === 'oggi' ? [{ label: 'La tua settimana', run: openStats }] : []),
         ...(ui.tab === 'progetti' && !ui.reorder ? [{ label: 'Nuovo progetto', run: () => openProjectForm(null) }] : []),
         ...(projectItems(pid) ? [{ label: 'Menu del progetto', run: () => openProjectSheet(pid) }] : []),
@@ -2241,13 +2238,15 @@ ${ui.tab === 'oggi' ? '' : `
   // «/sezione»: del progetto scritto con #, o di quello da cui si aggiunge (o l'In arrivo); non per i sottotask.
   const qContesto = () => (qa.open ? qaScelte : composeDefaults());
   const qOpzioni = (extra) => {
-    const d = qContesto(), sec = qa.open ? qaScelte.secMenu : null;
-    return { projects: S.projects(), newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
-      sections: d.parent_id ? [] : S.allSections(), project_id: d.project_id || S.inbox()?.id || null, ...(d.dataDalChip ? { due_date: d.due_date, due_time: d.due_time, chip: true, chipTime: d.oraDalChip } : {}), ...extra, createSections: sec?.nuovo ? [sec.nuovo] : [] };
+    const d = qContesto(), sec = qa.open ? qaScelte.secMenu : null, par = d.parent_id ? S.task(d.parent_id) : null;
+    // Un sottotask segue il task in cima: «#progetto» e «/sezione» restano testo.
+    return { projects: par ? [] : S.projects(), newProjects: !par, peopleForProject: people, me: S.me(), labels: allLabels(), ignore: qaTieni,
+      sections: par ? [] : S.allSections(), project_id: (par || d).project_id || S.inbox()?.id || null, ...(d.dataDalChip ? { due_date: d.due_date, due_time: d.due_time, chip: true, chipTime: d.oraDalChip } : {}), ...extra, createSections: sec?.nuovo ? [sec.nuovo] : [] };
   };
   const qParse = (extra) => P.parse($('#quick').value, qOpzioni(extra));
   function paintQuick() {
     const text = $('#quick').value;
+    if (!text.trim()) qaTieni = [];
     const r = text.trim() ? qParse() : null;
     $('#qAdd').disabled = !!r && !r.title;
     if (qa.open) paintQa(r);   // l'Aggiunta rapida aperta si ridisegna con la barra
@@ -2295,14 +2294,14 @@ ${ui.tab === 'oggi' ? '' : `
   function quickSave(poi = false) {
     const text = $('#quick').value.trim();
     if (!text) return qa.open ? $('#quick').focus() : openTask(null, composeDefaults());
-    if (quickOther(text)) return;
+    // Sotto un padre si scrive un sottotask, anche se comincia con «Evento» o «Sveglia».
+    if (!(qa.open && qaScelte.parent_id) && quickOther(text)) return;
     let r = qParse();
     if (!r.title) { paintQuick(); return $('#quick').focus(); }
     // Nell'Aggiunta rapida valgono anche le scelte dei chip e il padre del + trascinato.
     const d = qa.open ? qaScelte : composeDefaults();
     const par = d.parent_id ? S.task(d.parent_id) : null;
-    // Il sottotask sta nel progetto del padre: un #Nuovo nel testo non crea progetti.
-    // Il progetto scelto dal menu # vale finché la sua parola resta nel testo.
+    // Il sottotask sta nel progetto del padre. Il progetto scelto dal menu # vale finché la sua parola resta nel testo.
     const mp = qa.open ? qaMenuProgetto(r) : null;
     let project_id;
     if (par) project_id = par.project_id || null;
@@ -2388,7 +2387,8 @@ ${ui.tab === 'oggi' ? '' : `
   // toglie dal testo le parole di quel tipo, così vale una cosa sola.
   // Fuori dall'app il + apre il pannello del task, come prima.
   const qa = $('#qaSheet');
-  let qaScelte = {}, qaInizio = {}, qaEsteso = false;
+  // qaTieni: le parole toccate, che restano nel titolo.
+  let qaScelte = {}, qaInizio = {}, qaEsteso = false, qaTieni = [];
   function qaStato(s) {
     qaEsteso = s === 'tutto';
     qa.classList.toggle('qaEsteso', qaEsteso);
@@ -2411,18 +2411,25 @@ ${ui.tab === 'oggi' ? '' : `
     paintQuick();
     $('#quick').focus();
   }
+  // Lo specchio di un campo: il suo testo con le parole capite colorate.
+  function paintSpecchio(q, box, tokens) {
+    const text = q.value;
+    let html = '', at = 0;
+    for (const t of tokens) {
+      if (t.start < at) continue;
+      html += esc(text.slice(at, t.start)) + `<mark data-keep="${esc(t.text)}">${esc(text.slice(t.start, t.end))}</mark>`;
+      at = t.end;
+    }
+    box.innerHTML = html + esc(text.slice(at));
+    box.scrollLeft = q.scrollLeft;
+  }
+  // La parola colorata toccata in un campo, da lasciare nel titolo. Il tocco arriva al campo.
+  const parolaToccata = (e, box) => $$('mark', box).find((m) => { const b = m.getBoundingClientRect(); return e.clientX >= b.left && e.clientX <= b.right; })?.dataset.keep;
   function paintQa(r) {
     const q = $('#quick'), text = q.value;
     qa.classList.toggle('scritto', !!text.trim());
     $('#qAdd').disabled = !r || !r.title;
-    let html = '', at = 0;
-    for (const t of r ? r.tokens : []) {
-      if (t.start < at) continue;
-      html += esc(text.slice(at, t.start)) + `<mark>${esc(text.slice(t.start, t.end))}</mark>`;
-      at = t.end;
-    }
-    $('#qSpecchio').innerHTML = html + esc(text.slice(at));
-    $('#qSpecchio').scrollLeft = q.scrollLeft;
+    paintSpecchio(q, $('#qSpecchio'), r ? r.tokens : []);
     paintQaChips(r);
     paintQaMenu();
   }
@@ -2483,7 +2490,7 @@ ${ui.tab === 'oggi' ? '' : `
     if (mp) return mp.id || null;
     if (r.project_id) return r.project_id;
     if (r.project_name) return null;
-    return qaScelte.project_id || S.inbox()?.id || null;
+    return (qaScelte.parent_id && S.task(qaScelte.parent_id) || qaScelte).project_id || S.inbox()?.id || null;
   }
   // # (progetti), % (etichette), + (persone) o / (sezioni) appena prima del cursore: il menu sopra il campo.
   function qaParola() {
@@ -2498,6 +2505,7 @@ ${ui.tab === 'oggi' ? '' : `
     box.hidden = !w;
     if (!w) return;
     if (w.segno === '/') return paintQaSezioni(box, w);
+    if (w.segno === '#' && qaScelte.parent_id) { box.hidden = true; return; }
     const progetti = w.segno === '#', persone = w.segno === '+';
     const k = fold(w.cerca).replace(/\s+/g, '');
     const nomi = progetti ? S.projects().map((p) => ({ nome: p.name, colore: p.color, id: p.id }))
@@ -2690,7 +2698,11 @@ ${ui.tab === 'oggi' ? '' : `
   $('#quick').addEventListener('scroll', () => { $('#qSpecchio').scrollLeft = $('#quick').scrollLeft; });
   // Il menu # segue il cursore anche quando si sposta senza scrivere.
   $('#quick').addEventListener('keyup', () => { if (qa.open) { $('#qSpecchio').scrollLeft = $('#quick').scrollLeft; paintQaMenu(); } });
-  $('#quick').addEventListener('click', () => { if (qa.open) paintQaMenu(); });
+  $('#quick').addEventListener('click', (e) => {
+    if (!qa.open) return;
+    const parola = parolaToccata(e, $('#qSpecchio'));
+    if (parola) { qaTieni.push(parola); paintQuick(); } else paintQaMenu();
+  });
   qa.addEventListener('close', () => {
     document.body.classList.remove('qaOpen');
     $('.dock').append($('#composer'));
@@ -2702,7 +2714,7 @@ ${ui.tab === 'oggi' ? '' : `
     qaScelte = {};
     // Lo snackbar ancora acceso esce dal foglio, che non si vede più.
     const t = $('.toast', qa);
-    if (t) document.body.append(t);
+    if (t) (fg.on && sheet.open ? sheet : document.body).append(t);
   });
   // Diventata larga (tablet ruotato, finestra): fuori dall'app l'Aggiunta rapida non c'è.
   deskMq.addEventListener('change', () => { if (qa.open && !appNav()) qa.close(); });
@@ -4078,7 +4090,7 @@ ${ui.tab === 'oggi' ? '' : `
     // Anche un sottotask ha i suoi figli diretti; a L4 la sezione non c'è.
     $('#fSubsBox').hidden = !t || M.level(t, S.task) >= M.MAX_LEVEL;
     $('#fSubNew').value = '';
-    $('#fSubAdd').disabled = false;
+    paintSubAdd();
     $('#fDone').hidden = !t;
     $('#fDone').textContent = t && t.status === 'done' ? 'Segna da fare' : 'Segna come fatto';
     $('#fSnoozeBox').hidden = !t || t.status === 'done';
@@ -4126,10 +4138,8 @@ ${ui.tab === 'oggi' ? '' : `
     paintRemind();
     $('#fDelete').hidden = !t;
     $('#fDelAsk').hidden = true;
-    keepText = []; byHand = new Set(!t && defaults.remind ? ['remind'] : []);
-    base = { duration: fDuration, deadline: $('#fDeadline').value, date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: fRepeat, priority: fPriority, place: fPlace };
-    $('#fParsed').hidden = true;
-    $('#fParsed').innerHTML = '';
+    testoDaCapo();
+    if (!t && defaults.remind) byHand.add('remind');
     saveLabel();
     paintSubs();
     paintDeps();
@@ -4176,17 +4186,26 @@ ${ui.tab === 'oggi' ? '' : `
     if (fg.on) return fgSalva();
     const row = editing && S.task(editing.id);
     if (!row) return;
+    if (soloParole()) titoloDiPrima();
     const m = cambiati(), promemoria = remDaSalvare();
-    if (m) S.saveTask(m);
+    if (m) S.saveTask(m, scrittiIn(m));
     promemoria(row.id);
     if (m) ripartiDaQui();
   }
-  // «domani alle 9» e «!30m prima» funzionano anche qui; il progetto è quello del padre.
-  const subParse = (text) => (P && text ? P.parse(text, { projects: [], newProjects: false, labels: allLabels() }) : null);
+  // «domani alle 9» e «!30m prima» funzionano anche qui; progetto e sezione sono quelli
+  // del padre, quindi «#» e «/» restano testo. subKeep: le parole toccate, da lasciare nel nome.
+  let subKeep = [];
+  const subParse = (text) => (P && text && editing ? P.parse(text, { projects: [], newProjects: false, labels: allLabels(), peopleForProject: people, me: S.me(), project_id: editing.project_id, ignore: subKeep }) : null);
   // Come la barra veloce: solo data e ora non crea nulla, il + si spegne.
-  const SUB_KINDS = ['date', 'time', 'part', 'repeat', 'remind', 'offset', 'duration', 'deadline', 'priority', 'label'];
-  const subEmpty = (r) => !!r && !r.title && r.tokens.some((t) => SUB_KINDS.includes(t.kind));
-  const paintSubAdd = () => { $('#fSubAdd').disabled = subEmpty(subParse($('#fSubNew').value.trim())); };
+  const subEmpty = (r) => !!r && !r.title && r.tokens.length > 0;
+  function paintSubAdd() {
+    const text = $('#fSubNew').value.trim(), box = $('#fSubParsed');
+    if (!text) subKeep = [];
+    const r = subParse(text);
+    $('#fSubAdd').disabled = subEmpty(r);
+    box.hidden = !r?.tokens.length;
+    box.innerHTML = box.hidden ? '' : pezziCapiti(r);
+  }
   function addSub() {
     const inp = $('#fSubNew');
     const text = inp.value.trim();
@@ -4196,7 +4215,7 @@ ${ui.tab === 'oggi' ? '' : `
     // Posizione esplicita: il sottotask scritto qui va in fondo agli altri, come in Todoist.
     const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
     if (r && r.tokens.length) {
-      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority, labels: r.labels });
+      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, deadline: r.deadline, ...M.settleDuration(r), ...M.settleRepeat(r), priority: r.priority, labels: r.labels, assignees: r.assignees });
     }
     const saved = S.saveTask(f, { written: r?.reminders || [] });
     permessiAvviso(tipoAvviso(S.myReminders(saved.id)), !r?.reminders.length);
@@ -4232,6 +4251,18 @@ ${ui.tab === 'oggi' ? '' : `
   $('#fSubNew').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addSub(); } });
   $('#fSubAdd').addEventListener('click', addSub);
   $('#fSubNew').addEventListener('input', paintSubAdd);
+  $('#fSubParsed').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-keep]');
+    if (!b) return;
+    subKeep.push(b.dataset.keep);
+    paintSubAdd();
+    $('#fSubNew').focus();
+  });
+  // Nel Foglio il sottotask si scrive nell'Aggiunta rapida, con il padre già scelto; va in fondo agli altri.
+  $('#fSubQa').addEventListener('click', () => {
+    const ultimo = S.children(editing.id).reduce((a, k) => (a && (a.position || 0) > (k.position || 0) ? a : k), null);
+    apriAggiunta({ parent_id: editing.id, project_id: editing.project_id, after: ultimo?.id || null });
+  });
   $('#fSubs').addEventListener('click', (e) => {
     const tg = e.target.closest('[data-sub-toggle]');
     if (tg) { S.toggleDone(tg.dataset.subToggle); return paintSubs(); }
@@ -4332,48 +4363,88 @@ ${ui.tab === 'oggi' ? '' : `
     if (op) { keepForm(); openTask(S.task(op.dataset.depOpen)); }
   });
 
-  // Mentre si scrive un task nuovo: data, ora, #progetto, ripetizione e
-  // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
+  // I pezzi capiti di un testo, da toccare per lasciarli nel titolo.
+  const chipCapiti = (r) => r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('');
+  const pezziCapiti = (r) => chipCapiti(r) + `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`;
+  // Il tipo scritto in testa («sveglia…», «evento…») vale solo per un task nuovo.
+  const tipoScritto = () => (editing ? null : otherKind($('#fTitle').value));
+  function opzioniTitolo() {
+    const sub = !!editing && !!S.parent(editing), mano = (k) => byHand.has(k), conData = editing || base.due_time;
+    return { singleReminder: !!tipoScritto(), projects: sub ? [] : S.projects(), ignore: keepText, newProjects: !sub, peopleForProject: people, me: S.me(), labels: allLabels(),
+      sections: sub ? [] : S.allSections(), project_id: (mano('project') ? $('#fProject').value : base.project_id) || S.inbox()?.id, task: !!editing,
+      due_date: mano('date') ? $('#fDate').value : conData ? base.due_date : null, due_time: mano('time') ? $('#fTime').value : base.due_time, repeat: mano('repeat') ? fRepeat.repeat : base.repeat,
+      decided: { ...(mano('date') && { due_date: $('#fDate').value || null }), ...(mano('time') && { due_time: $('#fTime').value || null }) } };
+  }
+  // Il testo del titolo riparte da qui: i campi di adesso sono quelli a cui si torna
+  // togliendo una parola, e quelle già nel titolo di un task che c'è non si rileggono.
+  function testoDaCapo() {
+    parsed = null; keepText = []; byHand = new Set();
+    base = { title: $('#fTitle').value, due_date: $('#fDate').value, due_time: $('#fTime').value, deadline: $('#fDeadline').value, project_id: $('#fProject').value, ...fDuration, ...fRepeat, priority: fPriority, place: fPlace,
+      labels: editing ? [...fLabels] : [], assignees: editing ? [...fWho] : [] };
+    $('#fParsed').hidden = true;
+    $('#fParsed').innerHTML = '';
+    paintSpecchio($('#fTitle'), $('#fSpecchio'), []);
+  }
+  // Nel titolo restano solo parole capite («venerdì alle 18»): non si salva.
+  const soloParole = () => !!parsed && !parsed.title;
+  function titoloDiPrima() {
+    $('#fTitle').value = base.title;
+    liveParse();
+  }
+  // Mentre si scrive il titolo: data, ora, #progetto, ripetizione e promemoria ne
+  // escono e riempiono i campi (non quelli cambiati a mano). Su un task che c'è
+  // già valgono le regole di M.applyText.
   function liveParse() {
-    if (editing || !P) return;
-    const r = P.parse($('#fTitle').value, { singleReminder: !!otherKind($('#fTitle').value), projects: S.projects(), ignore: keepText, newProjects: true, peopleForProject: people, me: S.me(), labels: allLabels(),
-      sections: S.allSections(), project_id: $('#fProject').value || S.inbox()?.id,
-      due_date: byHand.has('date') ? $('#fDate').value : base.time ? base.date : null, due_time: byHand.has('time') ? $('#fTime').value : base.time, repeat: byHand.has('repeat') ? fRepeat.repeat : 'none',
-      decided: { ...(byHand.has('date') && { due_date: $('#fDate').value || null }), ...(byHand.has('time') && { due_time: $('#fTime').value || null }) } });
+    if (!P) return;
+    const testo = $('#fTitle').value, r = editing ? P.parseEdit(testo, base.title, opzioniTitolo()) : P.parse(testo, opzioniTitolo());
+    // Un progetto in sola lettura non può ricevere il task: il suo nome resta nel titolo.
+    if (editing && r.project_id && r.project_id !== base.project_id && readOnly(r.project_id)) {
+      keepText.push(r.tokens.find((t) => t.kind === 'project').text);
+      return liveParse();
+    }
     parsed = r.tokens.length ? r : null;
-    const kind = otherKind($('#fTitle').value);
+    const kind = tipoScritto();
     const box = $('#fParsed');
     box.hidden = !parsed && !kind;
-    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind === 'alarm' ? 'alarm' : 'cal')}${kind === 'alarm' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + (parsed
-      ? r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
-        (kind ? '' : `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`)
-      : '') + (kind && otherTitle($('#fTitle').value) ? `<p class="ptitle">${kind === 'alarm' ? 'Nome' : 'Titolo'}: <b>${esc(otherTitle($('#fTitle').value))}</b></p>` : '');
-    const set = (k, el, v) => { if (!byHand.has(k)) el.value = v; };
-    set('date', $('#fDate'), r.due_date || base.date);
-    set('deadline', $('#fDeadline'), r.deadline || base.deadline);
-    if (!byHand.has('duration')) fDuration = r.duration ? M.settleDuration(r) : base.duration;
-    set('time', $('#fTime'), r.due_time || base.time);
-    set('project', $('#fProject'), r.project_id || base.project);
-    if (!byHand.has('who')) fWho = new Set(r.assignees || []);
+    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind === 'alarm' ? 'alarm' : 'cal')}${kind === 'alarm' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + (parsed ? (kind ? chipCapiti(r) : pezziCapiti(r)) : '')
+      + (kind && otherTitle(testo) ? `<p class="ptitle">${kind === 'alarm' ? 'Nome' : 'Titolo'}: <b>${esc(otherTitle(testo))}</b></p>` : '');
+    const v = editing ? M.applyText(base, r) : { due_date: r.due_date || base.due_date, due_time: r.due_time || base.due_time, deadline: r.deadline || base.deadline, project_id: r.project_id || base.project_id,
+      ...M.settleDuration(r.duration ? r : base), ...M.settleRepeat(M.isRepeat(r.repeat) ? r : base), priority: r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority, labels: r.labels, assignees: r.assignees };
+    const set = (k, el, x) => { if (!byHand.has(k)) el.value = x || ''; };
+    set('date', $('#fDate'), v.due_date);
+    set('deadline', $('#fDeadline'), v.deadline);
+    if (!byHand.has('duration')) fDuration = M.settleDuration(v);
+    set('time', $('#fTime'), v.due_time);
+    set('project', $('#fProject'), v.project_id);
+    if (!byHand.has('who')) fWho = new Set(v.assignees);
     paintWho();
-    if (!byHand.has('labels')) { fLabels = [...(r.labels || [])]; paintLabels(); }
-    if (!byHand.has('repeat')) fRepeat = M.isRepeat(r.repeat) ? M.settleRepeat(r) : base.repeat;
-    if (!byHand.has('priority')) { fPriority = r.tokens.some((t) => t.kind === 'priority') ? r.priority : base.priority; setSeg($('#fPriority'), String(fPriority)); }
+    if (!byHand.has('labels')) { fLabels = [...v.labels]; paintLabels(); }
+    if (!byHand.has('repeat')) fRepeat = M.settleRepeat(v);
+    if (!byHand.has('priority')) { fPriority = v.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
     if (!byHand.has('remind')) {
       fRem = new Map();
       const agenda = { ...remAgenda(), repeat: fRepeat.repeat };
-      remBozza(M.newReminders(agenda, S.me(), [], Date.now(), regolaAvviso()).map((w) => ({ ...w, diSerie: true })));
+      const serie = editing ? M.titleReminders(agenda, r, S.reminders(editing.id), S.me(), Date.now(), regolaAvviso()) : M.newReminders(agenda, S.me(), [], Date.now(), regolaAvviso());
+      remBozza(serie.map((w) => ({ ...w, diSerie: true })));
     }
     remTesto(r.tokens);
     paintRemind();
     saveLabel();
+    paintSpecchio($('#fTitle'), $('#fSpecchio'), r.tokens);
+    if (fg.on) fgDisegna();
   }
-  const sezioneAvviso = () => S.section(parsed?.section_id || newSection);
+  const sezioneAvviso = () => S.section(parsed?.section_id || newSection || (editing && $('#fProject').value === base.project_id && editing.section_id));
   const regolaAvviso = () => M.sectionReminder(sezioneAvviso(), []) || undefined;
   const avvisoDiSerie = () => M.newRemind({ ...remAgenda(), repeat: fRepeat.repeat }, sezioneAvviso());
   const avvisoScelto = () => byHand.has('remind');
   $('#fTitle').addEventListener('input', liveParse);
+  // Nel Foglio le parole capite sono colorate nel titolo: si toccano lì.
+  $('#fTitle').addEventListener('click', (e) => {
+    const parola = fg.on && parolaToccata(e, $('#fSpecchio'));
+    if (parola) { keepText.push(parola); liveParse(); }
+  });
+  for (const ev of ['scroll', 'keyup', 'blur']) $('#fTitle').addEventListener(ev, () => { $('#fSpecchio').scrollLeft = $('#fTitle').scrollLeft; });
   // Incollare più righe nel titolo di un task nuovo: si apre Scrivi in blocco.
   $('#fTitle').addEventListener('paste', (e) => {
     if (editing) return;
@@ -4388,7 +4459,7 @@ ${ui.tab === 'oggi' ? '' : `
   function saveLabel() {
     paintTaskDate();
     const b = $('#fSave');
-    b.disabled = !editing && !!parsed && !parsed.title;
+    b.disabled = soloParole();
     if (editing) { b.textContent = 'Salva'; b.classList.remove('primary'); return; }
     b.classList.add('primary');
     const kind = otherKind($('#fTitle').value);
@@ -4509,10 +4580,10 @@ ${ui.tab === 'oggi' ? '' : `
     toast(`Saltato ${relDate(old.due_date).toLowerCase()}: ora ${relDate(next.due_date).toLowerCase()}`, 'Annulla', () => { if (S.task(t.id)) S.saveTask({ id: t.id, ...old }); });
   });
   // «#spesa» senza un progetto con quel nome: lo crea.
-  function newProjectFromText() {
-    if (editing || !parsed || parsed.project_id || !parsed.project_name || byHand.has('project')) return null;
-    return createProjectFromText(parsed);
-  }
+  // Un task eliminato o in sola lettura non si salva: niente progetto per lui.
+  const bloccato = () => { const t = editing && S.task(editing.id); return !!editing && (!t || !!t.deleted || readOnly(t.project_id)); };
+  const nuovoProgetto = () => (!parsed || bloccato() || parsed.project_id || !parsed.project_name || byHand.has('project') ? '' : cap(parsed.project_name));
+  const newProjectFromText = () => (nuovoProgetto() ? createProjectFromText(parsed) : null);
   // Assegnato a: le persone del progetto scelto (solo se condiviso).
   let fWho = new Set();
   function paintWho() {
@@ -4529,7 +4600,8 @@ ${ui.tab === 'oggi' ? '' : `
     byHand.add('who');
     paintWho();
   });
-  $('#fProject').addEventListener('change', () => { paintWho(); paintRemind(); });
+  // «/sezione» vale nel progetto scelto adesso: se lì non c'è, torna testo.
+  $('#fProject').addEventListener('change', () => { if ($('#fTitle').value.includes('/')) liveParse(); paintWho(); paintRemind(); });
   // Etichette: chip da togliere, un campo per aggiungerne (con quelle già usate).
   let fLabels = [];
   function paintLabels() {
@@ -4562,11 +4634,11 @@ ${ui.tab === 'oggi' ? '' : `
   function readForm() {
     const typed = $('#fTitle').value.trim();
     if (!typed) return null;
-    const title = !editing && parsed ? parsed.title : typed;
+    const title = parsed ? parsed.title : typed;
     if (!title) return null;
     const fields = {
       title, notes: $('#fNotes').value, due_date: $('#fDate').value || null, due_time: $('#fTime').value || null, start_date: $('#fStart').value || null, deadline: $('#fDeadline').value || null, ...fDuration,
-      project_id: (!$('#fProject').value || $('#fProject').value === S.inbox()?.id ? newProjectFromText() : null) || $('#fProject').value, ...fRepeat, status: fStatus, priority: fPriority,
+      project_id: (editing || !$('#fProject').value || $('#fProject').value === S.inbox()?.id ? newProjectFromText() : null) || $('#fProject').value, ...fRepeat, status: fStatus, priority: fPriority,
       place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
     };
     const ps = people(fields.project_id).map((x) => x.id);
@@ -4574,10 +4646,8 @@ ${ui.tab === 'oggi' ? '' : `
     if ($('#fLabelIn').value.trim()) { addLabel($('#fLabelIn').value); $('#fLabelIn').value = ''; }
     fields.labels = [...fLabels];
     if (editing) fields.id = editing.id;
-    else {
-      const section = parsed?.section_id || newSection;
-      if (section && S.section(section)?.project_id === fields.project_id) fields.section_id = section;
-    }
+    const section = parsed?.section_id || newSection;
+    if (section && S.section(section)?.project_id === fields.project_id) fields.section_id = section;
     return fields;
   }
   function formFields() { const f = readForm(); return f && M.settleWhen(f, remVuoleData()); }
@@ -4587,15 +4657,32 @@ ${ui.tab === 'oggi' ? '' : `
   // i campi come sono scritti: quelli corretti il task poteva non averli.
   function cambiati() {
     const oggi = remVuoleData(), avviso = oggi && [...fRem.values()].some((r) => !r.deleted);
-    return fg.ist ? RF.daSalvare(fg.ist, readForm(), (f) => M.settleWhen(f, oggi), avviso) : formFields();
+    if (!fg.ist) return formFields();
+    const m = RF.daSalvare(fg.ist, readForm(), (f) => M.settleWhen(f, oggi), avviso);
+    // Etichette e persone scritte nel titolo si aggiungono a quelle che il task ha adesso.
+    const ora = m && parsed && S.task(editing.id);
+    if (ora) {
+      const v = M.applyText(ora, parsed);
+      if (m.labels && !byHand.has('labels')) m.labels = v.labels;
+      if (m.assignees && !byHand.has('who')) { const ps = people(m.project_id || ora.project_id).map((x) => x.id); m.assignees = v.assignees.filter((id) => ps.includes(id)); }
+    }
+    return m;
   }
+  // Entrando nella sezione scritta con «/», ciò che si è cambiato prevale sulle sue regole.
+  const scrittiIn = (m) => ('section_id' in m ? { explicit: M.changedFields(m, [
+    ...(byHand.has('priority') || parsed?.tokens.some((t) => t.kind === 'priority') ? ['priority'] : []),
+    ...(byHand.has('remind') || parsed?.reminders.some((w) => w.offset_min === 0) ? ['remind', 'remind_offset'] : [])]) } : undefined);
   // Salvato a pannello aperto: data e avviso tornano nei campi come sono nel task (un
   // avviso senza giorno prende oggi), e il confronto riparte da qui.
   function ripartiDaQui() {
     const t = S.task(editing.id);
+    if (parsed) $('#fTitle').value = parsed.title;
+    // Il progetto creato da «#nome» non era fra quelli da scegliere.
+    if (nuovoProgetto()) { $('#fProject').add(new Option(S.project(t.project_id).name, t.project_id)); $('#fProject').value = t.project_id; paintWho(); }
     $('#fDate').value = t.due_date || '';
     $('#fTime').value = t.due_time || '';
     $('#fStart').value = t.start_date || '';
+    testoDaCapo();
     paintRemind();
     saveLabel();
     if (fg.on && sheet.open) { fgDisegna(); fgValori(); }
@@ -4660,7 +4747,8 @@ ${ui.tab === 'oggi' ? '' : `
     const fuoco = document.activeElement;
     fgRimetti();
     const t = editing, par = S.parent(t), p = S.project($('#fProject').value), ro = readOnly(t.project_id);
-    const nome = p ? p.name : 'In arrivo';
+    const sez = parsed?.section_id && S.section(parsed.section_id);
+    const nome = nuovoProgetto() || (p ? p.name : 'In arrivo') + (sez && sez.project_id === p?.id ? ' › ' + sez.name : '');
     const crumb = $('#fgCrumb');
     crumb.innerHTML = `<i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span>${esc(par ? `${nome} › ${par.title || 'Senza titolo'}` : nome)}</span>`;
     crumb.setAttribute('aria-label', par ? (S.ancestors(t.id).length > 1 ? 'Vai a un antenato' : `Apri ${par.title || 'Senza titolo'}`) : `Progetto: ${nome}`);
@@ -4710,7 +4798,10 @@ ${ui.tab === 'oggi' ? '' : `
     // La barra dei commenti esce dalla sua sezione per restare in fondo al foglio.
     if (!$('#fTalkBox').hidden) { fg.barra = document.createComment('commenti'); $('#fCommentAdd').before(fg.barra); form.append($('#fCommentAdd')); }
     // Un task senza titolo: il titolo vuoto non si salva, quindi lo si scrive.
-    if (!$('#fTitle').value.trim()) $('#fTitle').value = 'Senza titolo';
+    if (!$('#fTitle').value.trim()) {
+      $('#fTitle').value = base.title = 'Senza titolo';
+      paintSpecchio($('#fTitle'), $('#fSpecchio'), []);
+    }
     fgDisegna();
     fg.ist = readForm();
   }
@@ -4727,31 +4818,45 @@ ${ui.tab === 'oggi' ? '' : `
     if (t) document.body.append(t);
   }
   // Salva se qualcosa è cambiato; Annulla rimette il task com'era prima di
-  // questo salvataggio, nei soli campi scritti. Un titolo svuotato torna quello di prima. Se il foglio
+  // questo salvataggio, nei soli campi scritti. Un titolo svuotato, o con solo una data, torna quello di prima. Se il foglio
   // resta aperto (allegato caricato) l'istantanea riparte da qui, così la
   // chiusura salva solo quello che cambia dopo. muto: senza snackbar.
   function fgSalva(muto) {
     if (!fg.on || fg.salta) return;
     if (!editing) return;
-    if (!$('#fTitle').value.trim()) $('#fTitle').value = fg.ist.title;
+    if (!$('#fTitle').value.trim() || soloParole()) titoloDiPrima();
     const m = cambiati();
     const row = S.task(editing.id);
     // Con la sola lettura si salvano i propri promemoria, se il task c'è ancora.
     if (!m && !fRem.size || (m || !row || row.deleted) && intoccabile(row)) return;
-    const promemoria = remDaSalvare(), scritto = m && S.saveTask(m);
+    const promemoria = remDaSalvare(), avviso = avvisoScritto(), figli = S.descendants(row.id).map((k) => ({ id: k.id, status: k.status }));
+    const { task: scritto, entry } = m ? S.enterTask(m, scrittiIn(m)) : {};
     const annulla = promemoria(row.id);
     ripartiDaQui();
     if (!muto) toast('Modifiche salvate', 'Annulla', () => {
+      // Prima i promemoria: uno nato con l'ora, tolto dopo di lei, tornerebbe con remAnnulla.
+      annulla();
+      if (entry) annullaPromemoria(entry.remindersAdded, entry.remindersRemoved);
       const attuale = S.task(row.id);
       if (scritto && attuale && !attuale.deleted) {
-        const ripristino = RF.ripristino(row, m);
-        for (const k of Object.keys(m)) {
+        // Con il progetto torna la sezione; se si è entrati in una sezione, anche ciò che hanno cambiato le sue regole.
+        const campi = { ...m, ...('project_id' in m && { section_id: null }), ...(entry && Object.fromEntries(SNAP.map((k) => [k, null]))) };
+        const ripristino = RF.ripristino(row, campi);
+        for (const k of Object.keys(campi)) {
           if (k !== 'id' && RF.modifiche({ [k]: scritto[k] }, { [k]: attuale[k] })) delete ripristino[k];
         }
-        if (Object.keys(ripristino).length > 1) S.saveTask(ripristino);
+        if (Object.keys(ripristino).length > 1) S.saveTask(ripristino, { sameSection: true });
       }
-      annulla();
+      if (!entry) return;
+      for (const k of figli) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k);
+      for (const k of entry.added) S.deleteTask(k);
     });
+    permessiAvviso(avviso.tipo, avviso.diSerie);
+  }
+  // L'avviso nato da ciò che si è scritto nel titolo, per chiederne il permesso.
+  function avvisoScritto() {
+    const righe = editing ? remRows().filter((r) => r.scritto || r.diSerie) : [];
+    return { tipo: tipoAvviso(righe), diSerie: !righe.some((r) => r.scritto) };
   }
   sheet.addEventListener('close', () => { if (sheet.open) return; fgSalva(); fgEsci(); });
   deskMq.addEventListener('change', () => { if (fg.on && !appNav()) sheet.close(); });
@@ -4871,16 +4976,17 @@ ${ui.tab === 'oggi' ? '' : `
       quickOther(text);
       return;
     }
-    const fields = formFields();
-    if (!fields) return $('#fTitle').focus();
+    // Leggere i campi crea il progetto scritto con «#»: una volta sola.
+    const nuovo = !editing, fields = nuovo && formFields();
+    if (nuovo ? !fields : !$('#fTitle').value.trim() || soloParole()) return $('#fTitle').focus();
     // Con la sola lettura si salvano solo i propri promemoria.
     const row = editing && S.task(editing.id), ro = !!row && !row.deleted && readOnly(row.project_id);
     if (editing && !ro && intoccabile(row)) return sheet.close();
     const explicitPriority = parsed?.tokens.some((t) => t.kind === 'priority') || byHand.has('priority');
-    const nuovo = !editing, scelto = avvisoScelto(), scritto = !!parsed?.reminders.length;
+    const scelto = avvisoScelto(), scritto = !!parsed?.reminders.length, avviso = avvisoScritto();
     const promemoria = remDaSalvare();
     const patch = nuovo ? fields : cambiati();
-    const options = nuovo ? { ...scelti(fields, explicitPriority, scelto), ...(!scelto && { written: parsed?.reminders || [] }) } : undefined;
+    const options = nuovo ? { ...scelti(fields, explicitPriority, scelto), ...(!scelto && { written: parsed?.reminders || [] }) } : patch && scrittiIn(patch);
     const saved = ro || !patch ? row : S.saveTask(patch, options);
     if (!nuovo || scelto) promemoria(saved.id);
     sheet.close();
@@ -4888,6 +4994,7 @@ ${ui.tab === 'oggi' ? '' : `
     else if (saved.place && S.isApp) { const st = nativeStatus(); if (st && !st.backgroundLocation) toast('Per gli avvisi ad app chiusa consenti la posizione «sempre»', 'Consenti', () => S.native.requestLocation()); }
     const mine = S.myReminders(saved.id);
     if (nuovo && mine.length) permessiAvviso(mine.some((r) => r.type === 'alarm') ? 'alarm' : 'notify', !scritto);
+    if (!nuovo) permessiAvviso(avviso.tipo, avviso.diSerie);
     if (M.reminderAlerts(saved, mine, Date.now()).length) toast("L'orario del promemoria è già passato");
   });
 
@@ -5357,12 +5464,12 @@ ${ui.tab === 'oggi' ? '' : `
 
   // Archiviati e cestino: un elenco con Ripristina. Si mostrano solo i
   // progetti in cima (i sottoprogetti seguono la madre).
-  function openArchive(back = null) {
+  function openArchive() {
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
     const draw = () => {
       const list = S.archivedRoots();
-      body.innerHTML = head('Progetti archiviati', back) + `<div class="setList">
+      body.innerHTML = head('Progetti archiviati') + `<div class="setList">
         <p class="hint">Nascosti da barra, elenchi, ricerca e promemoria, con i loro task. Ripristinati tornano come prima.</p>
         ${list.map((p) => { const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id && t.status !== 'done').length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>Archiviato ${esc(relDate(M.ymd(new Date(p.archived_at))).toLowerCase())} · ${n} task aperti${fam.size > 1 ? ` · ${fam.size - 1} sottoprogetti` : ''}</small></div>
@@ -5376,13 +5483,13 @@ ${ui.tab === 'oggi' ? '' : `
     draw();
     if (!side.open) side.showModal();
   }
-  function openTrash(back = null) {
+  function openTrash() {
     const body = $('#sideBody');
     body.oninput = null; body.onchange = null;
     let sure = null;
     const draw = () => {
       const list = S.trashedRoots();
-      body.innerHTML = head('Cestino', back) + `<div class="setList">
+      body.innerHTML = head('Cestino') + `<div class="setList">
         <p class="hint">I progetti eliminati restano qui ${S.TRASH_DAYS} giorni con i loro task, poi spariscono per sempre.</p>
         ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.doomed(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
           return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>${n} task · sparisce ${left <= 1 ? 'domani' : `tra ${left} giorni`}</small></div>
@@ -5422,7 +5529,7 @@ ${ui.tab === 'oggi' ? '' : `
       ...(S.hasServer() ? [{ key: 'share', label: m ? 'Condividi…' : 'Persone…', icon: 'people', run: () => openProjectSettings(p.id, 'people') }] : []),
       { sep: 1 },
       { key: 'dup', label: 'Duplica', icon: 'copy', run: () => duplicate(p.id) },
-      ...(S.hasServer() ? [{ key: 'tpl', label: 'Salva come modello…', icon: 'tpl', run: () => saveAsTemplate(p.id) }] : []),
+      { key: 'tpl', label: 'Salva come modello…', icon: 'tpl', run: () => saveAsTemplate(p.id) },
       { sep: 1 },
       ...(m ? [{ key: 'arch', label: 'Archivia', icon: 'archive', run: () => archiveWithUndo(p.id) }] : []),
       ...(own ? [{ key: 'del', label: 'Elimina…', icon: 'trash', danger: true, run: () => openDeleteProject(p.id) }]
@@ -5864,25 +5971,40 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   async function openTemplates(back = null) {
     const body = $('#sideBody');
     body.oninput = null;
-    let saved = [], pick = null, err = '';
+    let saved = [], pick = null, err = '', from = S.link();
     const all = () => [...T.BUILTIN.map((t) => ({ key: 'b:' + t.id, data: T.clean(t), kind: 'Pronto' })),
+      ...S.localTemplates().map((t) => ({ key: 'l:' + t.id, id: t.id, data: t.data, mine: true, local: true, kind: 'Solo su questo telefono' + (t.error ? ' · ' + t.error : '') })),
       ...saved.map((t) => ({ key: 's:' + t.id, id: t.id, data: t.data, mine: t.mine, kind: t.mine ? (t.shared ? 'Tuo, visibile a tutti' : 'Tuo') : `Di ${t.by || 'un collega'}` }))];
     const draw = () => {
       const sel = all().find((x) => x.key === pick);
       // Dal modello scelto si torna all'elenco dei modelli.
-      body.innerHTML = head('Nuovo da un modello', sel ? () => { pick = null; draw(); } : back) + `<div class="setList">
+      const projects = projTree(), chosen = $('#tplSource', body)?.project.value;
+      const source = projects.length ? `<form id="tplSource">
+          <label class="field"><span>Progetto da salvare come modello</span><select class="inp" name="project" required>${projects.map(({ p, path }) => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(path)}</option>`).join('')}</select></label>
+          <div class="btns"><button class="btn primary" type="submit">Crea un modello</button></div>
+        </form>` : '<p class="hint">Per creare un modello, crea prima un progetto.</p>';
+      body.innerHTML = head(sel ? 'Nuovo da un modello' : 'Modelli', sel ? () => { pick = null; draw(); } : back) + `<div class="setList">
         ${err ? `<p class="hint warn">${esc(err)}</p>` : ''}
+        ${sel ? '' : source}
         ${sel ? `<form class="tplForm" id="tplForm">
           <div class="tplHead"><i class="pdot big" style="background:${esc(sel.data.color)}"></i><b>${esc(sel.data.name)}</b></div>
           <p class="hint">${sel.data.tasks.length} task${sel.data.sections.length ? `, ${sel.data.sections.length} sezioni` : ''}. ${sel.data.tasks.slice(0, 4).map((x) => esc(x.title)).join(' · ')}${sel.data.tasks.length > 4 ? '…' : ''}</p>
           <label class="field"><span>Nome del progetto</span><input class="inp" name="name" maxlength="120" value="${esc(sel.data.name)}" required></label>
           <label class="field"><span>Si parte il</span><input class="inp" name="start" type="date" value="${M.today()}" required></label>
-          <label class="field"><span>Dentro a</span><select class="inp" name="parent"><option value="">In cima</option>${projTree().filter((x) => x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}">${esc(x.path)}</option>`).join('')}</select></label>
+          <label class="field"><span>Dentro a</span><select class="inp" name="parent"><option value="">In cima</option>${projects.filter((x) => x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}">${esc(x.path)}</option>`).join('')}</select></label>
           <div class="btns"><button type="button" class="btn" data-tback="1">Indietro</button><button class="btn primary" type="submit">Crea il progetto</button></div>
         </form>` : all().map((x) => `<div class="setRow tplRow"><button type="button" class="txt grow" data-tpick="${esc(x.key)}"><b><i class="pdot" style="background:${esc(x.data.color)}"></i>${esc(x.data.name)}</b><small>${esc(x.kind)} · ${x.data.tasks.length} task${x.data.description ? ' · ' + esc(x.data.description) : ''}</small></button>
-          ${x.mine ? `<button class="iconBtn" data-tdel="${x.id}" aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
-        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: menu del progetto (☰ o tasto destro), «Salva come modello».' : ''}</p><button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button>`}
+          ${x.mine ? `<button class="iconBtn" data-tdel="${esc(x.id)}" ${x.local ? 'data-template-local' : ''} aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
+        ${sel ? '' : `<button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button>`}
       </div>`;
+      $('#tplSource', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const button = e.submitter || $('button', e.target);
+        button.disabled = true;
+        try {
+          if (await saveAsTemplate(e.target.project.value) && here()) await refresh();
+        } finally { button.disabled = false; }
+      });
       $('#tplForm', body)?.addEventListener('submit', (e) => {
         e.preventDefault();
         const f = e.target;
@@ -5903,26 +6025,62 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (pk) { pick = pk.dataset.tpick; return draw(); }
       const dl = e.target.closest('[data-tdel]');
       if (dl && confirm('Eliminare questo modello? I progetti già creati restano.')) {
-        try { saved = (await S.api(`/api/templates/${encodeURIComponent(dl.dataset.tdel)}`, { method: 'DELETE' })).templates; if (here()) draw(); } catch (err2) { toast(err2.message); }
+        dl.disabled = true;
+        try {
+          if (dl.hasAttribute('data-template-local')) await S.deleteLocalTemplate(dl.dataset.tdel);
+          else {
+            await S.api(`/api/templates/${encodeURIComponent(dl.dataset.tdel)}`, { method: 'DELETE' });
+            await S.sendTemplates(true);
+          }
+          if (here()) await refresh();
+        } catch (e) { toast(e.message); dl.disabled = false; }
       }
     };
     const here = sideHere();
+    let request = 0;
+    async function refresh() {
+      const reading = S.link(), id = ++request;
+      let list = [], error = '';
+      if (S.hasServer()) {
+        try { list = (await S.api('/api/templates')).templates; } catch (e) { error = e.message; }
+      }
+      if (!here() || reading !== S.link() || id !== request) return;
+      saved = list; err = error;
+      if (!pick) draw();
+    }
     draw();
     if (!side.open) side.showModal();
-    if (!S.hasServer()) return;
-    // I modelli pronti ci sono subito; quelli salvati arrivano dal server.
-    try { saved = (await S.api('/api/templates')).templates; } catch (e) { err = e.message; }
-    if (here() && !pick) draw();
+    let local = JSON.stringify(S.localTemplates());
+    const off = S.onChange(() => {
+      if (!here()) { off(); return; }
+      const next = JSON.stringify(S.localTemplates());
+      if (from === S.link() && local === next) return;
+      local = next;
+      if (from !== S.link()) { from = S.link(); saved = []; err = ''; pick = null; draw(); }
+      refresh();
+    });
+    side.addEventListener('close', off, { once: true });
+    await S.sendTemplates(true);
+    if (here()) await refresh();
   }
   async function saveAsTemplate(pid) {
     const p = S.project(pid);
-    if (!p) return;
+    if (!p) return false;
     const name = prompt('Nome del modello', p.name);
-    if (!name || !name.trim()) return;
-    const shared = confirm('Renderlo visibile a tutti gli utenti di questo Raptor?\n\nOK: a tutti · Annulla: solo a te');
+    if (!name || !name.trim()) return false;
+    const from = S.link(), connected = S.hasServer();
+    const shared = connected && confirm('Renderlo visibile a tutti gli utenti di questo Raptor?\n\nOK: a tutti · Annulla: solo a te');
     const fam = S.tasks().filter((t) => t.project_id === pid);
     const data = T.fromProject(p, fam, M.today(), name.trim(), S.sections(pid));
-    try { await S.syncAll(); await S.api('/api/templates', { body: { data, shared } }); toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`); } catch (err) { toast(err.message); }
+    try {
+      if (connected) {
+        await S.syncAll();
+        if (S.link() !== from) throw new Error('Il server è stato scollegato');
+        await S.api('/api/templates', { body: { data, shared } });
+      } else S.saveLocalTemplate(data);
+      toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`);
+      return true;
+    } catch (err) { toast(err.message); return false; }
   }
 
   // Condividi un progetto (come Vikunja): con persone o team dello stesso
@@ -6056,10 +6214,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null;
     const draw = async (p) => {
-      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { if (here()) body.innerHTML = head('Notifiche via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { if (here()) body.innerHTML = head('Notifiche via email e calendari', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
       if (!here()) return;
       const chk = (k, l, d) => `<label class="chkRow"><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''} ${p.email ? '' : 'disabled'}> <span><b>${l}</b><br><small>${d}</small></span></label>`;
-      body.innerHTML = head('Notifiche via email', openSettings) + `<div class="setList">
+      body.innerHTML = head('Notifiche via email e calendari', openSettings) + `<div class="setList">
         ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
         ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn sm" data-mailoff="1">Togli</button></div>` : ''}
         ${p.pending ? `<p class="hint">Ti ho mandato un link di conferma a <b>${esc(p.pending)}</b> (vale 24 ore).</p>` : ''}
@@ -6089,7 +6247,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (e.target.closest('[data-mailoff]')) { try { await draw(await S.api('/api/me/email', { method: 'DELETE' })); } catch (err) { toast(err.message); } }
     };
     const here = sideHere();
-    body.innerHTML = head('Notifiche via email', openSettings) + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Notifiche via email e calendari', openSettings) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -6477,140 +6635,178 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   window.raptorUpdateStatus = updateStatus;
 
+  function settingText(title, value = '', warning = false) {
+    return `<span class="txt"><b>${esc(title)}</b>${value ? `<small${warning ? ' class="warn"' : ''}>${esc(value)}</small>` : ''}</span>`;
+  }
+  function settingRow(title, value, actions = '', { stacked = false, warning = false } = {}) {
+    return `<div class="setRow${stacked ? ' setStack' : ''}">${settingText(title, value, warning)}${actions ? `<div class="setActions">${actions}</div>` : ''}</div>`;
+  }
+  const settingPage = (title, action, value) => `<button type="button" class="setRow setLink" data-s="${action}">${settingText(title, value)}<span aria-hidden="true">›</span></button>`;
+  const settingAction = (action, label, style = '') => `<button type="button" class="btn sm ${style}" data-s="${esc(action)}">${label}</button>`;
+  const settingExplain = (title, text) => `<button type="button" class="spiegBtn" data-setting-help="${esc(text)}" data-title="${esc(title)}" aria-label="Spiegazione: ${esc(title)}">?</button>`;
+  const settingSwitch = (title, action, checked, value) => `<button type="button" class="setRow setLink" role="switch" aria-label="${esc(title)}" aria-checked="${checked}" data-s="${action}">${settingText(title, value)}<span class="switch" aria-hidden="true"></span></button>`;
+
+  let serverVersion;
   function openSettings() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
     const theme = localStorage.getItem('raptor.theme') || 'auto';
-    const grp = (t) => `<h3 class="setGroup">${t}</h3>`;
-    // Aperte a pannello chiuso iniziano il percorso delle Impostazioni (pagina
-    // nell'app); dentro un foglio già aperto restano un foglio.
+    const grp = (title, rows) => rows ? `<h3 class="setGroup">${title}</h3>${rows}` : '';
+    // Dentro un foglio già aperto, le Impostazioni restano un foglio.
     if (!side.open) sidePath = true;
-    let html = head('Impostazioni') + '<div class="setList">';
+    let html = head('Impostazioni') + '<div class="setList settings">';
     const canUpdate = S.native?.canUpdate?.();
+    const hasServer = S.hasServer();
 
     if (canUpdate && S.native.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="openUpdateDetails" hidden>
       <span class="updateBannerIcon" aria-hidden="true">${ic('clock')}</span><span class="txt"><b>Aggiornamento disponibile</b><small class="updateVersion"></small></span><span aria-hidden="true">›</span></button>`;
-    html += grp('Account');
-    // Account / server
+
+    let account = '';
     if (S.isApp) {
       const srv = S.server();
       if (srv) {
         const st = S.status();
-        html += `<div class="setRow"><div class="txt"><b>Server collegato</b>${appNav() ? (st.error ? `<small>Errore: ${esc(st.error)}</small>` : `<small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small>`) : `<small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small><small>${st.error ? 'Errore: ' + esc(st.error) : st.lastSync ? 'Ultima sincronizzazione ' + new Date(st.lastSync).toLocaleString('it-IT') : 'Mai sincronizzato'}</small>`}</div>
-          <div class="btns">${ui.user ? '<button class="btn sm" data-s="profile">Profilo</button>' : ''}<button class="btn sm" data-s="syncNow">Sincronizza ora</button><button class="btn sm danger" data-s="unlink">Scollega</button></div></div>`;
+        account += settingRow('Server', srv.url, settingAction('unlink', 'Scollega', 'danger'));
+        account += settingRow('Sincronizzazione', st.error ? 'Errore: ' + st.error :
+          st.lastSync ? 'Ultima: ' + new Date(st.lastSync).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Mai',
+        settingAction('syncNow', 'Sincronizza'), { warning: !!st.error });
       } else {
-        html += `<div class="setRow"><div class="txt"><b>Server (facoltativo)</b><small>${appNav() ? 'Senza server i task restano sul telefono.' : 'Senza server i task restano solo su questo telefono. Collegalo per averli anche nel browser e sugli altri dispositivi.'}</small></div></div>
+        const title = "Codice dell'app (accesso SSO)";
+        account += settingRow('Server', 'Senza server i task restano sul telefono') + `
           <form class="setList" id="linkForm">
             <label class="field"><span>Indirizzo del server</span><input class="inp" name="url" type="url" placeholder="https://raptor.azienda.local:8443" required></label>
             <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="user" autocomplete="username"></label>
             <label class="field"><span>Password</span><input class="inp" name="pass" type="password" autocomplete="current-password"></label></div>
-            <label class="field"><span>Oppure codice dell'app (per chi entra con SSO)</span><input class="inp" name="token" autocomplete="off" aria-describedby="linkTokHint"></label>
-            <p class="hint" id="linkTokHint">Il codice si crea dal browser: Impostazioni › Collega l'app Android.</p>
+            <div class="setField"><label for="linkToken">${title}</label>${settingExplain(title, "Il codice si crea dal browser: Impostazioni › Collega l'app Android.")}</div>
+            <input id="linkToken" class="inp" name="token" autocomplete="off">
             <p class="hint warn" id="linkErr" hidden></p>
             <button class="btn primary" type="submit">Collega</button>
           </form>`;
       }
-    } else if (ui.user) {
-      html += `<div class="setRow"><div class="txt"><b>${esc(ui.user.displayName)}</b><small>${esc(ui.user.username)} · ${ui.user.source === 'oidc' ? 'SSO' : 'account locale'}</small></div><div class="btns"><button class="btn sm" data-s="profile">Profilo</button><button class="btn sm" data-s="logout">Esci</button></div></div>`;
     }
+    if (hasServer && ui.user) {
+      account += settingPage('Profilo', 'profile', ui.user.displayName);
+      if (!S.isApp) account += settingRow('Accesso', ui.user.username + ' · ' + (ui.user.source === 'oidc' ? 'SSO' : 'account locale'), settingAction('logout', 'Esci'));
+    }
+    html += grp('Account', account);
 
-    html += grp('Calendario e sveglie');
-    { const n = S.alarms().filter(alarmOn).length;
-      html += `<div class="setRow"><div class="txt"><b>Sveglie</b><small>${n ? (n === 1 ? '1 attiva' : n + ' attive') : 'Nessuna attiva'}${S.isApp ? '' : ' · suonano solo sul telefono'}</small></div><div class="btns"><button class="btn sm" data-s="alarms">Apri</button></div></div>`; }
-    html += grp('Notifiche');
-    // Notifiche
+    let notices = '';
     if (S.isApp) {
       const st = nativeStatus() || {};
-      const okPill = (l) => (appNav() ? `<span class="pill ok">✓ ${l}</span>` : `<span class="pill">${l}</span>`);
-      const row = (ok, title, desc, key, sys) => `<div class="setRow"><div class="txt"><b>${title}</b><small>${desc}</small></div>${ok ? okPill('Attivo') : `<button class="btn sm primary" data-s="perm-${key}">${appNav() && sys ? 'Impostazioni ↗' : 'Consenti'}</button>`}</div>`;
-      html += row(st.notifications, 'Notifiche', 'Per i promemoria dei task.', 'notifications', false);
-      html += row(st.exactAlarms, 'Sveglie e promemoria esatti', appNav() ? "All'orario preciso." : "Fanno partire il promemoria all'orario preciso.", 'exact', true);
-      html += row(st.fullScreen, 'Sveglia a schermo intero', appNav() ? 'Anche a telefono bloccato.' : 'Mostra la sveglia anche a telefono bloccato.', 'fullscreen', true);
-      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>${appNav() ? 'Per i promemoria per luogo.' : 'Per i promemoria per luogo (quando arrivi o esci). Meglio «sempre consentita».'}</small></div>${st.backgroundLocation ? okPill('Sempre') : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? (appNav() ? 'Sempre ↗' : 'Sempre') : 'Consenti'}</button>`}</div>`;
-      html += `<div class="setRow"><div class="txt"><b>Prova</b><small>Tra 10 secondi, anche ad app chiusa.</small></div><div class="btns"><button class="btn sm" data-s="testNotify">Notifica</button><button class="btn sm" data-s="testAlarm">Sveglia</button></div></div>`;
-    } else if (pushState.supported) {
-      html += `<div class="setRow"><div class="txt"><b>Notifiche su questo browser</b><small>${pushState.subscribed ? 'Attive: i promemoria arrivano anche a pagina chiusa.' : Notification.permission === 'denied' ? 'Bloccate nelle impostazioni del browser per questo sito.' : 'Spente: i promemoria arrivano solo a pagina aperta.'}</small></div>
-        <div class="btns">${pushState.subscribed ? '<button class="btn sm" data-s="pushTest">Prova</button><button class="btn sm" data-s="pushOff">Disattiva</button>' : '<button class="btn sm primary" data-s="pushOn">Attiva</button>'}</div></div>`;
-    } else if (!S.isApp) {
-      html += `<div class="setRow"><div class="txt"><b>Notifiche</b><small>Questo browser non supporta le notifiche push, oppure la pagina non è in HTTPS con un certificato valido.</small></div></div>`;
+      const permission = (ok, title, allowed, denied, key) =>
+        settingRow(title, ok ? allowed : denied, ok ? '' : settingAction('perm-' + key, 'Consenti', 'primary'));
+      notices += permission(st.notifications, 'Notifiche', 'Consentite', 'Non consentite: nessun avviso', 'notifications');
+      notices += permission(st.exactAlarms, 'Sveglie e promemoria esatti', 'Consentiti', 'Non consentiti: possono tardare', 'exact');
+      notices += permission(st.fullScreen, 'Sveglia a schermo intero', 'Consentita', 'Non consentita: solo una notifica', 'fullscreen');
+      notices += permission(st.backgroundLocation, 'Promemoria per luogo', 'Posizione consentita',
+        st.location ? 'Posizione solo ad app aperta' : 'Posizione non consentita', 'location');
+      notices += settingRow('Prova', 'Arriva dopo 10 secondi', settingAction('testNotify', 'Notifica') + settingAction('testAlarm', 'Sveglia'), { stacked: true });
+    } else {
+      const title = 'Notifiche su questo browser';
+      if (!pushState.supported) notices += settingRow(title, 'Non disponibili in questo browser',
+        settingExplain(title, 'Servono un browser con le notifiche push e una pagina in HTTPS con un certificato valido.'));
+      else if (Notification.permission === 'denied') notices += settingRow(title, 'Bloccate nelle impostazioni del browser', '', { warning: true });
+      else {
+        notices += settingSwitch(title, 'push', pushState.subscribed, pushState.subscribed ? 'Attive anche a pagina chiusa' : 'Solo a pagina aperta');
+        if (pushState.subscribed) notices += settingRow('Prova', '', settingAction('pushTest', 'Notifica'));
+      }
     }
+    if (hasServer) notices += settingPage('Notifiche via email e calendari', 'notifyMail');
+    html += grp('Notifiche', notices);
 
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Notifiche via email e calendari</b><small>${appNav() ? 'Mail e calendari esterni.' : 'Task assegnati, commenti, promemoria per mail; task ed eventi degli altri nel calendario.'}</small></div><button class="btn sm" data-s="notifyMail">Imposta</button></div>`;
-    html += grp('Aspetto');
-    // Aspetto
-    html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
-      ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div></div>`;
-    if (appNav()) html += `<div class="setRow"><div class="txt"><b>Barra di navigazione</b><small>${navbar.pulsanti.map((p) => RB.NOMI[p]).join(' · ')}</small></div><button class="btn sm" data-s="navbar">Personalizza</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div>${interruttore('intro', "Raptor all'apertura")}</div>`;
+    let appearance = settingRow('Tema', '', `<div class="seg" role="group" aria-label="Tema" id="themeSeg">
+      ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div>`, { stacked: true });
+    if (appNav()) appearance += settingPage('Barra di navigazione', 'navbar');
+    appearance += settingSwitch("Raptor all'apertura", 'intro', localStorage.getItem('raptor.intro') !== 'off');
     const zv = localStorage.getItem('raptor.zoom') || '1';
-    html += `<div class="setRow"><div class="txt"><b>Dimensione del testo</b></div><div class="seg" role="group" aria-label="Dimensione del testo" id="zoomSeg">
-      ${[['0.9', 'Piccolo'], ['1', 'Normale'], ['1.12', 'Grande'], ['1.25', 'Più grande']].map(([v, l]) => `<button data-zoom-v="${v}" aria-pressed="${zv === v}">${l}</button>`).join('')}</div></div>`;
-    if (S.native?.vibrate || 'vibrate' in navigator) html += `<div class="setRow"><div class="txt"><b>Vibrazione</b><small>${appNav() ? 'Negli swipe e nel trascinamento.' : 'Un piccolo colpo negli swipe, nel trascinamento e nella selezione.'}</small></div>${interruttore('haptics', 'Vibrazione')}</div>`;
-    html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
-    html += grp('Organizza');
-    { const na = S.archivedRoots().length, nt = S.trashedRoots().length;
-      html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${projTree().length} ${projTree().length === 1 ? 'progetto' : 'progetti'}${na ? ` · ${na} archiviati` : ''}${nt ? ` · ${nt} nel cestino` : ''}</small></div><button class="btn sm" data-s="projects">Apri</button>${na ? '<button class="btn sm" data-s="archive">Archiviati</button>' : ''}${nt ? '<button class="btn sm" data-s="trash">Cestino</button>' : ''}</div>`; }
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b>${appNav() ? '' : '<small>Gruppi di persone con cui condividere i progetti.</small>'}</div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
-    // Nell'app sotto i 1280px Report, Scrivi in blocco e Guida stanno in Naviga (#92).
-    if (!appNav()) {
-      if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
-      html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
-      html += `<div class="setRow"><div class="txt"><b>Scrivi in blocco</b><small>Tanti task in una volta, uno per riga, o quelli esistenti da modificare come testo.</small></div><button class="btn sm" data-s="bulk">Apri</button></div>`;
-      html += `<div class="setRow"><div class="txt"><b>Registro attività</b><small>Cosa è stato creato, modificato, completato o eliminato, e quando. Si scarica in CSV.</small></div><button class="btn sm" data-s="activity">Apri</button></div>`;
-    }
-    if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
-    html += grp('Integrazioni');
-    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>${appNav() ? 'Link .ics per altre app di calendario.' : 'Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.'}</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
-    if (S.hasServer()) html += '<div id="calProviders"></div>';
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Chiavi API</b><small>${appNav() ? 'Per script e automazioni.' : 'Per script e automazioni: leggere e creare task con /api/v1.'}</small></div><button class="btn sm" data-s="apiKeys">Gestisci</button></div>`;
-    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>${appNav() ? "L'oggetto della mail diventa il task." : 'Scrivi o inoltra una mail a Raptor: l\'oggetto diventa il task.'}</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
-    // Collega l'app (dal browser)
-    if (!S.isApp && ui.user) {
-      html += `<div class="setRow"><div class="txt"><b>Collega l'app Android</b><small>Nell'app: Impostazioni › Server. Con un account locale bastano utente e password; con SSO crea qui un codice e incollalo nell'app.</small></div><button class="btn sm" data-s="newDevice">Crea codice</button></div><div id="deviceOut"></div><div id="devices"></div>`;
-    }
+    appearance += settingRow('Dimensione del testo', '', `<div class="seg" role="group" aria-label="Dimensione del testo" id="zoomSeg">
+      ${[['0.9', 'Piccolo'], ['1', 'Normale'], ['1.12', 'Grande'], ['1.25', 'Più grande']].map(([v, l]) => `<button data-zoom-v="${v}" aria-pressed="${zv === v}">${l}</button>`).join('')}</div>`, { stacked: true });
+    if (S.native?.vibrate || 'vibrate' in navigator) appearance += settingSwitch('Vibrazione', 'haptics', localStorage.getItem('raptor.haptics') !== 'off', 'Swipe, trascinamento e selezione');
+    appearance += settingPage('Gesti e scorciatoie', 'tips');
+    html += grp('Aspetto', appearance);
 
-    html += grp('I tuoi dati');
-    { const c = copyState();
-      html += `<div class="setRow"><div class="txt"><b>Esporta i miei dati</b><small>${appNav() ? '' : `Task, progetti, eventi, sveglie${S.hasServer() ? ', commenti e allegati' : ''} in un file da conservare. `}${c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : 'Nessuna copia fatta da qui.'}</small></div><button class="btn sm" data-s="export">Esporta</button></div>
-      <div class="setRow"><div class="txt"><b>Ripristina da una copia</b><small>${appNav() ? 'Prima vedi cosa cambierà.' : 'Prima vedi cosa cambierà. Non elimina nulla.'}</small></div><button class="btn sm" data-s="restore">Ripristina</button></div>`; }
-    html += grp('Sistema');
-    const versionRow = `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div>
-      ${canUpdate && S.native.checkUpdate ? '<button class="btn sm" data-s="checkUpdate">Controlla aggiornamenti</button>' : ''}</div>`;
-    if (canUpdate) html += versionRow;
-    if (canUpdate && S.native.automaticUpdates) {
-      const automatic = S.native.automaticUpdates();
-      html += `<div class="setRow"><div class="txt"><b>Aggiornamenti automatici</b><small>Controlla all’apertura dell’app.</small></div>
-        ${interruttore('autoUpdate', 'Aggiornamenti automatici', automatic)}</div>`;
+    let organize = hasServer ? settingPage('Team', 'teams') : '';
+    if (!appNav()) {
+      if (shared()) organize += settingPage('Carico di lavoro', 'workload');
+      organize += settingPage('La tua settimana', 'stats') + settingPage('Scrivi in blocco', 'bulk') + settingPage('Registro attività', 'activity');
     }
-    if (!appNav()) html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
-    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
-    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Statistiche e log</b><small>Chi usa Raptor e quanto, tempi ed errori del server, se la configurazione basta. Si scarica tutto in CSV.</small></div><button class="btn sm" data-s="usage">Apri</button></div>`;
-    if (!canUpdate && S.native?.appVersion) html += versionRow;
-    html += '</div>';
+    if (!S.isApp) organize += settingPage('Scorciatoie da tastiera', 'keys');
+    html += grp('Organizza', organize);
+
+    let integrations = '';
+    if (!S.isApp || hasServer) {
+      const title = 'Link calendario (sola lettura)';
+      integrations += `<div id="calLink">${settingRow(title, 'Un attimo…', settingExplain(title, "Un indirizzo .ics da aggiungere in un'altra app come calendario da Internet. Contiene i task con una data e gli eventi.") + '<span id="calBtns"></span>', { stacked: true })}</div><div id="calOut"></div>`;
+    }
+    if (hasServer) integrations += '<div id="calProviders"></div>' + settingPage('Chiavi API', 'apiKeys') + settingPage('Task via email', 'mail');
+    integrations += settingPage('Importa da Todoist', 'import');
+    if (!S.isApp && ui.user) {
+      const title = "Collega l'app Android";
+      integrations += settingRow(title, 'Il codice serve solo con SSO',
+        settingExplain(title, "Nell'app: Impostazioni › Server. Con un account locale bastano utente e password. Con SSO crea qui un codice e incollalo nell'app.") + settingAction('newDevice', 'Crea codice'),
+        { stacked: true }) + '<div id="deviceOut"></div><div id="devices"></div>';
+    }
+    html += grp('Integrazioni', integrations);
+
+    const c = copyState();
+    html += grp('I tuoi dati',
+      settingPage('Esporta i miei dati', 'export', c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) : 'Nessuna copia da questo dispositivo') +
+      settingPage('Ripristina da una copia', 'restore', 'Non elimina nulla'));
+
+    let system = '';
+    const version = S.isApp ? S.native?.appVersion?.() : serverVersion;
+    if (version) system += settingRow('Versione', version, canUpdate && S.native.checkUpdate ? settingAction('checkUpdate', 'Controlla aggiornamenti') : '', { stacked: true });
+    const releases = 'https://github.com/ranzaWARE/raptor/releases';
+    system += `<a class="setRow setLink" href="${releases + (S.isApp ? '?q=android-v&amp;expanded=true' : '/latest')}"${S.isApp ? '' : ' target="_blank" rel="noopener"'}>${settingText('Novità')}<span aria-hidden="true">↗</span></a>`;
+    if (canUpdate && S.native.automaticUpdates) system += settingSwitch('Aggiornamenti automatici', 'autoUpdate', S.native.automaticUpdates(), "All'apertura dell'app");
+    if (!appNav()) system += settingPage('Guida', 'guide');
+    if (!S.isApp && ui.user?.isAdmin) system += settingPage('Utenti', 'users') + settingPage('Statistiche e log', 'usage');
+    html += grp('Sistema', system) + '</div>';
+
     body.innerHTML = html;
     updateStatus();
     if (!side.open) side.showModal();
 
-    if (!S.isApp && ui.user) loadDevices();
-    if ($('#calBtns', body)) S.api('/api/calendar').then((r) => { if (r.active) $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>'; }).catch(() => {});
+    const calendar = $('#calLink', body);
+    if (calendar) S.api('/api/calendar').then((r) => {
+      if (calendar.isConnected) paintCalendarLink(calendar, r.active);
+    }).catch((err) => {
+      if (!calendar.isConnected) return;
+      const status = $('small', calendar);
+      status.textContent = err.message;
+      status.className = 'warn';
+    });
     if ($('#calProviders', body)) loadCalendars(body);
+    if ($('#devices', body)) loadDevices();
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
+      const help = e.target.closest('[data-setting-help]');
+      if (help) {
+        $('#spiegTitle').textContent = help.dataset.title;
+        spiegBody.innerHTML = `<p>${esc(help.dataset.settingHelp)}</p>`;
+        spiegSheet.showModal();
+        return;
+      }
       const tb = e.target.closest('[data-theme-v]');
       if (tb) { setTheme(tb.dataset.themeV); setSeg2($('#themeSeg', body), tb.dataset.themeV); return; }
       const zb = e.target.closest('[data-zoom-v]');
       if (zb) { setZoom(zb.dataset.zoomV); for (const x of $$('[data-zoom-v]', body)) x.setAttribute('aria-pressed', String(x === zb)); return; }
-      const sw = e.target.closest('input[data-pref]');
-      if (sw?.dataset.pref === 'autoUpdate') return S.native.setAutomaticUpdates(sw.checked);
-      if (sw) { localStorage.setItem('raptor.' + sw.dataset.pref, sw.checked ? 'on' : 'off'); if (sw.dataset.pref === 'haptics') buzz(15); return; }
       const rd = e.target.closest('[data-revoke]');
-      if (rd) { try { await S.api('/api/devices/' + rd.dataset.revoke, { method: 'DELETE' }); loadDevices(); } catch (err) { toast(err.message); } return; }
+      const here = sideHere();
+      if (rd) { try { await S.api('/api/devices/' + rd.dataset.revoke, { method: 'DELETE' }); if (here()) loadDevices(); } catch (err) { toast(err.message); } return; }
       const b = e.target.closest('[data-s]');
       if (!b) return;
       const s = b.dataset.s;
       try {
+        const checked = b.getAttribute('aria-checked') === 'true';
+        if (s === 'intro' || s === 'haptics' || s === 'autoUpdate') {
+          if (s === 'autoUpdate') S.native.setAutomaticUpdates(!checked);
+          else localStorage.setItem('raptor.' + s, checked ? 'off' : 'on');
+          b.setAttribute('aria-checked', String(!checked));
+          if (s === 'haptics') buzz(15);
+          return;
+        }
         if (s === 'logout') {
           // Prima le ultime modifiche vanno al server: uscendo i dati locali spariscono.
           try { await S.syncAll(); } catch { /* si chiede qui sotto */ }
@@ -6621,16 +6817,27 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner', 'raptor.copy']) localStorage.removeItem(k);
           location.href = '/login.html';
         }
-        if (s === 'alarms') return showAlarms();
-        if (s === 'syncNow') { await S.sync(); openSettings(); }
-        if (s === 'tips') { side.close(); openTips(); }
-        if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) {
+        if (s === 'syncNow') { await S.sync(); if (here()) openSettings(); }
+        if (s === 'tips') { side.close(); openTips('Gesti e scorciatoie'); }
+        if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono; modelli, commenti e allegati restano sul server.')) {
           // Il server dimentica questo telefono; se non risponde si può revocare dal browser.
-          const revoked = await S.api('/api/logout', { body: {}, timeout: 8000 }).then(() => true, (e) => e.status === 401);
-          if (!revoked) toast('Server non raggiunto: revoca questo telefono da Impostazioni › Collega l’app Android, nel browser');
-          S.setServer(null); openSettings(); }
-        if (s === 'pushOn') { await enablePush(); openSettings(); toast('Notifiche attivate'); }
-        if (s === 'pushOff') { await disablePush(); openSettings(); }
+          const revocation = S.api('/api/logout', { body: {}, timeout: 8000 }).then(() => true, (e) => e.status === 401);
+          S.setServer(null); openSettings();
+          if (!await revocation) toast('Server non raggiunto: revoca questo telefono da Impostazioni › Collega l’app Android, nel browser');
+        }
+        if (s === 'push') {
+          b.disabled = true;
+          try {
+            if (checked) await disablePush(); else await enablePush();
+          } finally {
+            b.disabled = false;
+            if (here()) {
+              openSettings();
+              const next = $('[data-s="push"]', body);
+              (next || $('[data-side-close]', body)).focus();
+            }
+          }
+        }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
         if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? chiediNotifiche() : k === 'location' ? S.native.requestLocation() : openPerm([k]); }
         if (s === 'checkUpdate') S.native.checkUpdate();
@@ -6638,13 +6845,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'testNotify' || s === 'testAlarm') { S.native.test(s === 'testAlarm'); toast('Arriva tra 10 secondi'); }
         if (s === 'newDevice') {
           const r = await S.api('/api/devices', { body: { name: 'Android' } });
+          if (!here()) return;
           $('#deviceOut', body).innerHTML = `<p class="hint">Indirizzo del server: <b>${esc(location.origin)}</b><br>Codice da incollare nell'app (si vede solo ora):</p><div class="token">${esc(r.token)}</div>`;
           loadDevices();
         }
         if (s === 'navbar') openNavbar();
-        if (s === 'projects') { side.close(); go('progetti'); }
-        if (s === 'archive') openArchive(openSettings);
-        if (s === 'trash') openTrash(openSettings);
         if (s === 'stats') openStats();
         if (s === 'bulk') openBulk();
         if (s === 'activity') openActivity();
@@ -6658,16 +6863,34 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'guide') openGuide();
         if (s === 'calNew') {
           const r = await S.api('/api/calendar', { body: {} });
-          $('#calOut', body).innerHTML = `<p class="hint">Copia questo indirizzo. Outlook: Aggiungi calendario › Da Internet. Google: Altri calendari › Da URL (serve un server raggiungibile da Internet). Un nuovo link annulla il precedente.</p><div class="token cal">${esc(r.url)}</div>`;
+          if (!here()) return;
+          $('#calOut', body).innerHTML = `<div class="token cal">${esc(r.url)}</div>`;
           navigator.clipboard?.writeText(r.url).then(() => toast('Link copiato')).catch(() => {});
-          $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>';
+          paintCalendarLink(calendar, true);
         }
-        if (s === 'calOff') { await S.api('/api/calendar', { method: 'DELETE' }); $('#calOut', body).innerHTML = ''; $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Crea link</button>'; toast('Link del calendario disattivato'); }
+        if (s === 'calOff') {
+          await S.api('/api/calendar', { method: 'DELETE' });
+          if (!here()) return;
+          $('#calOut', body).innerHTML = '';
+          paintCalendarLink(calendar, false);
+          toast('Link del calendario disattivato');
+        }
         if (s.startsWith('cal:')) {
           const [, act, id] = s.split(':');
           if (act === 'on') location.href = '/auth/cal/' + id;
           if (act === 'form') { const f = $('#calForm-' + id, body); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('input').focus(); }
-          if (act === 'sync') { b.disabled = true; $('#calTxt-' + id, body).textContent = 'Sincronizzo…'; await S.api(`/api/calendars/${id}/sync`, { body: {} }); await S.sync(); loadCalendars(body); }
+          if (act === 'sync') {
+            b.disabled = true;
+            b.textContent = 'Sincronizzo…';
+            try {
+              await S.api(`/api/calendars/${id}/sync`, { body: {} });
+              await S.sync();
+              if (here()) loadCalendars(body);
+            } finally {
+              b.disabled = false;
+              b.textContent = 'Sincronizza';
+            }
+          }
           if (act === 'pick') await pickCalendars(body, id);
           if (act === 'setup') { const f = $('#calSetup-' + id, body); f.hidden = !f.hidden; b.setAttribute('aria-expanded', String(!f.hidden)); }
           if (act === 'copy') await copyField($(`#calSetup-${id} [name=redirect]`, body), 'Indirizzo copiato');
@@ -6686,6 +6909,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const here = sideHere(), was = pushState.subscribed;
     refreshPush().then(() => { if (pushState.subscribed !== was && here()) openSettings(); });
   }
+  function paintCalendarLink(row, active) {
+    const status = $('small', row);
+    status.textContent = active ? 'Attivo · Un nuovo link annulla questo' : 'Non attivo';
+    status.className = active ? 'warn' : '';
+    $('#calBtns', row).innerHTML = settingAction('calNew', active ? 'Nuovo link' : 'Crea link') +
+      (active ? settingAction('calOff', 'Disattiva', 'danger') : '');
+  }
+
   // Attivare un servizio per tutto il server: lo fa un amministratore, dal browser (ADR 0021).
   function calSetupHtml(s) {
     const link = (url, l) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${l}</a>`;
@@ -6730,10 +6961,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Di un account si scelgono i calendari; quelli .ics si seguono in sola lettura (ADR 0020).
   // saved: il servizio appena configurato. Quello che si stava scrivendo per un altro resta.
   async function loadCalendars(body, saved = null) {
-    let r;
-    try { r = await S.api('/api/calendars'); } catch { return; }
     const box = $('#calProviders', body);
     if (!box) return;
+    let r;
+    try { r = await S.api('/api/calendars'); } catch { return; }
+    if (!box.isConnected) return;
     const drafts = $$('.calSetup', box).filter((f) => !f.hidden && f.id !== 'calSetup-' + saved).map((f) => [f.id, [...new FormData(f)].filter(([k]) => k !== 'redirect')]);
     const list = r.calendars || [];
     const calRow = (c) => `<div class="setRow calRow"><input type="color" class="calDot" data-cal-color="${esc(c.id)}" value="${esc(c.color || EV_COLOR)}" aria-label="Colore di ${esc(calName(c))}">
@@ -6742,37 +6974,42 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Un amministratore, dal browser, vede anche i servizi ancora da attivare. Gli altri, se
     // non c'è niente di attivo, sanno a chi chiederlo. Un server più vecchio non manda setup.
     const setup = S.isApp ? [] : r.setup || [], active = r.providers || [];
-    const off = (s) => `<div class="setRow"><div class="txt"><b>${esc(s.label)}</b><small>Non attivo su questo server.</small></div><div class="btns"><button class="btn sm" data-s="cal:setup:${s.id}" aria-expanded="false">Configura</button></div></div>${calSetupHtml(s)}`;
-    const none = active.length || setup.length || !('setup' in r) ? '' : `<div class="setRow"><div class="txt"><b>Outlook, Google e CalDAV</b><small>Non attivi su questo server: ${r.setup ? 'si configurano da qui, aprendo Raptor nel browser' : 'chiedi all’amministratore'}.</small></div></div>`;
+    const configure = (id) => `<button type="button" class="btn sm" data-s="cal:setup:${id}" aria-expanded="false">Configura</button>`;
+    const off = (s) => settingRow(s.label, 'Non attivo su questo server', configure(s.id)) + calSetupHtml(s);
+    const noneTitle = 'Outlook, Google e CalDAV';
+    const none = active.length || setup.length || !('setup' in r) ? '' : settingRow(noneTitle, 'Non attivi su questo server',
+      settingExplain(noneTitle, r.setup ? 'Si configurano da qui, aprendo Raptor nel browser.' : 'Li attiva l’amministratore del server.'));
     box.innerHTML = none + (setup.length ? setup.map((s) => active.find((p) => p.id === s.id) || { todo: s }) : active).map((p) => {
       if (p.todo) return off(p.todo);
       const conf = setup.find((s) => s.id === p.id && s.source !== 'env');
       const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
-      const txt = p.connected ? `${esc(p.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${p.error ? `<br><span class="warn">${esc(p.error)}</span>` : ''}${p.warning ? `<br><span class="warn">${esc(p.warning)}</span>` : ''}` : esc(p.hint);
+      const inBrowser = S.isApp && p.kind !== 'password';
+      const link = (label) => settingAction('cal:' + (p.kind === 'password' ? 'form:' : 'on:') + p.id, label, 'primary');
+      const warnings = [p.error, p.warning, p.stopped && inBrowser && 'Si ricollega dal browser.'].filter(Boolean).join('\n').replace(/([^.!?])\n/g, '$1. ').replace(/\n/g, ' ');
+      const txt = p.connected ? warnings || (p.account || 'Collegato') + (when ? ' · aggiornato alle ' + when : '')
+        : inBrowser ? 'Si collega dal browser' : 'Non collegato';
       // Accesso rifiutato: ricollegando lo stesso account gli eventi restano.
-      const again = !p.stopped ? '' : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Ricollega</button>` : S.isApp ? '<small>Ricollega dal browser</small>' : `<button class="btn sm primary" data-s="cal:on:${p.id}">Ricollega</button>`;
-      const btns = p.off || again ? `${again}<button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>` : p.connected
-        ? `${r.calendars ? `<button class="btn sm" data-s="cal:pick:${p.id}">Calendari…</button>` : ''}<button class="btn sm" data-s="cal:sync:${p.id}">Sincronizza</button><button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>`
-        : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Collega</button>`
-        : S.isApp ? '<small>Collega dal browser</small>' : `<button class="btn sm primary" data-s="cal:on:${p.id}">Collega</button>`;
+      const btns = !p.connected ? (inBrowser ? '' : link('Collega'))
+        : (p.stopped ? (inBrowser ? '' : link('Ricollega')) : p.off ? ''
+          : (r.calendars ? settingAction('cal:pick:' + p.id, 'Calendari…') : '') + settingAction('cal:sync:' + p.id, 'Sincronizza'))
+          + settingAction('cal:off:' + p.id, 'Scollega', 'danger');
       const form = p.kind === 'password' && (!p.connected || p.stopped) ? `<form class="calForm" id="calForm-${p.id}" hidden>
         <input class="inp" name="url" type="url" required placeholder="Indirizzo (es. https://caldav.icloud.com)" autocomplete="url">
         <input class="inp" name="username" required placeholder="Utente o email" autocomplete="username">
         <input class="inp" name="password" type="password" required placeholder="Password (per iCloud: specifica per app)" autocomplete="current-password">
         <input class="inp" name="calendar" placeholder="Nome del calendario (vuoto = il primo)">
         <div class="btns"><button class="btn sm primary">Collega</button></div><p class="hint" hidden></p></form>` : '';
-      return `<div class="setRow"><div class="txt"><b>${esc(p.label)}</b><small id="calTxt-${p.id}">${txt}</small></div><div class="btns">${btns}${conf ? `<button class="btn sm" data-s="cal:setup:${p.id}" aria-expanded="false">Configura</button>` : ''}</div></div>${form}${conf ? calSetupHtml(conf) : ''}
+      return `${settingRow(p.label, txt, btns + (conf ? configure(p.id) : ''), { stacked: p.connected, warning: !!(p.connected && warnings) })}${form}${conf ? calSetupHtml(conf) : ''}
         ${p.connected ? `<div class="calList">${list.filter((c) => c.service === p.id).map(calRow).join('')}</div><form class="calPick" id="calPick-${p.id}" hidden></form>` : ''}`;
     }).join('')
-      + (r.subscribe ? `<div class="setRow"><div class="txt"><b>Abbonamenti (.ics)</b><small>Un calendario pubblicato, da seguire in sola lettura: festività, turni, squadra.</small></div><div class="btns"><button class="btn sm primary" data-s="cal:form:ics">Aggiungi</button></div></div>
+      + (r.subscribe ? `${settingRow('Abbonamenti (.ics)', 'Sola lettura', settingExplain('Abbonamenti (.ics)', 'Un calendario pubblicato, da seguire in sola lettura: festività, turni, squadra.') + settingAction('cal:form:ics', 'Aggiungi', 'primary'))}
         <form class="calForm" id="calForm-ics" hidden>
           <input class="inp" name="url" inputmode="url" required placeholder="Indirizzo (https:// o webcal://)" aria-label="Indirizzo del calendario">
           <input class="inp" name="name" maxlength="100" placeholder="Nome (vuoto = quello del calendario)" aria-label="Nome del calendario">
           <div class="btns"><button class="btn sm primary">Aggiungi</button></div><p class="hint" hidden></p></form>
         <div class="calList">${list.filter((c) => c.service === 'ics').map(calRow).join('')}</div>
-        <div class="setRow"><div class="txt"><b>Importa un file .ics</b><small>Gli eventi del file diventano tuoi. Gli invitati non si importano, così non partono inviti.</small></div>
-          <div class="btns">${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">${list.some((c) => c.main && !c.readonly && c.service !== 'ics') ? 'Raptor e principali' : 'Raptor'}</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
-          <label class="btn sm fileBtn"><input type="file" id="icsFile" ${S.isApp ? '' : 'accept=".ics,text/calendar"'} class="sr">Scegli il file</label></div></div><p class="hint" id="icsMsg" role="status" hidden></p>` : '');
+        ${settingRow('Importa un file .ics', 'Senza gli invitati', `${settingExplain('Importa un file .ics', 'Gli eventi del file diventano tuoi. Gli invitati non si importano, così non partono inviti.')}${list.some((c) => !c.readonly) ? `<select class="inp" id="icsTo" aria-label="Calendario in cui importare"><option value="">${list.some((c) => c.main && !c.readonly && c.service !== 'ics') ? 'Raptor e principali' : 'Raptor'}</option>${list.filter((c) => !c.readonly).map((c) => `<option value="${esc(c.id)}">${esc(calName(c))}</option>`).join('')}</select>` : ''}
+          <label class="btn sm fileBtn"><input type="file" id="icsFile" ${S.isApp ? '' : 'accept=".ics,text/calendar"'} class="sr">Scegli il file</label>`, { stacked: true })}<p class="hint" id="icsMsg" role="status" hidden></p>` : '');
     for (const [id, values] of drafts) {
       const f = document.getElementById(id);
       if (!f) continue;
@@ -6860,7 +7097,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!el) return;
     try {
       const { devices } = await S.api('/api/devices');
-      el.innerHTML = devices.map((d) => `<div class="setRow"><div class="txt"><b>${esc(d.name)}</b><small>Collegato il ${new Date(d.created_at).toLocaleDateString('it-IT')}${d.last_seen ? ' · visto ' + new Date(d.last_seen).toLocaleString('it-IT') : ''}</small></div><button class="btn sm danger" data-revoke="${d.id}">Revoca</button></div>`).join('');
+      el.innerHTML = devices.map((d) => settingRow(d.name,
+        d.last_seen ? 'Ultimo accesso ' + new Date(d.last_seen).toLocaleDateString('it-IT') : 'Mai usato',
+        `<button type="button" class="btn sm danger" data-revoke="${esc(d.id)}">Revoca</button>`)).join('');
     } catch { el.innerHTML = ''; }
   }
 
@@ -6879,14 +7118,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || 'Accesso non riuscito');
-        token = j.token; user = j.user.username;
+        token = j.token; user = j.user;
       } else {
         const res = await fetch(url + '/api/me', { headers: { Authorization: 'Bearer ' + token } });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || 'Codice non valido');
-        user = j.user.username;
+        user = j.user;
       }
-      S.setServer({ url, token, user });
+      S.setServer({ url, token, user: user.username });
+      ui.user = user;
       await S.sync();
       toast('Server collegato');
       openSettings();
@@ -7596,11 +7836,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null;
     const srv = S.hasServer();
     body.innerHTML = head('Esporta i miei dati', openSettings) + `<div class="setList copia">
-      <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti e sezioni, eventi, sveglie${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
+      <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti e sezioni, eventi, sveglie, modelli${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
       <p class="hint">Nel file non ci sono password, chiavi o collegamenti ad altri servizi, ma i tuoi dati sono leggibili da chi lo apre: conservalo in un posto sicuro.</p>
       <div class="btns"><button type="button" class="btn" data-exp="back">Indietro</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
       <p class="hint" id="expOut" role="status" hidden></p>
-      <div class="btns" id="expLess" hidden><button type="button" class="btn sm" data-exp="less">Esporta senza commenti e allegati</button></div></div>`;
+      <div class="btns" id="expLess" hidden><button type="button" class="btn sm" data-exp="less">Esporta i dati di questo dispositivo</button></div></div>`;
     const back = $('[data-exp="back"]', body);
     let working = false;
     const out = (msg, warn = false) => { const o = $('#expOut', body); if (!o) return; o.hidden = false; o.className = warn ? 'hint warn' : 'hint'; o.textContent = msg; };
@@ -7618,11 +7858,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (await saveFile(r.name, r.blob)) {
           setCopyState({ at: Date.now(), complete: r.complete });
           const c = r.counts;
-          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}${c.sections ? `, ${many(c.sections, 'sezione', 'sezioni')}` : ''}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}, ${many(c.filters, 'filtro', 'filtri')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')}, ${many(c.attachments, 'allegato', 'allegati')} e ${many(c.templates, 'modello', 'modelli')}` : srv ? ', senza commenti, allegati e modelli' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
+          out(`Esportati ${many(c.tasks, 'task', 'task')}, ${many(c.projects, 'progetto', 'progetti')}${c.sections ? `, ${many(c.sections, 'sezione', 'sezioni')}` : ''}, ${many(c.events, 'evento', 'eventi')}, ${many(c.alarms, 'sveglia', 'sveglie')}, ${many(c.filters, 'filtro', 'filtri')}${srv && b.dataset.exp === 'all' ? `, ${many(c.comments, 'commento', 'commenti')}, ${many(c.attachments, 'allegato', 'allegati')}` : ''} e ${many(c.templates, 'modello', 'modelli')}${srv && b.dataset.exp !== 'all' ? ', senza commenti, allegati e modelli del server,' : ''} in ${r.name}.${r.missing.length ? ` Questi allegati sono mancanti o incompleti: ${r.missing.join(', ')}.` : ''}`, !r.complete);
           render();
         } else out('Esportazione annullata: nessun file salvato.');
       } catch (err) {
-        out(err.status === 404 ? 'Il server è di una versione precedente e non sa dare commenti e allegati.' : err.message, true);
+        out(err.status === 404 ? 'Il server è di una versione precedente e non sa dare commenti, allegati e modelli.' : err.message, true);
         // 409: il server è più nuovo di quest'app, e una copia ridotta perderebbe dei dati.
         if (srv && err.status !== 409 && $('#expLess', body)) $('#expLess', body).hidden = false;
         if (!side.open || !$('#expOut', body)) toast('Esportazione non riuscita');
@@ -7651,7 +7891,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     // Una copia parziale: gli allegati che mancano, se il file li elenca.
     const partial = ({ missing: m }) => (m.length
       ? `Questa copia è parziale: ${m.length === 1 ? 'manca un allegato' : `mancano ${m.length.toLocaleString('it-IT')} allegati`} (${m.slice(0, 5).map((a) => esc(a.name || 'senza nome')).join(', ')}${m.length > 5 ? ` e altri ${(m.length - 5).toLocaleString('it-IT')}` : ''}).`
-      : 'Questa copia è parziale. Possono mancare commenti, allegati o altri dati del server.');
+      : 'Questa copia è parziale. Possono mancare commenti, allegati, modelli o altri dati del server.');
     function draw(over) {
       const p = chk.preview(over);
       const tot = (k) => LINES.reduce((n, [x]) => n + p.stats[x][k], 0);
@@ -7668,7 +7908,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${extra.length ? `<div class="setRow"><div class="txt"><b>Altri dati da ripristinare</b><small>${extra.join(' · ')}</small></div></div>` : ''}
         ${p.resent ? `<p class="hint">${many(p.resent, 'elemento qui è più recente che sul server: lo rimando.', 'elementi qui sono più recenti che sul server: li rimando.')}</p>` : ''}
         ${p.kept ? `<p class="hint warn">${keptText(p.kept)}</p>` : ''}
-        ${p.left ? `<p class="hint warn">Nella copia ci sono anche commenti, allegati o modelli (${p.left}): hanno bisogno di un server. Se ne colleghi uno, ripeti il ripristino con lo stesso file.</p>` : ''}
+        ${p.left ? `<p class="hint warn">Nella copia ci sono anche commenti o allegati (${p.left}): hanno bisogno di un server. Se ne colleghi uno, ripeti il ripristino con lo stesso file.</p>` : ''}
         ${doc.format === 1 ? '<p class="hint">È una copia di una versione precedente: le colonne del Kanban diventano sezioni e i task senza progetto vanno in In arrivo.</p>' : ''}
         ${doc.complete ? '' : `<p class="hint warn">${partial(doc)}</p>`}
         ${over || tot('change') || p.prefsOverwrite ? `<label class="chkRow"><input type="checkbox" id="resOver" ${over ? 'checked' : ''}> Riporta anche gli elementi diversi a com'erano nella copia. Le modifiche fatte dopo si perdono${p.others ? ', anche quelle degli altri nei progetti condivisi' : ''}.</label>` : ''}
@@ -7759,11 +7999,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
-  function openActivity(kind = '', back = null) {
+  function openActivity(kind = '') {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     let list = [], done = false, busy = false;
-    body.innerHTML = head('Registro attività', back) + `<div class="setList">
+    body.innerHTML = head('Registro attività') + `<div class="setList">
       <p class="hint spieg">Task, progetti, eventi e sveglie creati, modificati, completati o eliminati${S.hasServer() ? ', da tutti i dispositivi' : ' su questo telefono'}. Si tiene un anno.</p>
       <div class="seg" role="group" aria-label="Mostra" id="actSeg">${ACT_KINDS.map(([k, l]) => `<button type="button" data-act-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join('')}</div>
       <div class="btns"><button type="button" class="btn sm" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn sm" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
@@ -7800,7 +8040,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onclick = async (e) => {
       const k = e.target.closest('[data-act-kind]');
-      if (k) return openActivity(k.dataset.actKind, back);
+      if (k) return openActivity(k.dataset.actKind);
       const o = e.target.closest('[data-act-open]');
       if (o) { side.close(); return openTask(S.task(o.dataset.actOpen)); }
       if (e.target.closest('#actMore')) return more();
@@ -7838,24 +8078,23 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.onclick = null; body.oninput = null;
     let editSet = withChildren((opts.tasks || []).filter((t) => t && !t.deleted));
     let plan = null, timer = null;
-    const reminderBase = opts.reminderBase || new Map();
+    const reminderBase = new Map();
     const capture = (list) => { for (const t of list) if (!reminderBase.has(t.id)) reminderBase.set(t.id, S.myReminders(t.id)); };
     capture(editSet);
     const reminders = (id) => reminderBase.get(id);
-    const original = opts.original || new Set();
+    const original = new Set();
     const fmt = (list) => {
       const text = BK.format(list, { projects: S.projects(), reminders });
       for (const line of text.trimEnd().split('\n')) original.add(line.trim());
       return text;
     };
-    // opts.raw: il testo com'era, tornando dal Registro attività.
-    const start = opts.raw ?? (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
+    const start = (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
     body.innerHTML = head(editSet.length ? `Modifica ${editSet.length === 1 ? '1 task' : editSet.length + ' task'} come testo` : 'Scrivi in blocco') + `<div class="setList">
       <p class="hint">Un task per riga, come nella barra: «venerdì alle 10 chiama Mario #lavoro p1». Righe rientrate: sottotask. <b>[x]</b> fatto, <b>[~]</b> in corso.
       Nelle righe con <b>{id}</b> il titolo è a sinistra di «|». A destra puoi cambiare anche i tuoi anticipi. Per gli istanti precisi apri il task.</p>
       <label class="sr" for="bkText">Task, uno per riga</label>
       <textarea class="inp bkText" id="bkText" spellcheck="false" autocapitalize="sentences" placeholder="Comprare toner domani #ufficio&#10;Rinnovo licenze 2027-01-15 p1&#10;Riunione fornitori venerdì alle 10&#10;  Preparare listino">${esc(start)}</textarea>
-      <div class="btns"><button type="button" class="btn sm" data-bk="view">+ Task di questa vista</button><button type="button" class="btn sm" data-bk="log">Registro attività</button></div>
+      <div class="btns"><button type="button" class="btn sm" data-bk="view">+ Task di questa vista</button></div>
       <label class="bkDel" id="bkDelBox" hidden><input type="checkbox" id="bkDel"> <span id="bkDelTxt"></span></label>
       <div class="bkPrev" id="bkPrev" aria-live="polite"></div>
       <div class="btns"><button type="button" class="btn primary grow" id="bkApply" disabled>Applica</button></div></div>`;
@@ -7895,7 +8134,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = (e) => { if (e.target.id === 'bkDel') paint(); };
     body.onclick = (e) => {
       const b = e.target.closest('[data-bk]');
-      if (b?.dataset.bk === 'log') return openActivity('', () => openBulk({ tasks: editSet, raw: ta.value, reminderBase, original }));
       if (b?.dataset.bk === 'view') {
         const known = new Set(editSet.map((t) => t.id));
         const add = withChildren(visibleTasks()).filter((t) => !known.has(t.id));
@@ -8160,7 +8398,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function openKeys() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
-    body.innerHTML = head('Scorciatoie') + `<div class="keys">${KEYS.map(([k, l]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(l)}</span>`).join('')}</div>`;
+    body.innerHTML = head('Scorciatoie da tastiera') + `<div class="keys">${KEYS.map(([k, l]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(l)}</span>`).join('')}</div>`;
     if (!side.open) side.showModal();
   }
   document.addEventListener('keydown', (e) => {
@@ -8440,7 +8678,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (k === 'type') return `<div class="dType"><span class="dTxt">domani alle 9 chiama Rossi #lavoro p1</span></div><div class="dChips"><span>${ic('cal')}Domani 09:00</span><span>${ic('folder')}Lavoro</span><span>${ic('flag')}Alta</span></div>`;
     return `<div class="dCmd"><div class="dCmdIn">${ic('search')}rimanda</div><div class="dCmdOn">${ic('later')}Rimanda a domani</div><div>${ic('later')}Rimanda a lunedì</div></div>`;
   }
-  function openTips() {
+  function openTips(title) {
     localStorage.setItem('raptor.tips', '2');
     // Con il solo mouse gli swipe non ci sono: niente consigli sugli swipe,
     // e la selezione multipla si fa con Ctrl+clic.
@@ -8450,8 +8688,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let i = 0;
     const draw = () => {
       const t = list[i], last = i === list.length - 1;
-      tipsDlg.innerHTML = `<div class="tipDemo d-${t.demo}" aria-hidden="true">${tipDemo(t.demo)}</div>
-        <h2>${t.title}</h2><p>${t.text}</p>
+      tipsDlg.innerHTML = `${title ? `<h2>${esc(title)}</h2>` : ''}<div class="tipDemo d-${t.demo}" aria-hidden="true">${tipDemo(t.demo)}</div>
+        ${title ? `<h3>${t.title}</h3>` : `<h2>${t.title}</h2>`}<p>${t.text}</p>
         <div class="tipDots" aria-hidden="true">${list.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('')}</div>
         <div class="tipBtns"><button type="button" class="btn" data-tip="${i ? 'prev' : 'skip'}">${i ? 'Indietro' : 'Salta'}</button><button type="button" class="btn primary" data-tip="next">${last ? 'Inizia' : 'Avanti'}</button></div>`;
     };
@@ -9207,7 +9445,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let startSync = () => S.start();
     if (!S.isApp) {
       const whoami = async () => {
-        const { user } = await S.api('/api/me', { anyUser: true });
+        const { user, version } = await S.api('/api/me', { anyUser: true });
         const before = localStorage.getItem('raptor.owner');
         // Sessione scaduta con modifiche in coda, ed entra un altro: non partono con il suo account.
         if (before && before !== String(user.id) && S.unsent() && !await dropOthers()) {
@@ -9216,6 +9454,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           throw new Error('Rientra con l\'account di prima');
         }
         ui.user = user;
+        serverVersion = typeof version === 'string' ? version : undefined;
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.copy']) localStorage.removeItem(k); localStorage.setItem('raptor.owner', String(user.id)); }
         S.setOwner(String(user.id));
       };
@@ -9255,6 +9494,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     S.onChange(render);
     S.onChange(schedulePull);
     S.onChange(sayLost);
+    S.onChange(() => {
+      const n = S.takeTemplateNotice();
+      if (n) setTimeout(() => alert(many(n, 'modello è rimasto sul telefono', 'modelli sono rimasti sul telefono')), 0);
+    });
     sayLost();
     schedulePull();
     startSync();

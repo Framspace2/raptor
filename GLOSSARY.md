@@ -55,7 +55,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: vuota vale Elenco (#106). `raptor.projView` e `views` nelle preferenze dei progetti sono di prima: danno solo il valore di partenza.
 
 ## Naviga
-- Definizione: scheda della barra in basso dell'app Android che raccoglie Cerca, In arrivo, Filtri ed etichette, Report, i progetti, Modelli e Guida, con l'ingranaggio delle Impostazioni.
+- Definizione: scheda della barra in basso dell'app Android che raccoglie Cerca, In arrivo, Sveglie, Filtri ed etichette, Report, i progetti, Modelli e Guida, con l'ingranaggio delle Impostazioni.
 - Confine: esiste solo nell'app sotto i 1280px (T5, #43); sul PC la stessa funzione la fanno la barra laterale e l'intestazione.
 - Evita: «Menu», «Altro», «Sfoglia» come nome della scheda.
 - Ambiguità risolta: decisa in T6 (#44), come «Naviga» di Todoist.
@@ -78,13 +78,13 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: decisa nella #251 e nella #258 (ADR 0019).
 
 ## Avviso di serie
-- Definizione: il Promemoria all'orario del Task che Raptor mette da solo a un Task nuovo con un'ora, se chi lo crea non sceglie «Nessuno». Lo riceve solo chi crea il Task. I promemoria scritti si aggiungono; si toglie solo un doppione identico. Se però la regola della Sezione decide l'avviso all'ora, un promemoria scritto per quell'ora ne prende il posto.
-- Confine: vale solo alla creazione e solo per i Task, non per gli Eventi né per i Task già esistenti o importati; non per chi viene assegnato, nemmeno cambiando assegnatario; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione può cambiare o togliere l’avviso all’ora e, durante uno spostamento, vale per chi lo fa. Una copia di un Task riceve solo questo. Una volta salvato è un Promemoria come gli altri.
+- Definizione: il Promemoria all'orario del Task che Raptor mette da solo a un Task nuovo con un'ora, se chi lo crea non sceglie «Nessuno», e a un Task senza promemoria quando si scrive un'ora nel suo titolo. Lo riceve solo chi crea il Task o ne scrive l'ora. I promemoria scritti si aggiungono; si toglie solo un doppione identico. Se però la regola della Sezione decide l'avviso all'ora, un promemoria scritto per quell'ora ne prende il posto.
+- Confine: vale solo per i Task, non per gli Eventi né per i Task importati; su un Task già esistente non nasce scegliendo l'ora dal selettore, né se ha già un promemoria di chiunque; non per chi viene assegnato, nemmeno cambiando assegnatario; non per un'ora già passata, salvo che il Task si ripeta. La regola della Sezione può cambiare o togliere l’avviso all’ora e, durante uno spostamento, vale per chi lo fa. Una copia di un Task riceve solo questo. Una volta salvato è un Promemoria come gli altri.
 - Evita: «promemoria automatico», «avviso predefinito». Nei testi dell'interfaccia si dice «notifica» o «promemoria».
-- Ambiguità risolta: decisa nella #223, corretta nella #251 e nella #258.
+- Ambiguità risolta: decisa nella #223, corretta nella #251, nella #258 e nella #238 (ora scritta nel titolo).
 
 ## Aggiunta rapida
-- Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; tirato su mostra la Descrizione; resta aperto dopo l'invio.
+- Definizione: il foglio che il + apre nell'app Android per scrivere un Task in una riga: parole capite colorate nel testo, chip Data, Promemoria, Priorità e Progetto, menu [+]; tirato su mostra la Descrizione; resta aperto dopo l'invio. Dal Foglio del task, «Aggiungi sottotask» lo apre con il padre già scelto.
 - Confine: esiste solo nell'app sotto i 1280px (deciso in T8, #46, sulle superfici di T5, #43); non è il pannello «Nuovo task» con tutti i campi, che si apre da «Tutti i dettagli», né la barra di scrittura veloce (`#composer`), oggi nascosta ovunque, che il foglio riusa nel codice.
 - Evita: «Quick Add», «Inserimento veloce» nei testi dell'interfaccia.
 - Ambiguità risolta: decisa in T8 (#46), come l'Aggiunta rapida di Todoist; Evento, Sveglia e Scrivi in blocco stanno nel suo menu [+].
@@ -96,8 +96,8 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: chiuderlo in qualsiasi modo (swipe, Indietro, tocco fuori) salva le modifiche, come in Todoist; Rimanda ed Elimina stanno nel menu ☰.
 
 ## Spiegazione
-- Definizione: testo che dice come funziona una cosa (es. i ruoli in Condividi, la firma dei webhook); nell'app Android sotto i 1280px sta dietro un'icona «?» che apre un foglio dal basso.
-- Confine: non è un avviso né un messaggio di stato (errori, «Copialo ora: non si potrà rivedere», «Un attimo…», liste vuote), che dice cosa succede ora e resta sempre visibile; non è la descrizione di una riga delle Impostazioni, che resta sotto il nome, al massimo una riga.
+- Definizione: testo che dice come funziona una cosa (es. i ruoli in Condividi, la firma dei webhook); nelle Impostazioni sta dietro «?» sia nell’app sia nel browser. Nelle altre pagine dell’app Android sotto i 1280px «?» apre un foglio dal basso.
+- Confine: non è un avviso né un messaggio di stato (errori, «Copialo ora: non si potrà rivedere», «Un attimo…», liste vuote), che dice cosa succede ora e resta sempre visibile; sotto il nome di una riga delle Impostazioni c’è un valore o uno stato, su una riga. Errori e avvisi possono andare a capo.
 - Evita: «tooltip» nei testi dell'interfaccia: sul touch non c'è il passaggio del mouse.
 - Ambiguità risolta: decisa in T11 (#49); la dichiarazione «Raptor non è creato, affiliato né supportato da Todoist» non è una Spiegazione e resta visibile.
 
@@ -167,10 +167,15 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: le etichette si scrivono solo con `%`; `@` cita una persona nei commenti (G2, #113).
 
 ## Copia
-- Definizione: il file `.zip` con i dati che una persona vede (Task, progetti, Sezioni, Eventi, Sveglie, commenti, allegati), fatto da Impostazioni › Esporta i miei dati; da lì si ripristina («Ripristina da una copia»).
+- Definizione: il file `.zip` con i dati che una persona vede (Task, progetti, Sezioni, Eventi, Sveglie, Modelli propri, commenti, allegati), fatto da Impostazioni › Esporta i miei dati; da lì si ripristina («Ripristina da una copia»).
 - Confine: è di una persona e non contiene password, chiavi, link o condivisioni; non è il Backup del server, né l'import da Todoist, né il duplicato di un Task o di un progetto.
 - Evita: «backup» ed «export» per questo file nei testi dell'interfaccia; «(dal backup)» dopo il nome di chi ha scritto un commento ripristinato resta com'è.
 - Ambiguità risolta: ripristinare una Copia aggiunge quello che manca e non elimina nulla; gli elementi diversi tornano come nella Copia solo se lo si sceglie (ADR 0005, #135).
+
+## Modello
+- Definizione: un progetto da riusare, con sezioni, task aperti, sottotask, etichette e date relative al giorno di partenza.
+- Confine: creare un progetto da un Modello mette in uso una copia. Eliminare il Modello lascia i progetti già creati.
+- Ambiguità risolta: senza server resta sul telefono. Dopo l’invio appartiene all’account ed è privato, salvo scelta di renderlo visibile a tutti al salvataggio sul server.
 
 ## Backup
 - Definizione: la copia notturna di tutto il server, database e allegati, in `backups/` (`backend/backup.js`), che gestisce chi amministra il server.

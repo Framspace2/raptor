@@ -70,7 +70,7 @@ giro; vale "esito" "$ESITO" 1; sano; vale "versione" "$(gira)" v0.1.2; vale "sch
 vale "database tolto, tenuto da parte" "$(docker compose exec -T raptor sh -c 'ls /app/data/raptor.db.scartato-v0.1.6')" /app/data/raptor.db.scartato-v0.1.6
 echo "Migrazione buona"; cp "$T/db.js" "$R/backend/db.js"; migra "'CREATE TABLE prova_uno (x)'"; release v0.1.7; giro; vale "esito" "$ESITO" 0; vale "versione" "$(gira)" v0.1.7; vale "schema" "$(schema)" $((BASE + 1)); vale "utenti" "$(utenti)" 3
 PRIMA=v0.1.7; cp "$R/backend/db.js" "$T/db.js"
-echo "Immagine che non apre il database"; echo 'RUN rm -rf /app/node_modules/better-sqlite3/build' >>"$R/backend/Dockerfile"; release v0.1.8
+echo "Immagine che non apre il database"; echo 'RUN rm -rf /app/node_modules/better-sqlite3/prebuilds' >>"$R/backend/Dockerfile"; release v0.1.8
 giro; vale "esito" "$ESITO" 1; sano; vale "versione" "$(gira)" $PRIMA; vale "utenti" "$(utenti)" 3
 cp "$T/D" "$R/backend/Dockerfile"
 echo "Ritorno non riuscito: lo dice, e al giro dopo riprende"; echo 'throw new Error("rotto");' >>"$R/backend/db.js"; release v0.1.9; touch "$T/rompi"
@@ -88,7 +88,7 @@ giro; vale "esito" "$ESITO" 0; vale "versione" "$(gira)" v0.1.11; vale "niente i
 echo "Interrotto tra build e avvio, con un'immagine rotta"
 docker tag "$IMMAGINE:local" "$IMMAGINE:precedente"
 echo "$(git rev-parse HEAD) $((BASE + 1)) v0.1.12 v0.1.12" >.aggiorna-in-corso
-printf 'FROM %s\nRUN rm -rf /app/node_modules/better-sqlite3/build\n' "$IMG" | docker build -q -t "$IMMAGINE:local" - >/dev/null
+printf 'FROM %s\nRUN rm -rf /app/node_modules/better-sqlite3/prebuilds\n' "$IMG" | docker build -q -t "$IMMAGINE:local" - >/dev/null
 release v0.1.12; giro; vale "esito" "$ESITO" 0; vale "versione" "$(gira)" v0.1.12; vale "utenti" "$(utenti)" 3
 echo "Interrotto prima della build, container fermo"; release v0.1.13; docker compose stop >/dev/null 2>&1
 echo "$(git rev-parse HEAD) $((BASE + 1)) v0.1.13 v0.1.13" >.aggiorna-in-corso

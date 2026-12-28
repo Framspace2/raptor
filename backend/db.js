@@ -2707,14 +2707,12 @@ function mentioned(taskId, body) {
 }
 
 // ── Modelli di progetto ──────────────────────────────────────
-const MAX_TEMPLATES = 100;
+const { MAX_TEMPLATES } = Templates;
 const templateOut = (r, userId) => ({ id: r.id, name: r.name, shared: !!r.shared, mine: r.user_id === userId, by: r.user_id === userId ? null : personOf(r.user_id)?.name || null, data: Templates.clean(r.data) });
 const listTemplates = (userId) => db.prepare('SELECT * FROM templates WHERE user_id = ? OR shared = 1 ORDER BY name COLLATE NOCASE').all(userId).map((r) => templateOut(r, userId)).filter((t) => t.data);
 function saveTemplate(userId, data, shared) {
-  const t = Templates.clean(data);
-  if (!t) throw new Error('Modello non valido');
+  const t = Templates.checked(data);
   const json = JSON.stringify(t);
-  if (json.length > 300000) throw new Error('Modello troppo grande');
   if (db.prepare('SELECT COUNT(*) AS n FROM templates WHERE user_id = ?').get(userId).n >= MAX_TEMPLATES) throw new Error(`Al massimo ${MAX_TEMPLATES} modelli`);
   const id = db.prepare('INSERT INTO templates (user_id, name, data, shared, created_at) VALUES (?, ?, ?, ?, ?)').run(userId, t.name, json, shared ? 1 : 0, Date.now()).lastInsertRowid;
   return templateOut(db.prepare('SELECT * FROM templates WHERE id = ?').get(id), userId);
