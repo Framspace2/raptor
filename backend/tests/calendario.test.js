@@ -69,29 +69,25 @@ test('meseGriglia: segue la settimana centrale delle 5 righe visibili', () => {
   assert.strictEqual(RC.meseGriglia(w.settimane, 5, 5).testo, 'Gennaio 2027');
 });
 
-test('indiceInizioMese: allinea alla prima settimana del mese o fa fallback vicino alla vista', () => {
-  const w = RC.finestraSettimane('2026-12-15', 16, 24);
-  // 14 dic 2026 è nella 3a settimana di dicembre -> inizia dal lunedì della settimana di 1 dic (2026-11-30)
-  const idx = RC.indiceInizioMese(w.settimane, '2026-12-14', 5);
-  assert.strictEqual(w.settimane[idx].lunedi, '2026-11-30');
-  // 28 dic 2026 è la 5a settimana di dicembre -> rientra in [0..4] da 2026-11-30
-  const idxFine = RC.indiceInizioMese(w.settimane, '2026-12-28', 5);
-  assert.strictEqual(w.settimane[idxFine].lunedi, '2026-11-30');
-  // Se la prima settimana del mese è fuori dalla finestra, ripiega sulla riga precedente a lunediVista
-  const wCorto = RC.finestraSettimane('2026-03-25', 2, 4); // centro 2026-03-23 all'indice 2; 2026-02-23 è fuori finestra
-  const idxFallback = RC.indiceInizioMese(wCorto.settimane, '2026-03-23', 5);
-  assert.strictEqual(wCorto.settimane[idxFallback].lunedi, '2026-03-16');
+test('indiceApertura: la prima riga è la settimana in vista, anche a fine mese (#286)', () => {
+  const w = RC.finestraSettimane('2026-12-28', 16, 24);
+  const prima = (lunedi) => w.settimane[RC.indiceApertura(w.settimane, lunedi, 5)].lunedi;
+  assert.strictEqual(prima('2026-12-28'), '2026-12-28');
+  assert.strictEqual(prima('2026-12-14'), '2026-12-14');
+  // In fondo alla finestra restano comunque 5 righe; una settimana che non c'è ripiega sul centro.
+  assert.strictEqual(RC.indiceApertura(w.settimane, w.settimane[40].lunedi, 5), 36);
+  assert.strictEqual(RC.indiceApertura(w.settimane, '2030-01-07', 5), 20);
 });
 
 test('settimanaAllaChiusura: torna alla settimana di partenza, se non si è toccato un giorno o scorso altrove', () => {
-  const { settimane } = RC.finestraSettimane('2026-12-21', 16, 24), alto = RC.indiceInizioMese(settimane, '2026-12-21');
-  assert.equal(settimane[alto].lunedi, '2026-11-30');
+  const { settimane } = RC.finestraSettimane('2026-12-21', 16, 24), alto = settimane.findIndex((s) => s.lunedi === '2026-11-30'); // scorso indietro di tre righe
   const chiudi = (o) => RC.settimanaAllaChiusura({ settimane, indiceAlto: alto, apertura: { lunedi: '2026-12-21', sel: null }, ...o });
   assert.equal(chiudi({}), '2026-12-21');
   assert.equal(chiudi({ sel: '2026-12-09' }), '2026-12-07'); // toccato nel mese
   // Il giorno era scelto già prima, in un'altra settimana: non sposta quella in vista.
   assert.equal(chiudi({ sel: '2026-12-09', apertura: { lunedi: '2026-12-21', sel: '2026-12-09' } }), '2026-12-21');
-  assert.equal(chiudi({ indiceAlto: alto + 9 }), settimane[alto + 11].lunedi); // scorso altrove
+  assert.equal(chiudi({ indiceAlto: alto + 9 }), settimane[alto + 9].lunedi); // scorso altrove
+  assert.equal(chiudi({ indiceAlto: alto + 4 }), '2026-12-28'); // una riga oltre la partenza: resta la prima riga visibile
   assert.equal(chiudi({ sel: '2026-12-09', apertura: null }), '2026-12-07');
 });
 
@@ -134,26 +130,10 @@ test('serveRicentrare: bordi e zona centrale', () => {
   assert.strictEqual(RC.serveRicentrare(22, 25, 3), true);
 });
 
-test('statoTrascinamento: apertura segue il dito e tiene visibile la settimana iniziale', () => {
-  // rowH 48, 5 righe (240px max), maxDelta 192; idxAlto = 14, idxVista = 16
-  const base = { espanso: false, rowH: 48, idxVista: 16, idxAlto: 14, visibili: 5 };
-  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 0 }), { h: 48, scrollTop: 768 });
-  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: -40 }), { h: 48, scrollTop: 768 });
-  // dy = 96 -> metà corsa: h = 144, scrollTop = 15 * 48 = 720; settimana 16 occupa [768, 816] ⊂ [720, 864]
-  const meta = RC.statoTrascinamento({ ...base, dy: 96 });
-  assert.deepStrictEqual(meta, { h: 144, scrollTop: 720 });
-  assert.ok(meta.scrollTop <= 16 * 48 && 16 * 48 + 48 <= meta.scrollTop + meta.h);
-  // Oltre il massimo (192px) si ferma a 240px e idxAlto * 48 = 672
-  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 192 }), { h: 240, scrollTop: 672 });
-  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 300 }), { h: 240, scrollTop: 672 });
-});
-
-test('statoTrascinamento: chiusura riduce altezza da 240px a 48px', () => {
-  const base = { espanso: true, rowH: 48, idxVista: 16, idxAlto: 14, visibili: 5 };
-  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 0 }), { h: 240, scrollTop: null });
-  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: 50 }), { h: 240, scrollTop: null });
-  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: -100 }), { h: 140, scrollTop: null });
-  assert.deepStrictEqual(RC.statoTrascinamento({ ...base, dy: -300 }), { h: 48, scrollTop: null });
+test('altezzaTrascinata: segue il dito fra una riga (48px) e cinque (240px)', () => {
+  const h = (espanso, dy) => RC.altezzaTrascinata({ espanso, dy, rowH: 48 });
+  assert.deepStrictEqual([-40, 0, 96, 192, 300].map((dy) => h(false, dy)), [48, 48, 144, 240, 240]);
+  assert.deepStrictEqual([50, 0, -100, -300].map((dy) => h(true, dy)), [240, 240, 140, 48]);
 });
 
 // Prossimi chiede un giorno alla volta, per 60 giorni. In un processo a parte:

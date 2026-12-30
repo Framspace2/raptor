@@ -80,33 +80,21 @@
     return meseSettimana(settimane[i].lunedi, null);
   }
 
-  // Indice della prima riga da mostrare all'apertura della griglia, così il mese corrente
-  // della settimana in vista appare ordinato dall'inizio quando rientra nelle `visibili` righe.
-  function indiceInizioMese(settimane, lunediVista, visibili = RIGHE_GRIGLIA) {
-    if (!settimane.length) return 0;
-    const maxIdx = Math.max(0, settimane.length - visibili);
-    let idxVista = settimane.findIndex((s) => s.lunedi === lunediVista);
-    if (idxVista < 0) idxVista = Math.floor(settimane.length / 2);
-
-    const { anno, mese } = meseSettimana(settimane[idxVista].lunedi, null);
-    const primoGiorno = M.ymd(new Date(anno, mese, 1));
-    const lunediPrimo = lunediDi(primoGiorno);
-    const idxPrimo = settimane.findIndex((s) => s.lunedi === lunediPrimo);
-
-    if (idxPrimo >= 0 && idxVista >= idxPrimo && idxVista <= idxPrimo + visibili - 1) {
-      return Math.min(idxPrimo, maxIdx);
-    }
-    return Math.max(0, Math.min(idxVista - 1, maxIdx));
+  // Indice della prima riga all'apertura della griglia: la settimana in vista, cioè quella
+  // attuale se non si è scorso altrove (#286). Le settimane prima si vedono scorrendo.
+  function indiceApertura(settimane, lunediVista, visibili = RIGHE_GRIGLIA) {
+    const i = settimane.findIndex((s) => s.lunedi === lunediVista);
+    return Math.max(0, Math.min(i < 0 ? Math.floor(settimane.length / 2) : i, settimane.length - visibili));
   }
 
   // Settimana da mostrare chiudendo la griglia, fra le righe visibili: quella del giorno
   // toccato nel mese, se no quella da cui si era aperta, se no quella del giorno già
-  // scelto; se si è scorso altrove, la riga centrale. apertura: { lunedi, sel }.
+  // scelto; se si è scorso altrove, la prima riga, da cui il mese si riaprirebbe. apertura: { lunedi, sel }.
   function settimanaAllaChiusura({ settimane, indiceAlto, sel = null, apertura = null, visibili = RIGHE_GRIGLIA }) {
     const righe = settimane.slice(indiceAlto, indiceAlto + visibili).map((s) => s.lunedi);
     const scelta = sel && lunediDi(sel), partenza = apertura && apertura.lunedi;
     const toccato = apertura && sel !== apertura.sel ? scelta : null;
-    return [toccato, partenza, scelta].find((l) => l && righe.includes(l)) || righe[Math.min(2, righe.length - 1)] || null;
+    return [toccato, partenza, scelta].find((l) => l && righe.includes(l)) || righe[0] || null;
   }
 
   // Visibilità dell'icona «Torna a oggi» accanto all'intestazione del mese.
@@ -124,21 +112,10 @@
     return !(-dy >= SOGLIA || (-dy >= SCATTO && vy <= -VELOCE));
   }
 
-  // Altezza del calendario e scorrimento della griglia durante il trascinamento verticale.
-  // In apertura (espanso: false) interpola tra la riga della settimana in vista (idxVista)
-  // e l'inizio del mese (idxAlto) così la settimana di partenza resta sempre visibile.
-  function statoTrascinamento({ espanso, dy, rowH, idxVista = 0, idxAlto = 0, visibili = RIGHE_GRIGLIA }) {
-    const minH = rowH;
+  // Altezza del calendario mentre si trascina la maniglia, fra una riga e il mese aperto.
+  function altezzaTrascinata({ espanso, dy, rowH, visibili = RIGHE_GRIGLIA }) {
     const maxH = rowH * visibili;
-    const maxDelta = maxH - minH;
-    if (!espanso) {
-      const h = Math.max(minH, Math.min(maxH, minH + Math.max(0, dy)));
-      const p = maxDelta > 0 ? (h - minH) / maxDelta : 1;
-      const scrollTop = (idxVista + (idxAlto - idxVista) * p) * rowH;
-      return { h, scrollTop };
-    }
-    const h = Math.max(minH, Math.min(maxH, maxH + Math.min(0, dy)));
-    return { h, scrollTop: null };
+    return Math.max(rowH, Math.min(maxH, (espanso ? maxH : rowH) + dy));
   }
 
   // True quando lo scorrimento si è avvicinato a un estremo della finestra.
@@ -244,11 +221,11 @@
     finestraSettimane,
     meseSettimana,
     meseGriglia,
-    indiceInizioMese,
+    indiceApertura,
     settimanaAllaChiusura,
     mostraTornaOggi,
     esitoManiglia,
-    statoTrascinamento,
+    altezzaTrascinata,
     serveRicentrare,
   };
 });
