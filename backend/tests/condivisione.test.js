@@ -167,6 +167,32 @@ test('chi esce non legge più niente: sync, API, commenti, allegati, avvisi e ca
   assert.equal(db.listComments(x)[0].author, db.personOf(bea).name);
 });
 
+// #284: conta chi vedeva il progetto prima dell'invio e chi lo vede alla fine, non i passaggi in mezzo.
+for (const ordine of [['m', 'f'], ['f', 'm']]) {
+  test(`due spostamenti nello stesso invio (${ordine.join(', ')}): l'evento resta di chi l'ha creato, col suo calendario`, () => {
+    const [ada, bea] = ['ada', 'bea'].map(persona), casa = progetto(ada), m = progetto(ada, { parent_id: casa }), f = progetto(ada, { parent_id: m });
+    db.shareProject(ada, casa, bea);
+    const e = nuovo('events', bea, { project_id: f, start_date: '2027-01-10' }), x = task(bea, f), rev = db.changesSince(bea).rev;
+    db.raw.prepare("UPDATE events SET calendar = 'google' WHERE id = ?").run(e);
+    const sposta = { m: { ...riga('projects', m), parent_id: null, updated_at: now + 10 }, f: { ...riga('projects', f), parent_id: casa, updated_at: now + 10 } };
+    manda(ada, { projects: ordine.map((k) => sposta[k]) });
+    assert.deepEqual([riga('projects', m).parent_id, riga('projects', f).parent_id], [null, casa]);
+    assert.deepEqual([riga('events', e).user_id, riga('events', e).calendar, riga('tasks', x).user_id], [bea, 'google', bea]);
+    const s = db.changesSince(bea, rev);
+    assert.deepEqual([s.projects.find((p) => p.id === f)?.deleted, s.projects.find((p) => p.id === m)?.deleted], [0, 1]);
+    assert.ok(![...s.tasks, ...s.events].some((r) => r.deleted));
+  });
+  test(`due spostamenti nello stesso invio (${ordine.join(', ')}): il proprietario della madre non si riprende i task di un progetto che vede ancora`, () => {
+    const [ada, bea] = ['ada', 'bea'].map(persona), casa = progetto(ada);
+    db.shareProject(ada, casa, bea, 'admin');
+    const m = progetto(bea, { parent_id: casa }), f = progetto(bea, { parent_id: m }), x = task(ada, f), e = nuovo('events', ada, { project_id: f, start_date: '2027-01-10' });
+    const sposta = { m: { ...riga('projects', m), parent_id: null, updated_at: now + 10 }, f: { ...riga('projects', f), parent_id: casa, updated_at: now + 10 } };
+    manda(bea, { projects: ordine.map((k) => sposta[k]) });
+    assert.deepEqual([riga('projects', m).parent_id, riga('projects', f).parent_id], [null, casa]);
+    assert.deepEqual([riga('tasks', x).project_id, riga('events', e).project_id], [f, f]);
+  });
+}
+
 // ── Dispositivi ──────────────────────────────────────────────
 for (const [app, file] of [['di adesso', undefined], ...['0.6.1', '0.3.0', '0.1.0'].map((v) => [v, `fixtures/store-${v}.js`])]) {
   test(`app ${app}: chi resta non vede più l'assegnata uscita, e le modifiche fatte senza rete valgono`, async () => {
@@ -189,6 +215,55 @@ for (const [app, file] of [['di adesso', undefined], ...['0.6.1', '0.3.0', '0.1.
     }
   });
 }
+
+// #285: gli assegnati si uniscono persona per persona.
+test('chi rientra non ritrova l’assegnazione tolta, anche se un altro cambia gli assegnati senza rete', async () => {
+  const [ada, bea, carla] = ['ada', 'bea', 'carla'].map(persona), p = progetto(ada);
+  db.shareProject(ada, p, bea); db.shareProject(ada, p, carla);
+  const x = task(ada, p, { assignees: [bea] }), A = device(ada);
+  await A.tutto();
+  A.net.giu = true;
+  A.saveTask({ id: x, assignees: [bea, carla] });
+  db.unshareProject(p, bea); db.shareProject(ada, p, bea);
+  A.net.giu = false;
+  await A.tutto();
+  assert.deepEqual([assegnati(x), [...A.task(x).assignees], A.conflicts().length], [[carla], [carla], 0]);
+});
+test('due persone cambiano gli assegnati senza rete: valgono tutte le aggiunte e tutte le rimozioni', async () => {
+  const [ada, bea, carla, dino] = ['ada', 'bea', 'carla', 'dino'].map(persona), p = progetto(ada);
+  for (const u of [bea, carla, dino]) db.shareProject(ada, p, u);
+  for (const [prima, diAda, diBea, dopo] of [[[ada], [ada, carla], [ada, dino], [ada, carla, dino]], [[ada, bea], [ada], [ada, bea, carla], [ada, carla]], [[bea], [], [bea, dino], [dino]], [[ada, bea], [bea], [ada], []]]) {
+    const x = task(ada, p, { assignees: prima }), A = device(ada), B = device(bea);
+    await A.tutto(); await B.tutto();
+    A.net.giu = B.net.giu = true;
+    A.saveTask({ id: x, assignees: diAda }); B.saveTask({ id: x, assignees: diBea });
+    A.net.giu = B.net.giu = false;
+    for (const S of [A, B, A, B]) await S.tutto();
+    for (const S of [A, B]) assert.deepEqual([[...S.task(x).assignees || []].sort((a, b) => a - b), S.conflicts().length], [dopo, 0]);
+    assert.deepEqual(assegnati(x).sort((a, b) => a - b), dopo);
+  }
+});
+
+test('risposta persa, poi un altro aggiunge una persona: togliere la propria aggiunta vale, e l’altra resta', () => {
+  const [ada, bea, carla, dino] = ['ada', 'bea', 'carla', 'dino'].map(persona), p = progetto(ada), conflitti = [];
+  for (const u of [bea, carla, dino]) db.shareProject(ada, p, u);
+  const x = task(ada, p), base = riga('tasks', x), partita = { ...base, assignees: [carla], updated_at: now + 10 };
+  const invia = (u, r) => db.applyChanges(u, { tasks: [r], rules: true }, conflitti);
+  invia(ada, { ...partita, _base: base });
+  const vista = riga('tasks', x);
+  invia(bea, { ...vista, assignees: [carla, dino], updated_at: now + 20, _base: vista });
+  invia(ada, { ...base, updated_at: now + 30, _base: base, _sent: [partita] });
+  assert.deepEqual([assegnati(x), conflitti], [[dino], []]);
+});
+test('oltre 20 assegnati in tutto non si perde nessuno in silenzio: resta il conflitto', () => {
+  const ada = persona('ada'), p = progetto(ada), gente = Array.from({ length: 25 }, () => persona('u'));
+  for (const u of gente) db.shareProject(ada, p, u);
+  const x = task(ada, p, { assignees: gente.slice(0, 15) }), base = { ...riga('tasks', x) }, conflitti = [];
+  const cambia = (chi, at) => db.applyChanges(ada, { tasks: [{ ...base, assignees: chi, updated_at: now + at, _base: base }], rules: true }, conflitti);
+  cambia(gente.slice(0, 20), 10);
+  cambia([...gente.slice(0, 15), ...gente.slice(20)], 20);
+  assert.deepEqual([assegnati(x), conflitti.map((c) => [c.field, c.kept])], [[...gente.slice(0, 15), ...gente.slice(20)], [['assignees', 'mine']]]);
+});
 
 test('due persone senza rete, poi gli stessi dati per tutte e due', async () => {
   const [ada, bea] = ['ada', 'bea'].map(persona), p = progetto(ada);

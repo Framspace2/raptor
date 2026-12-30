@@ -1114,11 +1114,12 @@ function cleanPlace(v) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   return JSON.stringify({ name: str(p.name, 80) || 'Luogo', lat, lng, radius: Math.max(50, Math.min(5000, Math.round(Number(p.radius) || 200))), on: p.on === 'leave' ? 'leave' : 'arrive' });
 }
+const MAX_ASSIGNEES = 20;
 function cleanAssignees(v) {
   let a = v;
   if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return []; } }
   if (!Array.isArray(a)) return [];
-  return [...new Set(a.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
+  return [...new Set(a.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, MAX_ASSIGNEES);
 }
 // Etichette: testo breve, senza doppioni (maiuscole o no), al massimo 20.
 function cleanLabels(v) {
@@ -1902,7 +1903,7 @@ function applyReshare(before) {
   for (const pid of before.keys()) {
     const after = new Set(projectAudience(pid, true));
     const owner = projectOwner(pid);
-    // In un invio a fine invio: fra due spostamenti un progetto può sparire e tornare a chi lo vedeva.
+    // In un invio a fine invio: i task che arrivano dopo possono ancora citare chi è uscito.
     if ([...before.get(pid)].some((u) => !after.has(u))) { if (batch) batch.unseen.add(pid); else dropUnseen(pid, after); }
     for (const u of before.get(pid)) {
       if (after.has(u) || !getUser(u)) continue;
@@ -1939,6 +1940,13 @@ const same = (a, b) => (a ?? null) === (b ?? null) || JSON.stringify(a ?? null) 
 const MAX_SKEW = 5 * 60 * 1000;
 const taskBranch = (id) => db.prepare(`WITH RECURSIVE b(id) AS (SELECT id FROM tasks WHERE parent_id = ? AND deleted = 0
   UNION SELECT c.id FROM tasks c JOIN b ON c.parent_id = b.id WHERE c.deleted = 0) SELECT id FROM b`).all(id).map((r) => r.id);
+// Persona per persona: ognuna c'è o non c'è, quindi due modifiche non si contraddicono mai
+// (ADR 0012). null se insieme superano il massimo: allora è un conflitto come gli altri.
+function mergeAssignees(mine, theirs, bases) {
+  const [m, t, ...from] = [mine, theirs, ...bases].map(cleanAssignees);
+  const all = [...new Set([...t, ...m])].filter((u) => (from.every((b) => b.includes(u) === m.includes(u)) ? t : m).includes(u));
+  return all.length > MAX_ASSIGNEES ? null : all;
+}
 function merge3(table, cols, cur, row, bases, out) {
   const [base] = bases;
   const mineNewer = row.updated_at >= cur.updated_at;
@@ -1965,8 +1973,10 @@ function merge3(table, cols, cur, row, bases, out) {
     if (bases.every((b) => same(mine, b[c]))) merged[c] = theirs;
     else if (bases.some((b) => same(theirs, b[c])) || same(theirs, mine)) { merged[c] = mine; mineTouched = true; }
     else {
-      merged[c] = mineNewer ? mine : theirs;
       mineTouched = true;
+      const all = table === 'tasks' && c === 'assignees' ? mergeAssignees(mine, theirs, bases.map((b) => b[c])) : null;
+      if (all) { merged[c] = all.length ? JSON.stringify(all) : null; continue; }
+      merged[c] = mineNewer ? mine : theirs;
       if (!DERIVED.has(c)) out.push({ kind: table, id: row.id, field: c, mine, theirs, kept: mineNewer ? 'mine' : 'theirs' });
     }
   }
@@ -2258,7 +2268,9 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     if (!rejected) for (const r of Model.lostReminders(cur, row, remindersOf.all(row.id))) if (batch?.precise.has(r.id)) batch.spared.push(r.id); else dropReminder.run(Date.now(), nextRev(), r.id);
     if (cur.project_id !== row.project_id) audienceChanged(row.id, cur.user_id !== userId && inboxOwner(row.project_id) === userId);
   }
-  if (reparent) applyReshare(reparent);
+  // In un invio conta chi vedeva ogni progetto prima del primo spostamento: vedi applyChangesTx.
+  if (reparent && batch) { for (const [p, who] of reparent) if (!batch.reshared.has(p)) batch.reshared.set(p, who); }
+  else if (reparent) applyReshare(reparent);
   // Ripristinato: i calendari esterni devono riavere i suoi eventi.
   if (table === 'projects' && cur && (cur.archived_at || cur.trashed_at) && !row.archived_at && !row.trashed_at && !row.deleted) {
     db.prepare('UPDATE events SET rev = ? WHERE project_id = ? AND deleted = 0').run(nextRev(), row.id);
@@ -2570,6 +2582,9 @@ const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], sect
   // sono già, per lo stesso motivo degli eventi; i task alla fine (B3 sez. 6).
   for (const x of (Array.isArray(sections) ? sections : []).slice(0, 5000)) if (isId(x?.id) && upsert('sections', SECTION_COLS, userId, cleanSection(x), baseOf(x, cleanSection), conflicts, null, false, rejected, sentOf(x, cleanSection))) applied++;
   known.forEach(putProject);
+  // Una volta sola, a spostamenti finiti: chi perde un progetto con uno e lo ritrova con un altro
+  // non l'ha mai lasciato. Prima dei task: chi scrive può essersi ripreso i suoi, e modificarli qui.
+  if (batch.reshared.size) applyReshare(batch.reshared);
   // Un'app che non conosce le sezioni e si collega adesso porta colonne che qui non
   // sono mai arrivate: diventano sezioni come nella migrazione 6. L'id si ricava dalla
   // colonna, così i suoi task le ritrovano anche in una richiesta dopo.
@@ -2693,7 +2708,7 @@ function columnFor(t, col) {
 }
 function applyChanges(userId, changes, conflicts = [], notices = [], from = null, rejected = null, taken = null, denied = []) {
   source = from;
-  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), external: !!changes.external, oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), unseen: new Set(), reminders: new Map(), precise: new Set(), spared: [] };
+  batch = { cand: new Map(), count: 0, written: new Set(), prev: new Map(), deletedProjects: new Set(), deletedSections: new Set(), revive: [], deleting: new Set(), denied, noProject: new Set(), external: !!changes.external, oldRules: false, completed: new Map(), replayed: new Set(), closures: new Map(), moved: new Map(), reshared: new Map(), unseen: new Set(), reminders: new Map(), precise: new Set(), spared: [] };
   try { return afterCommit(() => applyChangesTx(userId, changes, conflicts, notices, rejected, taken)); } finally { source = null; batch = null; }
 }
 
