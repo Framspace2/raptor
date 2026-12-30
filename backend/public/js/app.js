@@ -133,8 +133,8 @@
     if (!RC || !win) return 0;
     const maxIdx = Math.max(0, win.settimane.length - RC.RIGHE_GRIGLIA);
     if (calApp.scrollY !== null) return Math.max(0, Math.min(maxIdx, Math.round(calApp.scrollY / calApp.rowH)));
-    // Dalla settimana di partenza, non da vista: a mese aperto vista è la prima riga, che può cadere nel mese prima.
-    return RC.indiceInizioMese(win.settimane, calApp.apertura?.lunedi || calApp.vista, RC.RIGHE_GRIGLIA);
+    // Dalla settimana di partenza, non da vista: a mese aperto vista è la prima riga, che cambia scorrendo.
+    return RC.indiceApertura(win.settimane, calApp.apertura?.lunedi || calApp.vista, RC.RIGHE_GRIGLIA);
   }
   resetCalApp(M.today());
   const save = (k, v) => localStorage.setItem(k, v);
@@ -675,7 +675,7 @@
       if (!el) return;
       let x0 = 0, y0 = 0, lastY = 0, lastT = 0, dy = 0, vy = 0;
       let mosso = false, abbandona = false;
-      let dragGrid = null, idxVista = 0, idxAlto = 0, curH = 0, curS = 0, stripScrollLeft = 0;
+      let dragGrid = null, curH = 0, stripScrollLeft = 0;
       const pulisciDrag = () => {
         if (dragGrid) { dragGrid.remove(); dragGrid = null; }
         if (stripEl) {
@@ -726,9 +726,6 @@
           if (!calApp.exp) {
             calApp.rowH = calRigaH(stripEl?.querySelector('.calWeek'));
             const expWin = RC.finestraSettimane(calApp.vista || calApp.centro || M.today(), 16, 24);
-            idxVista = expWin.settimane.findIndex((s) => s.lunedi === calApp.vista);
-            if (idxVista < 0) idxVista = expWin.indiceCentro;
-            idxAlto = RC.indiceInizioMese(expWin.settimane, calApp.vista, RC.RIGHE_GRIGLIA);
             dragGrid = document.createElement('div');
             dragGrid.className = 'calGrid';
             dragGrid.id = 'calGridDrag';
@@ -736,25 +733,18 @@
             stripScrollLeft = stripEl ? stripEl.scrollLeft : 0;
             if (stripEl) stripEl.hidden = true;
             body.append(dragGrid);
+            dragGrid.scrollTop = expWin.indiceCentro * calApp.rowH;   // la settimana in vista, che resta in prima riga
           }
           body.style.overflow = 'hidden';
         }
         e.preventDefault();
-        const st = RC.statoTrascinamento({ espanso: calApp.exp, dy, rowH: calApp.rowH, idxVista, idxAlto, visibili: RC.RIGHE_GRIGLIA });
-        curH = st.h;
-        body.style.maxHeight = `${st.h}px`;
-        if (!calApp.exp && dragGrid) {
-          curS = st.scrollTop;
-          dragGrid.scrollTop = st.scrollTop;
-          root.classList.toggle('pronta', dy >= RC.SOGLIA);
-        } else {
-          root.classList.toggle('pronta', -dy >= RC.SOGLIA);
-        }
+        curH = RC.altezzaTrascinata({ espanso: calApp.exp, dy, rowH: calApp.rowH });
+        body.style.maxHeight = `${curH}px`;
+        root.classList.toggle('pronta', (calApp.exp ? -dy : dy) >= RC.SOGLIA);
       }, { passive: false });
       const fine = (e) => {
         if (!mosso) return;
         e.preventDefault();
-        const apertura = !calApp.exp;
         const v = G.velocita(vy, Date.now() - lastT);
         const prossimo = e.type === 'touchend' ? RC.esitoManiglia({ espanso: calApp.exp, dy, vy: v }) : calApp.exp;
         if (!suStriscia) {
@@ -762,7 +752,6 @@
           setTimeout(() => { calApp.ingoia = false; }, 400);
         }
         const h0 = curH, h1 = prossimo ? RC.RIGHE_GRIGLIA * calApp.rowH : calApp.rowH;
-        const s0 = curS, s1 = prossimo ? idxAlto * calApp.rowH : idxVista * calApp.rowH;
         const concludi = () => {
           pulisciDrag();
           calApp.drag = false;
@@ -780,7 +769,6 @@
           const t = Math.min(1, (now - inizio) / durata);
           const k = 1 - Math.pow(1 - t, 3);
           body.style.maxHeight = `${h0 + (h1 - h0) * k}px`;
-          if (apertura && dragGrid) dragGrid.scrollTop = s0 + (s1 - s0) * k;
           if (t < 1) { settleRaf = requestAnimationFrame(passo); return; }
           settleRaf = 0;
           const fn = settleDone;
