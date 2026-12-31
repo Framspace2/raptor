@@ -179,7 +179,7 @@ Un termine per voce: definizione, confine, un'ambiguità risolta. Si scrive qui 
 - Ambiguità risolta: le etichette si scrivono solo con `%`; `@` cita una persona nei commenti (G2, #113).
 
 ## Copia
-- Definizione: il file `.zip` con i dati che una persona vede (Task, progetti, Sezioni, Eventi, Sveglie, Modelli propri, commenti, allegati), fatto da Impostazioni › Esporta i miei dati; da lì si ripristina («Ripristina da una copia»).
+- Definizione: il file `.zip` con i dati che una persona vede (Task, progetti, Sezioni, Eventi, Sveglie, Modelli propri, commenti, allegati), fatto da Impostazioni › I tuoi dati › Esporta i miei dati; da lì si ripristina («Ripristina da una copia»).
 - Confine: è di una persona e non contiene password, chiavi, link o condivisioni; non è il Backup del server, né l'import da Todoist, né il duplicato di un Task o di un progetto.
 - Evita: «backup» ed «export» per questo file nei testi dell'interfaccia; «(dal backup)» dopo il nome di chi ha scritto un commento ripristinato resta com'è.
 - Ambiguità risolta: ripristinare una Copia aggiunge quello che manca e non elimina nulla; gli elementi diversi tornano come nella Copia solo se lo si sceglie (ADR 0005, #135).

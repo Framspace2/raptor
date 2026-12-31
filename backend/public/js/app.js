@@ -39,6 +39,7 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
     sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
+    person: '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/>',
     people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
     pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
@@ -5080,18 +5081,29 @@ ${ui.tab === 'oggi' ? '' : `
   let sideParent = null, sidePath = false, sideTitle = '';
   const paintSide = () => side.classList.toggle('pagina', appNav() && sidePath);
   deskMq.addEventListener('change', paintSide);
-  // Il ‹ si vede solo quando il pannello è una pagina; lì il titolo prende il
-  // fuoco quando la pagina cambia, così il cambio si annuncia (fuori dalla
-  // pagina niente tabindex: il fuoco iniziale del foglio resta com'era).
+  // Nei passaggi interni e nei ridisegni del titolo già a fuoco si annuncia
+  // il titolo nuovo. Un controllo raggiunto nel frattempo conserva il fuoco.
   function head(title, back = null) {
     const nuova = title !== sideTitle || back !== sideParent;
+    const avevaFuoco = document.activeElement?.id === 'sideSheetTitle';
     sideParent = back; sideTitle = title;
     side.classList.remove('wide');
     paintSide();
-    if (nuova && side.classList.contains('pagina')) setTimeout(() => $('#sideSheetTitle')?.focus());
-    return `<div class="grab"></div><div class="sheetHead"><button type="button" class="iconBtn" data-side-back aria-label="Indietro">${ic('left')}</button><h2 id="sideSheetTitle"${side.classList.contains('pagina') ? ' tabindex="-1"' : ''}>${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
+    if (nuova && (sidePath || back || title === 'Impostazioni')) side.scrollTop = 0;
+    const pagina = side.classList.contains('pagina');
+    const primaPagina = !side.open && pagina;
+    if ((nuova && (side.open || pagina)) || avevaFuoco) setTimeout(() => {
+      const attivo = document.activeElement;
+      if (side.open && sideTitle === title && sideParent === back &&
+        (attivo === document.body || primaPagina && attivo === $('[data-side-back]', side))) {
+        $('#sideSheetTitle')?.focus();
+      }
+    });
+    const freccia = pagina || back;
+    return `<div class="grab"></div><div class="sheetHead">${freccia ? `<button type="button" class="iconBtn" data-side-back aria-label="Indietro">${ic('left')}</button>` : ''}<h2 id="sideSheetTitle"${side.open || pagina ? ' tabindex="-1"' : ''}>${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
   }
   side.addEventListener('close', () => {
+    if (side.open) return;
     sideParent = null; sidePath = false; sideTitle = ''; paintSide();
     const t = $('.toast', side);
     if (t) (qa.open ? qa : fg.on && sheet.open ? sheet : document.body).append(t);
@@ -5308,7 +5320,7 @@ ${ui.tab === 'oggi' ? '' : `
       tira.on = false;
       if (renderLater) render();
       if (e.type !== 'touchend' || g.esito !== 'sincronizza') return hide();
-      if (!S.hasServer()) return toast('Nessun server collegato', 'Impostazioni', openSettings);
+      if (!S.hasServer()) return toast('Nessun server collegato', 'Impostazioni', openAccount);
       syncing = true;
       pull.className = 'pull gira';
       pull.style.transform = 'translateY(56px)';
@@ -5982,10 +5994,10 @@ ${ui.tab === 'oggi' ? '' : `
     body.oninput = null; body.onchange = null;
     const when = (ms) => (ms ? relDate(M.ymd(new Date(ms))).toLowerCase() : 'mai');
     const draw = async (keys, token) => {
-      if (!keys) { try { keys = (await S.api('/api/keys')).keys; } catch (err) { if (here()) body.innerHTML = head('Chiavi API', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!keys) { try { keys = (await S.api('/api/keys')).keys; } catch (err) { if (here()) body.innerHTML = head('Chiavi API', openIntegrations) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
       if (!here()) return;
       const url = (S.server()?.url || location.origin) + '/api/v1';
-      body.innerHTML = head('Chiavi API', openSettings) + `<div class="setList">
+      body.innerHTML = head('Chiavi API', openIntegrations) + `<div class="setList">
         ${token ? `<p class="hint">Chiave creata. Copiala ora: non si potrà rivedere.</p><div class="projRow"><input class="inp" readonly id="keyTok" value="${esc(token)}"><button type="button" class="btn sm" data-kcopy="1">Copia</button></div>` : ''}
         ${keys.map((k) => `<div class="setRow"><div class="txt"><b>${esc(k.name)}</b><small>${k.scope === 'write' ? 'Lettura e scrittura' : 'Sola lettura'} · usata ${esc(when(k.last_used))}${k.expires_at ? ' · scade ' + esc(when(k.expires_at)) : ''}</small></div><button class="btn sm danger" data-kdel="${k.id}">Revoca</button></div>`).join('') || '<p class="hint">Nessuna chiave.</p>'}
         <form class="setList" id="keyForm">
@@ -6033,7 +6045,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (d && confirm('Revocare la chiave? Gli script che la usano smettono subito di funzionare.')) { try { await draw((await S.api(`/api/keys/${d.dataset.kdel}`, { method: 'DELETE' })).keys); } catch (err) { toast(err.message); } }
     };
     const here = sideHere();
-    body.innerHTML = head('Chiavi API', openSettings) + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Chiavi API', openIntegrations) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -6300,10 +6312,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null;
     const draw = async (p) => {
-      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { if (here()) body.innerHTML = head('Notifiche via email e calendari', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { if (here()) body.innerHTML = head('Notifiche via email e calendari', openNotices) + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
       if (!here()) return;
       const chk = (k, l, d) => `<label class="chkRow"><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''} ${p.email ? '' : 'disabled'}> <span><b>${l}</b><br><small>${d}</small></span></label>`;
-      body.innerHTML = head('Notifiche via email e calendari', openSettings) + `<div class="setList">
+      body.innerHTML = head('Notifiche via email e calendari', openNotices) + `<div class="setList">
         ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
         ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn sm" data-mailoff="1">Togli</button></div>` : ''}
         ${p.pending ? `<p class="hint">Ti ho mandato un link di conferma a <b>${esc(p.pending)}</b> (vale 24 ore).</p>` : ''}
@@ -6333,7 +6345,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (e.target.closest('[data-mailoff]')) { try { await draw(await S.api('/api/me/email', { method: 'DELETE' })); } catch (err) { toast(err.message); } }
     };
     const here = sideHere();
-    body.innerHTML = head('Notifiche via email e calendari', openSettings) + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Notifiche via email e calendari', openNotices) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -6344,18 +6356,18 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null; body.onclick = null;
     const u = ui.user;
-    body.innerHTML = head('Profilo', openSettings) + `<form class="setList" id="profForm">
+    body.innerHTML = head('Profilo', openAccount) + `<form class="setList" id="profForm">
       <div class="grid2"><label class="field"><span>Nome</span><input class="inp" name="firstName" maxlength="100" autocomplete="given-name" value="${esc(u.firstName || '')}"></label>
       <label class="field"><span>Cognome</span><input class="inp" name="lastName" maxlength="100" autocomplete="family-name" value="${esc(u.lastName || '')}"></label></div>
       <label class="field"><span>Nome visualizzato</span><input class="inp" name="displayName" maxlength="100" autocomplete="nickname" value="${esc(u.displayName || '')}" placeholder="Vuoto: Nome Cognome"></label>
-      <p class="hint">Utente <b>${esc(u.username)}</b>${u.email ? ` · ${esc(u.email)}` : ''}. Lo username lo cambia l'amministratore, l'email si imposta da Notifiche via email.</p>
+      <p class="hint">Utente <b>${esc(u.username)}</b>${u.email ? ` · ${esc(u.email)}` : ''}. Lo username lo cambia l'amministratore, l'email si imposta da Impostazioni › Notifiche › Notifiche via email e calendari.</p>
       <button class="btn primary" type="submit">Salva</button></form>`;
     $('#profForm', body).addEventListener('submit', once(async (e) => {
       e.preventDefault();
       const f = e.target;
       try {
         const r = await S.api('/api/me/profile', { method: 'PUT', body: { firstName: f.firstName.value, lastName: f.lastName.value, displayName: f.displayName.value } });
-        ui.user = r.user; toast('Profilo salvato'); openSettings();
+        ui.user = r.user; toast('Profilo salvato'); if (f.isConnected && side.open) openAccount();
       } catch (err) { toast(err.message); }
     }));
     const side = $('#sideSheet');
@@ -6370,9 +6382,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null; body.oninput = null;
     const draw = async () => {
       let teams;
-      try { teams = (await S.api('/api/teams')).teams; } catch (err) { if (here()) body.innerHTML = head('Team', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      try { teams = (await S.api('/api/teams')).teams; } catch (err) { if (here()) body.innerHTML = head('Team', openOrganize) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       if (!here()) return;
-      body.innerHTML = head('Team', openSettings) + `<div class="setList">
+      body.innerHTML = head('Team', openOrganize) + `<div class="setList">
         <p class="hint spieg">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
         ${teams.map((t) => `<div class="setRow"><div class="txt"><b>${esc(t.name)}</b><small>${t.size} ${t.size === 1 ? 'persona' : 'persone'}${t.admin ? ' · sei admin' : t.member ? '' : ' · non ne fai parte'}${t.description ? ' · ' + esc(t.description) : ''}</small></div>
           <button class="btn sm" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
@@ -6389,7 +6401,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (t) openTeam(Number(t.dataset.team));
     };
     const here = sideHere();
-    body.innerHTML = head('Team', openSettings) + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Team', openOrganize) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -6439,7 +6451,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (self && !confirm(`Uscire dal team «${info.team.name}»? Perdi i progetti condivisi col team.`)) return;
           const r = await S.api(`/api/teams/${id}/members/${out.dataset.tout}`, { method: 'DELETE' });
           await S.sync();
-          if (r.left) return openTeams();
+          if (r.left) { if (here()) openTeams(); return; }
           await draw();
         }
         if (del && confirm(`Eliminare il team «${info.team.name}»? Chi era nel team perde i progetti condivisi col team.`)) {
@@ -6459,9 +6471,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onchange = null;
     const draw = async () => {
       let st;
-      try { st = await S.api('/api/mail'); } catch (err) { if (here()) body.innerHTML = head('Task via email', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      try { st = await S.api('/api/mail'); } catch (err) { if (here()) body.innerHTML = head('Task via email', openIntegrations) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       if (!here()) return;
-      body.innerHTML = head('Task via email', openSettings) + `<div class="setList">
+      body.innerHTML = head('Task via email', openIntegrations) + `<div class="setList">
         ${st.enabled ? `<p class="hint">Scrivi o inoltra a <b>${esc(st.address)}</b> da uno degli indirizzi qui sotto. L'oggetto si legge come la barra: «domani alle 9 chiama Mario #lavoro p1». Il testo va nelle note, gli allegati restano sul task.</p>`
           : `<p class="hint warn">Non ancora attivo su questo server. ${ui.user?.isAdmin ? "Compila MAIL_IMAP_HOST, MAIL_IMAP_USER e MAIL_IMAP_PASS nel file .env (vedi .env.example) e riavvia." : "Chiedi all'amministratore di attivarlo."}</p>`}
         ${st.error ? `<p class="hint warn">Errore IMAP: ${esc(st.error)}</p>` : ''}
@@ -6481,7 +6493,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (u) { await S.api('/api/mail/senders/' + encodeURIComponent(u.dataset.unsend), { method: 'DELETE' }).catch((err) => toast(err.message)); draw(); }
     };
     const here = sideHere();
-    body.innerHTML = head('Task via email', openSettings) + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = head('Task via email', openIntegrations) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -6638,7 +6650,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ].join('') : '';
         return `<div class="nbItem" data-nb="${p}">${p === 'naviga' ? '<span class="nbGrip"></span>' : `<span class="nbGrip" data-grip="${p}" aria-hidden="true">${ic('grip')}</span>`}${ic(NAV_IC[p])}<span class="grow">${esc(nome)}</span>${p === 'naviga' ? '' : `<button type="button" class="iconBtn" data-nbmenu="${p}" aria-expanded="${p === menu}" aria-label="Menu per ${esc(nome)}">${ic('menu')}</button>`}</div>${voci ? `<div class="nbMenu" role="group" aria-label="Azioni per ${esc(nome)}">${voci}</div>` : ''}`;
       };
-      body.innerHTML = head('Barra di navigazione', openSettings) + `<div class="setList nbPage">
+      body.innerHTML = head('Barra di navigazione', openAppearance) + `<div class="setList nbPage">
         <h3 class="setGroup" id="nbPosT">Posizione del pulsante di aggiunta</h3>
         <div class="nbPos" role="radiogroup" aria-labelledby="nbPosT">${RB.POSIZIONI.map((v) => `<label class="nbOpt"><span class="nbMini" data-piu="${v}" aria-hidden="true"><b>+</b></span><span class="nbRadio"><input type="radio" name="nbPiu" value="${v}"${navbar.piu === v ? ' checked' : ''}>${PIU_NOMI[v]}</span></label>`).join('')}</div>
         <h3 class="setGroup">Pulsanti</h3>
@@ -6727,24 +6739,31 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   function settingRow(title, value, actions = '', { stacked = false, warning = false } = {}) {
     return `<div class="setRow${stacked ? ' setStack' : ''}">${settingText(title, value, warning)}${actions ? `<div class="setActions">${actions}</div>` : ''}</div>`;
   }
-  const settingPage = (title, action, value) => `<button type="button" class="setRow setLink" data-s="${action}">${settingText(title, value)}<span aria-hidden="true">›</span></button>`;
+  const settingPage = (title, action, value, icon) => `<button type="button" class="setRow setLink${icon ? ' setLinkIcon' : ''}" data-s="${action}">${icon ? ic(icon) : ''}${settingText(title, value)}<span aria-hidden="true">›</span></button>`;
   const settingAction = (action, label, style = '') => `<button type="button" class="btn sm ${style}" data-s="${esc(action)}">${label}</button>`;
   const settingExplain = (title, text) => `<button type="button" class="spiegBtn" data-setting-help="${esc(text)}" data-title="${esc(title)}" aria-label="Spiegazione: ${esc(title)}">?</button>`;
   const settingSwitch = (title, action, checked, value) => `<button type="button" class="setRow setLink" role="switch" aria-label="${esc(title)}" aria-checked="${checked}" data-s="${action}">${settingText(title, value)}<span class="switch" aria-hidden="true"></span></button>`;
 
   let serverVersion;
-  function openSettings() {
+  function openSettings() { openSettingGroup(); }
+  const openAccount = () => openSettingGroup('Account');
+  const openNotices = () => openSettingGroup('Notifiche');
+  const openAppearance = () => openSettingGroup('Aspetto');
+  const openOrganize = () => openSettingGroup('Organizza');
+  const openIntegrations = () => openSettingGroup('Integrazioni');
+  const openData = () => openSettingGroup('I tuoi dati');
+  const openSystem = () => openSettingGroup('Sistema');
+
+  function openSettingGroup(group) {
     const body = $('#sideBody');
-    body.onchange = null; body.onclick = null;
+    body.onchange = null; body.onclick = null; body.oninput = null;
     const theme = localStorage.getItem('raptor.theme') || 'auto';
-    const grp = (title, rows) => rows ? `<h3 class="setGroup">${title}</h3>${rows}` : '';
-    // Dentro un foglio già aperto, le Impostazioni restano un foglio.
     if (!side.open) sidePath = true;
-    let html = head('Impostazioni') + '<div class="setList settings">';
+    let html = head(group || 'Impostazioni', group ? openSettings : null) + '<div class="setList settings">';
     const canUpdate = S.native?.canUpdate?.();
     const hasServer = S.hasServer();
 
-    if (canUpdate && S.native.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="openUpdateDetails" hidden>
+    if (!group && canUpdate && S.native.availableUpdateVersion) html += `<button id="updateBanner" class="updateBanner" data-s="openUpdateDetails" hidden>
       <span class="updateBannerIcon" aria-hidden="true">${ic('clock')}</span><span class="txt"><b>Aggiornamento disponibile</b><small class="updateVersion"></small></span><span aria-hidden="true">›</span></button>`;
 
     let account = '';
@@ -6763,7 +6782,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             <label class="field"><span>Indirizzo del server</span><input class="inp" name="url" type="url" placeholder="https://raptor.azienda.local:8443" required></label>
             <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="user" autocomplete="username"></label>
             <label class="field"><span>Password</span><input class="inp" name="pass" type="password" autocomplete="current-password"></label></div>
-            <div class="setField"><label for="linkToken">${title}</label>${settingExplain(title, "Il codice si crea dal browser: Impostazioni › Collega l'app Android.")}</div>
+            <div class="setField"><label for="linkToken">${title}</label>${settingExplain(title, "Il codice si crea dal browser: Impostazioni › Integrazioni › Collega l'app Android.")}</div>
             <input id="linkToken" class="inp" name="token" autocomplete="off">
             <p class="hint warn" id="linkErr" hidden></p>
             <button class="btn primary" type="submit">Collega</button>
@@ -6774,7 +6793,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       account += settingPage('Profilo', 'profile', ui.user.displayName);
       if (!S.isApp) account += settingRow('Accesso', ui.user.username + ' · ' + (ui.user.source === 'oidc' ? 'SSO' : 'account locale'), settingAction('logout', 'Esci'));
     }
-    html += grp('Account', account);
 
     let notices = '';
     if (S.isApp) {
@@ -6798,7 +6816,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       }
     }
     if (hasServer) notices += settingPage('Notifiche via email e calendari', 'notifyMail');
-    html += grp('Notifiche', notices);
 
     let appearance = settingRow('Tema', '', `<div class="seg" role="group" aria-label="Tema" id="themeSeg">
       ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div>`, { stacked: true });
@@ -6809,7 +6826,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       ${[['0.9', 'Piccolo'], ['1', 'Normale'], ['1.12', 'Grande'], ['1.25', 'Più grande']].map(([v, l]) => `<button data-zoom-v="${v}" aria-pressed="${zv === v}">${l}</button>`).join('')}</div>`, { stacked: true });
     if (S.native?.vibrate || 'vibrate' in navigator) appearance += settingSwitch('Vibrazione', 'haptics', localStorage.getItem('raptor.haptics') !== 'off', 'Swipe, trascinamento e selezione');
     appearance += settingPage('Gesti e scorciatoie', 'tips');
-    html += grp('Aspetto', appearance);
 
     let organize = hasServer ? settingPage('Team', 'teams') : '';
     if (!appNav()) {
@@ -6817,7 +6833,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       organize += settingPage('La tua settimana', 'stats') + settingPage('Scrivi in blocco', 'bulk') + settingPage('Registro attività', 'activity');
     }
     if (!S.isApp) organize += settingPage('Scorciatoie da tastiera', 'keys');
-    html += grp('Organizza', organize);
 
     let integrations = '';
     if (!S.isApp || hasServer) {
@@ -6829,15 +6844,14 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!S.isApp && ui.user) {
       const title = "Collega l'app Android";
       integrations += settingRow(title, 'Il codice serve solo con SSO',
-        settingExplain(title, "Nell'app: Impostazioni › Server. Con un account locale bastano utente e password. Con SSO crea qui un codice e incollalo nell'app.") + settingAction('newDevice', 'Crea codice'),
+        settingExplain(title, "Nell'app: Impostazioni › Account › Server. Con un account locale bastano utente e password. Con SSO crea qui un codice e incollalo nell'app.") + settingAction('newDevice', 'Crea codice'),
         { stacked: true }) + '<div id="deviceOut"></div><div id="devices"></div>';
     }
-    html += grp('Integrazioni', integrations);
 
     const c = copyState();
-    html += grp('I tuoi dati',
+    const data =
       settingPage('Esporta i miei dati', 'export', c.at ? 'Ultima copia: ' + new Date(c.at).toLocaleString('it-IT', { dateStyle: 'medium', timeStyle: 'short' }) : 'Nessuna copia da questo dispositivo') +
-      settingPage('Ripristina da una copia', 'restore', 'Non elimina nulla'));
+      settingPage('Ripristina da una copia', 'restore', 'Non elimina nulla');
 
     let system = '';
     const version = S.isApp ? S.native?.appVersion?.() : serverVersion;
@@ -6847,25 +6861,25 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (canUpdate && S.native.automaticUpdates) system += settingSwitch('Aggiornamenti automatici', 'autoUpdate', S.native.automaticUpdates(), "All'apertura dell'app");
     if (!appNav()) system += settingPage('Guida', 'guide');
     if (!S.isApp && ui.user?.isAdmin) system += settingPage('Utenti', 'users') + settingPage('Statistiche e log', 'usage');
-    html += grp('Sistema', system) + '</div>';
+    const syncError = hasServer && S.status().error;
+    const accountValue = !hasServer ? '' : syncError ? 'Errore: ' + syncError : ui.user?.displayName || ui.user?.username || S.server()?.url || '';
+    const groups = [
+      ['Account', account, openAccount, accountValue, 'person'],
+      ['Notifiche', notices, openNotices, needsAttention() ? 'Da controllare' : '', 'bell'],
+      ['Aspetto', appearance, openAppearance, '', 'sun'],
+      ['Organizza', organize, openOrganize, '', 'folder'],
+      ['Integrazioni', integrations, openIntegrations, '', 'link'],
+      ['I tuoi dati', data, openData, '', 'archive'],
+      ['Sistema', system, openSystem, version, 'cog'],
+    ];
+    html += (group ? groups.find(([title]) => title === group)[1] :
+      groups.map(([title, rows, , value, icon], i) => rows ? settingPage(title, 'group-' + i, value, icon) : '').join('')) + '</div>';
 
     body.innerHTML = html;
     updateStatus();
     if (!side.open) side.showModal();
 
     const calendar = $('#calLink', body);
-    if (calendar) S.api('/api/calendar').then((r) => {
-      if (calendar.isConnected) paintCalendarLink(calendar, r.active);
-    }).catch((err) => {
-      if (!calendar.isConnected) return;
-      const status = $('small', calendar);
-      status.textContent = err.message;
-      status.className = 'warn';
-    });
-    if ($('#calProviders', body)) loadCalendars(body);
-    if ($('#devices', body)) loadDevices();
-    const lf = $('#linkForm', body);
-    if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
       const help = e.target.closest('[data-setting-help]');
       if (help) {
@@ -6884,6 +6898,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const b = e.target.closest('[data-s]');
       if (!b) return;
       const s = b.dataset.s;
+      if (s.startsWith('group-')) return groups[Number(s.slice(6))][2]();
       try {
         const checked = b.getAttribute('aria-checked') === 'true';
         if (s === 'intro' || s === 'haptics' || s === 'autoUpdate') {
@@ -6903,13 +6918,20 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner', 'raptor.copy']) localStorage.removeItem(k);
           location.href = '/login.html';
         }
-        if (s === 'syncNow') { await S.sync(); if (here()) openSettings(); }
-        if (s === 'tips') { side.close(); openTips('Gesti e scorciatoie'); }
+        if (s === 'syncNow') {
+          await S.sync();
+          if (here()) {
+            openAccount();
+            if (document.activeElement === document.body) ($('[data-s="syncNow"]', body) || $('#sideSheetTitle')).focus();
+          }
+        }
+        if (s === 'tips') openTips('Gesti e scorciatoie');
         if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono; modelli, commenti e allegati restano sul server.')) {
           // Il server dimentica questo telefono; se non risponde si può revocare dal browser.
           const revocation = S.api('/api/logout', { body: {}, timeout: 8000 }).then(() => true, (e) => e.status === 401);
-          S.setServer(null); openSettings();
-          if (!await revocation) toast('Server non raggiunto: revoca questo telefono da Impostazioni › Collega l’app Android, nel browser');
+          S.setServer(null); openAccount();
+          if (document.activeElement === document.body) $('#sideSheetTitle').focus();
+          if (!await revocation) toast('Server non raggiunto: revoca questo telefono da Impostazioni › Integrazioni › Collega l’app Android, nel browser');
         }
         if (s === 'push') {
           b.disabled = true;
@@ -6918,7 +6940,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           } finally {
             b.disabled = false;
             if (here()) {
-              openSettings();
+              openNotices();
               const next = $('[data-s="push"]', body);
               (next || $('[data-side-close]', body)).focus();
             }
@@ -6936,16 +6958,16 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           loadDevices();
         }
         if (s === 'navbar') openNavbar();
-        if (s === 'stats') openStats();
-        if (s === 'bulk') openBulk();
-        if (s === 'activity') openActivity();
-        if (s === 'workload') openWorkload();
+        if (s === 'stats') openStats(openOrganize);
+        if (s === 'bulk') openBulk({ back: openOrganize });
+        if (s === 'activity') openActivity('', openOrganize);
+        if (s === 'workload') openWorkload(null, openOrganize);
         if (s === 'apiKeys') openApiKeys();
         if (s === 'import') openImport();
-        if (s === 'export') openExport();
+        if (s === 'export') openExport(openData);
         if (s === 'restore') openRestore();
         if (s === 'mail') openMail();
-        if (s === 'keys') openKeys();
+        if (s === 'keys') openKeys(openOrganize);
         if (s === 'guide') openGuide();
         if (s === 'calNew') {
           const r = await S.api('/api/calendar', { body: {} });
@@ -6980,9 +7002,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (act === 'pick') await pickCalendars(body, id);
           if (act === 'setup') { const f = $('#calSetup-' + id, body); f.hidden = !f.hidden; b.setAttribute('aria-expanded', String(!f.hidden)); }
           if (act === 'copy') await copyField($(`#calSetup-${id} [name=redirect]`, body), 'Indirizzo copiato');
-          if (act === 'unset' && confirm('Spegnere questo servizio per tutti? Nessuno potrà più collegarlo o sincronizzarlo. Chi è già collegato tiene gli eventi che ha, e riprende da lì se lo riattivi.')) { await S.api('/api/admin/calendars/' + id, { method: 'DELETE' }); await S.sync(); loadCalendars(body, id); toast('Servizio spento'); }
+          if (act === 'unset' && confirm('Spegnere questo servizio per tutti? Nessuno potrà più collegarlo o sincronizzarlo. Chi è già collegato tiene gli eventi che ha, e riprende da lì se lo riattivi.')) { await S.api('/api/admin/calendars/' + id, { method: 'DELETE' }); await S.sync(); if (here()) loadCalendars(body, id); toast('Servizio spento'); }
           // off: tutto l'account (o un abbonamento); drop: uno solo dei suoi calendari.
-          if ((act === 'off' || act === 'drop') && confirm(act === 'drop' ? 'Togliere questo calendario? Gli eventi arrivati da lì spariscono da Raptor e restano nel tuo account; quelli creati in Raptor restano anche qui.' : id.startsWith('ics') ? 'Togliere questo abbonamento? I suoi eventi spariscono da Raptor.' : 'Scollegare questo account, con tutti i suoi calendari? I loro eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + encodeURIComponent(id), { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast(act === 'drop' || id.startsWith('ics') ? 'Calendario tolto' : 'Account scollegato'); }
+          if ((act === 'off' || act === 'drop') && confirm(act === 'drop' ? 'Togliere questo calendario? Gli eventi arrivati da lì spariscono da Raptor e restano nel tuo account; quelli creati in Raptor restano anche qui.' : id.startsWith('ics') ? 'Togliere questo abbonamento? I suoi eventi spariscono da Raptor.' : 'Scollegare questo account, con tutti i suoi calendari? I loro eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + encodeURIComponent(id), { method: 'DELETE' }); await S.sync(); if (here()) loadCalendars(body); toast(act === 'drop' || id.startsWith('ics') ? 'Calendario tolto' : 'Account scollegato'); }
         }
         if (s === 'users') openUsers();
         if (s === 'usage') openUsage();
@@ -6991,9 +7013,24 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'profile') openProfile();
       } catch (err) { toast(err.message); }
     };
-    // Il pannello non aspetta la rete: si ridisegna solo se l'iscrizione alle notifiche è cambiata.
-    const here = sideHere(), was = pushState.subscribed;
-    refreshPush().then(() => { if (pushState.subscribed !== was && here()) openSettings(); });
+    const here = sideHere();
+    if (calendar) S.api('/api/calendar').then((r) => {
+      if (here()) paintCalendarLink(calendar, r.active);
+    }).catch((err) => {
+      if (!here()) return;
+      const status = $('small', calendar);
+      status.textContent = err.message;
+      status.className = 'warn';
+    });
+    if ($('#calProviders', body)) loadCalendars(body);
+    if ($('#devices', body)) loadDevices();
+    const lf = $('#linkForm', body);
+    if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
+    // La pagina delle notifiche non aspetta la rete.
+    if (group === 'Notifiche') {
+      const was = pushState.subscribed;
+      refreshPush().then(() => { if (pushState.subscribed !== was && here()) openNotices(); });
+    }
   }
   function paintCalendarLink(row, active) {
     const status = $('small', row);
@@ -7033,13 +7070,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   async function saveCalSetup(e, body) {
     e.preventDefault();
-    const f = e.target, id = f.id.slice(9), msg = f.querySelector('[data-setup-msg]'), btn = f.querySelector('.btn.primary');
+    const here = sideHere(), f = e.target, id = f.id.slice(9), msg = f.querySelector('[data-setup-msg]'), btn = f.querySelector('.btn.primary');
     btn.disabled = true; msg.hidden = false; msg.className = 'hint'; msg.textContent = f.secret ? 'Controllo le chiavi…' : 'Attivo…';
     try {
       const { redirect, ...keys } = Object.fromEntries(new FormData(f));
       await S.api('/api/admin/calendars/' + id, { method: 'PUT', body: keys, timeout: 30000 });
       toast('Attivo: ora ognuno può collegare il suo calendario');
-      loadCalendars(body, id);
+      if (here()) loadCalendars(body, id);
     } catch (err) { msg.className = 'hint warn'; msg.textContent = err.message; btn.disabled = false; }
   }
   // Calendari esterni (Outlook, Google, CalDAV): solo quelli attivi sul server.
@@ -7048,10 +7085,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // saved: il servizio appena configurato. Quello che si stava scrivendo per un altro resta.
   async function loadCalendars(body, saved = null) {
     const box = $('#calProviders', body);
-    if (!box) return;
+    if (!box || !side.open) return;
+    const here = sideHere();
     let r;
     try { r = await S.api('/api/calendars'); } catch { return; }
-    if (!box.isConnected) return;
+    if (!here()) return;
     const drafts = $$('.calSetup', box).filter((f) => !f.hidden && f.id !== 'calSetup-' + saved).map((f) => [f.id, [...new FormData(f)].filter(([k]) => k !== 'redirect')]);
     const list = r.calendars || [];
     const calRow = (c) => `<div class="setRow calRow"><input type="color" class="calDot" data-cal-color="${esc(c.id)}" value="${esc(c.color || EV_COLOR)}" aria-label="Colore di ${esc(calName(c))}">
@@ -7106,12 +7144,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const f of $$('.calSetup', box)) f.addEventListener('submit', (e) => saveCalSetup(e, body));
     for (const f of $$('.calForm', box)) f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const id = f.id.slice(8), msg = f.querySelector('.hint'), btn = f.querySelector('button');
+      const here = sideHere(), id = f.id.slice(8), msg = f.querySelector('.hint'), btn = f.querySelector('button');
       btn.disabled = true; msg.hidden = false; msg.className = 'hint'; msg.textContent = id === 'ics' ? 'Leggo il calendario…' : 'Collego…';
       try {
         await S.api('/api/calendars/' + id, { body: Object.fromEntries(new FormData(f)), timeout: 60000 });
         toast('Calendario collegato: gli eventi arrivano tra poco');
-        calSettled(body);
+        calSettled(body, here);
       } catch (err) { msg.className = 'hint warn'; msg.textContent = err.message; btn.disabled = false; }
     });
     const file = $('#icsFile', box);
@@ -7130,8 +7168,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
   }
   // Collegato, tolto o scelto: il pannello si aggiorna, e gli eventi arrivano al sync.
-  async function calSettled(body) {
-    await loadCalendars(body);
+  async function calSettled(body, here) {
+    if (here()) await loadCalendars(body);
     await S.sync().catch(() => {});
     setTimeout(() => S.sync().catch(() => {}), 6000);
   }
@@ -7149,12 +7187,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     } catch (err) { f.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`; return; }
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const btn = f.querySelector('button'), msg = f.querySelector('.hint'), off = $$('[name="cal"]:not(:checked)', f).filter((x) => x.defaultChecked).length;
+      const here = sideHere(), btn = f.querySelector('button'), msg = f.querySelector('.hint'), off = $$('[name="cal"]:not(:checked)', f).filter((x) => x.defaultChecked).length;
       if (off && !confirm(`Togliere ${off === 1 ? 'un calendario' : off + ' calendari'}? Gli eventi arrivati da lì spariscono da Raptor e restano nel tuo account.`)) return;
       btn.disabled = true;
       try {
         await S.api(`/api/calendars/${id}/available`, { method: 'PUT', body: { ids: $$('[name="cal"]:checked:not(:disabled)', f).map((x) => x.value) }, timeout: 60000 });
-        calSettled(body);
+        calSettled(body, here);
       } catch (err) { btn.disabled = false; msg.hidden = false; msg.className = 'hint warn'; msg.textContent = err.message; }
     };
   }
@@ -7181,16 +7219,18 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   async function loadDevices() {
     const el = $('#devices');
     if (!el) return;
+    const here = sideHere();
     try {
       const { devices } = await S.api('/api/devices');
+      if (!here()) return;
       el.innerHTML = devices.map((d) => settingRow(d.name,
         d.last_seen ? 'Ultimo accesso ' + new Date(d.last_seen).toLocaleDateString('it-IT') : 'Mai usato',
         `<button type="button" class="btn sm danger" data-revoke="${esc(d.id)}">Revoca</button>`)).join('');
-    } catch { el.innerHTML = ''; }
+    } catch { if (here()) el.innerHTML = ''; }
   }
 
   async function linkServer(f) {
-    const err = $('#linkErr', f);
+    const here = sideHere(), err = $('#linkErr', f);
     err.hidden = true;
     const url = f.url.value.trim().replace(/\/+$/, '');
     try {
@@ -7215,7 +7255,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       ui.user = user;
       await S.sync();
       toast('Server collegato');
-      openSettings();
+      if (here()) openAccount();
     } catch (e) {
       err.textContent = e.message === 'Failed to fetch' ? 'Server non raggiungibile (indirizzo, rete o certificato)' : e.message;
       err.hidden = false;
@@ -7236,11 +7276,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (l) return openServerLog(l.dataset.uLog, range);
     };
     const here = sideHere();
-    const title = head('Statistiche e log');
-    if (!body.querySelector('.usage')) body.innerHTML = title + '<p class="hint">Carico le statistiche…</p>';
+    if (!body.querySelector('.usage')) body.innerHTML = head('Statistiche e log', openSystem) + '<p class="hint">Carico le statistiche…</p>';
     if (!side.open) side.showModal();
     let s;
-    try { s = await S.api('/api/admin/usage?' + new URLSearchParams(range)); } catch (e) { if (here()) body.innerHTML = title + `<p class="hint warn">${esc(e.message)}</p>`; return; }
+    try { s = await S.api('/api/admin/usage?' + new URLSearchParams(range)); } catch (e) { if (here()) body.innerHTML = head('Statistiche e log', openSystem) + `<p class="hint warn">${esc(e.message)}</p>`; return; }
     if (!here()) return;
     const n = (x) => (x == null ? '–' : Number(x).toLocaleString('it-IT'));
     const ms = (x) => (x == null ? '–' : `${n(x)} ms`);
@@ -7252,7 +7291,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const users = s.users.filter((u) => u.requests || u.created || u.done);
     const idle = s.users.filter((u) => !u.requests && !u.created && !u.done && u.active !== false);
     const q = (x) => esc(new URLSearchParams(x).toString());
-    body.innerHTML = title + `<div class="stats usage">
+    body.innerHTML = head('Statistiche e log', openSystem) + `<div class="stats usage">
       <form class="usagePeriod" id="usagePeriod">
         <label class="field"><span>Dal</span><input class="inp" type="date" name="from" value="${esc(s.from)}"></label>
         <label class="field"><span>Al</span><input class="inp" type="date" name="to" value="${esc(s.to)}"></label>
@@ -7316,7 +7355,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     let r;
     try { r = await S.api('/api/admin/log?' + new URLSearchParams({ limit: 500, ...(level ? { level } : {}) })); } catch (e) { toast(e.message); return; }
     if (!here()) return;
-    body.innerHTML = head(level === 'error' ? 'Errori del server' : 'Log del server') + `<div class="stats">
+    body.innerHTML = head(level === 'error' ? 'Errori del server' : 'Log del server', () => openUsage(back)) + `<div class="stats">
       <p class="hint">${r.entries.length === 1 ? "L'ultima riga" : `Le ultime ${r.entries.length} righe, le più recenti in alto`}. Le stesse di «docker logs raptor», tenute 180 giorni.</p>
       <div class="usageLog">${r.entries.map((x) => `<div class="${x.level}">${esc(new Date(x.at).toLocaleString('it-IT'))}  ${esc(x.message)}</div>`).join('') || 'Vuoto'}</div>
       <div class="btns"><button class="btn sm" data-u-back="1">Statistiche</button>${level ? '<button class="btn sm" data-u-lv="">Tutto</button>' : '<button class="btn sm" data-u-lv="error">Solo errori</button>'}</div></div>`;
@@ -7329,7 +7368,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const editUser = (u) => {
       if (!u) return;
       const sso = u.source !== 'local';
-      body.innerHTML = head('Modifica utente') + `<form class="setList" id="editUser">
+      body.innerHTML = head('Modifica utente', draw) + `<form class="setList" id="editUser">
         <label class="field"><span>Utente (per l'accesso)</span><input class="inp" name="username" required value="${esc(u.username)}" ${sso ? 'readonly' : ''}></label>
         ${sso ? '<p class="hint">Account SSO: lo username lo decide il provider.</p>' : ''}
         <div class="grid2"><label class="field"><span>Nome</span><input class="inp" name="firstName" maxlength="100" value="${esc(u.first_name || '')}"></label>
@@ -7344,17 +7383,17 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         try {
           const r = await S.api(`/api/admin/users/${u.id}`, { method: 'PUT', body: { username: f.username.value.trim(), firstName: f.firstName.value, lastName: f.lastName.value, displayName: f.displayName.value, email: f.email.value.trim() } });
           if (u.id === ui.user.id) ui.user = r.user;
-          toast('Utente aggiornato'); draw();
+          toast('Utente aggiornato'); if (here() && f.isConnected) draw();
         } catch (err) { toast(err.message); }
       }));
     };
     const draw = async () => {
       let lu, inv;
       try { [lu, inv] = await Promise.all([S.api('/api/admin/users'), S.api('/api/admin/invites')]); }
-      catch (err) { if (here()) body.innerHTML = head('Utenti', openSettings) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      catch (err) { if (here()) body.innerHTML = head('Utenti', openSystem) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       if (!here()) return;
       users = lu.users;
-      body.innerHTML = head('Utenti', openSettings) + `<div class="setList">
+      body.innerHTML = head('Utenti', openSystem) + `<div class="setList">
         ${users.map((u) => `<div class="setRow"><div class="txt"><b>${esc(u.display_name || u.username)}${u.is_admin ? ' · admin' : ''}</b><small>${esc(u.username)}${u.first_name || u.last_name ? ' · ' + esc([u.first_name, u.last_name].filter(Boolean).join(' ')) : ''}${u.email ? ' · ' + esc(u.email) : ''} · ${u.source === 'oidc' ? 'SSO' : 'locale'}${u.is_active ? '' : ' · disattivato'}</small></div>
           <div class="btns"><button class="btn sm" data-uedit="${u.id}">Modifica</button>${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button><button class="btn sm danger" data-udel="${u.id}" data-name="${esc(u.display_name || u.username)}">Elimina</button>` : ''}</div></div>`).join('')}
         <form class="setList" id="newInvite"><b>Invita</b>
@@ -7407,6 +7446,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onchange = null;
     const here = sideHere();
+    body.innerHTML = head('Utenti', openSystem) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -7862,7 +7902,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
     const api = S.hasServer();
-    body.innerHTML = head('Importa da Todoist', openSettings) + `<div class="setList copia">
+    body.innerHTML = head('Importa da Todoist', openIntegrations) + `<div class="setList copia">
       <div class="setRow"><div class="txt"><b>Da file CSV</b><small>In Todoist apri un progetto › ⋯ › Esporta come modello › File CSV. Puoi scegliere più file: ognuno diventa un progetto.</small></div>
         <label class="btn sm primary fileBtn"><input type="file" id="impCsv" accept=".csv,text/csv" multiple class="sr">Scegli file</label></div>
       ${api ? `<div class="setRow"><div class="txt"><b>Tutto, dall'account</b><small>Todoist › Impostazioni › Integrazioni › Sviluppatore › Token API. Il token serve solo ora e non viene salvato.</small></div></div><form class="setList" id="impApi">
@@ -7968,17 +8008,17 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const x of $$('button, input', body)) if (x !== back && !x.matches('[data-side-close], [data-side-back]')) x.disabled = on;
     const prev = $('#resPrev', body);
     if (prev) prev.hidden = on;
-    back.textContent = on ? 'Chiudi' : 'Indietro';
+    back.textContent = on || !sideParent ? 'Chiudi' : 'Indietro';
     if (on) back.focus();
   }
-  function openExport() {
+  function openExport(backTo = null) {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     const srv = S.hasServer();
-    body.innerHTML = head('Esporta i miei dati', openSettings) + `<div class="setList copia">
+    body.innerHTML = head('Esporta i miei dati', backTo) + `<div class="setList copia">
       <p>Un file .zip con tutto quello che vedi in Raptor: task (anche fatti), progetti e sezioni, eventi, sveglie, modelli${srv ? ', commenti, allegati e i progetti che altri condividono con te' : ''}.</p>
       <p class="hint">Nel file non ci sono password, chiavi o collegamenti ad altri servizi, ma i tuoi dati sono leggibili da chi lo apre: conservalo in un posto sicuro.</p>
-      <div class="btns"><button type="button" class="btn" data-exp="back">Indietro</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
+      <div class="btns"><button type="button" class="btn" data-exp="back">${backTo ? 'Indietro' : 'Chiudi'}</button><button type="button" class="btn primary" data-exp="all">Esporta</button></div>
       <p class="hint" id="expOut" role="status" hidden></p>
       <div class="btns" id="expLess" hidden><button type="button" class="btn sm" data-exp="less">Esporta i dati di questo dispositivo</button></div></div>`;
     const back = $('[data-exp="back"]', body);
@@ -7987,7 +8027,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onclick = async (e) => {
       const b = e.target.closest('[data-exp]');
       if (!b) return;
-      if (b.dataset.exp === 'back') return working ? side.close() : openSettings();
+      if (b.dataset.exp === 'back') return working ? side.close() : sideBack();
       if (copyBusy) return out('Un\'altra copia o un ripristino è ancora in corso: aspetta che finisca.', true);
       copyBusy = working = true;
       copyWait(body, back, true);
@@ -8011,14 +8051,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       copyWait(body, back, false);
     };
     if (!side.open) side.showModal();
-    else $('[data-exp="all"]', body).focus();
   }
   function openRestore() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     // Nell'app il selettore di Android oscura gli .zip che altre app hanno
     // salvato con un altro tipo: si può scegliere qualsiasi file.
-    body.innerHTML = head('Ripristina da una copia', openSettings) + `<div class="setList copia">
+    body.innerHTML = head('Ripristina da una copia', openData) + `<div class="setList copia">
       <div class="setRow"><div class="txt"><b>File della copia</b><small>Il file raptor-….zip esportato da Raptor.</small></div>
         <label class="btn sm primary fileBtn"><input type="file" id="resFile" ${S.isApp ? '' : 'accept=".zip,application/zip"'} class="sr">Scegli file</label></div>
       <p class="hint" id="resOut" role="status" hidden></p><div class="setList" id="resPrev"></div>
@@ -8077,7 +8116,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     body.onclick = async (e) => {
       const b = e.target.closest('[data-res]');
       if (!b) return;
-      if (b.dataset.res === 'back') return working ? side.close() : openSettings();
+      if (b.dataset.res === 'back') return working ? side.close() : sideBack();
       if (copyBusy) return;
       copyBusy = working = true;
       const over = overwrite();
@@ -8116,7 +8155,6 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       copyWait(body, back, false);
     };
     if (!side.open) side.showModal();
-    else $('#resFile', body).focus();
   }
 
   // ── Registro delle attività ─────────────────────────────────
@@ -8139,11 +8177,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
-  function openActivity(kind = '') {
+  function openActivity(kind = '', back = null) {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     let list = [], done = false, busy = false;
-    body.innerHTML = head('Registro attività') + `<div class="setList">
+    body.innerHTML = head('Registro attività', back) + `<div class="setList">
       <p class="hint spieg">Task, progetti, eventi e sveglie creati, modificati, completati o eliminati${S.hasServer() ? ', da tutti i dispositivi' : ' su questo telefono'}. Si tiene un anno.</p>
       <div class="seg" role="group" aria-label="Mostra" id="actSeg">${ACT_KINDS.map(([k, l]) => `<button type="button" data-act-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join('')}</div>
       <div class="btns"><button type="button" class="btn sm" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn sm" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
@@ -8180,7 +8218,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onclick = async (e) => {
       const k = e.target.closest('[data-act-kind]');
-      if (k) return openActivity(k.dataset.actKind);
+      if (k) return openActivity(k.dataset.actKind, back);
       const o = e.target.closest('[data-act-open]');
       if (o) { side.close(); return openTask(S.task(o.dataset.actOpen)); }
       if (e.target.closest('#actMore')) return more();
@@ -8229,7 +8267,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       return text;
     };
     const start = (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
-    body.innerHTML = head(editSet.length ? `Modifica ${editSet.length === 1 ? '1 task' : editSet.length + ' task'} come testo` : 'Scrivi in blocco') + `<div class="setList">
+    body.innerHTML = head(editSet.length ? `Modifica ${editSet.length === 1 ? '1 task' : editSet.length + ' task'} come testo` : 'Scrivi in blocco', opts.back) + `<div class="setList">
       <p class="hint">Un task per riga, come nella barra: «venerdì alle 10 chiama Mario #lavoro p1». Righe rientrate: sottotask. <b>[x]</b> fatto, <b>[~]</b> in corso.
       Nelle righe con <b>{id}</b> il titolo è a sinistra di «|». A destra puoi cambiare anche i tuoi anticipi. Per gli istanti precisi apri il task.</p>
       <label class="sr" for="bkText">Task, uno per riga</label>
@@ -8288,7 +8326,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     if (!side.open) side.showModal();
     paint();
-    ta.focus();
+    if (!opts.back) ta.focus();
   }
   side.addEventListener('close', () => side.classList.remove('wide'));
   function applyBulk(plan, del) {
@@ -8388,7 +8426,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Carico di lavoro: per ogni persona dei progetti condivisi, i task aperti
   // assegnati (in ritardo, oggi, entro 7 giorni, più avanti o senza data).
   // Solo i task che vedo io; un progetto (con i sottoprogetti) per filtrare.
-  function openWorkload(pid = null, back = appNav() ? null : openSettings) {
+  function openWorkload(pid = null, back = null) {
     const body = $('#sideBody');
     body.onchange = null; body.oninput = null;
     let open = null;
@@ -8414,7 +8452,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <div class="wlBar" style="width:${Math.round((r.mine.length / max) * 100)}%">${seg(r, 'late')}${seg(r, 'today')}${seg(r, 'week')}${seg(r, 'later')}</div>
           ${open === r.p.id ? `<div class="wlList">${r.mine.map((t) => `<button type="button" class="wlTask" data-wlopen="${esc(t.id)}"><span>${esc(t.title || 'Senza titolo')}</span><small class="${isLate(t) ? 'late' : ''}">${t.due_date ? esc(relDate(t.due_date)) : 'Senza data'} · ${esc(projPath(t.project_id))}</small></button>`).join('') || '<p class="hint">Niente di aperto.</p>'}</div>` : ''}</div>`).join('')
           || '<p class="hint">Nessun progetto condiviso: il carico di lavoro serve quando si lavora in più persone.</p>'}
-        <button class="btn" data-back="1">Indietro</button></div>`;
+        <button class="btn" data-back="1">${back ? 'Indietro' : 'Chiudi'}</button></div>`;
     };
     body.onchange = (e) => { if (e.target.id === 'wlProj') { pid = e.target.value || null; open = null; draw(); } };
     body.onclick = (e) => {
@@ -8428,7 +8466,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!side.open) side.showModal();
   }
 
-  function openStats() {
+  function openStats(back = null) {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
     const t0 = M.today();
@@ -8451,7 +8489,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const msg = !week ? 'Ancora niente questa settimana. Raptor aspetta.'
       : better ? (prev ? `Meglio della settimana scorsa (${prev}). Raptor ruggisce!` : 'Ottimo inizio. Raptor ruggisce!')
       : `La settimana scorsa: ${prev}. Ce la puoi fare.`;
-    body.innerHTML = head('La tua settimana') + `<div class="stats">
+    body.innerHTML = head('La tua settimana', back) + `<div class="stats">
       <div class="statHero">${rap(pose)}<div><span class="big">${week}</span><small>task fatti negli ultimi 7 giorni</small><small>${esc(msg)}</small></div></div>
       <div class="bars" role="img" aria-label="Task fatti per giorno">${days.map((d, i) => `<div class="b ${d === t0 ? 'today' : ''}"><span>${counts[i] || ''}</span><i style="height:${Math.round(counts[i] / max * 80)}%"></i><span>${GIORNI_B[M.parseYmd(d).getDay()]}</span></div>`).join('')}</div>
       <div class="statGrid">
@@ -8535,10 +8573,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // ── Scorciatoie da tastiera (web) ───────────────────────────
   const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['Ctrl ]', 'Rientra sotto il task sopra (progetto, In arrivo)'], ['Ctrl [', 'Esce di un livello'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'], ['T', 'Modifica come testo i task della vista'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
-  function openKeys() {
+  function openKeys(back = null) {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
-    body.innerHTML = head('Scorciatoie da tastiera') + `<div class="keys">${KEYS.map(([k, l]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(l)}</span>`).join('')}</div>`;
+    body.innerHTML = head('Scorciatoie da tastiera', back) + `<div class="keys">${KEYS.map(([k, l]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(l)}</span>`).join('')}</div>`;
     if (!side.open) side.showModal();
   }
   document.addEventListener('keydown', (e) => {
@@ -9636,6 +9674,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const cal = new URLSearchParams(location.search).get('calendar');
     if (cal) {
       history.replaceState(null, '', location.pathname);
+      openIntegrations();
       setTimeout(() => toast(cal === 'ok' ? 'Calendario collegato: gli eventi arrivano tra poco' : cal === 'off' ? 'Questo calendario non è attivo sul server' : 'Collegamento del calendario non riuscito'), 800);
     }
     S.onChange(render);
@@ -9650,7 +9689,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     startSync();
     render();
     widgetReady = true;
-    if (!window.raptorWidget() && introOn()) playIntro();
+    if (!window.raptorWidget() && !cal && introOn()) playIntro();
     const quandoLibero = (fn, ms) => setTimeout(function wait(n = 0) {
       if (!$('#intro').hidden || document.querySelector('dialog[open]')) { if (n < 20) setTimeout(() => wait(n + 1), 600); return; }
       fn();
@@ -9679,9 +9718,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     window.raptorRender = () => {
       render();
       permTornato();
-      if (side.open && sideTitle === 'Impostazioni') {
+      if (side.open && (sideTitle === 'Impostazioni' || sideParent === openSettings && sideTitle === 'Notifiche')) {
         const top = side.scrollTop;
-        openSettings();
+        openSettingGroup(sideParent ? sideTitle : undefined);
         side.scrollTop = top;
       }
     };
@@ -9690,7 +9729,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       presa.on = presa.giu = false;
       if (ctxEl) { closeCtx(); return true; }
       const open = [...document.querySelectorAll('dialog[open]')].pop();
-      if (open === side && side.classList.contains('pagina')) { sideBack(); return true; }
+      if (open === side && (sidePath || sideParent)) { sideBack(); return true; }
       if (open === qa) { qaChiudi(true); return true; }
       if (open) { open.close(); return true; }
       if (sel.size) { clearSel(); return true; }

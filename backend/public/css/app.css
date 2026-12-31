@@ -1208,8 +1208,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 }
 
 /* Impostazioni come pagina nell'app (#92): a tutto schermo, senza maniglia né
-   sfondo scuro, con ‹ al posto della X. Fuori dalla pagina il ‹ non si vede. */
-#sideSheet:not(.pagina) [data-side-back]{ display: none; }
+   sfondo scuro, con ‹ al posto della X. */
 @media (max-width: 1279px){
   html.app #sideSheet.pagina{ inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border-radius: 0; box-shadow: none; transition: none; }
   html.app #sideSheet.pagina::backdrop{ background: transparent; }
@@ -1226,7 +1225,7 @@ textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, M
 .navGroup .hint{ margin: 0; padding: 12px 14px; }
 .navItem{ display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px 0 calc(14px + var(--d, 0) * 18px); border: 0; border-top: 1px solid var(--border-soft); background: transparent; color: var(--text); font: inherit; font-size: 16px; text-align: left; }
 .navItem:first-child{ border-top: 0; }
-.navItem svg.i{ width: 20px; height: 20px; color: var(--accent); flex: none; }
+.navItem svg.i, .settings .setLinkIcon > svg.i{ width: 20px; height: 20px; color: var(--accent); flex: none; }
 .navItem .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 5px; }
 .navItem .grow{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .navItem .n{ color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -1826,6 +1825,8 @@ html .settings .setRow .txt small.warn{ color:var(--warn); white-space:normal; o
 .settings #calBtns:empty{ display:none; }
 .settings .setField{ justify-content:space-between; }
 .settings .setLink{ width:100%; border:0; border-top:1px solid var(--border-soft); background:transparent; color:inherit; font:inherit; text-align:left; text-decoration:none; }
+.settings .setLinkIcon{ grid-template-columns:auto minmax(0, 1fr) auto; column-gap:var(--auror-s-4); }
+.settings .setLinkIcon .txt{ grid-column:2; }
 .settings .setGroup + .setLink{ border-top:0; }
 .settings .setLink > span[aria-hidden]{ justify-self:end; }
 .settings .spiegBtn{ display:inline-grid; place-items:center; width:28px; height:28px; margin:0; border:1px solid var(--border); border-radius:50%; background:var(--surface-raised); color:var(--text-secondary); font-size:14px; font-weight:700; line-height:1; }

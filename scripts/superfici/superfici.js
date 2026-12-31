@@ -34,7 +34,7 @@ const SUPERFICI = [
 const ID = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const IDS = { casa: ID(1), lavoro: ID(2), assicurazione: ID(11) };
 
-// Le nove schermate del criterio d'arrivo (spec #89, storia 1). Per ognuna:
+// Le schermate del criterio d'arrivo (spec #89, storia 1). Per ognuna:
 // l'azione, il segnale che la schermata è pronta (espressione valutata nella
 // pagina) e, per fogli e liste lunghe, il contenitore da scorrere fino in
 // fondo per una seconda schermata «-fondo».
@@ -60,7 +60,9 @@ const SCHERMATE = [
   { nome: '07-dettaglio', azione: `${tab('oggi')}; document.querySelector('#main [data-open="${IDS.assicurazione}"]').click()`, segnale: () => foglio('isEdit'), scorri: '#taskSheet' },
   { nome: '08-ricerca', azione: `${tab('oggi')}; document.querySelector('#deskHead [data-act="search"]').click(); const q = document.querySelector('#q'); q.value = 'bolletta'; q.dispatchEvent(new Event('input', { bubbles: true }))`,
     segnale: () => `!!document.querySelector('#main [data-open="${ID(12)}"]') && !document.querySelector('#main [data-open="${ID(13)}"]')` },
-  { nome: '09-impostazioni', azione: `document.querySelector('[data-act="settings"]').click()`, segnale: () => laterale('Impostazioni'), scorri: '#sideSheet' },
+  { nome: '09-impostazioni', azione: `document.querySelector('[data-act="settings"]').click()`, segnale: () => laterale('Impostazioni') },
+  { nome: '10-impostazioni-notifiche', azione: `document.querySelector('[data-act="settings"]').click(); document.querySelector('#sideBody [data-s="group-1"]').click()`,
+    segnale: () => laterale('Notifiche'), scorri: '#sideSheet' },
 ];
 
 // Gira prima di ogni script della pagina: niente intro né suggerimenti,
@@ -72,10 +74,7 @@ function iniziale(app) {
   localStorage.setItem('raptor.owner', '1');
   let n = 1000;
   crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
-  // Il service worker vero è bloccato, e allora navigator.serviceWorker.ready
-  // non si risolverebbe mai: openSettings aspetta refreshPush, che aspetta
-  // ready, e il foglio Impostazioni non si aprirebbe. Questo risponde subito,
-  // come un browser senza iscrizione alle notifiche push.
+  // Il service worker è finto, come in un browser senza iscrizione alle notifiche push.
   const reg = { pushManager: { getSubscription: async () => null }, showNotification: async () => {} };
   const sw = { ready: Promise.resolve(reg), controller: null, register: async () => reg, getRegistration: async () => reg, addEventListener() {}, removeEventListener() {} };
   Object.defineProperty(Navigator.prototype, 'serviceWorker', { configurable: true, get: () => sw });

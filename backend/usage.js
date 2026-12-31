@@ -1,5 +1,5 @@
 // Statistiche d'uso e log del server, per analizzare il periodo di prova
-// (Impostazioni › Statistiche e log, solo amministratori). Si raccolgono:
+// (Impostazioni › Sistema › Statistiche e log, solo amministratori). Si raccolgono:
 // - le richieste all'API per giorno, utente, client (browser, app Android,
 //   chiave API, link) e percorso: quante, errori, tempi. Si sommano in
 //   memoria e si scrivono nel DB una volta al minuto;

@@ -1,6 +1,6 @@
 // Task via email: Raptor legge una casella IMAP dedicata (es.
 // raptor@azienda.it). Ogni mail non letta da un mittente registrato in
-// Impostazioni › Task via email diventa un task: l'oggetto si legge come la
+// Impostazioni › Integrazioni › Task via email diventa un task: l'oggetto si legge come la
 // barra di inserimento («domani alle 9 chiama Mario #lavoro p1»), il testo
 // va nelle note, gli allegati diventano allegati del task.
 const crypto = require('crypto');
