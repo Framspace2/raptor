@@ -542,7 +542,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h2>Modificare più task insieme</h2>
   <p>Puoi scegliere più task e cambiarli con un’azione sola, oppure scriverli tutti come testo.</p>
   <h3>Selezionare</h3>
-  {dove("Pressione lunga su un task, poi tocca gli altri. Oppure ☰ › Seleziona più task.", "Sul PC <kbd>Ctrl</kbd> clic su ogni task. Dal telefono, la pressione lunga.")}
+  {dove("Pressione lunga su un task, poi tocca gli altri. Oppure ☰ › Seleziona più task, e tocca quelli che vuoi.", "Sul PC <kbd>Ctrl</kbd> clic su ogni task. Dal telefono, la pressione lunga.")}
   <p>La barra che compare agisce su tutti i task scelti: li segna fatti, ne cambia data, progetto o priorità, li elimina. «Testo» li apre come testo.</p>
   <h3>Modifica come testo</h3>
   <p>I task della lista diventano righe da correggere a mano. Prima di applicare, Raptor mostra che cosa cambia; dopo c’è Annulla.</p>

@@ -1234,7 +1234,7 @@
   }
   document.addEventListener('pointerdown', (e) => {
     const bar = e.target.closest('.gBar');
-    if (!bar || !e.isPrimary || e.button > 0 || sel.size) return;
+    if (!bar || !e.isPrimary || e.button > 0 || selOn()) return;
     const t = S.task(bar.dataset.gbar), sp = t && PL.span(t);
     if (!sp) return;
     const h = e.target.closest('[data-gh]');
@@ -2120,7 +2120,7 @@ ${ui.tab === 'oggi' ? '' : `
     const prevTab = ui.tab;
     if (prevTab === 'prossimi' && tab !== 'prossimi') ui.giorniAgenda = GIORNI_AGENDA;
     if (tab !== prevTab || extra.project) hourView.day = extra.sel || null;
-    sel.clear();
+    sel.clear(); selAperta = false;
     if (tab !== 'progetti') ui.reorder = false;
     Object.assign(ui, { tab, showDone: false }, extra);
     if (tab === 'prossimi' && prevTab !== 'prossimi' && appNav()) {
@@ -2154,9 +2154,9 @@ ${ui.tab === 'oggi' ? '' : `
   // ── Eventi principali ───────────────────────────────────────
   document.addEventListener('click', (e) => {
     if (drag.justDropped) return;
-    // Selezione multipla: con task selezionati (o Ctrl/⌘) un tocco seleziona.
+    // Selezione multipla: mentre si seleziona (o con Ctrl/⌘) un tocco sceglie il task.
     const pk = e.target.closest('#main [data-open], #main [data-toggle]');
-    if (pk && (sel.size || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
+    if (pk && (selOn() || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
     const t = e.target.closest('[data-pmore],[data-ptw],[data-pfav],[data-psubs],[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-twisty],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-date],[data-new-col],[data-coledit],[data-sectw],[data-secmenu],[data-secadd]');
     if (!t || t.closest('dialog') || t.closest('#intro') || t.closest('.ctx')) return;
     if (t.dataset.pmore) { e.preventDefault(); return projectMenuFrom(t, t.dataset.pmore, e); }
@@ -2962,7 +2962,8 @@ ${ui.tab === 'oggi' ? '' : `
     el.dataset.phase = 'exit';
     introTimers = [setTimeout(() => { el.hidden = true; el.innerHTML = ''; }, 450)];
   });
-  const introOn = () => localStorage.getItem('raptor.intro') !== 'off' && document.documentElement.dataset.theme !== 'eink' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Nell'app la guida prende il posto della pagina: tornando, Raptor si ricarica ma non si sta aprendo.
+  const introOn = () => !/\/guida\.html$/.test(document.referrer) && localStorage.getItem('raptor.intro') !== 'off' && document.documentElement.dataset.theme !== 'eink' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // ── Rientro e uscita dei sottotask (A3, #119) ──────────────
   // Le regole (chi sta sotto chi, dove va chi esce, limite contando il ramo)
@@ -3730,7 +3731,7 @@ ${ui.tab === 'oggi' ? '' : `
   const sw = { row: null, id: null, x: 0, y: 0, dx: 0, on: false, bg: null };
   const swLimit = (row) => Math.min(110, row.offsetWidth * 0.3);
   document.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' || !e.isPrimary || sw.bg || sel.size) return;
+    if (e.pointerType === 'mouse' || !e.isPrimary || sw.bg || selOn()) return;
     const row = e.target.closest('.list .row');
     if (!row || row.closest('dialog')) return;
     const id = row.querySelector('[data-toggle]')?.dataset.toggle;
@@ -8263,7 +8264,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   // «Modifica come testo» e «Seleziona più task»: dalla Barra comandi e dal ☰ delle liste dell'app (#93).
   function editAsText() { openBulk({ tasks: visibleTasks() }); }
-  function selectMore() { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); }
+  function selectMore() {
+    if (!$('#main [data-open]')) return toast('Nessun task qui');
+    if (!selOn()) buzz(15);
+    selAperta = true;
+    paintSel();
+  }
   const withChildren = (list) => { const out = [...list]; for (const t of list) for (const c of S.descendants(t.id)) if (!out.includes(c)) out.push(c); return out; };
   function openBulk(opts = {}) {
     const body = $('#sideBody');
@@ -8595,7 +8601,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (cmdk.open) cmdk.close(); else openCmd(); return; }
-    if (e.key === 'Escape' && sel.size && !modalOpen()) { e.preventDefault(); clearSel(); return; }
+    if (e.key === 'Escape' && selOn() && !modalOpen()) { e.preventDefault(); clearSel(); return; }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && sheet.open) {
       e.preventDefault();
       const dialogo = e.target.closest?.('dialog[open]');
@@ -8627,7 +8633,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       f: () => toggleSearch(),
       1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => (appNav() ? go('naviga') : go('progetti', { sel: null })),
       s: openStats, '?': openKeys,
-      t: () => openBulk({ tasks: sel.size ? [...sel].map((id) => S.task(id)) : visibleTasks() }),
+      t: () => (selOn() && !sel.size ? toast('Nessun task selezionato') : openBulk({ tasks: sel.size ? [...sel].map((id) => S.task(id)) : visibleTasks() })),
       g: () => { const d = new Date(); go('prossimi', { cal: 'month', sel: M.today(), month: { y: d.getFullYear(), m: d.getMonth() } }); },
       p: () => { const st = pomoGet(); if (!st) return toast('Avvia un pomodoro da un task'); pomoSet(st.paused != null ? { ...st, end: Date.now() + st.paused, paused: null } : { ...st, paused: pomoLeft(st) }); },
     }[k];
@@ -8656,25 +8662,29 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // ── Selezione multipla ──────────────────────────────────────
   // Si entra tenendo premuto un task (senza trascinarlo), con Ctrl/⌘+clic o
   // dalla barra comandi. Le azioni valgono per tutti i selezionati, con Annulla.
+  // selAperta: da «Seleziona più task», resta anche senza niente di selezionato.
   const sel = new Set();
+  let selAperta = false;
+  const selOn = () => selAperta || sel.size > 0;
   const SEL_ACTS = [['done', 'check', 'Fatto'], ['today', 'sun', 'Oggi'], ['tomorrow', 'later', 'Domani'], ['date', 'cal', 'Data'],
     ['project', 'folder', 'Progetto'], ['prio', 'flag', 'Priorità'], ['text', 'notes', 'Testo'], ['delete', 'trash', 'Elimina']];
   $('#selBar').innerHTML = `<div class="selTop"><button type="button" class="iconBtn" data-sel="close" aria-label="Esci dalla selezione">${ic('close')}</button><b id="selN" aria-live="polite"></b><button type="button" class="selAll" data-sel="all">Tutti</button></div>
     <div class="selActs">${SEL_ACTS.map(([k, i, l]) => `<button type="button" data-sel="${k}" class="${k === 'delete' ? 'danger' : ''}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
   function pick(id, on) {
     if (!S.task(id)) return;
-    const was = sel.size;
+    const was = selOn();
     if (on === undefined ? sel.has(id) : !on) sel.delete(id); else sel.add(id);
     if (!was && sel.size) buzz(15);
     paintSel();
   }
-  function clearSel() { sel.clear(); paintSel(); }
+  function clearSel() { sel.clear(); selAperta = false; paintSel(); }
   function paintSel() {
     for (const id of [...sel]) { const t = S.task(id); if (!t || t.deleted) sel.delete(id); }
-    document.body.classList.toggle('selecting', sel.size > 0);
+    document.body.classList.toggle('selecting', selOn());
     for (const el of $$('#main [data-open]')) (el.closest('.row, .card, .hero') || el).classList.toggle('picked', sel.has(el.dataset.open));
-    $('#selBar').hidden = !sel.size;
-    $('#selN').textContent = sel.size === 1 ? '1 selezionato' : `${sel.size} selezionati`;
+    $('#selBar').hidden = !selOn();
+    for (const b of $$('.selActs button')) b.disabled = !sel.size;
+    $('#selN').textContent = !sel.size ? 'Tocca i task da selezionare' : sel.size === 1 ? '1 selezionato' : `${sel.size} selezionati`;
   }
   // Prima dell'azione si fotografano i task (e i sottotask): Annulla li rimette.
   function bulk(label, fn) {
@@ -9746,7 +9756,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (open === side && (sidePath || sideParent)) { sideBack(); return true; }
       if (open === qa) { qaChiudi(true); return true; }
       if (open) { open.close(); return true; }
-      if (sel.size) { clearSel(); return true; }
+      if (selOn()) { clearSel(); return true; }
       if ($('#searchBox').classList.contains('on')) { toggleSearch(); return true; }
       if (['progetto', 'filtri', 'filtro'].includes(ui.tab) || ui.reorder) { go(parentTab()); return true; }
       if (ui.tab === 'prossimi' && appNav() && calApp.exp) { calToggleApp(); return true; }
