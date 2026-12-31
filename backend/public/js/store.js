@@ -2606,13 +2606,13 @@
     const list = alerts(now - DAY).map(({ task: t, at, type, reminders: rows }) => {
       const ids = rows.map((r) => r.id);
       // local vale per un'ora prevista (rows ha quella in notified_at), non per un posticipo.
-      return { id: ids[0], task: t.id, reminders: ids, at, title: t.title || 'Task', body: describe(t), alarm: type === 'alarm', stays: !canEdit(t.project_id) || M.staysAfterDone(t, rows),
+      return { id: ids[0], task: t.id, reminders: ids, at, title: t.title || 'Task', ...dayTexts(t.due_date, (day) => describe(t, day)), alarm: type === 'alarm', stays: !canEdit(t.project_id) || M.staysAfterDone(t, rows),
         local: rows.some((r) => r.notified_at === M.stamp(at)) ? M.stamp(at) : '' };
     });
     // Eventi: le prossime volte (30 giorni), ognuna con il suo id.
     for (const e of events()) {
       for (const r of M.eventReminders(e, now - DAY, 31, 11)) {
-        list.push({ id: `ev:${e.id}:${r.start}`, at: r.at, title: e.title || 'Evento', body: describeEvent(e, r.start), alarm: e.remind === 'alarm', kind: 'event', local: M.stamp(r.at) });
+        list.push({ id: `ev:${e.id}:${r.start}`, at: r.at, title: e.title || 'Evento', ...dayTexts(r.start, (day) => describeEvent(e, r.start, day)), alarm: e.remind === 'alarm', kind: 'event', local: M.stamp(r.at) });
       }
     }
     // Sveglie: la prossima; dopo che ha suonato l'app calcola da sola la
@@ -2711,21 +2711,24 @@
   }
 
   const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
-  function describe(t) {
+  // Il giorno di un avviso visto da «today»; senza, la data.
+  function dayName(day, today) {
+    const d = M.parseYmd(day);
+    return day === today ? 'Oggi' : M.addDays(day, -1) === today ? 'Domani' : `${d.getDate()} ${MESI[d.getMonth()]}`;
+  }
+  // L'app riceve i testi anche giorni prima, e può mostrare l'avviso tardi o posticipato:
+  // sceglie lei in dated quello del giorno in cui lo mostra, e negli altri giorni usa body.
+  const dayTexts = (day, text) => ({ body: text(null), dated: day ? Object.fromEntries([M.addDays(day, -1), day].map((d) => [d, text(d)])) : {} });
+  function describe(t, today = M.today()) {
     const parts = [];
-    if (t.due_date) {
-      const d = M.parseYmd(t.due_date);
-      const rel = t.due_date === M.today() ? 'Oggi' : t.due_date === M.addDays(M.today(), 1) ? 'Domani' : `${d.getDate()} ${MESI[d.getMonth()]}`;
-      parts.push(rel + (t.due_time ? ' alle ' + t.due_time : ''));
-    }
+    if (t.due_date) parts.push(dayName(t.due_date, today) + (t.due_time ? ' alle ' + t.due_time : ''));
     const p = project(t.project_id);
     if (p) parts.push(p.name);
     return parts.join(' · ') || 'Promemoria';
   }
 
-  function describeEvent(e, start = e.start_date) {
-    const d = M.parseYmd(start);
-    const rel = start === M.today() ? 'Oggi' : start === M.addDays(M.today(), 1) ? 'Domani' : `${d.getDate()} ${MESI[d.getMonth()]}`;
+  function describeEvent(e, start = e.start_date, today = M.today()) {
+    const rel = dayName(start, today);
     const when = e.start_time ? `${rel} alle ${e.start_time}${e.end_time ? '–' + e.end_time : ''}` : `${rel}, tutto il giorno`;
     return [when, e.location].filter(Boolean).join(' · ');
   }
