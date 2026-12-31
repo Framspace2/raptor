@@ -422,7 +422,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 <section id="oggi">
   <h2>Oggi e Prossimi</h2>
   <p><strong>Oggi</strong> è la giornata: la prossima sveglia, gli eventi, i task in ritardo, quello da fare <strong>Adesso</strong> e poi gli altri. «Sposta a oggi» porta a oggi tutti i ritardi.
-  <strong>Prossimi</strong> mostra i giorni che arrivano, con un puntino per ogni task; tocca un giorno per vedere solo quello. Sul telefono puoi passare, in alto, dalla settimana al mese.</p>
+  <strong>Prossimi</strong> mostra tutti i giorni da domani, anche quelli vuoti, e aggiunge altri giorni mentre scorri. I task senza data si trovano in Oggi, nei progetti e in In arrivo. Tocca un giorno nel calendario per vedere solo quello. Sul telefono puoi passare, in alto, dalla settimana al mese.</p>
   {fig("oggi", "Oggi sul PC: a destra il mese, dove si trascinano i task da un giorno all’altro.")}
   <div class="cols largo"><div>{fig("prossimi", "Prossimi sul PC.")}</div><div>{fig("telefono-oggi", "Oggi nell’app.")}</div></div>
   <p>Sul PC i task senza data stanno sotto il mese, nella riga «Senza data»: trascinali su un giorno per pianificarli.</p>

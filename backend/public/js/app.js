@@ -94,6 +94,8 @@
 
   // ── Stato dell'interfaccia ──────────────────────────────────
   const TABS = ['oggi', 'prossimi', 'sveglie', 'progetti', 'progetto', 'naviga'];
+  const GIORNI_AGENDA = 28;
+  const LIMITE_AGENDA = 728;
   const ui = {
     showNoDate: localStorage.getItem('raptor.noDate') === '1',
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
@@ -106,6 +108,7 @@
     gx: null, gy: 0, gKey: null,   // scorrimento del Gantt
     cal: localStorage.getItem('raptor.cal') === 'month' ? 'month' : 'week',
     sel: null,          // giorno scelto in Prossimi (null = tutti)
+    giorniAgenda: GIORNI_AGENDA,
     month: null,        // {y, m} del calendario
     q: '',
     showDone: false,
@@ -381,11 +384,12 @@
     if (!lvl) tops.add(t.id);
     const seen = (opts && opts.seen) || new Set();
     // Niente oltre M.MAX_LEVEL livelli sotto la riga di partenza né id già visitati (dati locali con un giro).
-    const kids = treeOn() && lvl < M.MAX_LEVEL ? kidsOf(t.id).filter((k) => k.status !== 'done' && !seen.has(k.id) && k.id !== t.id && !skipNest.has(k.id)) : [];
+    const esclusi = opts?.skipNest || skipNest;
+    const kids = treeOn() && lvl < M.MAX_LEVEL ? kidsOf(t.id).filter((k) => k.status !== 'done' && !seen.has(k.id) && k.id !== t.id && !esclusi.has(k.id)) : [];
     const chiuso = S.isCollapsed(t.id);
     const tw = kids.length ? `<button type="button" class="twisty" data-twisty="${t.id}" aria-expanded="${!chiuso}" aria-label="${chiuso ? 'Mostra' : 'Nascondi'} i sottotask di ${esc(t.title || 'Senza titolo')}">${ic('right')}</button>` : '';
     // I sottotask seguono l'Ordinamento della vista «task:<padre>» (F1).
-    const aperti = kids.length && !chiuso ? S.sorted('task:' + t.id, kids) : [];
+    const aperti = kids.length && !chiuso ? S.sorted('task:' + t.id, kids, opts?.ordine) : [];
     for (const k of aperti) nested.add(k.id);
     const path = new Set(seen).add(t.id);
     return `<div class="row ${done ? 'done' : ''} ${blockedCls(t)}${tw ? ' hasTwisty' : ''}" style="--c:${esc(color(t))}${lvl ? `;--lvl:${lvl}` : ''}">
@@ -465,18 +469,79 @@
         <div class="addRow"><button class="addCol" data-new-date="${ui.sel}">+ Task</button><button class="addCol" data-new-ev="${ui.sel}">+ Evento</button></div></div></section>`;
       return html + '</div>';
     }
-    const future = open().filter((t) => t.due_date && t.due_date > t0).sort(byDue);
-    // Gli eventi entrano nell'agenda dei prossimi 60 giorni.
-    const days = [...new Set([...future.map((t) => t.due_date), ...eventDaysIn(M.addDays(t0, 1), M.addDays(t0, 60))])].sort();
-    for (const d of days) {
-      const evs = eventsOn(d), ts = S.sorted('upcoming', future.filter((t) => t.due_date === d));
-      html += `<section><h2 class="secTitle ${d === M.addDays(t0, 1) ? 'amber' : ''}"><i></i>${esc(dayLabel(d))}</h2>
-        <div class="rows" data-order="upcoming" data-day="${d}">${evs.map(eventRowHtml).join('')}${ts.map((t) => rowHtml(t, { date: false })).join('')}</div></section>`;
+    const domani = M.addDays(t0, 1), fine = M.addDays(t0, ui.giorniAgenda);
+    const futuri = taskFuturiAgenda(t0), eventi = S.events();
+    const perData = eventsByDay(eventi, domani, fine);
+    html = `<div class="list agenda" data-oggi="${t0}">${syncHtml(true)}`;
+    if (!futuri.length && !perData.size && !eventi.some((e) => M.eventStarts(e, domani, '9999-12-31', 1).length)) {
+      html += emptyHtml('aspetta', 'Niente in arrivo', 'Tocca + e scrivi come parli: «venerdì alle 9 riunione».');
     }
-    html += section('Senza data', open().filter((t) => !t.due_date).sort(byDue), { cls: 'muted' });
-    if (!days.length && !open().some((t) => !t.due_date)) html += emptyHtml('aspetta', 'Niente in arrivo', 'Tocca + e scrivi come parli: «venerdì alle 9 riunione».');
+    html += giorniAgendaHtml(intervalloAgenda(domani, fine), futuri, perData, { domani });
+    if (ui.giorniAgenda === LIMITE_AGENDA) html += oltreAgenda(fine, futuri, eventi);
     return html + '</div>';
   }
+  const taskFuturiAgenda = (oggi) => open().filter((t) => t.due_date > oggi);
+  function intervalloAgenda(da, a) {
+    const giorni = new Set();
+    for (let d = da; d <= a; d = M.addDays(d, 1)) giorni.add(d);
+    return giorni;
+  }
+  function oltreAgenda(fine, futuri, eventi, ordine) {
+    const giorni = new Set(futuri.filter((t) => t.due_date > fine).map((t) => t.due_date));
+    const perData = new Map();
+    // Oltre il tetto gli eventi singoli compaiono nel giorno d'inizio.
+    for (const e of eventi) {
+      if (e.start_date <= fine || M.isRepeat(e.repeat)) continue;
+      const o = M.occursOn(e, e.start_date);
+      if (!o) continue;
+      giorni.add(o.date);
+      if (!perData.has(o.date)) perData.set(o.date, []);
+      perData.get(o.date).push({ e, o });
+    }
+    for (const gruppo of perData.values()) gruppo.sort(byEvent);
+    return giorniAgendaHtml(new Set([...giorni].sort()), futuri, perData, { ordine });
+  }
+  function giorniAgendaHtml(giorni, futuri, eventi, { domani, ordine } = {}) {
+    const perGiorno = new Map();
+    for (const t of futuri) {
+      if (!giorni.has(t.due_date)) continue;
+      if (!perGiorno.has(t.due_date)) perGiorno.set(t.due_date, []);
+      perGiorno.get(t.due_date).push(t);
+    }
+    // I sottotask futuri hanno già un giorno proprio, anche se arriverà con lo scorrimento.
+    const opts = { date: false, skipNest: new Set(futuri.map((t) => t.id)), ordine };
+    const anno = M.today().slice(0, 4);
+    let html = '';
+    for (const d of giorni) {
+      const evs = eventi.get(d) || [], gruppo = perGiorno.get(d);
+      const ts = gruppo ? S.sorted('upcoming', gruppo, ordine) : [];
+      html += `<section><header class="agendaHead">
+        <h2 class="secTitle ${d === domani ? 'amber' : ''}"><i></i>${esc(dayLabel(d) + (d.slice(0, 4) === anno ? '' : ' ' + d.slice(0, 4)))}</h2>
+        </header>
+        <div class="rows" data-order="upcoming" data-day="${d}">${evs.map(eventRowHtml).join('')}${ts.map((t) => rowHtml(t, opts)).join('')}</div></section>`;
+    }
+    return html;
+  }
+  function estendiAgenda(main) {
+    if (ui.tab !== 'prossimi' || ui.sel || ui.q || hourOn() || ui.giorniAgenda >= LIMITE_AGENDA) return;
+    const agenda = $('.agenda', main);
+    const vicino = () => main.clientHeight && main.scrollHeight - main.scrollTop <= main.clientHeight * 1.5;
+    if (!agenda || !vicino()) return;
+    const oggi = agenda.dataset.oggi, futuri = taskFuturiAgenda(oggi), eventi = S.events();
+    const ordine = { notifica: false };
+    do {
+      const altezzaPrima = main.scrollHeight;
+      const da = M.addDays(oggi, ui.giorniAgenda + 1);
+      ui.giorniAgenda = Math.min(ui.giorniAgenda + GIORNI_AGENDA, LIMITE_AGENDA);
+      const a = M.addDays(oggi, ui.giorniAgenda);
+      let html = giorniAgendaHtml(intervalloAgenda(da, a), futuri, eventsByDay(eventi, da, a), { ordine });
+      if (ui.giorniAgenda === LIMITE_AGENDA) html += oltreAgenda(a, futuri, eventi, ordine);
+      agenda.insertAdjacentHTML('beforeend', html);
+      if (main.scrollHeight <= altezzaPrima) break;
+    } while (ui.giorniAgenda < LIMITE_AGENDA && vicino());
+  }
+  $('#main').addEventListener('scroll', (e) => estendiAgenda(e.currentTarget), { passive: true });
+  window.addEventListener('resize', () => estendiAgenda($('#main')));
   function dotsFor(s) {
     const ev = eventsOn(s).slice(0, 2).map(({ e }) => `<i class="ev" style="--c:${esc(evColor(e))}"></i>`);
     return [...ev, ...open().filter((t) => t.due_date === s).slice(0, 3 - ev.length).map((t) => `<i style="--c:${esc(color(t))}"></i>`)].join('');
@@ -1935,13 +2000,13 @@ ${ui.tab === 'oggi' ? '' : `
   // Un tocco o un trascinamento finito: quello che chiede si disegna subito, il resto dopo il clic.
   document.addEventListener('pointerup', (e) => { if (presa.on && e.isPrimary) { presa.on = presa.giu = false; presaFine(60); } }, true);
   function render() {
+    kidIndex = null;
+    famCache = new Map();
     // sw.bg: la riga sta ancora tornando al suo posto dopo il rilascio.
     if ((sw.row && sw.on) || sw.bg || drag.active || sd.on || gd.on || tira.on || piu.on || pd.on || presa.on || calApp.drag || hourDrag.active || hourDrag.pending) { renderLater = true; return; }
     clearTimeout(calApp.timer);
     calApp.timer = null;
     renderLater = false;
-    kidIndex = null;
-    famCache = new Map();
     evCache = new Map();
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
     // Sul PC le sveglie stanno nella colonna a sinistra: niente scheda.
@@ -1958,6 +2023,11 @@ ${ui.tab === 'oggi' ? '' : `
     if (fuoco) $(`[data-act="${fuoco}"]`, testa)?.focus({ preventScroll: true });
     const main = $('#main');
     const scroll = main.scrollTop;
+    // Se cambiano gli avvisi sopra l'agenda, le date già a schermo restano ferme.
+    const inizioPrima = scroll ? $('.agenda > section', main)?.offsetTop : undefined;
+    const attivo = document.activeElement;
+    const attributo = attivo?.closest('#main .agenda') && ['data-new-date', 'data-open', 'data-toggle', 'data-twisty', 'data-open-ev'].find((a) => attivo.hasAttribute(a));
+    const giornoAttivo = attributo && attivo.closest('.rows')?.dataset.day;
     // Anche la bacheca resta sulla colonna che si stava guardando (con le corsie ce n'è una per persona).
     const chiaveBoard = [ui.tab, ui.project, ui.projView, ui.savedFilter, ui.filter, !!ui.swim].join();
     const oldBoard = chiaveBoard === boardVista.chiave ? $$('.board', main).map((b) => b.scrollLeft) : [];
@@ -1978,8 +2048,14 @@ ${ui.tab === 'oggi' ? '' : `
     let corpo = vista();
     skipNest = new Set([...nested].filter((id) => tops.has(id)));
     if (skipNest.size) corpo = vista();
-    main.innerHTML = conflictBarHtml() + corpo + syncHtml();
-    main.scrollTop = scroll;
+    const agenda = ui.tab === 'prossimi' && !ui.sel && !ui.q && !hourOn();
+    main.innerHTML = conflictBarHtml() + corpo + (agenda ? '' : syncHtml());
+    const inizioDopo = inizioPrima === undefined ? undefined : $('.agenda > section', main)?.offsetTop;
+    main.scrollTop = scroll + (inizioDopo === undefined ? 0 : inizioDopo - inizioPrima);
+    if (agenda && attributo && !refocusTwisty && !refocusOpen && !refocusSec) {
+      const giorno = giornoAttivo ? `[data-day="${giornoAttivo}"] ` : '';
+      $(`.agenda ${giorno}[${attributo}="${CSS.escape(attivo.getAttribute(attributo))}"]`, main)?.focus({ preventScroll: true });
+    }
     if (oldBoard.some(Boolean)) $$('.board', main).forEach((b, i) => { b.scrollLeft = oldBoard[i] || 0; });
     const hs = $('.hourScroll', main);
     if (hs) {
@@ -2008,13 +2084,14 @@ ${ui.tab === 'oggi' ? '' : `
     paintGantt();
     paintCalApp();
     paintSel();
+    estendiAgenda(main);
   }
-  function syncHtml() {
+  function syncHtml(soloAvvisi = false) {
     if (!S.hasServer()) return '';
     const st = S.status();
     if (!S.isApp) return !navigator.onLine || st.error || !ui.user ? `<p class="syncState off">Offline: le modifiche restano qui e si sincronizzano appena torna la rete.</p>` : '';
     if (st.error) return `<p class="syncState err">Non sincronizzato: ${esc(st.error)}</p>`;
-    return st.lastSync ? `<p class="syncState">Sincronizzato alle ${new Date(st.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</p>` : '';
+    return !soloAvvisi && st.lastSync ? `<p class="syncState">Sincronizzato alle ${new Date(st.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</p>` : '';
   }
   function needsAttention() {
     if (S.isApp) {
@@ -2031,6 +2108,7 @@ ${ui.tab === 'oggi' ? '' : `
   }
   function go(tab, extra = {}) {
     const prevTab = ui.tab;
+    if (prevTab === 'prossimi' && tab !== 'prossimi') ui.giorniAgenda = GIORNI_AGENDA;
     if (tab !== prevTab || extra.project) hourView.day = extra.sel || null;
     sel.clear();
     if (tab !== 'progetti') ui.reorder = false;
@@ -3172,7 +3250,8 @@ ${ui.tab === 'oggi' ? '' : `
   // posizioni e scelta per vista in store.js (S.reorder, S.placeNew). Qui si legge
   // dalla pagina l'ordine mostrato e si disegna la linea dove il task entrerà.
   // Contenitore di un giorno di Oggi o Prossimi che si riordina (data-order: today o upcoming).
-  const dayBox = (el) => el?.closest('#main .rows[data-order]') || null;
+  const dayBox = (el) => el?.closest('#main .rows[data-order]')
+    || el?.closest('#main .agendaHead')?.nextElementSibling || null;
   // Righe di primo livello del contenitore (non i sottotask annidati né gli eventi), col loro
   // task; end è l'ultimo elemento della riga (il ramo aperto, se c'è), per la linea.
   const topRows = (box) => [...box.children].filter((r) => r.classList.contains('row')).map((el) => ({
@@ -8792,6 +8871,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const evState = (e) => { const r = M.selfOf(e)?.response; return r === 'declined' ? 'evDeclined' : M.isGuest(e) && r && r !== 'accepted' ? 'evMaybe' : e.busy === 0 ? 'evFree' : ''; };
   // Prima quelli di tutto il giorno (o già iniziati ieri), poi per orario.
   const evKey = ({ e, o }) => (e.start_time && o.first ? e.start_time : '');
+  const byEvent = (a, b) => evKey(a).localeCompare(evKey(b)) || (a.e.title || '').localeCompare(b.e.title || '');
   // Cache per giorno: il calendario chiede gli stessi giorni più volte a ogni
   // ridisegno. Si svuota a ogni render.
   let evCache = new Map();
@@ -8799,14 +8879,20 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (evCache.has(day)) return evCache.get(day);
     const out = [];
     for (const e of S.events()) { const o = M.occursOn(e, day); if (o) out.push({ e, o }); }
-    out.sort((a, b) => evKey(a).localeCompare(evKey(b)) || (a.e.title || '').localeCompare(b.e.title || ''));
+    out.sort(byEvent);
     evCache.set(day, out);
     return out;
   }
-  // Giorni con eventi tra from e to (per l'agenda di Prossimi).
-  function eventDaysIn(from, to) {
-    const days = new Set();
-    for (const e of S.events()) for (const d of M.eventDays(e, from, to)) days.add(d.date);
+  // Nell'agenda si espande ogni evento una volta per tutto l'intervallo.
+  function eventsByDay(eventi, from, to) {
+    const days = new Map();
+    for (const e of eventi) {
+      for (const o of M.eventDays(e, from, to, { primaPerGiorno: true })) {
+        if (!days.has(o.date)) days.set(o.date, []);
+        days.get(o.date).push({ e, o });
+      }
+    }
+    for (const group of days.values()) group.sort(byEvent);
     return days;
   }
   function evWhen(e, o) {

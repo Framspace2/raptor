@@ -1257,7 +1257,7 @@
   // I task della lista nell'ordine della vista: Automatico (data, ora, priorità;
   // i sottotask per posizione) o Manuale (posizione; in Oggi e Prossimi chi non è
   // piazzato entra con la regola). list: un gruppo intero (un giorno, una sezione).
-  function sorted(key, list) {
+  function sorted(key, list, { notifica = true } = {}) {
     const mode = sortMode(key);
     if (!personal(key) || mode !== 'manual') return M.sortTasks(list, M.viewOrder(key, mode));
     const pos = (t) => orderPos(key, t);
@@ -1267,7 +1267,7 @@
     // sposta più quando lui o gli altri cambiano ora o priorità.
     const fill = M.fillPositions(out, pos);
     for (const r of fill) setOrder(key, data.tasks[r.id], r.position, true);
-    if (fill.length) changed();
+    if (fill.length) changed(notifica);
     return out;
   }
   // Posizione nel progetto per t con la regola d'inserimento, fra i fratelli
@@ -1627,11 +1627,18 @@
   // Un'azione può toccare più righe (sottotask, cascata del Gantt): si salva,
   // si ridisegna e si riprogrammano gli avvisi una volta sola, alla fine.
   let flushQueued = false;
-  function changed() {
+  let notificaInCoda = false;
+  function changed(notifica = true) {
     if (hasServer()) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 700); }
+    notificaInCoda = notificaInCoda || notifica;
     if (flushQueued) return;
     flushQueued = true;
-    queueMicrotask(() => { flushQueued = false; persist(); emit(); scheduleNative(); });
+    queueMicrotask(() => {
+      const aggiorna = notificaInCoda;
+      flushQueued = notificaInCoda = false;
+      persist();
+      if (aggiorna) { emit(); scheduleNative(); }
+    });
   }
   // Cancellazioni già sincronizzate e vecchie di 30 giorni: il server le
   // conserva, sul dispositivo non servono più. Se un server non c'è mai stato, le
