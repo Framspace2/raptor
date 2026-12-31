@@ -96,7 +96,8 @@ test('app senza server: la migrazione porta ogni avviso, si ripete senza doppion
   const attesi = { semplice: [['notify', 0]], anticipo: [['alarm', 30]], posticipato: [['notify', 0]], fatto: [['notify', 0]], eliminato: [['notify', 0]], niente: [], senzaOra: [['notify', 0]] };
   for (const k in attesi) assert.deepEqual(S.miei(t[k]), attesi[k], k);
   // Per la 0.6.1 l'id è quello del task: ora sta a parte.
-  const campi = (l) => l.map(({ id, task, at, alarm, local, title, body }) => ({ task: task || id, at, alarm, local, title, body }));
+  // Il testo no: la 0.6.1 scriveva il giorno visto da quando programmava l'avviso.
+  const campi = (l) => l.map(({ id, task, at, alarm, local, title }) => ({ task: task || id, at, alarm, local, title }));
   assert.deepEqual(campi(S.suona()), campi(prima));
   assert.equal(prima.length, 4);
   // Chiuso ed eliminato ritrovano il loro.
@@ -244,6 +245,20 @@ test('il telefono: ogni avviso col suo id, quelli insieme una volta; già avvisa
   S.saveTask({ id: t, title: 'T2' }); await S.tutto();
   assert.equal(S.myReminders(t).find((r) => r.id === prima).notified_at, `${domani}T09:00`);
   assert.deepEqual(visti(), attesi);
+});
+
+test('il testo dell’avviso ha «Domani» e «Oggi» legati al loro giorno, e la data per tutti gli altri', () => {
+  const S = telefono();
+  const testi = (id) => S.suona().filter((r) => r.task === id || r.id.startsWith(`ev:${id}:`)).map((r) => [r.body, r.dated]);
+  const data = (g) => `${Number(g.slice(8))} ${M.MESI_B[Number(g.slice(5, 7)) - 1]}`;
+  for (const due_date of [domani, M.addDays(domani, 9)]) {
+    const t = S.saveTask({ title: 'Fai cose', due_date, due_time: '17:00', remind: 'notify' }), prima = M.addDays(due_date, -1);
+    const atteso = [`${data(due_date)} alle 17:00 · In arrivo`, { [prima]: 'Domani alle 17:00 · In arrivo', [due_date]: 'Oggi alle 17:00 · In arrivo' }];
+    S.saveReminder({ task_id: t.id, offset_min: 1440 });
+    assert.deepEqual(testi(t.id), [atteso, atteso]);
+  }
+  const e = S.saveEvent({ title: 'Cena', start_date: domani, end_date: domani, start_time: '20:00', end_time: '21:00', remind: 'notify', remind_offset: 0 });
+  assert.deepEqual(testi(e.id), [[`${data(domani)} alle 20:00–21:00`, { [M.addDays(domani, -1)]: 'Domani alle 20:00–21:00', [domani]: 'Oggi alle 20:00–21:00' }]]);
 });
 
 test('progetto condiviso: ognuno i suoi, li vede tutti; eliminato l’autore avvisa il proprietario e non gli altri', async () => {

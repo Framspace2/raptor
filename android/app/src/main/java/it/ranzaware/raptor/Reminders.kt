@@ -18,6 +18,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 import java.time.ZoneId
 
 /**
@@ -56,37 +57,42 @@ object Reminders {
      * e lo è ancora negli avvisi per luogo.
      * stays: «Fatto» su un altro avviso del task non lo spegne (istante preciso di un
      * ricorrente, task in sola lettura).
+     * dated: il testo per giorno («2026-12-10» → «Oggi alle 17:00»), da scegliere quando si
+     * mostra l'avviso; negli altri giorni vale body, con la data.
      */
     data class Item(
         val id: String, val at: Long, val title: String, val body: String, val alarm: Boolean,
         val kind: String = "task", val time: String = "", val days: String = "", val skip: String = "", val snooze: Int = SNOOZE_MIN,
         val local: String = "", val task: String = if (kind == "task") id else "", val reminders: List<String> = emptyList(), val stays: Boolean = false,
+        val dated: Map<String, String> = emptyMap(),
     ) {
         val isTask get() = kind == "task"
         val isSnoozed get() = id.endsWith(SNOOZED)
         val repeats get() = kind == "clock" && !isSnoozed && days.isNotEmpty()
+        fun text(today: LocalDate = LocalDate.now()) = dated[today.toString()] ?: body
         /** Fine del pomodoro e prove: passato il momento non servono più. */
         val isTransient get() = id == "pomodoro" || id.startsWith("test-")
 
         fun toJson(): JSONObject = JSONObject().put("id", id).put("at", at).put("title", title).put("body", body).put("alarm", alarm)
             .put("kind", kind).put("time", time).put("days", days).put("skip", skip).put("snooze", snooze).put("local", local)
-            .put("task", task).put("reminders", JSONArray(reminders)).put("stays", stays)
+            .put("task", task).put("reminders", JSONArray(reminders)).put("stays", stays).put("dated", JSONObject(dated))
         fun putInto(i: Intent): Intent = i.putExtra("id", id).putExtra("at", at).putExtra("title", title).putExtra("body", body).putExtra("alarm", alarm)
             .putExtra("kind", kind).putExtra("time", time).putExtra("days", days).putExtra("skip", skip).putExtra("snooze", snooze).putExtra("local", local)
-            .putExtra("task", task).putExtra("reminders", reminders.toTypedArray()).putExtra("stays", stays)
+            .putExtra("task", task).putExtra("reminders", reminders.toTypedArray()).putExtra("stays", stays).putExtra("dated", JSONObject(dated).toString())
 
         companion object {
             fun from(o: JSONObject) = Item(o.getString("id"), o.getLong("at"), o.optString("title", "Task"), o.optString("body", ""), o.optBoolean("alarm"),
                 o.optString("kind", "task").ifEmpty { "task" }, o.optString("time", ""), o.optString("days", ""), o.optString("skip", ""),
                 o.optInt("snooze", SNOOZE_MIN).coerceIn(1, 60), o.optString("local", "")).withTask(o.optString("task", ""),
-                o.optJSONArray("reminders")?.let { a -> (0 until a.length()).map { a.getString(it) } }, o.optBoolean("stays"))
+                o.optJSONArray("reminders")?.let { a -> (0 until a.length()).map { a.getString(it) } }, o.optBoolean("stays")).copy(dated = texts(o.optJSONObject("dated")))
             fun from(i: Intent): Item? {
                 val id = i.getStringExtra("id") ?: return null
                 return Item(id, i.getLongExtra("at", 0L), i.getStringExtra("title") ?: "Task", i.getStringExtra("body") ?: "", i.getBooleanExtra("alarm", false),
                     i.getStringExtra("kind") ?: "task", i.getStringExtra("time") ?: "", i.getStringExtra("days") ?: "", i.getStringExtra("skip") ?: "",
                     i.getIntExtra("snooze", SNOOZE_MIN), i.getStringExtra("local") ?: "").withTask(i.getStringExtra("task") ?: "",
-                    i.getStringArrayExtra("reminders")?.toList(), i.getBooleanExtra("stays", false))
+                    i.getStringArrayExtra("reminders")?.toList(), i.getBooleanExtra("stays", false)).copy(dated = texts(i.getStringExtra("dated")?.let(::JSONObject)))
             }
+            private fun texts(o: JSONObject?) = o?.keys()?.asSequence()?.associateWith { o.getString(it) } ?: emptyMap()
             /** Senza task (salvato dalla 0.6.1) resta quello ricavato dall'id. */
             private fun Item.withTask(task: String, reminders: List<String>?, stays: Boolean) =
                 copy(task = task.ifEmpty { this.task }, reminders = reminders ?: emptyList(), stays = stays)
@@ -308,7 +314,7 @@ object Reminders {
             .setSmallIcon(R.drawable.ic_stat)
             .setColor(0xFFF5A000.toInt())
             .setContentTitle(item.title)
-            .setContentText(item.body)
+            .setContentText(item.text())
             .setWhen(item.at)
             .setShowWhen(true)
             .setAutoCancel(true)

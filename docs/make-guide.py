@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Genera backend/public/guida.html: la guida di Raptor in un file unico, con
-le schermate incorporate. L'app la serve su /guida.html (Impostazioni › Guida,
+le schermate incorporate. L'app la serve su /guida.html (Impostazioni › Sistema › Guida,
 barra comandi, pagina di accesso) e la copia nell'APK, quindi si apre anche
 senza rete. Le schermate stanno in docs/img (rigenerabili con
 docs/screenshots/make.sh).
@@ -422,7 +422,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
 <section id="oggi">
   <h2>Oggi e Prossimi</h2>
   <p><strong>Oggi</strong> è la giornata: la prossima sveglia, gli eventi, i task in ritardo, quello da fare <strong>Adesso</strong> e poi gli altri. «Sposta a oggi» porta a oggi tutti i ritardi.
-  <strong>Prossimi</strong> mostra i giorni che arrivano, con un puntino per ogni task; tocca un giorno per vedere solo quello. Sul telefono puoi passare, in alto, dalla settimana al mese.</p>
+  <strong>Prossimi</strong> mostra tutti i giorni da domani, anche quelli vuoti, e aggiunge altri giorni mentre scorri. I task senza data si trovano in Oggi, nei progetti e in In arrivo. Tocca un giorno nel calendario per vedere solo quello. Sul telefono puoi passare, in alto, dalla settimana al mese.</p>
   {fig("oggi", "Oggi sul PC: a destra il mese, dove si trascinano i task da un giorno all’altro.")}
   <div class="cols largo"><div>{fig("prossimi", "Prossimi sul PC.")}</div><div>{fig("telefono-oggi", "Oggi nell’app.")}</div></div>
   <p>Sul PC i task senza data stanno sotto il mese, nella riga «Senza data»: trascinali su un giorno per pianificarli.</p>
@@ -542,7 +542,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h2>Modificare più task insieme</h2>
   <p>Puoi scegliere più task e cambiarli con un’azione sola, oppure scriverli tutti come testo.</p>
   <h3>Selezionare</h3>
-  {dove("Pressione lunga su un task, poi tocca gli altri. Oppure ☰ › Seleziona più task.", "Sul PC <kbd>Ctrl</kbd> clic su ogni task. Dal telefono, la pressione lunga.")}
+  {dove("Pressione lunga su un task, poi tocca gli altri. Oppure ☰ › Seleziona più task, e tocca quelli che vuoi.", "Sul PC <kbd>Ctrl</kbd> clic su ogni task. Dal telefono, la pressione lunga.")}
   <p>La barra che compare agisce su tutti i task scelti: li segna fatti, ne cambia data, progetto o priorità, li elimina. «Testo» li apre come testo.</p>
   <h3>Modifica come testo</h3>
   <p>I task della lista diventano righe da correggere a mano. Prima di applicare, Raptor mostra che cosa cambia; dopo c’è Annulla.</p>
@@ -582,7 +582,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <p>Chi è stato aggiunto di persona può lasciare il progetto: menu del progetto › Persone › <strong>Lascia</strong>. Chi non vede più il progetto non resta fra gli assegnati dei suoi task.</p>
   {fig("condividi", "Le persone di un progetto e i loro permessi.")}
   <h3>Team</h3>
-  <p>Un team è un gruppo di persone con cui condividere in una volta sola. Chiunque ne crea uno da Impostazioni › Team. Chi entra dopo vede subito i progetti del team, chi esce li perde, se non li vede anche da un’altra parte.</p>
+  <p>Un team è un gruppo di persone con cui condividere in una volta sola. Chiunque ne crea uno da Impostazioni › Organizza › Team. Chi entra dopo vede subito i progetti del team, chi esce li perde, se non li vede anche da un’altra parte.</p>
   <h3>Assegnare un task</h3>
   <p>Scegli la persona nel task, o scrivi <code>+nome</code>: riceve una notifica. I promemoria sono personali: ognuno aggiunge i suoi, anche con la sola lettura. Tutti nel progetto li vedono, ma li cambia solo chi li riceve o chi li ha messi.</p>
   <h3>Commenti e storico</h3>
@@ -593,7 +593,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h3>Link senza account</h3>
   <p>Per chi non ha un utente: Condividi › Link crea un indirizzo in sola lettura o con scrittura, con password e scadenza facoltative. Lo revochi quando vuoi.</p>
   <h3>Notifiche via email</h3>
-  <p>Impostazioni › Notifiche via email e calendari: task assegnati, commenti, menzioni, promemoria e il riepilogo del mattino.</p>
+  <p>Impostazioni › Notifiche › Notifiche via email e calendari: task assegnati, commenti, menzioni, promemoria e il riepilogo del mattino.</p>
 </section>
 
 <h2 class="gruppo">Impostazioni e dati</h2>
@@ -621,13 +621,13 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   <h2>Collegare l’app a un server {APP}</h2>
   <p>Con un server ritrovi gli stessi task nel browser e sugli altri dispositivi, e puoi condividere i progetti.</p>
   <ol class="steps">
-    <li>Apri <strong>Impostazioni › Server</strong> e scrivi l’indirizzo, che comincia con <code>https://</code>.</li>
-    <li>Scrivi <strong>utente e password</strong>. Se entri con SSO, apri Raptor nel browser, vai a Impostazioni › Collega l’app Android, tocca <strong>Crea codice</strong> e incollalo nell’app.</li>
+    <li>Apri <strong>Impostazioni › Account › Server</strong> e scrivi l’indirizzo, che comincia con <code>https://</code>.</li>
+    <li>Scrivi <strong>utente e password</strong>. Se entri con SSO, apri Raptor nel browser, vai a Impostazioni › Integrazioni › Collega l’app Android, tocca <strong>Crea codice</strong> e incollalo nell’app.</li>
     <li>Tocca <strong>Collega</strong>. I task e i modelli che erano sul telefono passano al server.</li>
   </ol>
-  <p>L’app continua a funzionare senza rete e sincronizza appena può. Per farlo subito tira giù l’elenco, o usa Impostazioni › Sincronizzazione.</p>
+  <p>L’app continua a funzionare senza rete e sincronizza appena può. Per farlo subito tira giù l’elenco, o usa Impostazioni › Account › Sincronizzazione.</p>
   <h3>Scollegare</h3>
-  <p>Impostazioni › Server › <strong>Scollega</strong>. I task restano sul telefono; modelli, commenti e allegati restano sul server.</p>
+  <p>Impostazioni › Account › Server › <strong>Scollega</strong>. I task restano sul telefono; modelli, commenti e allegati restano sul server.</p>
   <h3>Passare a un altro account</h3>
   <p>Controlla che sia l’account giusto prima di collegarti: tornando a quello di prima, alcuni elementi possono risultare doppi.</p>
   <ul>
@@ -660,23 +660,23 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <li><strong>Link calendario</strong>: al contrario, un indirizzo segreto da aggiungere in un altro programma come calendario da Internet. Contiene gli eventi e i task con una data. Un nuovo link annulla quello di prima.</li>
   </ul>
   <h3>Task via email {SERVER}</h3>
-  <p>Se il server ha una casella dedicata, scrivi o inoltra una mail da uno dei tuoi indirizzi: l’oggetto diventa il task, letto come nell’Aggiunta rapida, il testo diventa la nota e gli allegati restano sul task. In Impostazioni › Task via email aggiungi i tuoi indirizzi.</p>
+  <p>Se il server ha una casella dedicata, scrivi o inoltra una mail da uno dei tuoi indirizzi: l’oggetto diventa il task, letto come nell’Aggiunta rapida, il testo diventa la nota e gli allegati restano sul task. In Impostazioni › Integrazioni › Task via email aggiungi i tuoi indirizzi.</p>
   <h3>Importare da Todoist</h3>
-  <p>Impostazioni › Importa da Todoist legge i file CSV esportati dai progetti; con un server può importare anche tutto l’account.
+  <p>Impostazioni › Integrazioni › Importa da Todoist legge i file CSV esportati dai progetti; con un server può importare anche tutto l’account.
   Il progetto importato si apre in ordine Manuale: i task che c’erano già restano prima, quelli importati seguono con l’ordine del file.</p>
   <h3>Chiavi API e webhook {SERVER}</h3>
-  <p>Per script e automazioni. Le <strong>chiavi API</strong> si creano dalle Impostazioni, in sola lettura o in scrittura, e si vedono una volta sola.
+  <p>Per script e automazioni. Le <strong>chiavi API</strong> si creano da Impostazioni › Integrazioni › Chiavi API, in sola lettura o in scrittura, e si vedono una volta sola.
   I <strong>webhook</strong>, in Condividi › Webhook, chiamano un indirizzo quando cambia un task del progetto; li gestisce chi è admin del progetto.</p>
 </section>
 
 <section id="copia">
   <h2>Copia dei tuoi dati</h2>
-  <p>Una copia ti protegge se perdi il telefono o cancelli qualcosa per sbaglio, e serve per portare i dati altrove. Si fa dalle Impostazioni, anche senza server.</p>
+  <p>Una copia ti protegge se perdi il telefono o cancelli qualcosa per sbaglio, e serve per portare i dati altrove. Si fa da Impostazioni › I tuoi dati, anche senza server.</p>
   <h3>Esportare</h3>
-  <p>Impostazioni › <strong>Esporta i miei dati</strong> crea un file <code>.zip</code> con task, anche fatti, progetti, sezioni, eventi, sveglie, promemoria e modelli; con un server, anche commenti e allegati.
+  <p>Impostazioni › I tuoi dati › <strong>Esporta i miei dati</strong> crea un file <code>.zip</code> con task, anche fatti, progetti, sezioni, eventi, sveglie, promemoria e modelli; con un server, anche commenti e allegati.
   Password, chiavi e collegamenti ad altri servizi non ci sono. Chi apre il file può leggere tutto: conservalo in un posto sicuro, fuori dal telefono.</p>
   <h3>Ripristinare</h3>
-  <p>Impostazioni › <strong>Ripristina da una copia</strong> legge il file e mostra che cosa cambierà prima di farlo. Aggiunge quello che manca e non elimina nulla. Se si interrompe, ripetilo con lo stesso file.</p>
+  <p>Impostazioni › I tuoi dati › <strong>Ripristina da una copia</strong> legge il file e mostra che cosa cambierà prima di farlo. Aggiunge quello che manca e non elimina nulla. Se si interrompe, ripetilo con lo stesso file.</p>
   <ul>
     <li><strong>Elementi cambiati nel frattempo</strong>, anche da altri: tornano come nella copia solo se lo scegli.</li>
     <li><strong>Progetti condivisi</strong>: quelli in sola lettura non si toccano; uno che non c’è più, o che non vedi più, torna come tuo.</li>
@@ -746,7 +746,7 @@ cd raptor</code></pre></li>
       e attiva gli aggiornamenti automatici:
       <pre><code>./installa.sh</code></pre></li>
     <li><strong>Apri l’indirizzo</strong> che lo script stampa alla fine (es. <code>https://192.168.1.20:8443</code>). Al primo avvio la pagina chiede di creare l’account amministratore.</li>
-    <li><strong>Aggiungi le persone</strong> da Impostazioni › Utenti (account o invito con link) oppure attiva l’SSO.</li>
+    <li><strong>Aggiungi le persone</strong> da Impostazioni › Sistema › Utenti (account o invito con link) oppure attiva l’SSO.</li>
   </ol>
   <p><strong>Con l’immagine pronta</strong> (Portainer, Unraid…): <code>image: ghcr.io/ranzaware/raptor:latest</code> al posto di <code>build</code>,
   le variabili di <code>.env.example</code> (almeno <code>SESSION_SECRET</code>) e un volume su <code>/app/data</code>.
@@ -774,13 +774,13 @@ cd raptor</code></pre></li>
   <h2>Utenti e accessi</h2>
   <p>Chi può entrare si decide in Raptor, con account e inviti, oppure con l’SSO che hai già.</p>
   <ul>
-    <li><strong>Utenti</strong> (Impostazioni › Utenti, solo nel browser e solo amministratori): crea un account, manda un invito (link valido 7 giorni, anche via mail con <code>SMTP_*</code>),
+    <li><strong>Utenti</strong> (Impostazioni › Sistema › Utenti, solo nel browser e solo amministratori): crea un account, manda un invito (link valido 7 giorni, anche via mail con <code>SMTP_*</code>),
       disattiva o elimina. Un utente eliminato perde i dati personali; i progetti che condivideva passano a un altro membro.</li>
     <li><strong>SSO</strong>: compila <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code>, <code>OIDC_CLIENT_SECRET</code> e registra sul provider il redirect
       <code>https://&lt;server&gt;:8443/auth/oidc/callback</code>. Il pulsante compare da solo nella pagina di accesso.
       <code>OIDC_AUTO_CREATE=false</code> fa entrare solo chi ha già un account.</li>
-    <li><strong>Password dimenticata</strong>: un amministratore ne imposta una nuova da Impostazioni › Utenti. Browser e app di quella persona si scollegano.</li>
-    <li><strong>Statistiche e log</strong> (nelle Impostazioni, solo nel browser e solo amministratori): chi usa Raptor e quanto, tempi ed errori del server, e se la configurazione basta. Si scarica in un file <code>.zip</code> di CSV, anche anonimo.</li>
+    <li><strong>Password dimenticata</strong>: un amministratore ne imposta una nuova da Impostazioni › Sistema › Utenti. Browser e app di quella persona si scollegano.</li>
+    <li><strong>Statistiche e log</strong> (in Impostazioni › Sistema, solo nel browser e solo amministratori): chi usa Raptor e quanto, tempi ed errori del server, e se la configurazione basta. Si scarica in un file <code>.zip</code> di CSV, anche anonimo.</li>
     <li><strong>Chiavi API</strong> e <strong>webhook</strong>: ogni utente crea le sue chiavi per <code>/api/v1</code>; i webhook li gestisce chi è admin del progetto. L’API legge e modifica il primo anticipo personale nei campi <code>remind</code> e <code>remind_offset</code>. Il campo <code>text</code> e l’oggetto di una mail creano i promemoria come la barra.</li>
   </ul>
 </section>
@@ -830,7 +830,7 @@ docker compose start raptor</code></pre>
   <ol class="steps">
     <li>Installa Raptor come sopra, copiando prima il vecchio <code>.env</code> e <code>certs/</code> nella cartella.</li>
     <li>Copia il backup in <code>backups/</code> (database e cartella <code>attachments</code>) e lancia i comandi di ripristino.</li>
-    <li>Se cambia l’indirizzo, aggiorna <code>PUBLIC_URL</code> e, nell’app Android, Impostazioni › Server.</li>
+    <li>Se cambia l’indirizzo, aggiorna <code>PUBLIC_URL</code> e, nell’app Android, Impostazioni › Account › Server.</li>
   </ol>
 </section>
 

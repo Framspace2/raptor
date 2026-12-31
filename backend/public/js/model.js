@@ -701,11 +701,19 @@
     return out;
   }
   // Giorni in cui l'evento è in calendario (anche quelli in mezzo a un evento lungo).
-  function eventDays(e, from, to) {
+  function eventDays(e, from, to, { primaPerGiorno = false } = {}) {
     const len = daysBetween(e.start_date, evEnd(e));
     const days = [];
-    for (const s of eventStarts(e, daysBetween(e.start_date, from) <= len ? e.start_date : addDays(from, -len), to)) {
-      for (let i = Math.max(0, daysBetween(s, from)), end = Math.min(len, daysBetween(s, to)); i <= end; i++) days.push({ date: addDays(s, i), start: s, first: i === 0, last: i === len });
+    const earliest = daysBetween(e.start_date, from) <= len ? e.start_date : addDays(from, -len);
+    let da = from;
+    for (const s of eventStarts(e, earliest, to, primaPerGiorno ? Infinity : undefined)) {
+      for (let i = Math.max(0, daysBetween(s, da)), end = Math.min(len, daysBetween(s, to)); i <= end; i++) days.push({ date: addDays(s, i), start: s, first: i === 0, last: i === len });
+      // L'agenda tiene la prima occorrenza per data, anche se la serie si sovrappone.
+      if (primaPerGiorno && days.length) {
+        const ultimo = days[days.length - 1].date;
+        if (ultimo === to) break;
+        da = addDays(ultimo, 1);
+      }
     }
     return days;
   }

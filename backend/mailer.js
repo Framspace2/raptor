@@ -55,8 +55,8 @@ async function sendNotice(to, { subject, text, url, org }) {
   const where = org ? `Raptor · ${org}` : 'Raptor';
   await transporter().sendMail({
     from: cfg().from, to, subject: `${subject} · ${where}`,
-    text: `${text}\n\n${url ? 'Apri Raptor: ' + url + '\n\n' : ''}Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche via email.\n`,
-    html: `<p>${esc(text).replace(/\n/g, '<br>')}</p>${url ? `<p><a href="${esc(url)}">Apri Raptor</a></p>` : ''}<p style="color:#777;font-size:12px">Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche via email.</p>`,
+    text: `${text}\n\n${url ? 'Apri Raptor: ' + url + '\n\n' : ''}Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche › Notifiche via email e calendari.\n`,
+    html: `<p>${esc(text).replace(/\n/g, '<br>')}</p>${url ? `<p><a href="${esc(url)}">Apri Raptor</a></p>` : ''}<p style="color:#777;font-size:12px">Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche › Notifiche via email e calendari.</p>`,
   });
 }
 // by: chi vuole creare task con le mail di questo indirizzo; senza, è per ricevere le notifiche.

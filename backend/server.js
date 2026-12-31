@@ -254,7 +254,7 @@ app.get('/api/me', requireAuth, (req, res) => res.json({ user: publicUser(req.us
 
 // Profilo: ognuno cambia il proprio nome visualizzato, nome e cognome.
 // Username ed email no: lo username lo cambia l'admin, l'email passa dalla
-// conferma via mail (Impostazioni › Notifiche via email).
+// conferma via mail (Impostazioni › Notifiche › Notifiche via email e calendari).
 app.put('/api/me/profile', requireAuth, or400((req, res) => {
   const b = req.body || {};
   const patch = Object.fromEntries(['displayName', 'firstName', 'lastName'].filter((k) => k in b).map((k) => [k, b[k]]));
@@ -306,7 +306,7 @@ app.get('/auth/oidc/callback', later(async (req, res) => {
 
 // ── Dispositivi (app Android) ────────────────────────────────
 // Dall'app: nome utente e password → token. Per chi entra con SSO: il token
-// si crea dal browser (Impostazioni › Collega l'app) e si incolla nell'app.
+// si crea dal browser (Impostazioni › Integrazioni › Collega l'app Android) e si incolla nell'app.
 app.post('/api/devices/login', (req, res) => {
   try {
     const u = auth.localLogin(req.body.username, req.body.password);

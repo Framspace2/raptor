@@ -120,7 +120,7 @@ class AlarmActivity : ComponentActivity() {
         root.addView(text(SimpleDateFormat("EEEE d MMMM", Locale.ITALY).format(now), 17f, Color.parseColor("#C9D0DA")))
         root.addView(View(this), LinearLayout.LayoutParams(1, dp(40)))
         root.addView(text(cur.title, 26f, Color.WHITE, bold = true))
-        if (cur.body.isNotEmpty()) root.addView(text(cur.body, 16f, Color.parseColor("#C9D0DA")).apply { setPadding(0, dp(8), 0, 0) })
+        if (cur.text().isNotEmpty()) root.addView(text(cur.text(), 16f, Color.parseColor("#C9D0DA")).apply { setPadding(0, dp(8), 0, 0) })
         root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
 
         val lp = { LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) } }

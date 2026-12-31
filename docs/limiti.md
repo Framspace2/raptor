@@ -59,7 +59,7 @@ I limiti veri, nell'ordine in cui arrivano:
 
 ## Quando guardare
 
-Impostazioni › Statistiche e log (solo amministratori) mostra questi indicatori sul server vero e dice «Basta così», «Da tenere d'occhio» o «Da potenziare». Le soglie:
+Impostazioni › Sistema › Statistiche e log (solo amministratori) mostra questi indicatori sul server vero e dice «Basta così», «Da tenere d'occhio» o «Da potenziare». Le soglie:
 
 | Indicatore | Da tenere d'occhio | Da potenziare |
 |---|---|---|

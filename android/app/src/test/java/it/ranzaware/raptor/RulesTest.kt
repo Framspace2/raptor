@@ -12,6 +12,16 @@ class RulesTest {
     private val ny = ZoneId.of("America/New_York")
     private val now = ms("2026-12-10T09:30")
     private fun ms(s: String, z: ZoneId = rome) = Rules.instant(s, z)!!
+    @Test fun `il testo di un avviso è quello del giorno in cui si mostra, anche posticipato o salvato`() {
+        val json = JSONObject("""{"id": "r", "at": 1, "body": "10 dic alle 23:55", "dated": {"2026-12-09": "Domani alle 23:55", "2026-12-10": "Oggi alle 23:55"}}""")
+        val item = Rules.snoozed(emptyList(), Reminders.Item.from(Reminders.Item.from(json).toJson()), 2)
+        val testo = { giorno: String -> item.text(java.time.LocalDate.parse(giorno)) }
+        assertEquals(listOf("10 dic alle 23:55", "Domani alle 23:55", "Oggi alle 23:55", "10 dic alle 23:55"),
+            listOf("2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11").map(testo))
+        // Salvato da una versione precedente: resta il suo.
+        assertEquals("Vecchio", Reminders.Item.from(JSONObject("""{"id": "r", "at": 1, "body": "Vecchio"}""")).text())
+    }
+
     private fun task(at: String, id: String = "t") = Reminders.Item(id, ms(at), "Task", "", false, local = at)
     private fun clock(at: String, id: String = "al:a", days: String = "1234567") =
         Reminders.Item(id, ms(at), "Sveglia", "", true, "clock", at.takeLast(5), days, local = at)

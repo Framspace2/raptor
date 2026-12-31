@@ -238,6 +238,36 @@ test('store con server: un server vecchio non offre Manuale; uno nuovo sì, e ri
   assert.deepEqual(nuovo.sent[nuovo.sent.length - 1].view_sort, []);   // confermati: non più da inviare
 });
 
+test('accodare giorni in Manuale salva e invia le posizioni senza notificare il ridisegno', async () => {
+  const server = ['raptor.server', JSON.stringify({ url: 'http://srv', token: 't' })];
+  const { S, mem, sent } = avvia({ dati: [server],
+    reply: (b) => ({ tasks: [], projects: [], rev: 6, order: 1, task_order: [], view_sort: b.view_sort || [] }),
+  });
+  await S.sync();
+  const data = M.addDays(oggi, 40);
+  const t = S.saveTask({ title: 'Task lontano', due_date: data });
+  const u = S.saveTask({ title: 'Secondo giorno', due_date: M.addDays(data, 1) });
+  S.setSort('upcoming', 'manual');
+  await Promise.resolve();
+  await S.sync();
+  let notifiche = 0;
+  S.onChange(() => { notifiche++; });
+  S.sorted('upcoming', [t], { notifica: false });
+  await Promise.resolve();
+  assert.equal(notifiche, 0);
+  const chiave = 'upcoming:' + t.id;
+  const suDisco = JSON.parse(mem.get('raptor.data.v1'));
+  assert.equal(suDisco.taskOrder[chiave].day, data);
+  assert.equal(suDisco.dirtyTaskOrder[chiave], 1);
+  await S.sync();
+  assert.ok(sent.at(-1).task_order.some((r) => r.scope === 'upcoming' && r.task_id === t.id && r.day === data));
+  notifiche = 0;
+  S.sorted('upcoming', [u], { notifica: false });
+  S.saveTask({ id: t.id, title: 'Titolo aggiornato' });
+  await Promise.resolve();
+  assert.equal(notifiche, 1);
+});
+
 // ── server: /api/sync, permessi, API v1 ─────────────────────
 function withToken(token) {
   return async (p, { method, body } = {}) => {
