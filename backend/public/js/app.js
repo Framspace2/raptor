@@ -481,6 +481,8 @@
     if (ui.giorniAgenda === LIMITE_AGENDA) html += oltreAgenda(fine, futuri, eventi);
     return html + '</div>';
   }
+  // Prossimi con tutti i giorni in fila, senza un giorno scelto.
+  const agendaOn = () => ui.tab === 'prossimi' && !ui.sel && !ui.q && !hourOn();
   const taskFuturiAgenda = (oggi) => open().filter((t) => t.due_date > oggi);
   function intervalloAgenda(da, a) {
     const giorni = new Set();
@@ -516,15 +518,13 @@
     for (const d of giorni) {
       const evs = eventi.get(d) || [], gruppo = perGiorno.get(d);
       const ts = gruppo ? S.sorted('upcoming', gruppo, ordine) : [];
-      html += `<section><header class="agendaHead">
-        <h2 class="secTitle ${d === domani ? 'amber' : ''}"><i></i>${esc(dayLabel(d) + (d.slice(0, 4) === anno ? '' : ' ' + d.slice(0, 4)))}</h2>
-        </header>
+      html += `<section><h2 class="secTitle agendaHead ${d === domani ? 'amber' : ''}"><i></i>${esc(dayLabel(d) + (d.slice(0, 4) === anno ? '' : ' ' + d.slice(0, 4)))}</h2>
         <div class="rows" data-order="upcoming" data-day="${d}">${evs.map(eventRowHtml).join('')}${ts.map((t) => rowHtml(t, opts)).join('')}</div></section>`;
     }
     return html;
   }
   function estendiAgenda(main) {
-    if (ui.tab !== 'prossimi' || ui.sel || ui.q || hourOn() || ui.giorniAgenda >= LIMITE_AGENDA) return;
+    if (!agendaOn() || ui.giorniAgenda >= LIMITE_AGENDA) return;
     const agenda = $('.agenda', main);
     const vicino = () => main.clientHeight && main.scrollHeight - main.scrollTop <= main.clientHeight * 1.5;
     if (!agenda || !vicino()) return;
@@ -2024,10 +2024,12 @@ ${ui.tab === 'oggi' ? '' : `
     if (fuoco) $(`[data-act="${fuoco}"]`, testa)?.focus({ preventScroll: true });
     const main = $('#main');
     const scroll = main.scrollTop;
-    // Se cambiano gli avvisi sopra l'agenda, le date già a schermo restano ferme.
-    const inizioPrima = scroll ? $('.agenda > section', main)?.offsetTop : undefined;
+    // Se cambia qualcosa sopra lo schermo, il primo giorno visibile dell'agenda resta fermo.
+    const giorniASchermo = () => $$('.agenda > section > .rows', main);
+    const fermo = scroll ? giorniASchermo().find((g) => g.offsetTop + g.offsetHeight > scroll + main.offsetTop) : null;
+    const fermoPrima = fermo && { day: fermo.dataset.day, top: fermo.parentElement.offsetTop };
     const attivo = document.activeElement;
-    const attributo = attivo?.closest('#main .agenda') && ['data-new-date', 'data-open', 'data-toggle', 'data-twisty', 'data-open-ev'].find((a) => attivo.hasAttribute(a));
+    const attributo = attivo?.closest('#main .agenda') && ['data-open', 'data-toggle', 'data-twisty', 'data-open-ev'].find((a) => attivo.hasAttribute(a));
     const giornoAttivo = attributo && attivo.closest('.rows')?.dataset.day;
     // Anche la bacheca resta sulla colonna che si stava guardando (con le corsie ce n'è una per persona).
     const chiaveBoard = [ui.tab, ui.project, ui.projView, ui.savedFilter, ui.filter, !!ui.swim].join();
@@ -2049,10 +2051,17 @@ ${ui.tab === 'oggi' ? '' : `
     let corpo = vista();
     skipNest = new Set([...nested].filter((id) => tops.has(id)));
     if (skipNest.size) corpo = vista();
-    const agenda = ui.tab === 'prossimi' && !ui.sel && !ui.q && !hourOn();
+    const agenda = agendaOn();
     main.innerHTML = conflictBarHtml() + corpo + (agenda ? '' : syncHtml());
-    const inizioDopo = inizioPrima === undefined ? undefined : $('.agenda > section', main)?.offsetTop;
-    main.scrollTop = scroll + (inizioDopo === undefined ? 0 : inizioDopo - inizioPrima);
+    const fermoDopo = fermoPrima && giorniASchermo().find((g) => g.dataset.day >= fermoPrima.day);
+    let arrivo = scroll;
+    if (fermoDopo) {
+      const cima = fermoDopo.parentElement.offsetTop;
+      arrivo += cima - fermoPrima.top;
+      // Se quel giorno non c'è più, il successivo ne prende il posto senza finire sopra lo schermo.
+      if (fermoDopo.dataset.day !== fermoPrima.day) arrivo = Math.min(arrivo, cima - main.offsetTop);
+    }
+    main.scrollTop = arrivo;
     if (agenda && attributo && !refocusTwisty && !refocusOpen && !refocusSec) {
       const giorno = giornoAttivo ? `[data-day="${giornoAttivo}"] ` : '';
       $(`.agenda ${giorno}[${attributo}="${CSS.escape(attivo.getAttribute(attributo))}"]`, main)?.focus({ preventScroll: true });
@@ -8246,7 +8255,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Un task per riga, come nella barra in basso: si aggiungono tanti task in
   // una volta o si modificano quelli esistenti come testo (vedi bulk.js).
   const BK = window.RaptorBulk;
-  const visibleTasks = () => [...new Set($$('#main [data-open]').map((el) => el.dataset.open))].map((id) => S.task(id)).filter((t) => t && !t.deleted);
+  // L'agenda di Prossimi carica i giorni scorrendo: lì contano tutti i task futuri, non solo quelli a schermo.
+  function visibleTasks() {
+    // Chiudendo la ricerca con T a schermo ci sono ancora i risultati: valgono quelli.
+    if (agendaOn() && $('#main .agenda')) return taskFuturiAgenda(M.today()).sort(byDue);
+    return [...new Set($$('#main [data-open]').map((el) => el.dataset.open))].map((id) => S.task(id)).filter((t) => t && !t.deleted);
+  }
   // «Modifica come testo» e «Seleziona più task»: dalla Barra comandi e dal ☰ delle liste dell'app (#93).
   function editAsText() { openBulk({ tasks: visibleTasks() }); }
   function selectMore() { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); }

@@ -42,7 +42,7 @@ function agenda({ partenza = oggi, giorniAgenda = 28, tasks = [], events = [],
     emptyHtml: (_, titolo) => `<p>${titolo}</p>`,
   };
   const funzioni = [
-    costante('evKey'), costante('byEvent'), costante('taskFuturiAgenda'),
+    costante('evKey'), costante('byEvent'), costante('taskFuturiAgenda'), costante('agendaOn'), funzione('visibleTasks'),
     funzione('eventsByDay'), funzione('giorniAgendaHtml'), funzione('renderProssimi'), funzione('estendiAgenda'),
     funzione('intervalloAgenda'), funzione('oltreAgenda'), funzione('syncHtml'),
   ].join('\n');
@@ -52,7 +52,7 @@ function agenda({ partenza = oggi, giorniAgenda = 28, tasks = [], events = [],
     vm.runInContext('estendiAgenda(main);', contesto);
     return nodi.aggiunto;
   };
-  return { html, letture, estendi, main, sync: () => vm.runInContext('syncHtml();', contesto) };
+  return { html, letture, estendi, main, sync: () => vm.runInContext('syncHtml();', contesto), visibili: () => vm.runInContext('visibleTasks();', contesto) };
 }
 
 test('28 giorni consecutivi, anche al cambio di mese e ora legale', () => {
@@ -126,6 +126,13 @@ test('un ridisegno al tetto conserva i giorni lontani e non ne inserisce di vuot
   assert.equal(date(html).length, 729);
   assert.deepEqual(date(html).slice(-2), [giorno(728), giorno(900)]);
   assert.equal(estendi(), '');
+});
+
+test('«Modifica come testo» prende anche i task dei giorni non ancora caricati', () => {
+  const tasks = [900, 40, 1].map((n) => ({ due_date: giorno(n), title: `Tra ${n}` }));
+  const { html, visibili } = agenda({ tasks });
+  assert.doesNotMatch(html, /Tra 40/);
+  assert.deepEqual(Array.from(visibili(), (t) => t.title), ['Tra 1', 'Tra 40', 'Tra 900']);
 });
 
 test('se l’altezza resta ferma si prova ad aggiungere un solo blocco', () => {
