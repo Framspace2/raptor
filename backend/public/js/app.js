@@ -6561,13 +6561,17 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Una schermata per permesso: a cosa serve e, se Android non ha una richiesta
   // sua, che cosa toccare nella pagina delle impostazioni che si apre.
   const PERMESSI = {
-    notifications: { dato: 'notifications', titolo: 'Attiva le notifiche', testo: "Raptor ti avvisa all'orario dei task, anche ad app chiusa. Senza questo permesso i promemoria restano muti.",
+    notifications: { dato: 'notifications', chiedi: 'askNotifications', titolo: 'Attiva le notifiche', testo: "Raptor ti avvisa all'orario dei task, anche ad app chiusa. Senza questo permesso i promemoria restano muti.",
       passi: 'Nella pagina che si apre attiva le notifiche di Raptor, poi torna qui.', ok: 'Notifiche attive' },
     exact: { dato: 'exactAlarms', titolo: "Avvisi all'orario esatto", testo: 'Senza questo permesso Android può far partire promemoria e sveglie in ritardo.',
       passi: "Nella pagina che si apre attiva l'interruttore di Raptor, poi torna qui.", ok: 'Avvisi esatti attivi' },
     fullscreen: { dato: 'fullScreen', titolo: 'Sveglia a schermo intero', testo: 'Così la sveglia compare a tutto schermo anche a telefono bloccato. Senza, arriva solo come notifica.',
       passi: "Nella pagina che si apre attiva l'interruttore di Raptor, poi torna qui.", ok: 'Sveglia a schermo intero attiva' },
+    localNetwork: { dato: 'localNetwork', chiedi: 'askLocalNetwork', titolo: 'Consenti la rete locale', testo: 'Da Android 17 Raptor ha bisogno di questo permesso per raggiungere un server nella tua stessa rete, in casa o in ufficio. Senza, i task restano sul telefono e non si sincronizzano.',
+      passi: 'Nella pagina che si apre tocca Autorizzazioni › Dispositivi nelle vicinanze, consenti, poi torna qui.', ok: 'Rete locale consentita' },
   };
+  // Chi può aprire la richiesta di Android, invece della pagina delle impostazioni.
+  const permRichiesta = (k) => !!PERMESSI[k].chiedi && !!nativeStatus()?.[PERMESSI[k].chiedi];
   const permDlg = document.createElement('dialog');
   permDlg.className = 'tips perm';
   permDlg.setAttribute('aria-labelledby', 'permTitolo');
@@ -6578,13 +6582,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const permManca = (st, chiavi) => chiavi.filter((k) => !st[PERMESSI[k].dato]);
   const chiediNotifiche = () => { permDiretta = Date.now(); S.native.requestNotifications(); };
   function permDisegna() {
-    const p = PERMESSI[perm.k], richiesta = perm.k === 'notifications' && nativeStatus()?.askNotifications;
+    const p = PERMESSI[perm.k], richiesta = permRichiesta(perm.k);
     permDlg.innerHTML = `<h2 id="permTitolo">${p.titolo}</h2><p>${p.testo}</p>${richiesta ? '' : `<p>${p.passi}</p>`}
       ${perm.provato ? '<p class="hint warn" role="status">Il permesso non è ancora attivo.</p>' : ''}
       <div class="tipBtns"><button type="button" class="btn" data-perm="no">Non ora</button><button type="button" class="btn primary" data-perm="si" autofocus>${richiesta ? 'Consenti' : 'Apri impostazioni'}</button></div>`;
   }
   function openPerm(chiavi) {
-    permVisti = true;
+    if (chiavi[0] !== 'localNetwork') permVisti = true;
     perm = { k: chiavi[0], catena: chiavi.slice(1), provato: false };
     permDisegna();
     if (!permDlg.open) permDlg.showModal(); else $('[data-perm="si"]', permDlg).focus();
@@ -6594,7 +6598,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!b) return;
     if (b.dataset.perm === 'no') return permDlg.close();
     perm.provato = true;
-    if (perm.k === 'notifications') S.native.requestNotifications(); else S.native.openSettings(perm.k);
+    if (perm.k === 'notifications') S.native.requestNotifications(); else if (perm.k === 'localNetwork') S.native.requestLocalNetwork(); else S.native.openSettings(perm.k);
   });
   // Di ritorno dalla richiesta o dalle impostazioni: il permesso dopo, la conferma, o che manca ancora.
   function permTornato() {
@@ -6619,6 +6623,39 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!mancano.length) return;
     // Una sola cosa da chiedere e Android ha la sua richiesta: basta quella.
     if (mancano.length === 1 && mancano[0] === 'notifications' && st.askNotifications) { permVisti = true; chiediNotifiche(); } else openPerm(mancano);
+  }
+
+  // ── Rete locale (Android 17, #274) ──────────────────────────
+  // Il permesso mancante non ferma mai un tentativo: con una VPN non serve, e un nome pubblico può
+  // portare a un server nella stessa rete. Un'app vecchia non dice nulla, e vale come consentito.
+  const reteNegata = () => S.isApp && nativeStatus()?.localNetwork === false;
+  const chiediRete = () => new Promise((fatto) => {
+    permDlg.addEventListener('close', () => {
+      fatto();
+      // Rifiutato: non si insiste con la schermata, restano l'avviso breve e le Impostazioni.
+      if (reteNegata()) save('raptor.rete', 'no'); else localStorage.removeItem('raptor.rete');
+    }, { once: true });
+    openPerm(['localNetwork']);
+  });
+  // Un giro già in corso può essere ancora appeso a una connessione di prima del permesso: si riprova.
+  const reteSync = async () => { await S.sync(); if (S.status().network) await S.sync(); };
+  let reteMancava = false, reteDetta = false;
+  const avvio = Date.now();
+  // A ogni cambiamento del sync: se il server non si raggiunge si dice una volta per avvio che può essere il permesso.
+  function reteControlla() {
+    if (!S.isApp || !S.hasServer()) return;
+    if (!reteNegata()) {
+      if (reteMancava) { reteMancava = false; reteDetta = false; reteSync(); }
+      return;
+    }
+    reteMancava = true;
+    const st = S.status(), locale = S.localAddress(S.server().url);
+    // Senza permesso la rete non rifiuta, tace: per un indirizzo di certo locale non si aspettano i 20 secondi.
+    const tace = locale && !st.error && st.lastSync < avvio && Date.now() - avvio > 5000;
+    if (reteDetta || !navigator.onLine || !(st.network || tace) || document.querySelector('dialog[open]')) return;
+    reteDetta = true;
+    if (locale && localStorage.getItem('raptor.rete') !== 'no') chiediRete();
+    else toast('Server non raggiungibile: se è nella tua rete, serve un permesso', 'Consenti', chiediRete);
   }
 
   const permessiAvviso = (remind, diSerie) => { if (remind !== 'none' && S.isApp) ensureNativePermissions(remind === 'alarm', diSerie); };
@@ -6785,6 +6822,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         account += settingRow('Sincronizzazione', st.error ? 'Errore: ' + st.error :
           st.lastSync ? 'Ultima: ' + new Date(st.lastSync).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Mai',
         settingAction('syncNow', 'Sincronizza'), { warning: !!st.error });
+        if (st.network && reteNegata()) account += settingRow('Rete locale', 'Non consentita: serve se il server è nella tua stessa rete', settingAction('perm-localNetwork', 'Consenti', 'primary'));
       } else {
         const title = "Codice dell'app (accesso SSO)";
         account += settingRow('Server', 'Senza server i task restano sul telefono') + `
@@ -6957,7 +6995,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           }
         }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
-        if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? chiediNotifiche() : k === 'location' ? S.native.requestLocation() : openPerm([k]); }
+        if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? chiediNotifiche() : k === 'location' ? S.native.requestLocation() : k === 'localNetwork' ? chiediRete().then(async () => { if (!reteNegata()) await reteSync(); if (here()) openAccount(); }) : openPerm([k]); }
         if (s === 'checkUpdate') S.native.checkUpdate();
         if (s === 'openUpdateDetails') S.native.openUpdateDetails();
         if (s === 'testNotify' || s === 'testAlarm') { S.native.test(s === 'testAlarm'); toast('Arriva tra 10 secondi'); }
@@ -7243,12 +7281,23 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const here = sideHere(), err = $('#linkErr', f);
     err.hidden = true;
     const url = f.url.value.trim().replace(/\/+$/, '');
+    let chiesta = false;
+    // Senza il permesso di rete locale la connessione resta appesa. Ma chi sta
+    // controllando l'impronta del certificato ha tutto il tempo.
+    const chiama = async (path, opts) => {
+      const ctrl = new AbortController();
+      let secondi = 0;
+      const timer = setInterval(() => { secondi = nativeStatus()?.askingCertificate ? 0 : secondi + 1; if (secondi >= 20) ctrl.abort(); }, 1000);
+      try { return await fetch(url + path, { ...opts, signal: ctrl.signal }); }
+      catch (e) { throw Object.assign(e, { rete: true }); } finally { clearInterval(timer); }
+    };
     try {
       if (!/^https?:\/\//.test(url)) throw new Error("L'indirizzo deve iniziare con https://");
+      if (reteNegata() && S.localAddress(url)) { chiesta = true; await chiediRete(); }
       let token = f.token.value.trim();
       let user = null;
       if (!token) {
-        const res = await fetch(url + '/api/devices/login', {
+        const res = await chiama('/api/devices/login', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: f.user.value.trim(), password: f.pass.value, name: S.native?.deviceName?.() || 'Android' }),
         });
@@ -7256,7 +7305,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (!res.ok) throw new Error(j.error || 'Accesso non riuscito');
         token = j.token; user = j.user;
       } else {
-        const res = await fetch(url + '/api/me', { headers: { Authorization: 'Bearer ' + token } });
+        const res = await chiama('/api/me', { headers: { Authorization: 'Bearer ' + token } });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || 'Codice non valido');
         user = j.user;
@@ -7267,8 +7316,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       toast('Server collegato');
       if (here()) openAccount();
     } catch (e) {
-      err.textContent = e.message === 'Failed to fetch' ? 'Server non raggiungibile (indirizzo, rete o certificato)' : e.message;
+      const negata = e.rete && reteNegata();
+      err.textContent = !e.rete ? e.message : 'Server non raggiungibile (indirizzo, rete o certificato)' + (negata ? '. Se è nella tua stessa rete, consenti a Raptor la rete locale e riprova' : '');
       err.hidden = false;
+      if (negata && !chiesta && here()) chiediRete();
     }
   }
 
@@ -9704,6 +9755,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     S.onChange(render);
     S.onChange(schedulePull);
     S.onChange(sayLost);
+    S.onChange(reteControlla);
+    if (S.isApp) setTimeout(reteControlla, 5500);
     S.onChange(() => {
       const n = S.takeTemplateNotice();
       if (n) setTimeout(() => alert(many(n, 'modello è rimasto sul telefono', 'modelli sono rimasti sul telefono')), 0);
@@ -9742,6 +9795,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     window.raptorRender = () => {
       render();
       permTornato();
+      reteControlla();
       if (side.open && (sideTitle === 'Impostazioni' || sideParent === openSettings && sideTitle === 'Notifiche')) {
         const top = side.scrollTop;
         openSettingGroup(sideParent ? sideTitle : undefined);

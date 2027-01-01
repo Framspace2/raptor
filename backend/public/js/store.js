@@ -310,6 +310,14 @@
 
   // network: il server non è stato raggiunto (diverso da un suo rifiuto).
   const unreachable = (e) => Object.assign(new Error(e.name === 'AbortError' ? 'Il server non risponde' : 'Server non raggiungibile', { cause: e }), { network: true });
+  // Indirizzi che stanno di certo nella stessa rete del telefono. 100.64.0.0/10 e fd7a:115c no: li usa
+  // Tailscale, che passa da una VPN. Un nome qualunque può portare ovunque: lo dice solo un tentativo.
+  function localAddress(url) {
+    let h;
+    try { h = new URL(url).hostname.toLowerCase(); } catch { return false; }
+    if (h[0] === '[') return /^\[f(e[89ab]|[cd])/.test(h) && !h.startsWith('[fd7a:115c:');
+    return /^(10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\.[\d.]+$/.test(h) || /\.local\.?$/.test(h);
+  }
   const notRaptor = () => Object.assign(new Error('Il server non ha risposto come previsto'), { network: true });
   // ── In arrivo (E1, #81; spec #120) ──────────────────────────
   // Nel browser l'In arrivo lo manda il server. Nell'app senza server lo crea
@@ -2055,7 +2063,7 @@
         if (!inbox()?.role) dropInbox(); // role: è arrivato da un server
         return {};
       }
-      status = { ...status, error: e.message, online: navigator.onLine };
+      status = { ...status, error: e.message, network: !!e.network, online: navigator.onLine };
       emit();
       return null;
     }
@@ -2348,7 +2356,7 @@
             moves[kind][id] = next;
           }
           data.again = 0;
-          status = { ...status, error: null, online: true };
+          status = { ...status, error: null, network: false, online: true };
           moveIds(moves);
           clearTimeout(syncTimer);
           syncTimer = setTimeout(sync, 0);
@@ -2555,7 +2563,7 @@
         } else data.viewsKnown = 0;
         data.lastSync = Date.now();
         dropOldTombstones();
-        status = { ...status, lastSync: data.lastSync, error: null, online: true };
+        status = { ...status, lastSync: data.lastSync, error: null, network: false, online: true };
         persist();
         const { linking, ...cfg } = server();
         if (linking && !queued()) {
@@ -2579,7 +2587,7 @@
         await sendTemplates();
       } catch (e) {
         if (link !== from) return;
-        status = { ...status, error: e.message, online: navigator.onLine };
+        status = { ...status, error: e.message, network: !!e.network, online: navigator.onLine };
         emit();
       } finally {
         if (link === from && !freed) syncing = null;
@@ -2757,7 +2765,7 @@
   }
 
   window.RaptorStore = {
-    isApp, native, api, fetchRaw, server, setServer, hasServer, sync, start, status: () => status,
+    isApp, native, api, fetchRaw, server, setServer, hasServer, localAddress, sync, start, status: () => status,
     conflicts: () => (data.conflicts || []).filter((c) => data[c.kind]?.[c.id] && !vanished(c.kind, data[c.kind][c.id])),
     // Conflitto: tieni il valore rimasto (keep) o metti l'altro.
     resolveConflict(c, useOther) {

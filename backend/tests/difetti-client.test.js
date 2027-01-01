@@ -33,7 +33,7 @@ function avvia({ mem = new Map(), rete = null, spazio = Infinity } = {}) {
   const localStorage = { getItem: (k) => mem.get(k) ?? null, removeItem: (k) => mem.delete(k),
     setItem: (k, v) => { v = String(v); if (pieno(k, v)) throw new DOMException('pieno', 'QuotaExceededError'); mem.set(k, v); } };
   const window = { RaptorModel: M, RaptorPlan: Plan, RaptorActivity: Activity, RaptorCalendario: Calendar, RaptorNative: {}, dispatchEvent: (e) => eventi.push(e.type), addEventListener() {} };
-  vm.runInNewContext(src, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, console: sereno, queueMicrotask, Event, URLSearchParams,
+  vm.runInNewContext(src, { window, localStorage, navigator: { onLine: true }, document: { addEventListener() {} }, console: sereno, queueMicrotask, Event, URL, URLSearchParams,
     setTimeout: () => 0, clearTimeout() {}, setInterval() {}, fetch: rete || (async () => { throw new Error('rete'); }), AbortController, crypto });
   return Object.assign(window.RaptorStore, { eventi });
 }
@@ -48,6 +48,23 @@ function dispositivo(u) {
 const gira = async (...S) => { for (let i = 0; i < 2; i++) for (const s of S) await s.sync(); };
 
 // ── Store ────────────────────────────────────────────────────
+test('rete locale: gli indirizzi per cui Android 17 vuole il permesso, senza quelli di Tailscale', () => {
+  const S = avvia();
+  for (const u of ['https://192.168.1.10:8443', 'https://10.0.2.2:3443', 'http://172.16.0.1', 'https://172.31.255.1', 'https://169.254.1.1', 'https://raptor.azienda.local:8443', 'https://NAS.local', 'https://[fe80::1]', 'https://[fd12:3456::1]:8443'])
+    assert.equal(S.localAddress(u), true, u);
+  for (const u of ['https://raptor.example.it', 'https://8.8.8.8', 'https://172.32.0.1', 'https://100.101.1.2', 'https://nas.tail1234.ts.net', 'https://[fd7a:115c:a1e0::1]', 'https://[2001:db8::1]', 'https://10.example.it', 'https://local.example.it', '', 'nas'])
+    assert.equal(S.localAddress(u), false, u);
+});
+test('sync: si distingue il server non raggiunto da quello che rifiuta', async () => {
+  const mem = () => new Map([['raptor.server', JSON.stringify({ url: 'https://nas.local', token: 't' })]]);
+  const muto = avvia({ mem: mem() });
+  await muto.sync();
+  assert.equal(muto.status().network, true);
+  const rifiuta = avvia({ mem: mem(), rete: async () => new Response('{"error":"No"}', { status: 403 }) });
+  await rifiuta.sync();
+  assert.equal(rifiuta.status().error, 'No');
+  assert.equal(rifiuta.status().network, false);
+});
 test('duplicare un task copia anche i sottotask, con i loro campi e nella stessa sezione', () => {
   const S = avvia(), p = S.saveProject({ name: 'P' }), s = S.saveSection({ project_id: p.id, name: 'Sez' });
   const a = S.saveTask({ title: 'A', project_id: p.id, section_id: s.id, notes: 'note', labels: ['x'], priority: 2, due_date: '2027-01-10', duration: 90, duration_unit: 'minute' });

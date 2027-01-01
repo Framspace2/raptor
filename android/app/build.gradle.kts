@@ -16,7 +16,7 @@ android {
     defaultConfig {
         applicationId = "it.ranzaware.raptor"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 37
         versionCode = (System.getenv("RAPTOR_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("RAPTOR_VERSION_NAME") ?: "0.2.0"
     }
