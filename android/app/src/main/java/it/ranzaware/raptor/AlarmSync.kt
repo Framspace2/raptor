@@ -1,6 +1,12 @@
 package it.ranzaware.raptor
 
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.SystemClock
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -29,11 +35,18 @@ import javax.net.ssl.X509TrustManager
  * Le sveglie create dal PC devono suonare anche se l'app sul telefono non
  * viene aperta: ogni 15 minuti (e all'avvio del telefono) si chiedono al
  * server le sveglie e si programmano con AlarmManager, senza l'interfaccia.
+ * Il giro parte da un allarme esatto: un lavoro di WorkManager che usa la rete
+ * può aspettare altri 31 minuti, perché Android ne fa partire diversi insieme.
+ * Il lavoro periodico resta di riserva, e riprova quando la rete torna.
  */
 object AlarmSync {
     private const val PREFS = "raptor"
     private const val KEY_SERVER = "server"
     private const val WORK = "sveglie"
+    private const val KEY_DONE = "sveglieFatte"
+    private const val EVERY = 15 * 60_000L
+    private const val RECENT = 10 * 60_000L
+    private const val NOW = "subito"
 
     /** Server e token collegati nell'app (da store.js), o null se scollegato. */
     fun setServer(ctx: Context, json: String?) {
@@ -46,6 +59,7 @@ object AlarmSync {
         if (next == null) {
             p.edit().remove(KEY_SERVER).apply()
             wm.cancelUniqueWork(WORK)
+            tick(ctx)
             return
         }
         p.edit().putString(KEY_SERVER, next).apply()
@@ -56,7 +70,39 @@ object AlarmSync {
         val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK, policy,
             PeriodicWorkRequestBuilder<Job>(15, TimeUnit.MINUTES).setConstraints(net).build())
+        tick(ctx)
     }
+
+    /** Programma il prossimo giro; senza server o senza allarmi esatti lo toglie e resta il lavoro periodico. */
+    fun tick(ctx: Context) {
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val pi = PendingIntent.getBroadcast(ctx, 0, Intent(ctx, SyncReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        if (server(ctx) == null || !Reminders.canExact(ctx)) return am.cancel(pi)
+        val at = SystemClock.elapsedRealtime() + EVERY
+        try {
+            // Prima di Android 12, a telefono addormentato, passa un solo allarme per app ogni 9 minuti:
+            // quel posto resta ai promemoria, e il giro aspetta che il telefono si svegli.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) am.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+            else am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+        } catch (_: SecurityException) { /* permesso tolto proprio adesso: resta il lavoro periodico */ }
+    }
+
+    /**
+     * Sveglie e widget, uno alla volta: l'allarme e il lavoro periodico possono partire insieme.
+     * Il lavoro periodico (always = false) non ripete un giro appena fatto.
+     */
+    @Synchronized
+    fun sync(ctx: Context, always: Boolean = true) {
+        if (!always && recent(ctx)) return
+        run(ctx)
+        WidgetSync.run(ctx)
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_DONE, SystemClock.elapsedRealtime()).apply()
+    }
+
+    /** Dopo un riavvio il conto riparte da zero. */
+    private fun recent(ctx: Context) = SystemClock.elapsedRealtime() -
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_DONE, Long.MAX_VALUE) in 0 until RECENT
 
     /**
      * Subito, una volta (dopo un riavvio). Con CANCEL_AND_REENQUEUE riparte da capo anche il giro
@@ -66,18 +112,18 @@ object AlarmSync {
         if (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SERVER, null) == null) return
         val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         WorkManager.getInstance(ctx).enqueueUniqueWork("$WORK-ora", ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<Job>().setConstraints(net).build())
+            OneTimeWorkRequestBuilder<Job>().addTag(NOW).setConstraints(net).build())
         schedule(ctx, policy)
     }
 
     class Job(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
-        override fun doWork(): Result = try { run(applicationContext); WidgetSync.run(applicationContext); Result.success() } catch (e: Exception) {
+        override fun doWork(): Result = try { sync(applicationContext, NOW in tags); Result.success() } catch (e: Exception) {
             android.util.Log.w("Raptor", "sync sveglie", e)
             Result.retry()
         }
     }
 
-    fun run(ctx: Context) {
+    private fun run(ctx: Context) {
         // Se intanto l'interfaccia ha passato il suo elenco, la risposta può
         // essere più vecchia: si richiede.
         repeat(3) {
@@ -152,5 +198,24 @@ object AlarmSync {
         return ssl.socketFactory to javax.net.ssl.HostnameVerifier { h, s ->
             default.verify(h, s) || (try { s.peerCertificates.firstOrNull() as? X509Certificate } catch (e: SSLPeerUnverifiedException) { null })?.let(sha) == fp
         }
+    }
+}
+
+/** L'allarme ogni 15 minuti: programma il prossimo, poi chiede al server. */
+class SyncReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val app = ctx.applicationContext
+        AlarmSync.tick(app)
+        if (AlarmSync.server(app) == null) return
+        val result = goAsync()
+        Thread {
+            val work = Thread {
+                try { AlarmSync.sync(app) } catch (e: Exception) { android.util.Log.w("Raptor", "sync sveglie", e) }
+            }
+            work.start()
+            // Android chiude l'app se un broadcast resta aperto troppo: un server che non risponde si lascia al giro dopo.
+            work.join(25_000)
+            result.finish()
+        }.start()
     }
 }
