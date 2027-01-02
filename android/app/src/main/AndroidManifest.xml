@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Da Android 17: senza, un server sulla stessa rete non si raggiunge (MainActivity.requestLocalNetwork) -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Promemoria all'orario esatto. USE_EXACT_ALARM vale da Android 13 ed è
          concesso alle app con sveglie; prima basta SCHEDULE_EXACT_ALARM. -->

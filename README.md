@@ -146,7 +146,7 @@ Ha due parti: **Usare Raptor**, dai primi passi ai problemi frequenti, e **Gesti
 ## 📱 App Android
 
 Scarica `raptor.apk` dalle [release `android-v*`](https://github.com/ranzaWARE/raptor/releases?q=android-v&expanded=true) e installalo. All'apertura controlla le release e, se trova una nuova versione, mostra le novità e ti permette di aggiornare o rimandare. Se rimandi, la versione resta disponibile in cima alle Impostazioni, e in Sistema puoi disattivare il controllo automatico. La prima volta Android chiede il permesso di installare app da Raptor.
-L'app parte subito, senza server. Per sincronizzare: Impostazioni › Account › Server, indirizzo e utente/password (con l'SSO: crea un codice dal browser in Impostazioni › Integrazioni › Collega l'app Android e incollalo nell'app).
+L'app parte subito, senza server. Per sincronizzare: Impostazioni › Account › Server, indirizzo e utente/password (con l'SSO: crea un codice dal browser in Impostazioni › Integrazioni › Collega l'app Android e incollalo nell'app). Con Android 17, se il server è nella stessa rete del telefono, consenti la rete locale quando l'app lo chiede.
 
 Al primo avvio l'app spiega a cosa servono le notifiche e chiede il permesso; se manca, lo richiede quando crei un promemoria. Da Impostazioni › Notifiche si controllano anche sveglie esatte e sveglia a schermo intero.
 

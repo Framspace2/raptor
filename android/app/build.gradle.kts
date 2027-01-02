@@ -3,7 +3,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 // Firma della release: il keystore arriva dall'ambiente (GitHub Actions),
@@ -12,12 +11,12 @@ val keystorePath: String? = System.getenv("RAPTOR_KEYSTORE")
 
 android {
     namespace = "it.ranzaware.raptor"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "it.ranzaware.raptor"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 37
         versionCode = (System.getenv("RAPTOR_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("RAPTOR_VERSION_NAME") ?: "0.2.0"
     }
@@ -97,8 +96,8 @@ androidComponents {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.16.0")
-    implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.activity:activity-ktx:1.13.1")
     implementation("androidx.webkit:webkit:1.18.0")
     // Sveglie dal server ad app chiusa (AlarmSync)
     implementation("androidx.work:work-runtime-ktx:2.12.0")

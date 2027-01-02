@@ -52,19 +52,22 @@ object AlarmSync {
         schedule(ctx)
     }
 
-    fun schedule(ctx: Context) {
+    fun schedule(ctx: Context, policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.KEEP) {
         val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP,
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK, policy,
             PeriodicWorkRequestBuilder<Job>(15, TimeUnit.MINUTES).setConstraints(net).build())
     }
 
-    /** Subito, una volta (dopo un riavvio). */
-    fun now(ctx: Context) {
+    /**
+     * Subito, una volta (dopo un riavvio). Con CANCEL_AND_REENQUEUE riparte da capo anche il giro
+     * periodico: dopo molti errori WorkManager lo tiene fermo fino a 5 ore.
+     */
+    fun now(ctx: Context, policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.KEEP) {
         if (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SERVER, null) == null) return
         val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         WorkManager.getInstance(ctx).enqueueUniqueWork("$WORK-ora", ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<Job>().setConstraints(net).build())
-        schedule(ctx)
+        schedule(ctx, policy)
     }
 
     class Job(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {

@@ -48,6 +48,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.webkit.WebViewAssetLoader
+import androidx.work.ExistingPeriodicWorkPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStream
@@ -74,7 +75,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     @Volatile internal var pageClosing = false
         private set
-    private val pendingSsl = HashMap<String, MutableList<SslErrorHandler>>()
+    // La legge anche il ponte con la pagina, da un altro thread (permissionStatus).
+    private val pendingSsl = java.util.concurrent.ConcurrentHashMap<String, MutableList<SslErrorHandler>>()
 
     // Scelta di file dalla pagina (allegati, import da Todoist)
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -183,6 +185,12 @@ class MainActivity : ComponentActivity() {
         // Succede se il permesso, negato due volte, è stato riattivato e poi tolto dalle impostazioni.
         if (canAskNotifications() && !granted && SystemClock.elapsedRealtime() - askedAt < 500)
             getSharedPreferences("permissions", MODE_PRIVATE).edit().putBoolean("notificationsDenied", true).apply()
+        refreshUi()
+    }
+    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (canAskLocalNetwork() && !granted && SystemClock.elapsedRealtime() - askedAt < 500)
+            getSharedPreferences("permissions", MODE_PRIVATE).edit().putBoolean("localNetworkDenied", true).apply()
+        localNetworkChanged()
         refreshUi()
     }
 
@@ -349,6 +357,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         current = WeakReference(this)
+        localNetworkChanged()
         refreshUi()
         Updater.check(this)
     }
@@ -384,20 +393,40 @@ class MainActivity : ComponentActivity() {
     fun refreshUi() = js("window.RaptorStore && (RaptorStore.takeNativeActions(), RaptorStore.scheduleNative(), window.raptorRender && raptorRender())")
 
     /**
-     * Android ha ancora una richiesta da mostrare per le notifiche? Dopo due rifiuti no, e
+     * Android ha ancora una richiesta da mostrare per questo permesso? Dopo due rifiuti no, e
      * chiederla non fa niente. Prima di ogni richiesta e dopo il secondo rifiuto «rationale» è
      * falso allo stesso modo: li distingue l'averlo visto vero, cioè un rifiuto già avvenuto.
      */
-    private fun canAskNotifications(): Boolean {
-        if (Build.VERSION.SDK_INT < 33) return false
+    private fun canAsk(permission: String, denied: String): Boolean {
         val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-            prefs.edit().remove("notificationsDenied").apply()
+        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().remove(denied).apply()
             return false
         }
-        val rationale = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
-        if (rationale) prefs.edit().putBoolean("notificationsDenied", true).apply()
-        return rationale || !prefs.getBoolean("notificationsDenied", false)
+        val rationale = shouldShowRequestPermissionRationale(permission)
+        if (rationale) prefs.edit().putBoolean(denied, true).apply()
+        return rationale || !prefs.getBoolean(denied, false)
+    }
+    private fun canAskNotifications() = Build.VERSION.SDK_INT >= 33 && canAsk(Manifest.permission.POST_NOTIFICATIONS, "notificationsDenied")
+    private fun canAskLocalNetwork() = Build.VERSION.SDK_INT >= 37 && canAsk(Manifest.permission.ACCESS_LOCAL_NETWORK, "localNetworkDenied")
+
+    /** Da Android 17 un server sulla stessa rete si raggiunge solo con questo permesso; con una VPN non serve. */
+    private fun hasLocalNetwork() = Build.VERSION.SDK_INT < 37 ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+    /** Appena il permesso arriva, dalla richiesta o dalle impostazioni, sveglie e widget ripartono subito. */
+    private fun localNetworkChanged() {
+        val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
+        val has = hasLocalNetwork()
+        if (has && prefs.getBoolean("localNetworkMissing", false)) AlarmSync.now(this, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
+        prefs.edit().putBoolean("localNetworkMissing", !has).apply()
+    }
+
+    fun requestLocalNetwork() {
+        if (canAskLocalNetwork()) {
+            askedAt = SystemClock.elapsedRealtime()
+            askLocalNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        } else openSettings("localNetwork")
     }
 
     fun requestNotifications() {
@@ -412,6 +441,7 @@ class MainActivity : ComponentActivity() {
         val intent = when {
             which == "exact" && Build.VERSION.SDK_INT >= 31 -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
             which == "fullscreen" && Build.VERSION.SDK_INT >= 34 -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)
+            which == "localNetwork" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
             else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
         }
         try { startActivity(intent) } catch (e: ActivityNotFoundException) {
@@ -421,6 +451,8 @@ class MainActivity : ComponentActivity() {
 
     fun permissionStatus(): JSONObject = permissionStatusBase()
         .put("location", Places.hasForeground(this)).put("backgroundLocation", Places.hasBackground(this))
+        .put("localNetwork", hasLocalNetwork()).put("askLocalNetwork", canAskLocalNetwork())
+        .put("askingCertificate", pendingSsl.isNotEmpty())
 
     private fun permissionStatusBase(): JSONObject {
         val nm = getSystemService(NotificationManager::class.java)
@@ -559,6 +591,9 @@ class Bridge(activity: MainActivity) {
 
     @JavascriptInterface
     fun requestNotifications() = ui { it.requestNotifications() }
+
+    @JavascriptInterface
+    fun requestLocalNetwork() = ui { it.requestLocalNetwork() }
 
     @JavascriptInterface
     fun openSettings(which: String) = ui { it.openSettings(which) }
