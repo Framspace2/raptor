@@ -64,6 +64,7 @@
         <receiver android:name=".ReminderReceiver" android:exported="false" android:directBootAware="true" />
         <receiver android:name=".ActionReceiver" android:exported="false" android:directBootAware="true" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <receiver android:name=".SyncReceiver" android:exported="false" />
         <receiver android:name=".PlaceReceiver" android:exported="false" />
         <receiver android:name=".TodayWidget" android:exported="false" android:label="Elenco dei task">
             <intent-filter>
