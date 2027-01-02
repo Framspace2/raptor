@@ -11,17 +11,20 @@
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "compression": "^1.8.2",
-    "express": "^4.21.2",
+    "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",
     "express-session": "^1.18.1",
     "ical.js": "^2.2.1",
-    "imapflow": "^2.15.2",
-    "mailparser": "^3.15.16",
+    "imapflow": "^2.16.0",
+    "mailparser": "^3.15.17",
     "nodemailer": "^11.4.1",
     "undici": "^7.30.5",
-    "web-push": "^3.6.7"
+    "web-push": "^4.0.0"
   },
   "engines": {
     "node": ">=24"
+  },
+  "devDependencies": {
+    "http_ece": "^1.2.3"
   }
 }

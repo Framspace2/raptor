@@ -12,7 +12,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raptor-proinvio-'));
 Object.assign(process.env, { DB_PATH: path.join(dir, 'raptor.db'), SESSION_SECRET: 'x'.repeat(32), CERT_PATH: path.join(dir, 'none.crt'), API_RATE_PER_MIN: '100000', TZ: 'Europe/Rome', SMTP_HOST: 'smtp.invalid', SMTP_FROM: 'raptor@azienda.it' });
 const posta = [], arrivate = [];
 require('nodemailer').createTransport = () => ({ sendMail: async (m) => { posta.push(m); } });
-require('web-push').sendNotification = async (s, corpo) => { arrivate.push({ a: s.endpoint.split('/').pop(), ...JSON.parse(corpo) }); };
+const finto = require('./finto-push');
+finto.intercetta((endpoint, m) => { arrivate.push({ a: endpoint.split('/').pop(), ...m }); });
 const { app } = require('../server');
 const db = require('../db');
 const push = require('../push');
@@ -67,7 +68,7 @@ function persona(nome) {
     await S.tutto();
     return S;
   };
-  db.savePushSub(P.id, { endpoint: 'https://fcm.googleapis.com/fcm/send/' + u.username, keys: { p256dh: 'a', auth: 'b' } }, 'x');
+  db.savePushSub(P.id, { endpoint: 'https://fcm.googleapis.com/fcm/send/' + u.username, keys: finto.chiavi }, 'x');
   db.raw.prepare('UPDATE users SET email = ?, notify = ? WHERE id = ?').run(P.mail, JSON.stringify({ reminder: true }), P.id);
   return P;
 }

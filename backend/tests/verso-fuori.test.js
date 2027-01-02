@@ -19,9 +19,9 @@ Object.assign(process.env, { SMTP_HOST: 'smtp.invalid', SMTP_FROM: 'raptor@azien
 // Mail e push finte: si guarda cosa partirebbe.
 const posta = [];
 require('nodemailer').createTransport = () => ({ sendMail: async (m) => { posta.push(m); } });
-const webpush = require('web-push');
+const finto = require('./finto-push');
 let consegna = async () => {};
-webpush.sendNotification = (s, corpo) => consegna(s, corpo);
+finto.intercetta((...invio) => consegna(...invio));
 
 const { app } = require('../server');
 const db = require('../db');
@@ -53,7 +53,7 @@ test('un IPv4 interno scritto dentro un IPv6 resta interno', () => {
   for (const ip of ['::ffff:8.8.8.8', '64:ff9b::808:808', '2001:4860:4860::8888', '2a00:1450:4002::1', '8.8.8.8']) assert.strictEqual(ipKind(ip), 'public', ip);
 });
 
-const iscrizione = (endpoint) => ({ subscription: { endpoint, keys: { p256dh: 'a', auth: 'b' } } });
+const iscrizione = (endpoint) => ({ subscription: { endpoint, keys: finto.chiavi } });
 test('push: solo i servizi dei browser, e al massimo 20 iscrizioni a testa', async () => {
   for (const e of ['https://192.168.1.10/x', 'https://evil.example/x', 'https://fcm.googleapis.com.evil.example/x', 'https://evilfcm.googleapis.com.it/', 'https://fcm.googleapis.com:8443/x', 'https://u@fcm.googleapis.com/x', 'http://fcm.googleapis.com/x'])
     assert.strictEqual((await chiama('/api/push/subscribe', { body: iscrizione(e) })).status, 400, e);
@@ -71,7 +71,8 @@ test('push: solo i servizi dei browser, e al massimo 20 iscrizioni a testa', asy
 });
 
 test('push: venti iscrizioni mute non fermano gli altri, e una già salvata verso la LAN non parte', async () => {
-  db.raw.prepare("INSERT INTO push_subs (user_id, endpoint, p256dh, auth, created_at) VALUES (?, 'https://192.168.1.11/x', 'x', 'x', 0)").run(bruno);
+  // Chiavi valide anche qui: con chiavi inventate non partirebbe comunque, e il controllo sull'indirizzo non sarebbe provato.
+  db.raw.prepare("INSERT INTO push_subs (user_id, endpoint, p256dh, auth, created_at) VALUES (?, 'https://192.168.1.11/x', ?, ?, 0)").run(bruno, finto.chiavi.p256dh, finto.chiavi.auth);
   db.savePushSub(bruno, iscrizione('https://fcm.googleapis.com/fcm/send/bruno').subscription, 'x');
   const now = Date.now();
   // Prima i promemoria di Anna, poi quello di Bruno, che è in ritardo di meno.
@@ -81,7 +82,7 @@ test('push: venti iscrizioni mute non fermano gli altri, e una già salvata vers
   const arrivati = [];
   let libera;
   const muto = new Promise((r) => { libera = r; });
-  consegna = async (s) => { arrivati.push(s.endpoint); if (!/bruno/.test(s.endpoint)) await muto; };
+  consegna = async (e) => { arrivati.push(e); if (!/bruno/.test(e)) await muto; };
   const giro = push.tick();
   await new Promise((r) => setTimeout(r, 200));
   assert.ok(arrivati.includes('https://fcm.googleapis.com/fcm/send/bruno'), 'Bruno riceve subito');
@@ -96,12 +97,34 @@ test('push: un browser che non risponde non ritarda gli altri della stessa perso
   for (const e of ['lento', 'veloce']) db.savePushSub(uno, iscrizione('https://fcm.googleapis.com/fcm/send/' + e).subscription, 'x');
   let libera; const muto = new Promise((r) => { libera = r; });
   const arrivati = [];
-  consegna = async (s, corpo) => { arrivati.push(s.endpoint.split('/').pop() + JSON.parse(corpo).title); if (/lento/.test(s.endpoint)) await muto; };
+  consegna = async (e, m) => { arrivati.push(e.split('/').pop() + m.title); if (/lento/.test(e)) await muto; };
   const tutte = [1, 2, 3].map((title) => push.sendToUser(uno, { title }));
   await new Promise((r) => setTimeout(r, 50));
   assert.deepStrictEqual(arrivati.filter((x) => /veloce/.test(x)), ['veloce1', 'veloce2', 'veloce3']);
   libera();
   assert.deepStrictEqual(await Promise.all(tutte), [2, 2, 2]);
+  consegna = async () => {};
+});
+
+test('push: ogni invio è firmato, scade, e le sveglie sono urgenti', async () => {
+  const elio = db.createUser({ username: 'elio', password: 'password123' }).id;
+  db.savePushSub(elio, iscrizione('https://fcm.googleapis.com/fcm/send/elio').subscription, 'x');
+  const invii = [];
+  // init() parte con start(), che qui non gira: prepara le chiavi VAPID.
+  push.init();
+  consegna = async (e, m, { headers, timeout }) => { invii.push([/^vapid t=.+, k=/.test(headers.Authorization), Number(headers.TTL), headers.Urgency, timeout]); };
+  await push.sendToUser(elio, { title: 'x' });
+  await push.sendToUser(elio, { title: 'x', alarm: true });
+  assert.deepStrictEqual(invii, [[true, 21600, 'normal', 15000], [true, 21600, 'high', 15000]]);
+  consegna = async () => {};
+});
+
+test('push: 404 e 410 tolgono l\'iscrizione, un errore passeggero no', async () => {
+  const dario = db.createUser({ username: 'dario', password: 'password123' }).id;
+  for (const s of [404, 410, 500]) db.savePushSub(dario, iscrizione('https://fcm.googleapis.com/fcm/send/stato' + s).subscription, 'x');
+  consegna = async (e) => Number(e.slice(-3));
+  assert.strictEqual(await push.sendToUser(dario, { title: 'x' }), 0);
+  assert.deepStrictEqual(db.pushSubsFor(dario).map((s) => s.endpoint), ['https://fcm.googleapis.com/fcm/send/stato500']);
   consegna = async () => {};
 });
 

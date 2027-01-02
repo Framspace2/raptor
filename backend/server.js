@@ -156,6 +156,8 @@ app.use('/api/', apiLimiter);
 // copia, e chi non è entrato non può far leggere al server richieste enormi.
 const jsonUser = express.json({ limit: '20mb' }), jsonGuest = express.json({ limit: '100kb' });
 app.use((req, res, next) => (req.session?.userId ? jsonUser : jsonGuest)(req, res, next));
+// Senza corpo Express 5 lascia req.body undefined: le rotte contano su un oggetto.
+app.use((req, res, next) => { req.body ??= {}; next(); });
 // Quello che può chiamare chi non è entrato.
 const GUEST = /^\/api\/(login|setup|devices\/login|invite|link)(\/|$)/;
 app.use(['/api/login', '/api/setup', '/api/devices/login', '/api/invite'], loginLimiter);
@@ -191,8 +193,8 @@ const userError = (e) => {
 const or400 = (fn) => (req, res) => {
   try { fn(req, res); } catch (e) { res.status(400).json({ error: userError(e) }); }
 };
-// Express 4 non aspetta le funzioni async: senza questo un errore lì dentro non
-// arriva al gestore degli errori, resta una promessa rifiutata e ferma il processo.
+// Un errore in una funzione async va al gestore degli errori. (Con Express 5
+// basterebbe restituire la promessa.)
 const later = (fn) => (req, res, next) => { fn(req, res, next).catch(next); };
 const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.display_name || u.username, firstName: u.first_name || '', lastName: u.last_name || '', email: u.email || null, source: u.source, isAdmin: !!u.is_admin });
 function loginSession(req, user, cb) {
@@ -636,7 +638,8 @@ app.get('/api/attachments/:id', requireAuth, (req, res) => {
     'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
     'Cache-Control': 'private, max-age=3600',
   });
-  res.sendFile(db.attachPath(a.id));
+  // dotfiles: la cartella dei dati può stare sotto una cartella nascosta.
+  res.sendFile(db.attachPath(a.id), { dotfiles: 'allow' });
 });
 app.delete('/api/attachments/:id', requireAuth, (req, res) => {
   const a = db.getAttachment(req.params.id);
